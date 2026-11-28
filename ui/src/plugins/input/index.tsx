@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from "react";
 import type { Session } from "../../api/client";
 import type { PluginContext, TerminalInputControl, UiPlugin } from "../types";
-import { afterPrefix, KEYS, loadDraft, modeStore, saveDraft } from "./state";
+import { afterPrefix, contextLabel, KEYS, loadDraft, modeStore, saveDraft, type ContextUsage } from "./state";
 
 const MAX_HEIGHT = 160;
 const ERROR_MS = 5000;
 const NOTE_MS = 4000;
+const CONTEXT_POLL_MS = 15000;
 
 /** Reception's answer on a prompt: `pass` means no model was asked. */
 interface Verdict {
@@ -77,6 +78,44 @@ function KeyboardIcon() {
   );
 }
 
+/** Polls the session's context usage; null while unknown, and reset when the session changes. */
+function useContextUsage(sessionId: string, usable: boolean, plugin: PluginContext): ContextUsage | null {
+  const [usage, setUsage] = useState<{ id: string; value: ContextUsage } | null>(null);
+  useEffect(() => {
+    if (!usable) return;
+    let live = true;
+    const path = `/sessions/${encodeURIComponent(sessionId)}/context`;
+    const load = () => {
+      if (document.visibilityState === "hidden") return;
+      plugin.client
+        .get<ContextUsage>(path)
+        .then((value) => live && setUsage({ id: sessionId, value }))
+        .catch(() => live && setUsage(null));
+    };
+    load();
+    const timer = window.setInterval(load, CONTEXT_POLL_MS);
+    document.addEventListener("visibilitychange", load);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", load);
+    };
+  }, [sessionId, usable, plugin.client]);
+  return usable && usage?.id === sessionId ? usage.value : null;
+}
+
+/** A compact notice beside the composer while the context holds more than its share of the window. It never blocks the draft. */
+function ContextWarning({ usage }: { usage: ContextUsage | null }) {
+  const label = contextLabel(usage);
+  if (!label || !usage) return null;
+  const detail = `This session's context holds ${usage.tokens?.toLocaleString()} of ${usage.window?.toLocaleString()} tokens, more than ${usage.warn_above}% of its limit. agentop won't clear it for this; clear it when the work allows.`;
+  return (
+    <span className="context-warning" role="status" aria-label={`Context ${label} full. ${detail}`} title={detail}>
+      <span aria-hidden="true">Context {label}</span>
+    </span>
+  );
+}
+
 /**
  * A box below the terminal to type prompts in, with buttons for the keys a
  * phone lacks. While it shows, the terminal above is only watched.
@@ -100,6 +139,7 @@ function InputBar({ session, plugin, terminal }: { session: Session; plugin: Plu
   const [prefix, setPrefix] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
   const [touch] = useState(touchScreen);
+  const usage = useContextUsage(session.id, usable, plugin);
 
   useEffect(() => {
     terminal.takeInput(active, () => box.current?.focus({ preventScroll: true }));
@@ -149,6 +189,7 @@ function InputBar({ session, plugin, terminal }: { session: Session; plugin: Plu
           <KeyboardIcon />
           Input bar
         </button>
+        <ContextWarning usage={usage} />
       </div>
     );
   }
@@ -367,6 +408,7 @@ function InputBar({ session, plugin, terminal }: { session: Session; plugin: Plu
               </button>
             ))}
           </div>
+          <ContextWarning usage={usage} />
           {!touch && <span className="composer-hint">{prefix ? "Enter types it after ^B" : "Shift+Enter for a new line"}</span>}
           {reception !== null && (
             <button

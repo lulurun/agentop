@@ -1,6 +1,6 @@
-"""Clearing a Coordinator's context: at a wake, before a task event is typed, and at a safe point as a safety net.
+"""Clearing a Coordinator's context at a safe turn end: after it records a decision on a report, or when its yield asks.
 
-A clear is sent only when it is safe, and verified before the next prompt is typed. See docs/0_13_projects.md, section 4.3.
+A clear is sent only when it is safe, and verified before anything else is typed. See docs/0_13_projects.md, section 4.3.
 """
 
 from __future__ import annotations
@@ -29,13 +29,8 @@ POLL_SECONDS = 0.5
 # Right after a clear the tool is still redrawing, and a prompt typed into that can be lost.
 SETTLE_SECONDS = 1.0
 SETTLE_TIMEOUT = 5.0
-CONTEXT_SHARE = 0.6
 
 CLEARED = "[agentop] Your context was cleared. Run agentop coordinator status (it starts with your Next), then handle this:"
-UNVERIFIED = (
-    "[agentop] agentop typed /clear but couldn't confirm it within {seconds:.0f}s, so your context may not have been "
-    "cleared. If you lack context, run agentop coordinator status (it starts with your Next). Then handle this:"
-)
 RESUME = (
     "[agentop] Your context was cleared, as your yield asked. Run agentop coordinator status (it starts with your Next), "
     "then take the next best action toward the direction."
@@ -82,7 +77,7 @@ def pane_of(row: dict, status_of: Callable[[str], SessionStatus | None] | None =
 
 @contextmanager
 def _one_at_a_time(project: str):
-    # Two reports at once: the second sees the first's wake, so it doesn't clear what the first just typed.
+    # An event and a clear at once: one waits for the other, so nothing is typed into a half-cleared screen.
     folder = projects.meta_dir(project)
     folder.mkdir(parents=True, exist_ok=True)
     with open(folder / "wake.lock", "w") as lock_file:
@@ -90,8 +85,8 @@ def _one_at_a_time(project: str):
         yield
 
 
-def blocker(project: str, explicit: bool = False, task: str | None = None, pane: Pane | None = None) -> str | None:
-    """Why the record says clearing isn't safe now, or None (spec 9.2). `task` is the one whose event is being delivered."""
+def blocker(project: str, explicit: bool = False, pane: Pane | None = None) -> str | None:
+    """Why the record says clearing isn't safe now, or None (spec 9.2)."""
     found = pursuit.events(project)
     last_yield = next((e for e in reversed(found) if e["kind"] == "yield"), None)
     last_wake = next((e for e in reversed(found) if e["kind"] == pursuit.WAKE), None)
@@ -103,7 +98,7 @@ def blocker(project: str, explicit: bool = False, task: str | None = None, pane:
         return f"the last yield was {last_yield.get('type')}"
     if not explicit and last_yield is not None and last_yield.get("keep"):
         return "the last yield asked to keep the context"
-    others = [t["session"] for t in pursuit.open_tasks(project) if not pursuit.awaiting_report(t) and t["id"] != task]
+    others = [t["session"] for t in pursuit.open_tasks(project) if not pursuit.awaiting_report(t)]
     if others:
         return f"{', '.join(others)} reported and wait for a decision"
     problems = pursuit.problems(project)
@@ -230,44 +225,26 @@ def _clear_logged(project: str, pane: Pane, **fields) -> str | None:
 
 
 def deliver_event(project: str, pane: Pane, text: str, source: str, task: str | None = None) -> str:
-    """Type a task event into the Coordinator, clearing its context first when safe (spec 9.1). Returns what happened."""
+    """Type a task event into the Coordinator, never clearing first, so it decides the report in context."""
     with _one_at_a_time(project):
-        reason = blocker(project, task=task, pane=pane)
-        if reason is None and pursuit.cleared(project):
+        if pursuit.cleared(project):
             outcome, prompt = "already cleared", compose(project, CLEARED, text)
         else:
-            reason = reason or session_blocker(pane)
-            if reason is not None:
-                pursuit.log(project, "clear.skipped", reason=reason, source=source)
-                outcome, prompt = "not cleared", ((pursuit.WAKE_NOTE if pursuit.cleared(project) else "")
-                                                   + pursuit.change_notice(project) + text)
-            elif _clear_logged(project, pane, source=source):
-                outcome, prompt = "cleared", compose(project, CLEARED, text)
-            else:
-                outcome, prompt = "unverified", compose(project, UNVERIFIED.format(seconds=CLEAR_TIMEOUT), text)
+            outcome, prompt = "not cleared", pursuit.change_notice(project) + text
         pane.type(prompt)
         pursuit.log(project, pursuit.WAKE, source=source, cleared=outcome)
         return outcome
 
 
-def context_share(row: dict, agent: AgentCli) -> tuple[int, int] | None:
-    session_id = row.get("session_id") or agent.conversation_id(row.get("pid"))
-    if not session_id:
-        return None
-    _, files = agent.transcript_files(session_id)
-    return agent.context_tokens(files[0]) if files else None
-
-
-def clear_reason(project: str, row: dict, agent: AgentCli) -> tuple[str, bool] | None:
-    """Why the Coordinator should be cleared at this safe point (spec 9.3), and whether its yield asked; None if not."""
+def clear_reason(project: str) -> tuple[str, bool] | None:
+    """Why the Coordinator should be cleared at this turn end, and whether its yield asked; None if not."""
     if pursuit.cleared(project):
         return None
     if pursuit.pending_clear(project) is not None:
         return "the yield asked for it", True
-    share = context_share(row, agent)
-    limit = (projects.get(project) or {}).get("clear_context_at", CONTEXT_SHARE)
-    if share and share[1] and share[0] >= float(limit) * share[1]:
-        return f"the context holds {share[0]} of {share[1]} tokens", False
+    decided = pursuit.decided_report(project)
+    if decided is not None:
+        return f"{decided['task']} round {decided['round']} is decided ({decided['decision']})", False
     return None
 
 

@@ -26,7 +26,7 @@ STATE_SECTIONS = ("Objective", "Where things are", "Decisions", "Open questions 
 REVIEWS_DIR = "reviews"
 REFLECTION_PLACEHOLDER = "(The Coordinator writes this.)"
 KINDS = ("done", "waiting", "owner", "blocked")
-# The yields after which agentop may clear the context at the next wake (spec 9.2).
+# The yields after which agentop may clear the context at the turn's end (spec 9.2).
 CLEARING_KINDS = ("done", "waiting", "owner")
 NEEDS_NEXT = ("done", "waiting")
 NEXT_FILE = "NEXT.md"
@@ -129,6 +129,25 @@ def pending_clear(project: str) -> dict | None:
     """The yield --clear request (clear.pending) when no clear has been verified since it."""
     last = next((e for e in reversed(events(project)) if e["kind"] in ("clear.verified", "clear.pending")), None)
     return last if last is not None and last["kind"] == "clear.pending" else None
+
+
+DECISIONS = {"task.accept": ("accepted", "rounds"), "task.reject": ("rejected", "round"), "task.fail": ("failed", "rounds")}
+
+
+def decided_report(project: str) -> dict | None:
+    """The latest decision recorded on a reported round since agentop last sent a /clear, or None."""
+    found = events(project)
+    since = max((e["at"] for e in found if e["kind"] in ("clear.sent", "clear.verified")), default=0.0)
+    reported = set()
+    latest = None
+    for e in found:
+        if e["kind"] == "task.report":
+            reported.add((e.get("task"), e.get("round")))
+        elif e["kind"] in DECISIONS and e["at"] > since:
+            decision, field = DECISIONS[e["kind"]]
+            if (e.get("task"), e.get(field)) in reported:
+                latest = {"task": e["task"], "round": e[field], "decision": decision}
+    return latest
 
 
 def cleared(project: str) -> bool:

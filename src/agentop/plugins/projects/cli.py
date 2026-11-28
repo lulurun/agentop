@@ -85,7 +85,7 @@ def _yield_args(turn) -> None:
         "--clear", action="store_true",
         help="clear the Coordinator's context once this turn has ended and it is safe, then carry on",
     )
-    turn.add_argument("--keep", action="store_true", help="done, waiting, owner: keep the context at the next wake")
+    turn.add_argument("--keep", action="store_true", help="done, waiting, owner: keep the context at this turn's end")
 
 
 YIELD_HELP = dict(
@@ -239,7 +239,7 @@ def _send(target: str, text: str, project: str) -> bool:
 
 
 def _wake(project: str, text: str, source: str, task: str) -> bool:
-    """Tell the Coordinator of a task event, clearing its context first when safe: through the service, else here."""
+    """Tell the Coordinator of a task event, as it is: through the service, else here."""
     from agentop import projects
     from agentop.cli import _service_api
     from agentop.results import OpsError
@@ -523,7 +523,7 @@ def run_yield(args) -> None:
               "context is cleared, and agentop tells you to carry on from your Next.")
     elif args.kind == "waiting":
         print(f"Recorded: waiting on {event['sessions']}. End your turn; their reports will come to you, "
-              "each after a clear of your context when it is safe.")
+              "each as it is; once you record a decision on one and end your turn, your context is cleared when safe.")
     elif args.kind == "owner":
         if event.get("action"):
             again = f", asked {event['asked']}×" if event.get("asked") else ""

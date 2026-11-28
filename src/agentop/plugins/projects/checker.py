@@ -203,12 +203,12 @@ class Checker:
         return True
 
     def _net(self, row: dict) -> None:
-        """At the end of each Coordinator turn: the safety net of spec 9.3, and the clear a yield asked for."""
+        """At the end of each Coordinator turn: the clear after a decided report (spec 9.3), or the one its yield asked for."""
         project = row["project"]
         pane = self._pane(row)
         if pane is None:
             return
-        found = wake.clear_reason(project, row, pane.agent)
+        found = wake.clear_reason(project)
         if found is not None:
             why, explicit = found
             self._run(project, lambda: wake.safety_clear(project, pane, why, explicit))
@@ -217,7 +217,7 @@ class Checker:
         """A Coordinator whose status turned unknown is never cleared on a guess; say so once if a clear was due."""
         project = row["project"]
         pane = self._pane(row)
-        found = wake.clear_reason(project, row, pane.agent) if pane is not None else None
+        found = wake.clear_reason(project) if pane is not None else None
         if found is not None:
             pursuit.log(project, "clear.skipped", reason=wake.UNKNOWN, why=found[0])
 

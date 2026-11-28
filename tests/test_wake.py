@@ -1,4 +1,4 @@
-"""Clearing the Coordinator's context: on wake, as a safety net, and the Next that survives it (spec 9)."""
+"""Clearing the Coordinator's context: only after it decides a report, or when its yield asks, and the Next that survives it (spec 9)."""
 
 import json
 import time
@@ -79,7 +79,8 @@ class FakePane(wake.Pane):
             if self.new_id:
                 self.id = "conv-2"
         elif text != "/clear":
-            self.current = self.current + f"❯ {text[:20]}\n"
+            # The prompt lands in the conversation above the input line, which stays empty.
+            self.current = f"● {text[:20]}\n" + self.current
 
     def conversation(self):
         return self.id if self.new_id else None
@@ -131,29 +132,64 @@ def report(monkeypatch, pane, name="dev", summary="12 tests pass", blocked=False
     cli.run_task(SimpleNamespace(task_command="report", project=None, summary=summary, blocked=blocked), None)
 
 
-@pytest.mark.parametrize("tool, how", [("claude", "a new session id"), ("codex", "the cleared screen")])
-def test_a_report_to_an_idle_waiting_coordinator_clears_then_types_one_prompt(alpha, monkeypatch, tool, how):
+def decide(name="dev", how="reject"):
+    """The Coordinator's decision on a reported round, as `task accept|reject|fail` records it."""
+    if how == "accept":
+        return pursuit.accept("alpha", name, "checked the tests")
+    if how == "fail":
+        return pursuit.fail("alpha", name, "wrong approach")
+    return pursuit.reject("alpha", name, "criterion 2 fails")
+
+
+def reported(name="dev", summary="12 tests pass"):
+    path = projects.folder("alpha") / pursuit.task_for("alpha", name)["artifact"]
+    path.parent.mkdir(exist_ok=True)
+    path.write_text("result")
+    pursuit.report("alpha", name, summary)
+
+
+@pytest.mark.parametrize("tool", ["claude", "codex"])
+def test_a_report_is_typed_as_it_is_and_never_cleared_first(alpha, monkeypatch, tool):
     task()
     waiting()
     pane = FakePane(tool)
     report(monkeypatch, pane)
-    assert len(pane.typed) == 2 and pane.typed[0] == "/clear"
-    prompt = pane.typed[1]
-    assert prompt.startswith(wake.CLEARED) and NEXT in prompt and "yield waiting" in prompt
-    assert "[task P1_M1A1-1] dev reported round 1 of 3: 12 tests pass" in prompt
-    assert prompt.index(NEXT) < prompt.index("dev reported")
-    assert [e["how"] for e in events("clear.verified")] == [how]
-    assert len(events("clear.sent")) == 1 and events("clear.skipped") == []
-    assert events("wake")[-1]["cleared"] == "cleared"
+    assert pane.typed == [pane.typed[0]] and pane.typed[0].startswith("[task P1_M1A1-1] dev reported round 1 of 3")
+    assert events("clear.sent") == [] and events("clear.skipped") == []
+    assert events("wake")[-1]["cleared"] == "not cleared"
 
 
-def test_a_blocked_report_is_a_wake_too(alpha, monkeypatch):
+def test_a_blocked_report_is_a_wake_too_and_not_cleared(alpha, monkeypatch):
     task()
     waiting()
     pane = FakePane()
     report(monkeypatch, pane, summary="no access to the repo", blocked=True)
-    assert pane.typed[0] == "/clear" and "dev BLOCKED round 1" in pane.typed[1]
-    assert events("clear.sent")[0]["source"] == "task.blocked"
+    assert len(pane.typed) == 1 and "dev BLOCKED round 1" in pane.typed[0]
+    assert events("clear.sent") == [] and events("wake")[-1]["source"] == "task.blocked"
+
+
+@pytest.mark.parametrize("tool, how", [("claude", "a new session id"), ("codex", "the cleared screen")])
+@pytest.mark.parametrize("decision", ["accept", "reject", "fail"])
+def test_the_clear_comes_at_the_turn_end_after_the_report_is_decided(alpha, monkeypatch, tool, how, decision):
+    task()
+    task("api", "M1A2")
+    waiting()
+    pane = FakePane(tool)
+    report(monkeypatch, pane)
+    # Reported but not decided: the turn ends without a clear.
+    assert turn_ends(pane) == [] and pane.typed[1:] == []
+    decide(how=decision)
+    pursuit.yield_turn("alpha", "waiting", {"next": NEXT})
+    assert turn_ends(pane) == ["cleared"] and pane.typed[1:] == ["/clear"]
+    verified = events("clear.verified")
+    assert [e["how"] for e in verified] == [how]
+    assert verified[0]["why"] == f"P1_M1A1-1 round 1 is decided ({ {'accept': 'accepted', 'reject': 'rejected', 'fail': 'failed'}[decision] })"
+    # Decided once, cleared once: later turn ends don't clear again.
+    assert turn_ends(pane) == [] and pane.typed.count("/clear") == 1
+    # The next event finds it cleared and brings back the Next.
+    wake.deliver_event("alpha", pane, "[task P1_M1A2-1] api reported round 1 of 3: ok", "task.report")
+    assert pane.typed[-1].startswith(wake.CLEARED) and NEXT in pane.typed[-1]
+    assert events("wake")[-1]["cleared"] == "already cleared"
 
 
 @pytest.mark.parametrize("case, reason", [
@@ -169,17 +205,16 @@ def test_a_blocked_report_is_a_wake_too(alpha, monkeypatch):
     ("keep", "the last yield asked to keep the context"),
     ("track", "the track checks fail"),
 ])
-def test_without_a_safe_point_the_report_is_typed_without_a_clear(alpha, monkeypatch, case, reason):
+def test_a_decided_report_is_not_cleared_without_a_safe_point(alpha, monkeypatch, case, reason):
     task()
+    reported()
+    decide()
     states = {"busy": ("working",), "input": ("input",), "no hooks": ("screen",), "feed off": ("unknown",),
               "no status": (None,)}.get(case, ("done",))
     pane = FakePane(states=states, screen="draft" if case == "draft" else "old")
     if case == "other report":
         task("api", "M1A2")
-        path = projects.folder("alpha") / pursuit.task_for("alpha", "api")["artifact"]
-        path.parent.mkdir(exist_ok=True)
-        path.write_text("x")
-        pursuit.report("alpha", "api", "done")
+        reported("api")
         pursuit.log("alpha", "yield", type="waiting")
     elif case == "blocked yield":
         pursuit.yield_turn("alpha", "blocked", {"need": "access", "tried": "asking"})
@@ -191,49 +226,83 @@ def test_without_a_safe_point_the_report_is_typed_without_a_clear(alpha, monkeyp
         waiting(**({"keep": "yes"} if case == "keep" else {}))
     if case == "no yield":
         pursuit.log("alpha", "wake", source="owner")
-    report(monkeypatch, pane)
-    assert len(pane.typed) == 1 and pane.typed[0].startswith("[task P1_M1A1-1] dev reported round 1")
-    assert [e["reason"] for e in events("clear.skipped")][0].startswith(reason)
+    why = wake.clear_reason("alpha")[0]
+    assert wake.safety_clear("alpha", pane, why) == "not cleared"
+    assert pane.typed == []
+    assert events("clear.skipped")[0]["reason"].startswith(reason)
     assert events("clear.sent") == []
 
 
-def test_an_unverified_clear_still_delivers_the_report_and_says_so(alpha, monkeypatch, fast):
-    task()
-    waiting()
-    pane = FakePane("codex", clears=False)
-    started = fast[0]
-    report(monkeypatch, pane)
-    assert pane.typed[0] == "/clear" and len(pane.typed) == 2
-    assert pane.typed[1].startswith("[agentop] agentop typed /clear but couldn't confirm it within 20s")
-    assert NEXT in pane.typed[1] and "dev reported round 1" in pane.typed[1]
-    assert events("clear.skipped")[0]["reason"] == "not verified within 20s"
-    assert events("clear.verified") == []
-    assert fast[0] - started >= wake.CLEAR_TIMEOUT
-
-
-def test_a_second_report_before_the_next_yield_is_not_cleared_again(alpha, monkeypatch):
+def test_several_reports_get_one_clear_once_all_are_decided(alpha, monkeypatch):
     task()
     task("api", "M1A2")
+    task("ui", "M1A1")
     waiting()
     pane = FakePane()
     report(monkeypatch, pane)
     report(monkeypatch, pane, "api", "api done")
-    assert pane.typed.count("/clear") == 1
-    assert pane.typed[-1].startswith("[task P1_M1A2-1] api reported")
-    assert events("clear.skipped")[-1]["reason"] == "no yield since the last event"
+    assert pane.typed[0].startswith("[task P1_M1A1-1] dev") and pane.typed[1].startswith("[task P1_M1A2-1] api")
+    decide("dev", "accept")
+    # yield refuses while api's report waits, so the turn can only end with a bare yield record.
+    with pytest.raises(pursuit.PursuitError, match="api reported and wait for you"):
+        pursuit.yield_turn("alpha", "waiting", {"next": NEXT})
+    pursuit.log("alpha", "yield", type="waiting")
+    assert turn_ends(pane) == ["not cleared"]
+    assert events("clear.skipped")[-1]["reason"] == "api reported and wait for a decision"
+    decide("api", "reject")
+    pursuit.yield_turn("alpha", "waiting", {"next": NEXT})
+    assert turn_ends(pane) == ["cleared"] and pane.typed.count("/clear") == 1
+    assert events("clear.verified")[0]["why"] == "P1_M1A2-1 round 1 is decided (rejected)"
+    assert turn_ends(pane) == [] and pane.typed.count("/clear") == 1
+
+
+def test_an_unverified_clear_is_not_sent_again(alpha, fast):
+    task()
+    reported()
+    decide()
+    waiting()
+    pane = FakePane("codex", clears=False)
+    started = fast[0]
+    assert wake.safety_clear("alpha", pane, wake.clear_reason("alpha")[0]) == "unverified"
+    assert pane.typed == ["/clear"] and fast[0] - started >= wake.CLEAR_TIMEOUT
+    assert events("clear.skipped")[0]["reason"] == "not verified within 20s"
+    assert wake.clear_reason("alpha") is None
+    assert turn_ends(pane) == [] and pane.typed == ["/clear"]
 
 
 def test_a_finished_turn_after_a_wake_can_clear_without_another_yield(alpha, monkeypatch):
     task()
+    reported()
+    decide()
     waiting()
-    pursuit.log(alpha, "wake", source="task.silent")
+    pursuit.log(alpha, "wake", source="owner")
     pane = FakePane()
     ended = time.time() + 1
     pane.status = lambda: feed_status("done", ended)
     monkeypatch.setattr(wake, "_now", lambda: ended + 2)
-    report(monkeypatch, pane)
-    assert pane.typed[0] == "/clear"
-    assert "dev reported" in pane.typed[1]
+    assert wake.safety_clear("alpha", pane, wake.clear_reason("alpha")[0]) == "cleared"
+    assert pane.typed == ["/clear"]
+
+
+@pytest.mark.parametrize("case", ["undecided", "unreported fail", "notice", "owner", "nothing"])
+def test_nothing_but_a_decided_report_or_a_yield_clear_clears(alpha, monkeypatch, case):
+    task()
+    waiting()
+    if case == "undecided":
+        reported()
+    elif case == "unreported fail":
+        decide(how="fail")
+        pursuit.log("alpha", "yield", type="done")
+    elif case == "notice":
+        wake.deliver_event("alpha", FakePane(), "[task P1_M1A1-1] dev ended its turn 30m ago", "task.quiet")
+        waiting()
+    elif case == "owner":
+        pursuit.wake_note("alpha", "owner")
+        waiting()
+    assert wake.clear_reason("alpha") is None
+    pane = FakePane()
+    assert turn_ends(pane) == [] and pane.typed == []
+    assert events("clear.sent") == [] and events("clear.skipped") == []
 
 
 def test_a_draft_defers_a_notice_without_recording_a_wake(alpha):
@@ -258,7 +327,7 @@ def test_a_placeholder_screen_hint_is_not_a_draft(alpha):
         assert not agent.cleared(plain(SCREENS[tool]["old"]))
 
 
-# --- the safety net (9.3), at the end of a Coordinator turn
+# --- clearing at the end of a Coordinator turn (9.3)
 
 
 def coordinator_row():
@@ -274,10 +343,11 @@ def turn_ends(pane, end="done"):
     checker = Checker(lambda p, row, text: ran.append(text), status_feed=feed,
                       pane=lambda row: pane, run=lambda project, fn: ran.append(fn()))
     now = wake._now()
+    typed = len(pane.typed)
     feed.publish(feed_status("working", now))
     for at in (now, now + 1, now + 3):
         checker.tick([coordinator_row()], at)
-    assert pane.typed == [] and ran == []
+    assert len(pane.typed) == typed and ran == []
     if end is None:
         feed.clear()
     else:
@@ -287,39 +357,12 @@ def turn_ends(pane, end="done"):
     return ran
 
 
-def test_a_large_context_is_cleared_at_the_next_safe_point_only(alpha, monkeypatch):
-    task()
-    waiting()
-    monkeypatch.setattr(wake, "context_share", lambda row, agent: (130_000, 200_000))
-    pane = FakePane()
-    assert turn_ends(pane) == ["cleared"]
-    assert pane.typed == ["/clear"]
-    assert events("clear.sent")[0]["why"] == "the context holds 130000 of 200000 tokens"
-    # The next report finds it cleared: no second clear, and the prompt says so.
-    report(monkeypatch, pane)
-    assert pane.typed.count("/clear") == 1 and pane.typed[-1].startswith(wake.CLEARED)
-    assert events("wake")[-1]["cleared"] == "already cleared"
-
-
-def test_the_safety_net_never_clears_over_a_draft_or_below_the_threshold(alpha, monkeypatch):
-    task()
-    waiting()
-    monkeypatch.setattr(wake, "context_share", lambda row, agent: (130_000, 200_000))
-    pane = FakePane(screen="draft")
-    assert turn_ends(pane) == ["not cleared"]
-    assert pane.typed == [] and events("clear.skipped")[0]["reason"] == "a draft is in the prompt"
-
-    meta = projects.meta_dir("alpha") / "project.json"
-    meta.write_text(json.dumps({**json.loads(meta.read_text()), "clear_context_at": 0.8}))
-    pane = FakePane()
-    assert turn_ends(pane) == []
-    assert pane.typed == [] and events("clear.sent") == []
+DECIDED = {"task": "P1_M1A1-1", "round": 1, "decision": "accepted"}
+DECIDED_WHY = "P1_M1A1-1 round 1 is decided (accepted)"
 
 
 @pytest.mark.parametrize("tool", ["claude", "codex"])
-@pytest.mark.parametrize("share", [None, (1_000, 200_000)])
-def test_a_closed_milestone_keeps_results_visible_until_a_real_wake(alpha, monkeypatch, tool, share):
-    monkeypatch.setattr(wake, "context_share", lambda row, agent: share)
+def test_a_closed_milestone_keeps_results_visible_and_a_report_does_not_clear_them(alpha, monkeypatch, tool):
     close_m1()
     pursuit.yield_turn("alpha", "done", {"evidence": "Login shipped.", "next": NEXT})
     pane = FakePane(tool)
@@ -327,17 +370,12 @@ def test_a_closed_milestone_keeps_results_visible_until_a_real_wake(alpha, monke
     assert turn_ends(pane, end="unknown") == []
     assert turn_ends(pane) == []
     assert pane.typed == [] and pane.screen() == before
-    assert events("clear.sent") == []
-
     wake.deliver_event("alpha", pane, "A real task event.", "task.report")
-    assert pane.typed[0] == "/clear" and len(pane.typed) == 2
-    assert pane.typed[1].startswith(wake.CLEARED)
-    assert NEXT in pane.typed[1] and "A real task event." in pane.typed[1]
-    assert events("clear.verified")[0]["source"] == "task.report"
+    assert pane.typed == ["A real task event."]
+    assert events("clear.sent") == []
 
 
 def test_yield_clear_goes_through_the_same_check_then_says_carry_on(alpha, monkeypatch, capsys):
-    monkeypatch.setattr(wake, "context_share", lambda row, agent: None)
     monkeypatch.setattr(ops, "current_session", lambda: ("coord-1", "alpha", "Coordinator"))
     fields = dict.fromkeys(("question", "recommend", "default", "meanwhile", "need", "tried", "note"), "")
     cli.run_yield(SimpleNamespace(kind="done", project=None, clear=True, keep=False, evidence="login ships",
@@ -370,7 +408,8 @@ def close_m1():
 
 @pytest.mark.parametrize("clear", [False, True])
 def test_an_open_owner_ask_is_never_cleared_off_the_screen_until_the_owner_wakes_it(alpha, monkeypatch, capsys, clear):
-    monkeypatch.setattr(wake, "context_share", lambda row, agent: (190_000, 200_000))
+    if not clear:
+        monkeypatch.setattr(pursuit, "decided_report", lambda project: DECIDED)
     monkeypatch.setattr(ops, "current_session", lambda: ("coord-1", "alpha", "Coordinator"))
     close_m1()
     owner_yield(clear)
@@ -379,7 +418,7 @@ def test_an_open_owner_ask_is_never_cleared_off_the_screen_until_the_owner_wakes
     assert turn_ends(pane) == ["not cleared"] and pane.typed == []
     skipped = events("clear.skipped")[-1]
     assert skipped["reason"] == f"{ask} asks the owner and is still open"
-    assert skipped["why"] == ("the yield asked for it" if clear else "the context holds 190000 of 200000 tokens")
+    assert skipped["why"] == ("the yield asked for it" if clear else DECIDED_WHY)
     assert turn_ends(FakePane()) == ["not cleared"]
     # The owner answers: the ask closes, and the deferred clear happens at the end of the next yield's turn.
     pursuit.wake_note("alpha", "owner")
@@ -389,42 +428,45 @@ def test_an_open_owner_ask_is_never_cleared_off_the_screen_until_the_owner_wakes
     pursuit.yield_turn("alpha", "done", {"evidence": "merged", "next": "Pick the next milestone with the owner."})
     pane = FakePane()
     assert turn_ends(pane) == ["cleared"] and pane.typed[0] == "/clear"
-    assert events("clear.verified")[-1]["why"] == ("the yield asked for it" if clear else "the context holds 190000 of 200000 tokens")
+    assert events("clear.verified")[-1]["why"] == ("the yield asked for it" if clear else DECIDED_WHY)
 
 
-def test_a_task_event_still_clears_over_an_owner_yield(alpha, monkeypatch, capsys):
+def test_a_report_never_clears_over_an_owner_yield(alpha, monkeypatch, capsys):
     monkeypatch.setattr(ops, "current_session", lambda: ("coord-1", "alpha", "Coordinator"))
     task()
     owner_yield()
     pane = FakePane()
     report(monkeypatch, pane)
-    assert pane.typed[0] == "/clear" and events("wake")[-1]["cleared"] == "cleared"
+    assert len(pane.typed) == 1 and events("wake")[-1]["cleared"] == "not cleared"
 
 
-def test_a_report_that_clears_over_an_open_owner_ask_shows_the_ask_again(alpha, monkeypatch, capsys):
-    monkeypatch.setattr(ops, "current_session", lambda: ("coord-1", "alpha", "Coordinator"))
+def test_the_first_event_after_a_clear_shows_an_open_owner_ask_again(alpha, monkeypatch):
     task()
-    owner_yield()
-    ask = pursuit.events("alpha")[-1]["action"]
-    pane = FakePane()
-    report(monkeypatch, pane)
-    assert pane.typed[0] == "/clear" and events("wake")[-1]["cleared"] == "cleared"
-    prompt = pane.typed[1]
-    assert "Open questions for the owner:" in prompt
-    assert f"{ask}: M1 is done. May I merge login into main?" in prompt
-    assert "Recommend: Yes" in prompt and "Default: Hold the merge" in prompt
-    assert prompt.index("Open questions") < prompt.index("dev reported round 1")
-
-
-def test_a_report_that_clears_with_no_open_ask_types_the_prompt_unchanged(alpha, monkeypatch):
-    task()
+    reported()
+    decide()
     waiting()
     pane = FakePane()
+    assert wake.safety_clear("alpha", pane, wake.clear_reason("alpha")[0]) == "cleared"
+    with pursuit._locked("alpha"):
+        track.ask("alpha", None, "Ship it on Friday?", "Yes", "Wait for Monday")
     report(monkeypatch, pane)
-    assert pane.typed[0] == "/clear"
-    assert "Open questions" not in pane.typed[1]
+    prompt = pane.typed[-1]
+    assert prompt.startswith(wake.CLEARED) and "Open questions for the owner:" in prompt
+    assert "Ship it on Friday?" in prompt and "Default: Wait for Monday" in prompt
+    assert prompt.index("Open questions") < prompt.index("dev reported round 2")
+
+
+def test_the_first_event_after_a_clear_with_no_open_ask_starts_with_the_next(alpha, monkeypatch):
+    task()
+    reported()
+    decide()
+    waiting()
+    pane = FakePane()
+    assert wake.safety_clear("alpha", pane, wake.clear_reason("alpha")[0]) == "cleared"
+    report(monkeypatch, pane)
+    assert "Open questions" not in pane.typed[-1]
     head = wake.CLEARED + "\n\n" + pursuit.read_next("alpha") + "\n\n"
-    assert pane.typed[1].startswith(head) and "dev reported round 1" in pane.typed[1][len(head):].split("\n")[0]
+    assert pane.typed[-1].startswith(head) and "dev reported round 2" in pane.typed[-1][len(head):].split("\n")[0]
 
 
 def test_the_resume_prompt_after_a_yield_clear_shows_an_open_owner_ask(alpha, monkeypatch):
@@ -438,20 +480,20 @@ def test_the_resume_prompt_after_a_yield_clear_shows_an_open_owner_ask(alpha, mo
     assert "Ship it on Friday?" in pane.typed[1] and "Default: Wait for Monday" in pane.typed[1]
 
 
-def test_the_safety_net_waits_for_the_feed_not_the_screen(alpha, monkeypatch):
+def test_the_turn_end_clear_waits_for_the_feed_not_the_screen(alpha, monkeypatch):
     task()
     waiting()
-    monkeypatch.setattr(wake, "context_share", lambda row, agent: (130_000, 200_000))
+    monkeypatch.setattr(pursuit, "decided_report", lambda project: DECIDED)
     # A screen that keeps changing doesn't hold the clear back once the feed says the turn ended.
     pane = FakePane(busy_screen=True)
     assert turn_ends(pane) == ["cleared"] and pane.typed == ["/clear"]
 
 
 @pytest.mark.parametrize("end", ["input", "unknown", "screen", None])
-def test_the_safety_net_never_clears_without_a_hook_turn_end(alpha, monkeypatch, end):
+def test_the_turn_end_clear_never_happens_without_a_hook_turn_end(alpha, monkeypatch, end):
     task()
     waiting()
-    monkeypatch.setattr(wake, "context_share", lambda row, agent: (130_000, 200_000))
+    monkeypatch.setattr(pursuit, "decided_report", lambda project: DECIDED)
     pane = FakePane()
     assert turn_ends(pane, end) == [] and pane.typed == []
     skipped = [e["reason"] for e in events("clear.skipped")]
@@ -459,24 +501,13 @@ def test_the_safety_net_never_clears_without_a_hook_turn_end(alpha, monkeypatch,
     assert events("clear.sent") == []
 
 
-def test_a_report_while_the_turn_ends_waits_for_its_stop_in_the_feed(alpha, monkeypatch, fast):
-    task()
-    waiting()
-    pane = FakePane(states=("working", "working", "working", "done"))
-    started = fast[0]
-    report(monkeypatch, pane)
-    assert pane.typed[0] == "/clear" and pane.looks >= 4
-    assert fast[0] - started < wake.TURN_END_WAIT + 5
-
-
-def test_a_report_to_a_busy_coordinator_waits_a_little_then_skips(alpha, monkeypatch, fast):
+def test_a_report_to_a_busy_coordinator_is_typed_at_once(alpha, monkeypatch, fast):
     task()
     waiting()
     pane = FakePane(states=("working",))
     started = fast[0]
     report(monkeypatch, pane)
-    assert fast[0] - started >= wake.TURN_END_WAIT
-    assert events("clear.skipped")[0]["reason"] == "the Coordinator is busy"
+    assert fast[0] == started and pane.looks == 0
     assert len(pane.typed) == 1 and "dev reported round 1" in pane.typed[0]
 
 
@@ -490,7 +521,7 @@ def test_a_clear_right_after_a_stop_waits_a_moment(alpha, monkeypatch, fast):
     assert fast[0] - started >= wake.AFTER_STOP_SECONDS
 
 
-def test_without_a_service_the_cli_asks_the_bridge_and_without_one_does_not_clear(alpha, monkeypatch):
+def test_without_a_service_the_cli_types_the_report_and_does_not_clear(alpha, monkeypatch):
     task()
     waiting()
     pane = wake.Pane(ClaudeAgentCli(), "coord-1", 4242, "coord-1")
@@ -499,7 +530,7 @@ def test_without_a_service_the_cli_asks_the_bridge_and_without_one_does_not_clea
     typed = []
     report(monkeypatch, pane)
     assert len(typed) == 1 and "dev reported round 1" in typed[0]
-    assert events("clear.skipped")[0]["reason"] == wake.UNKNOWN
+    assert events("clear.sent") == [] and events("clear.skipped") == []
 
 
 # --- Next (9.4)
@@ -557,7 +588,7 @@ def test_the_service_route_types_the_event(fake_agents, monkeypatch):
         assert answer.status_code == 200, answer.text
         assert answer.json() == {"outcome": "not cleared"}
         wait_for_screen(row["id"], "got: [task t1] dev reported")
-        assert events("clear.skipped")[0]["reason"] == "no yield since the last event"
+        assert events("clear.sent") == [] and events("clear.skipped") == []
         assert service.http.post(f"{base}/nope/wake", json={"text": "x"}).status_code == 404
 
 
