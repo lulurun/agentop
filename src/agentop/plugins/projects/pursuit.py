@@ -26,8 +26,6 @@ STATE_SECTIONS = ("Objective", "Where things are", "Decisions", "Open questions 
 REVIEWS_DIR = "reviews"
 REFLECTION_PLACEHOLDER = "(The Coordinator writes this.)"
 KINDS = ("done", "waiting", "owner", "blocked")
-# The yields after which agentop may clear the context at the next wake (spec 9.2).
-CLEARING_KINDS = ("done", "waiting", "owner")
 NEEDS_NEXT = ("done", "waiting")
 NEXT_FILE = "NEXT.md"
 # A --next made of these alone says nothing a cleared context can act on.
@@ -123,12 +121,6 @@ def close_notice(project: str) -> str:
     return ("[agentop] Priority: close this project. Start no new ordinary work. " + next_step
             + " Unrelated planned work and warnings do not block closing."
             + (f" Request: {request['note']}" if request.get("note") else "") + "\n\n")
-
-
-def pending_clear(project: str) -> dict | None:
-    """The yield --clear request (clear.pending) when no clear has been verified since it."""
-    last = next((e for e in reversed(events(project)) if e["kind"] in ("clear.verified", "clear.pending")), None)
-    return last if last is not None and last["kind"] == "clear.pending" else None
 
 
 def cleared(project: str) -> bool:

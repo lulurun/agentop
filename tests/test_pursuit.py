@@ -379,7 +379,7 @@ def test_coordinator_clear_waits_until_input_prompt_finishes(alpha, monkeypatch)
     feed = StatusFeed()
     checker = Checker(lambda *args: None, status_feed=feed)
     cleared = []
-    monkeypatch.setattr(checker, "_net", lambda row: cleared.append(row["id"]))
+    monkeypatch.setattr(checker, "_net", lambda row, status: cleared.append(row["id"]))
     feed.publish(SessionStatus("coord-1", "input", 100, "hook", "PermissionRequest"))
     checker.tick(rows(), 110)
     assert cleared == []
@@ -392,7 +392,7 @@ def test_checker_subscribes_to_project_sessions_and_stops_on_feed_clear(alpha, m
     feed = StatusFeed()
     checker = Checker(lambda *args: None, status_feed=feed)
     cleared = []
-    monkeypatch.setattr(checker, "_net", lambda row: cleared.append(row["id"]))
+    monkeypatch.setattr(checker, "_net", lambda row, status: cleared.append(row["id"]))
     checker.tick(rows(), 100)
     assert set(checker.subscriptions) == {"coord-1", "dev-1"}
     feed.publish(SessionStatus("coord-1", "done", 101, "hook", "Stop"))

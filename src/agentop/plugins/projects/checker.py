@@ -1,4 +1,4 @@
-"""Clear Coordinators at safe points and bring task sessions needing attention to them."""
+"""Clear a Coordinator after the turn that yielded done, and bring task sessions needing attention to it."""
 
 from __future__ import annotations
 
@@ -149,7 +149,7 @@ class Checker:
             turn.unknown = False
             if status.state == "done" and now - status.since >= CLEAR_SECONDS and turn.netted != status.since:
                 turn.netted = status.since
-                self._net(row)
+                self._net(row, status)
 
     def _task_session(self, row: dict, turn: Turn, limits: dict, now: float) -> None:
         """At most one notice per episode: a state, from the `since` of the event that began it."""
@@ -197,31 +197,30 @@ class Checker:
         if coordinator is None:
             pursuit.log(project, kind, task=task["id"], session=session, seconds=round(waited), told=False)
             return True
-        if not self._tell_coordinator(project, coordinator, text, kind, task["id"]):
+        if not self._tell_coordinator(project, coordinator, text, kind):
             return False
         pursuit.log(project, kind, task=task["id"], session=session, seconds=round(waited), told=True)
         return True
 
-    def _net(self, row: dict) -> None:
-        """At the end of each Coordinator turn: the safety net of spec 9.3, and the clear a yield asked for."""
+    def _net(self, row: dict, status: SessionStatus) -> None:
+        """At a Coordinator turn end: the clear reserved by a `done` yield made before that turn ended."""
         project = row["project"]
+        reserved = wake.reservation(project)
+        if reserved is None or status.since < reserved["at"]:
+            return
         pane = self._pane(row)
         if pane is None:
+            pursuit.log(project, "clear.skipped", reason=wake.UNKNOWN, why="yield done", yield_at=reserved["at"])
             return
-        found = wake.clear_reason(project, row, pane.agent)
-        if found is not None:
-            why, explicit = found
-            self._run(project, lambda: wake.safety_clear(project, pane, why, explicit))
+        self._run(project, lambda: wake.done_clear(project, pane, reserved))
 
     def _unknown(self, row: dict) -> None:
-        """A Coordinator whose status turned unknown is never cleared on a guess; say so once if a clear was due."""
-        project = row["project"]
-        pane = self._pane(row)
-        found = wake.clear_reason(project, row, pane.agent) if pane is not None else None
-        if found is not None:
-            pursuit.log(project, "clear.skipped", reason=wake.UNKNOWN, why=found[0])
+        """A Coordinator whose status turned unknown is never cleared on a guess: its reserved clear is dropped."""
+        reserved = wake.reservation(row["project"])
+        if reserved is not None:
+            pursuit.log(row["project"], "clear.skipped", reason=wake.UNKNOWN, why="yield done", yield_at=reserved["at"])
 
-    def _tell_coordinator(self, project: str, row: dict, text: str, source: str, task: str | None = None) -> bool:
+    def _tell_coordinator(self, project: str, row: dict, text: str, source: str) -> bool:
         """Whether it was sent or started: a wake already running for the project defers it to a later tick."""
         pane = self._pane(row)
         if pane is None:
@@ -229,4 +228,4 @@ class Checker:
             return True
         if pane.agent is not None and pane.agent.draft(pane.screen(escapes=True)) is True:
             return False
-        return self._run(project, lambda: wake.deliver_event(project, pane, text, source, task)) is not False
+        return self._run(project, lambda: wake.deliver_event(project, pane, text, source)) is not False

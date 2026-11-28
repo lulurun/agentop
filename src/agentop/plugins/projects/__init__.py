@@ -41,7 +41,6 @@ def register(api) -> None:
     class Wake(BaseModel):
         text: str
         source: str = "task.report"
-        task: str | None = None
 
     def own(name: str) -> dict:
         found = projects.get(name)
@@ -93,7 +92,7 @@ def register(api) -> None:
 
     @api.router.post("/projects/{name}/wake")
     async def wake_coordinator(name: str, body: Wake):
-        """A task event for the Coordinator, typed after a verified clear when it is safe; here so it queues with other prompts."""
+        """A task event for the Coordinator, typed as it is; here so it queues with other prompts."""
         own(name)
         row = next((r for r in api.sessions() if r.get("project") == name and r.get("managed")
                     and r.get("status") == "running" and r.get("display_name") == projects.COORDINATOR), None)
@@ -104,7 +103,7 @@ def register(api) -> None:
             if pane is None:
                 await asyncio.to_thread(deliver, name, row, pursuit.wake_note(name, body.source) + body.text)
                 return {"outcome": "not cleared"}
-            outcome = await asyncio.to_thread(wake.deliver_event, name, pane, body.text, body.source, body.task)
+            outcome = await asyncio.to_thread(wake.deliver_event, name, pane, body.text, body.source)
         except PasteError as exc:
             raise HTTPException(502, f"The event didn't reach the Coordinator: {exc}") from exc
         return {"outcome": outcome}

@@ -1,11 +1,12 @@
-"""Clearing a Coordinator's context: at a wake, before a task event is typed, and at a safe point as a safety net.
+"""Clearing a Coordinator's context once, after the turn that yielded `done` has ended; task events never clear.
 
-A clear is sent only when it is safe, and verified before the next prompt is typed. See docs/0_13_projects.md, section 4.3.
+A clear is sent only when the hook log proves that turn ended with nothing after it. See docs/0_13_projects.md, section 4.3.
 """
 
 from __future__ import annotations
 
 import fcntl
+import json
 import time
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -15,6 +16,7 @@ from agentop import projects
 from agentop.agentclis import get_agent
 from agentop.agentclis.base import AgentCli
 from agentop.paths import state_dir
+from agentop.signals import event_path
 from agentop.status_feed import SessionStatus, fetch
 from agentop.tmux import CapturePane
 
@@ -29,23 +31,16 @@ POLL_SECONDS = 0.5
 # Right after a clear the tool is still redrawing, and a prompt typed into that can be lost.
 SETTLE_SECONDS = 1.0
 SETTLE_TIMEOUT = 5.0
-CONTEXT_SHARE = 0.6
 
 CLEARED = "[agentop] Your context was cleared. Run agentop coordinator status (it starts with your Next), then handle this:"
-UNVERIFIED = (
-    "[agentop] agentop typed /clear but couldn't confirm it within {seconds:.0f}s, so your context may not have been "
-    "cleared. If you lack context, run agentop coordinator status (it starts with your Next). Then handle this:"
-)
-RESUME = (
-    "[agentop] Your context was cleared, as your yield asked. Run agentop coordinator status (it starts with your Next), "
-    "then take the next best action toward the direction."
-)
 
 _sleep = time.sleep
 _clock = time.monotonic
 _now = time.time
 
 UNKNOWN = "status unknown"
+# Hook events that start a new turn or conversation: after the yield, its turn is no longer the last.
+NEWER = ("UserPromptSubmit", "SessionStart")
 
 
 @dataclass
@@ -82,50 +77,12 @@ def pane_of(row: dict, status_of: Callable[[str], SessionStatus | None] | None =
 
 @contextmanager
 def _one_at_a_time(project: str):
-    # Two reports at once: the second sees the first's wake, so it doesn't clear what the first just typed.
+    # A done clear and a report at once: the report's wake, logged under the lock, supersedes the clear.
     folder = projects.meta_dir(project)
     folder.mkdir(parents=True, exist_ok=True)
     with open(folder / "wake.lock", "w") as lock_file:
         fcntl.flock(lock_file, fcntl.LOCK_EX)
         yield
-
-
-def blocker(project: str, explicit: bool = False, task: str | None = None, pane: Pane | None = None) -> str | None:
-    """Why the record says clearing isn't safe now, or None (spec 9.2). `task` is the one whose event is being delivered."""
-    found = pursuit.events(project)
-    last_yield = next((e for e in reversed(found) if e["kind"] == "yield"), None)
-    last_wake = next((e for e in reversed(found) if e["kind"] == pursuit.WAKE), None)
-    if last_yield is None or (last_wake is not None and last_wake["at"] >= last_yield["at"]):
-        status = known(pane.status()) if pane is not None else None
-        if status is None or status.state != "done" or (last_wake is not None and status.since < last_wake["at"]):
-            return "no yield since the last event"
-    if not explicit and last_yield is not None and last_yield.get("type") not in pursuit.CLEARING_KINDS:
-        return f"the last yield was {last_yield.get('type')}"
-    if not explicit and last_yield is not None and last_yield.get("keep"):
-        return "the last yield asked to keep the context"
-    others = [t["session"] for t in pursuit.open_tasks(project) if not pursuit.awaiting_report(t) and t["id"] != task]
-    if others:
-        return f"{', '.join(others)} reported and wait for a decision"
-    problems = pursuit.problems(project)
-    if problems:
-        return f"the track checks fail: {problems[0]}"
-    return None
-
-
-def owner_ask_blocker(project: str) -> str | None:
-    """Why the owner's question must stay on screen: the last yield asked the owner and its ask is still open."""
-    last_yield = next((e for e in reversed(pursuit.events(project)) if e["kind"] == "yield"), None)
-    if last_yield is None or last_yield.get("type") != "owner":
-        return None
-    ref = last_yield.get("action")
-    if ref is None:
-        return "the last yield asked the owner, and the question is only on the screen"
-    try:
-        m, a = track.parse_ref(project, ref, True)
-        status = track.find_action(track.load_plan(project), m, a)["status"]
-    except track.TrackError:
-        return None
-    return f"{ref} asks the owner and is still open" if status == "waiting on owner" else None
 
 
 def known(status: SessionStatus | None) -> SessionStatus | None:
@@ -229,58 +186,85 @@ def _clear_logged(project: str, pane: Pane, **fields) -> str | None:
     return how
 
 
-def deliver_event(project: str, pane: Pane, text: str, source: str, task: str | None = None) -> str:
-    """Type a task event into the Coordinator, clearing its context first when safe (spec 9.1). Returns what happened."""
+def deliver_event(project: str, pane: Pane, text: str, source: str) -> str:
+    """Type a task event into the Coordinator as it is; it never clears. Returns whether a clear came before it."""
     with _one_at_a_time(project):
-        reason = blocker(project, task=task, pane=pane)
-        if reason is None and pursuit.cleared(project):
+        if pursuit.cleared(project):
             outcome, prompt = "already cleared", compose(project, CLEARED, text)
         else:
-            reason = reason or session_blocker(pane)
-            if reason is not None:
-                pursuit.log(project, "clear.skipped", reason=reason, source=source)
-                outcome, prompt = "not cleared", ((pursuit.WAKE_NOTE if pursuit.cleared(project) else "")
-                                                   + pursuit.change_notice(project) + text)
-            elif _clear_logged(project, pane, source=source):
-                outcome, prompt = "cleared", compose(project, CLEARED, text)
-            else:
-                outcome, prompt = "unverified", compose(project, UNVERIFIED.format(seconds=CLEAR_TIMEOUT), text)
+            outcome, prompt = "not cleared", pursuit.change_notice(project) + text
         pane.type(prompt)
         pursuit.log(project, pursuit.WAKE, source=source, cleared=outcome)
         return outcome
 
 
-def context_share(row: dict, agent: AgentCli) -> tuple[int, int] | None:
-    session_id = row.get("session_id") or agent.conversation_id(row.get("pid"))
-    if not session_id:
+def reservation(project: str) -> dict | None:
+    """The last yield, when it is a `done` without --keep that no wake, other yield or clear attempt has followed."""
+    found = pursuit.events(project)
+    last = next((e for e in reversed(found) if e["kind"] == "yield"), None)
+    if last is None or last.get("type") != "done" or last.get("keep"):
         return None
-    _, files = agent.transcript_files(session_id)
-    return agent.context_tokens(files[0]) if files else None
+    after = (pursuit.WAKE, "clear.sent", "clear.skipped", "clear.verified")
+    if any(e["kind"] in after and e["at"] >= last["at"] for e in found):
+        return None
+    return last
 
 
-def clear_reason(project: str, row: dict, agent: AgentCli) -> tuple[str, bool] | None:
-    """Why the Coordinator should be cleared at this safe point (spec 9.3), and whether its yield asked; None if not."""
-    if pursuit.cleared(project):
-        return None
-    if pursuit.pending_clear(project) is not None:
-        return "the yield asked for it", True
-    share = context_share(row, agent)
-    limit = (projects.get(project) or {}).get("clear_context_at", CONTEXT_SHARE)
-    if share and share[1] and share[0] >= float(limit) * share[1]:
-        return f"the context holds {share[0]} of {share[1]} tokens", False
+def record_blocker(project: str) -> str | None:
+    """Why the record says the done clear isn't safe: work started after the yield, or an owner ask still open."""
+    tasks = pursuit.open_tasks(project)
+    if tasks:
+        return f"{', '.join(t['session'] for t in tasks)} has an open task"
+    if track.open_asks(project):
+        return "an owner ask is open"
+    problems = pursuit.problems(project)
+    if problems:
+        return f"the track checks fail: {problems[0]}"
     return None
 
 
-def safety_clear(project: str, pane: Pane, why: str, explicit: bool = False) -> str:
-    """Clear at a safe point with no event to deliver; after a yield --clear, tell it to carry on. Returns what happened."""
+def hook_events(pane: Pane) -> list[dict] | None:
+    try:
+        lines = event_path(pane.tmux).read_text().splitlines()
+    except OSError:
+        return None
+    found = []
+    for line in lines:
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(item, dict):
+            found.append(item)
+    return found
+
+
+def hook_blocker(pane: Pane, since: float) -> str | None:
+    """Why the hook log doesn't prove the turn that ran the yield ended on its own, with nothing after it."""
+    found = hook_events(pane)
+    if found is None:
+        return UNKNOWN
+    # Claude's idle notification comes on its own a minute after a Stop; it is not activity.
+    after = [e for e in found if e.get("at", 0) >= since
+             and not (e.get("event") == "Notification" and e.get("kind") == "idle_prompt")]
+    if any(e.get("event") in NEWER for e in after):
+        return "a newer prompt or session start came after the yield"
+    if not after:
+        return "no turn end after the yield in the hook log"
+    last = after[-1].get("event")
+    if last != "Stop":
+        return f"the turn after the yield ended with {last or 'no event'}, not a Stop"
+    return None
+
+
+def done_clear(project: str, pane: Pane, reserved: dict) -> str:
+    """Clear once the turn that yielded `done` has ended; types nothing after it. Returns what happened."""
     with _one_at_a_time(project):
-        reason = blocker(project, explicit=explicit, pane=pane) or owner_ask_blocker(project) or session_blocker(pane)
+        if reservation(project) != reserved:
+            return "superseded"
+        fields = {"why": "yield done", "yield_at": reserved["at"]}
+        reason = record_blocker(project) or session_blocker(pane) or hook_blocker(pane, reserved["at"])
         if reason is not None:
-            pursuit.log(project, "clear.skipped", reason=reason, why=why)
+            pursuit.log(project, "clear.skipped", reason=reason, **fields)
             return "not cleared"
-        if not _clear_logged(project, pane, why=why):
-            return "unverified"
-        if explicit:
-            pane.type(compose(project, RESUME))
-            pursuit.log(project, pursuit.WAKE, source="resume", cleared="cleared")
-        return "cleared"
+        return "cleared" if _clear_logged(project, pane, **fields) else "unverified"

@@ -81,11 +81,8 @@ def _yield_args(turn) -> None:
         ("note", "anything else to record"),
     ):
         turn.add_argument(f"--{flag}", default="", help=text)
-    turn.add_argument(
-        "--clear", action="store_true",
-        help="clear the Coordinator's context once this turn has ended and it is safe, then carry on",
-    )
-    turn.add_argument("--keep", action="store_true", help="done, waiting, owner: keep the context at the next wake")
+    turn.add_argument("--clear", action="store_true", help="done only, and its default: kept so older commands run")
+    turn.add_argument("--keep", action="store_true", help="done: keep the context instead of the clear after this turn")
 
 
 YIELD_HELP = dict(
@@ -238,15 +235,15 @@ def _send(target: str, text: str, project: str) -> bool:
         return False
 
 
-def _wake(project: str, text: str, source: str, task: str) -> bool:
-    """Tell the Coordinator of a task event, clearing its context first when safe: through the service, else here."""
+def _wake(project: str, text: str, source: str) -> bool:
+    """Type a task event into the Coordinator as it is: through the service, else here."""
     from agentop import projects
     from agentop.cli import _service_api
     from agentop.results import OpsError
     from agentop.service import config
     from agentop.tmux import PasteError
 
-    body = {"text": text, "source": source, "task": task}
+    body = {"text": text, "source": source}
     answer = _service_api(config.load(), "POST", f"/plugins/projects/projects/{project}/wake", body, timeout=90)
     if answer is not None and answer[0] < 400:
         return True
@@ -262,7 +259,7 @@ def _wake(project: str, text: str, source: str, task: str) -> bool:
     if pane is None:
         return _send(projects.COORDINATOR, pursuit.wake_note(project, source) + text, project)
     try:
-        wake.deliver_event(project, pane, text, source, task)
+        wake.deliver_event(project, pane, text, source)
     except PasteError as exc:
         print(f"Warning: it didn't reach the Coordinator: {exc}", file=sys.stderr)
         return False
@@ -372,7 +369,7 @@ def task_report(args, project: str) -> None:
         f"Check it yourself against: {criteria}. Then agentop coordinator task accept {name} --checked \"…\", "
         f"agentop coordinator task reject {name} --feedback \"…\", or agentop coordinator task fail {name} --note \"…\"."
     )
-    sent = _wake(project, notice, "task.blocked" if args.blocked else "task.report", task["id"])
+    sent = _wake(project, notice, "task.blocked" if args.blocked else "task.report")
     print(f"Reported round {rounds} of {task['id']}." + (" The Coordinator has been told." if sent else ""))
     print("Wait for the Coordinator's answer; don't start other work.")
 
@@ -509,7 +506,12 @@ def run_yield(args) -> None:
         _fail("only the Coordinator yields; a task's session reports with agentop coordinator task report")
     fields = {k: getattr(args, k, "") for k in (
         "evidence", "question", "recommend", "default", "meanwhile", "need", "tried", "next", "note")}
-    if getattr(args, "keep", False):
+    clear, keep = getattr(args, "clear", False), getattr(args, "keep", False)
+    if clear and args.kind != "done":
+        _fail(f"--clear goes only with done; after {args.kind} the context is kept. Drop --clear")
+    if clear and keep:
+        _fail("--clear and --keep contradict each other: pick one")
+    if keep:
         fields["keep"] = "yes"
     try:
         event = pursuit.yield_turn(project, args.kind, fields)
@@ -517,13 +519,12 @@ def run_yield(args) -> None:
         _fail(f"{exc}. If it can't be fixed now, the next action is the fix.")
     if event.get("next"):
         print(f"Next is in {pursuit.next_path(project).relative_to(track.projects.folder(project))}.")
-    if getattr(args, "clear", False):
-        pursuit.log(project, "clear.pending", type=args.kind)
-        print("Recorded. End your turn with a short message to the owner; once it has ended and it is safe, your "
-              "context is cleared, and agentop tells you to carry on from your Next.")
+    if args.kind == "done" and not keep:
+        print("Recorded. End your turn with a short message to the owner. Once the turn has ended and it is safe, "
+              "agentop clears your context and types nothing; the next report or owner prompt starts from your Next.")
     elif args.kind == "waiting":
-        print(f"Recorded: waiting on {event['sessions']}. End your turn; their reports will come to you, "
-              "each after a clear of your context when it is safe.")
+        print(f"Recorded: waiting on {event['sessions']}. End your turn; their reports will come to you as they are, "
+              "with your context kept.")
     elif args.kind == "owner":
         if event.get("action"):
             again = f", asked {event['asked']}×" if event.get("asked") else ""
