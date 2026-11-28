@@ -35,7 +35,7 @@ Your record is `track/<N>/` in the project folder, written through `agentop coor
 |------|-----------------|---------------|
 | `done` | The direction or the owner's current request is met and verified | `--evidence`, `--next`; a fresh `agentop coordinator review` if tasks closed since the last one; no open task |
 | `waiting` | Tasks are out and you have nothing useful to do until they report | `--next`; at least one open task awaiting a report |
-| `owner` | Only the owner can decide: product intent, authority, money, external effects, destructive or hard-to-undo steps | `--question`, `--recommend`, `--default`, and `--meanwhile` when something continues; it becomes a waiting-on-owner action |
+| `owner` | Only the owner can decide: product intent, authority, money, external effects, destructive or hard-to-undo steps | `--question`, `--recommend`, `--default`, and `--meanwhile` when something continues; it becomes a waiting-on-owner action, and writes `reviews/owner-<time>.md`, linked from its execution entry: give the owner its path |
 | `blocked` | Access, permission or an outside change is required and no workaround is reasonable | `--need`, `--tried` |
 
 agentop checks each reason. It refuses `waiting` with nothing pending, and any yield while a report waits for your decision or the track is out of step: no direction written, an addendum with no plan change after it, a direction change pending with no task open (only `owner` passes), an action done with no execution entry, or a milestone whose actions are all closed but that isn't closed with a summary. A refusal names the fix: take it. `agentop coordinator status` shows the same warnings.
@@ -101,7 +101,7 @@ Use `agentop start --untracked` only for a session that is not a task, such as o
 - `code/<repo>/` holds each source repository; start repository sessions there.
 - `track/` holds the direction, plan and execution record (above). It is what a fresh context reads first, through `agentop coordinator status`. Don't edit it by hand, except the current `DIRECTION.md`.
 - Briefs, plans, results and review material live in the project folder outside the repositories. Product code and product docs live in their repository.
-- `reviews/` holds `agentop coordinator review` reports. `.project/` is agentop's own record: never edit it.
+- `reviews/` holds `agentop coordinator review` reports, and the `owner-<time>.md` review each `yield owner` writes, linked from the action's execution entry. `.project/` is agentop's own record: never edit it.
 
 Source intake:
 

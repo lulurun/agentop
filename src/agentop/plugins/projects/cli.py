@@ -92,7 +92,7 @@ YIELD_HELP = dict(
     epilog=(
         "  done     --evidence --next: what shows the direction or request is met (needs a fresh review)\n"
         "  waiting  --next: tasks are out and their reports are awaited\n"
-        "  owner    --question --recommend --default [--meanwhile]: only the owner can decide; it becomes a plan ask\n"
+        "  owner    --question --recommend --default [--meanwhile]: only the owner can decide; a plan ask and reviews/owner-<time>.md\n"
         "  blocked  --need --tried: authority, access or an outside change is required"
     ),
 )
@@ -526,11 +526,14 @@ def run_yield(args) -> None:
         print(f"Recorded: waiting on {event['sessions']}. End your turn; their reports will come to you as they are, "
               "with your context kept.")
     elif args.kind == "owner":
+        linked = f", linked from {event['action']}'s execution entry" if event.get("action") else ""
+        print(f"Owner review written to {event['review']}{linked}.")
         if event.get("action"):
             again = f", asked {event['asked']}×" if event.get("asked") else ""
             print(f"Recorded as {event['action']}, waiting on owner, in the plan{again}. When the owner answers: "
                   f"agentop coordinator plan answer {event['action']} \"…\".")
-        print("Put the question, your recommendation and the default in your message to the owner, then end your turn.")
+        print("Put the question, your recommendation, the default and the review's path in your message to the owner, "
+              "then end your turn.")
     else:
         print("Recorded. End your turn with a short message to the owner.")
 

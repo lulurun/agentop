@@ -288,6 +288,75 @@ def test_a_reworded_owner_yield_reuses_the_open_ask(alpha, capsys):
     assert ref not in out and (folder() / "track/1/PLAN.md").read_text().count("[waiting on owner]") == 2
 
 
+def test_an_owner_yield_writes_a_review_linked_from_its_action_and_keeps_earlier_ones(alpha, capsys, sessions,
+                                                                                     monkeypatch):
+    def owner(*extra, code=0):
+        return ag(capsys, "coordinator", "yield", "owner", "--question", "Merge login into main?", *extra,
+                  "--project", "alpha", code=code)
+
+    reviews = folder() / pursuit.REVIEWS_DIR
+    setup_plan(capsys)
+    _, err = owner("--recommend", "Yes", code=1)
+    assert "--default" in err
+    start(capsys, "dev", "M2A1")
+    report(monkeypatch, capsys, "dev")
+    as_coordinator(monkeypatch)
+    _, err = owner("--recommend", "Yes", "--default", "Hold", code=1)
+    assert "dev reported and wait for you" in err
+    assert not reviews.exists() or not list(reviews.glob("owner-*"))
+    ag(capsys, "coordinator", "task", "accept", "dev", "--checked", "x", "--project", "alpha")
+
+    monkeypatch.setattr(pursuit.time, "time", lambda: 1_800_000_000.0)
+    out, _ = owner("--recommend", "Yes, tests pass", "--default", "Hold the merge", "--meanwhile", "Write the docs")
+    first = out.split("Owner review written to ")[1].split(",")[0]
+    ref = out.split("Recorded as ")[1].split(",")[0]
+    text = (folder() / first).read_text()
+    assert first.startswith("reviews/owner-") and f"Plan action: {ref}, waiting on owner" in text
+    for part in ("## Question\n\nMerge login into main?", "## Recommendation\n\nYes, tests pass",
+                 "## Default\n\nHold the merge", "## Meanwhile\n\nWrite the docs"):
+        assert part in text
+    m = ref.partition("A")[0][1:]
+    execution = (folder() / f"track/1/EXECUTION_M{m}.md").read_text()
+    link = f"[{first}](../../{first})"
+    assert f"Owner review: {link}" in execution
+    assert (folder() / "track/1" / f"../../{first}").resolve() == (folder() / first).resolve()
+    assert pursuit.events(alpha)[-1]["review"] == first
+
+    out, _ = owner("--recommend", "Yes", "--default", "Hold")
+    second = out.split("Owner review written to ")[1].split(",")[0]
+    assert second != first and second.endswith("-2.md") and "asked 2×" in out
+    assert (folder() / first).read_text() == text and "(asked 2×)" in (folder() / second).read_text()
+    execution = (folder() / f"track/1/EXECUTION_M{m}.md").read_text()
+    assert f"[{first}]" in execution and f"[{second}]" in execution
+
+    # An owner review is no pursuit review: done still needs `coordinator review` for the accepted task.
+    assert pursuit.latest_review(alpha) is None
+    _, err = ag(capsys, "coordinator", "yield", "done", "--evidence", "e", "--next", "Wait for the owner's answer.",
+                "--project", "alpha", code=1)
+    assert "Tasks were closed since the last review" in err
+    from agentop.plugins.projects import review
+
+    _, path, _ = review.run(alpha)
+    path.write_text(path.read_text().replace(pursuit.REFLECTION_PLACEHOLDER, "Asked once, with a default."))
+    owner("--recommend", "Yes", "--default", "Hold")
+    assert pursuit.latest_review(alpha) == path
+    assert len(list(reviews.glob("owner-*.md"))) == 3
+    ag(capsys, "coordinator", "yield", "done", "--evidence", "e", "--next", "Wait for the owner's answer on the merge.",
+       "--project", "alpha")
+
+
+def test_an_owner_yield_without_a_track_still_writes_its_review(alpha, capsys):
+    import shutil
+
+    shutil.rmtree(track.root(alpha))
+    (folder() / pursuit.STATE_FILE).write_text(
+        "# State\n\n## Objective\n\nx\n\n## Where things are\n\n## Decisions\n\n## Open questions for the owner\n\n## Next\n")
+    out, _ = ag(capsys, "coordinator", "yield", "owner", "--question", "Goal?", "--recommend", "R", "--default", "D",
+                "--project", "alpha")
+    path = out.split("Owner review written to ")[1].split(".md")[0] + ".md"
+    assert "linked from" not in out and "## Question\n\nGoal?" in (folder() / path).read_text()
+
+
 def test_only_the_coordinator_closes_once_no_task_is_open_and_create_loads_the_folder_again(alpha, capsys, sessions,
                                                                                          monkeypatch):
     setup_plan(capsys)

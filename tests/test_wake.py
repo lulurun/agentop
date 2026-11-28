@@ -435,6 +435,8 @@ def test_only_done_clears_at_a_turn_end(alpha, coord, fast, kind):
     pane = FakePane()
     assert turn_ends(pane, fast) == [] and pane.typed == []
     assert events("clear.sent") == [] and events("clear.skipped") == []
+    if kind == "owner":
+        assert list((projects.folder("alpha") / pursuit.REVIEWS_DIR).glob("owner-*.md"))
 
 
 def test_milestone_close_and_a_large_context_never_clear(alpha, coord, fast):

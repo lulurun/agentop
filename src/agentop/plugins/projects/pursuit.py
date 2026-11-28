@@ -24,6 +24,8 @@ MAX_ROUNDS = 3
 STATE_FILE = "STATE.md"
 STATE_SECTIONS = ("Objective", "Where things are", "Decisions", "Open questions for the owner", "Next")
 REVIEWS_DIR = "reviews"
+# An owner decision review shares reviews/ with pursuit reviews but never counts as one.
+OWNER_REVIEW_PREFIX = "owner-"
 REFLECTION_PLACEHOLDER = "(The Coordinator writes this.)"
 KINDS = ("done", "waiting", "owner", "blocked")
 NEEDS_NEXT = ("done", "waiting")
@@ -455,8 +457,35 @@ def state_problems(project: str) -> list[str]:
 
 def latest_review(project: str) -> Path | None:
     folder = projects.folder(project) / REVIEWS_DIR
-    found = sorted(folder.glob("*.md")) if folder.is_dir() else []
+    found = sorted(p for p in folder.glob("*.md") if not p.name.startswith(OWNER_REVIEW_PREFIX)) if folder.is_dir() else []
     return found[-1] if found else None
+
+
+def write_owner_review(project: str, fields: dict[str, str]) -> Path:
+    """A new reviews/owner-<time>.md for an owner yield; an earlier one, even from the same second, is never replaced."""
+    folder = projects.folder(project) / REVIEWS_DIR
+    folder.mkdir(exist_ok=True)
+    at = time.time()
+    stamp = time.strftime("%Y-%m-%d-%H%M%S", time.localtime(at))
+    lines = [f"# Owner review, {time.strftime('%Y-%m-%d %H:%M', time.localtime(at))}", ""]
+    if fields.get("action"):
+        asked = f" (asked {fields['asked']}×)" if fields.get("asked") else ""
+        answer = f"agentop coordinator plan answer {fields['action']} \"…\""
+        lines += [f"Plan action: {fields['action']}, waiting on owner{asked}. Answer with {answer}.", ""]
+    for key, title in (("question", "Question"), ("recommend", "Recommendation"), ("default", "Default"),
+                       ("meanwhile", "Meanwhile")):
+        if fields.get(key):
+            lines += [f"## {title}", "", fields[key], ""]
+    text = "\n".join(lines)
+    k = 1
+    while True:
+        path = folder / f"{OWNER_REVIEW_PREFIX}{stamp}{'' if k == 1 else f'-{k}'}.md"
+        try:
+            with open(path, "x") as f:
+                f.write(text)
+            return path
+        except FileExistsError:
+            k += 1
 
 
 def yield_turn(project: str, kind: str, fields: dict[str, str]) -> dict:
@@ -503,11 +532,17 @@ def yield_turn(project: str, kind: str, fields: dict[str, str]) -> dict:
             raise PursuitError(f"Write your reflection in {review} before yielding done")
     if kind == "waiting":
         fields["sessions"] = ", ".join(t["session"] for t in pending)
-    if kind == "owner" and track.exists(project):
+    if kind == "owner":
         with _locked(project):
-            action, refreshed = track.ask(project, None, fields["question"], fields["recommend"], fields["default"])
-        fields["action"] = track.action_ref(action)
-        fields["asked"] = str(track.asked_times(action)) if refreshed else ""
+            if track.exists(project):
+                action, refreshed = track.ask(project, None, fields["question"], fields["recommend"], fields["default"])
+                fields["action"] = track.action_ref(action)
+                fields["asked"] = str(track.asked_times(action)) if refreshed else ""
+            path = write_owner_review(project, fields)
+            fields["review"] = str(path.relative_to(projects.folder(project)))
+            if fields.get("action"):
+                link = os.path.relpath(path, track.gen_dir(project, track.generation(project)))
+                track.add_note(project, fields["action"], f"Owner review: [{fields['review']}]({link})")
     if fields.get("next"):
         write_next(project, kind, fields["next"])
     return log(project, "yield", type=kind, **{k: v for k, v in fields.items() if v})
