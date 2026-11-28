@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { afterPrefix, KEYS, loadDraft, loadMode, saveDraft } from "./state";
+import { afterPrefix, contextLabel, KEYS, loadDraft, loadMode, saveDraft } from "./state";
 
 describe("Input bar state", () => {
   beforeEach(() => localStorage.clear());
@@ -25,5 +25,16 @@ describe("Input bar state", () => {
     const bytes = Object.fromEntries(KEYS.map(([key, , , sent]) => [key, sent]));
     expect(afterPrefix(bytes["2"])).toBe("\x022");
     expect(bytes.up).toBe("\x1b[A");
+  });
+
+  it("labels the context warning only when the service says it is over the limit", () => {
+    const usage = (tokens: number | null, warn: boolean) => ({
+      tokens, window: tokens === null ? null : 200_000, percent: tokens === null ? null : (100 * tokens) / 200_000, warn_above: 60, warn,
+    });
+    expect(contextLabel(null)).toBeNull();
+    expect(contextLabel(usage(null, false))).toBeNull();
+    expect(contextLabel(usage(120_000, false))).toBeNull();
+    expect(contextLabel(usage(120_001, true))).toBe(">60%");
+    expect(contextLabel(usage(145_000, true))).toBe("72%");
   });
 });

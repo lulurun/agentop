@@ -34,6 +34,8 @@ MAX_TEXT = 100_000
 # After /clear, the next prompt waits for the screen to settle, so the tool has its new conversation open.
 SETTLE_SECONDS = 1.2
 CLEAR_TIMEOUT = 10.0
+# The bar warns when the context holds strictly more than this share of the window: 3/5, compared in whole tokens.
+WARN_ABOVE = (3, 5)
 
 
 class Prompt(BaseModel):
@@ -55,6 +57,24 @@ class Switch(BaseModel):
 
 class Keys(BaseModel):
     keys: list[str] = Field(min_length=1, max_length=20)
+
+
+def context_usage(row: dict) -> dict:
+    """The context the session's conversation holds now, from its transcript; tokens are None when unknown."""
+    num, den = WARN_ABOVE
+    unknown = {"tokens": None, "window": None, "percent": None, "warn_above": 100 * num // den, "warn": False}
+    agent = get_agent(row.get("tool") or "")
+    if agent is None:
+        return unknown
+    # After /clear the process names its new conversation before the scan catches up with it.
+    session_id = agent.conversation_id(row.get("pid")) or row.get("session_id")
+    _, files = agent.transcript_files(session_id) if session_id else (None, [])
+    found = agent.context_tokens(files[0]) if files else None
+    if not found or not found[1]:
+        return unknown
+    tokens, window = found
+    return {**unknown, "tokens": tokens, "window": window, "percent": 100 * tokens / window,
+            "warn": tokens * den > window * num}
 
 
 def register(api):
@@ -88,6 +108,11 @@ def register(api):
             return switch(row)
 
         return await asyncio.to_thread(change)
+
+    @api.router.get("/sessions/{session_id}/context")
+    async def get_context(session_id: str):
+        row, _ = target(session_id)
+        return await asyncio.to_thread(context_usage, row)
 
     @api.router.post("/sessions/{session_id}/check")
     async def check_prompt(session_id: str, body: Check):

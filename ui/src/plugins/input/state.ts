@@ -84,3 +84,19 @@ export const PREFIX = "\x02";
 export function afterPrefix(text: string): string {
   return PREFIX + text;
 }
+
+/** The service's view of a session's context: tokens and window are null when unknown, as right after a clear. */
+export interface ContextUsage {
+  tokens: number | null;
+  window: number | null;
+  percent: number | null;
+  warn_above: number;
+  warn: boolean;
+}
+
+/** What the warning shows, or null for no warning; a share that rounds down to the limit still reads as over it. */
+export function contextLabel(usage: ContextUsage | null): string | null {
+  if (!usage?.warn || usage.percent === null) return null;
+  const shown = Math.floor(usage.percent);
+  return shown > usage.warn_above ? `${shown}%` : `>${usage.warn_above}%`;
+}

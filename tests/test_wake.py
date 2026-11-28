@@ -286,6 +286,41 @@ def test_done_clears_once_after_its_turn_ends_and_types_nothing(alpha, monkeypat
     assert events("wake")[-1]["cleared"] == "already cleared"
 
 
+def test_the_first_event_after_a_done_clear_shows_an_open_owner_ask_again(alpha, monkeypatch, coord, fast):
+    done_yield()
+    pane = FakePane()
+    assert turn_ends(pane, fast) == ["cleared"]
+    with pursuit._locked("alpha"):
+        track.ask("alpha", None, "Ship it on Friday?", "Yes", "Wait for Monday")
+    task()
+    report(monkeypatch, pane)
+    prompt = pane.typed[-1]
+    assert prompt.startswith(wake.CLEARED) and "Open questions for the owner:" in prompt
+    assert "Ship it on Friday?" in prompt and "Default: Wait for Monday" in prompt
+    assert prompt.index("Open questions") < prompt.index("dev reported round 1")
+
+
+def test_the_first_event_after_a_done_clear_with_no_open_ask_starts_with_the_next(alpha, monkeypatch, coord, fast):
+    done_yield()
+    pane = FakePane()
+    assert turn_ends(pane, fast) == ["cleared"]
+    task()
+    report(monkeypatch, pane)
+    assert "Open questions" not in pane.typed[-1]
+    head = wake.CLEARED + "\n\n" + pursuit.read_next("alpha") + "\n\n"
+    assert pane.typed[-1].startswith(head) and "dev reported round 1" in pane.typed[-1][len(head):].split("\n")[0]
+
+
+def test_a_report_to_a_busy_coordinator_is_typed_at_once(alpha, monkeypatch, fast):
+    task()
+    waiting()
+    pane = FakePane(states=("working",))
+    started = fast[0]
+    report(monkeypatch, pane)
+    assert fast[0] == started and pane.looks == 0
+    assert len(pane.typed) == 1 and "dev reported round 1" in pane.typed[0]
+
+
 def test_a_done_clear_waits_while_the_feed_says_busy(alpha, coord, fast):
     done_yield()
     pane = FakePane()

@@ -1,6 +1,7 @@
 """The Input bar plugin: prompts and keys reach only a running session agentop started."""
 
 import shutil
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -27,6 +28,19 @@ class RecordingAgent(AgentCli):
 
     def send_text(self, session, text):
         self.calls.append(("text", session, text))
+
+    # The context the fake conversation holds: (tokens, window), or None when unknown.
+    usage = None
+    conversation = "conv-1"
+
+    def conversation_id(self, pid):
+        return self.conversation
+
+    def transcript_files(self, session_id, root=None):
+        return (Path("/t"), [Path(f"/t/{session_id}.jsonl")]) if session_id else (None, [])
+
+    def context_tokens(self, path):
+        return RecordingAgent.usage
 
 
 def row(session_id, **fields):
@@ -215,3 +229,30 @@ def test_clear_and_send_clears_first_then_types_the_prompt(client, calls, monkey
     )
     assert r.status_code == 200
     assert [c for c in calls if c[0] == "text"] == [("text", "tmux-one", "/clear"), ("text", "tmux-one", "new work")]
+
+
+@pytest.mark.parametrize("usage, warn, percent", [
+    ((120_000, 200_000), False, 60.0),
+    ((120_001, 200_000), True, 60.0005),
+    ((155_040, 258_400), False, 60.0),
+    ((155_041, 258_400), True, 100 * 155_041 / 258_400),
+    ((199_000, 200_000), True, 99.5),
+    ((1_000, 200_000), False, 0.5),
+])
+def test_the_context_warning_is_strictly_above_60_percent_in_whole_tokens(client, monkeypatch, usage, warn, percent):
+    monkeypatch.setattr(RecordingAgent, "usage", usage)
+    r = client.get("/api/v2/plugins/input/sessions/one/context", headers=AUTH)
+    assert r.status_code == 200
+    assert r.json() == {"tokens": usage[0], "window": usage[1], "percent": percent, "warn_above": 60, "warn": warn}
+
+
+@pytest.mark.parametrize("case", ["no transcript usage", "cleared, no conversation yet"])
+def test_unknown_or_cleared_usage_gives_no_warning(client, monkeypatch, case):
+    if case == "no transcript usage":
+        monkeypatch.setattr(RecordingAgent, "usage", None)
+    else:
+        monkeypatch.setattr(RecordingAgent, "usage", (190_000, 200_000))
+        monkeypatch.setattr(RecordingAgent, "conversation", None)
+    r = client.get("/api/v2/plugins/input/sessions/one/context", headers=AUTH)
+    assert r.json() == {"tokens": None, "window": None, "percent": None, "warn_above": 60, "warn": False}
+    assert client.get("/api/v2/plugins/input/sessions/outside/context", headers=AUTH).status_code == 409
