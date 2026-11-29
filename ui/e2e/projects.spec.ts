@@ -196,7 +196,9 @@ test("the Progress Viewer groups each action's tasks and results under Execution
 
   const folder = join(s.root, "state/projects/results");
   writeFileSync(join(folder, "track/1/PLAN.md"),
-    "# Plan 1\n\n## M1 Build  [in progress]\n\n- M1A1 Write the report  [done] → P1_M1A1-1\n- M1A10 Tenth action  [planned]\n");
+    "# Plan 1\n\n## M1 Build  [in progress]\n\n- M1A1 Write the report  [done] → P1_M1A1-1\n- M1A10 Tenth action  [planned]\n\n## M2 Direction change  [done]\n\n- M2A1 Change direction  [done]\n");
+  writeFileSync(join(folder, "track/1/EXECUTION_M2.md"),
+    "# Execution of M2\n\n## P1_M2A1 note 1  by: coordinator\n2026-11-29 20:48\n\nDirection changed.\n");
   mkdirSync(join(folder, "results"), { recursive: true });
   writeFileSync(join(folder, "results/P1_M1A1_report.md"), "# Report of M1A1\n\nAll 12 checks pass.\n");
   writeFileSync(join(folder, "results/P1_M1A1_tests.txt"), "12 passed\n");
@@ -216,7 +218,11 @@ test("the Progress Viewer groups each action's tasks and results under Execution
   await page.getByRole("button", { name: "Refresh" }).click();
   const viewer = page.locator(".progress-viewer");
   await expect(viewer.locator(".panel-section")).toHaveText([/^Direction 1/, /^Plan/, /^Executions/]);
+  expect(await viewer.locator(".progress-action").evaluateAll(els => els.map(el => el.getAttribute("aria-label"))))
+    .toEqual(["Action M2A1", "Action M1A1", "Action M1A10"]);
+  await expect(viewer.getByRole("listitem", { name: "Action M2A1", exact: true })).toContainText("Completed about");
   const action = viewer.getByRole("listitem", { name: "Action M1A1", exact: true });
+  await expect(action.locator(":scope > .progress-meta").filter({ hasText: /^Completed / })).toContainText("2023");
   await expect(action.getByRole("button", { name: /P1_M1A1-1/ })).toBeVisible();
   const m1a1 = action.getByRole("list", { name: "Results of M1A1", exact: true });
   await expect(m1a1.getByRole("listitem")).toHaveText([

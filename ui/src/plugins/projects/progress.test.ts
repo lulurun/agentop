@@ -8,7 +8,7 @@ import { Workbench } from "../../components/Workbench";
 import { useApp, layoutOf } from "../../store";
 import { plugin as projectsPlugin } from "./index";
 import { ProgressViewer } from "./ProgressViewer";
-import { byAction, byLatestClosure, canOpen, chosenAfter, isProjectCoordinator, latestOnly, pick, progressPath, resultMeta, type Progress, type ResultFile, type TaskRow } from "./progress";
+import { actionCompletion, when, byAction, byLatestClosure, canOpen, chosenAfter, isProjectCoordinator, latestOnly, pick, progressPath, resultMeta, type Progress, type ResultFile, type TaskRow } from "./progress";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -415,6 +415,40 @@ describe("Progress Viewer", () => {
     const count = (key: "active" | "completed" | "notes") => groups.reduce((n, g) => n + g[key].length, 0);
     expect([groups.length, count("active"), count("completed"), count("notes")]).toEqual([9, 2, 10, 1]);
     expect(byLatestClosure(byAction(data)).map((g) => g.ref)).toEqual(groups.map((g) => g.ref));
+  });
+
+  it("sorts note-only done actions with delegated work and displays completion datetimes", async () => {
+    const closed = new Date("2026-11-29T19:24:30+09:00").getTime() / 1000;
+    const changed = new Date("2026-11-29T20:48:00+09:00").getTime() / 1000;
+    const data = progress({
+      active: [],
+      actions: ["M1A1", "M1A2", "M2A1", "M3A1", "M3A2"].map((ref) => ({
+        ref, title: null, status: ref === "M3A2" ? "planned" : "done", results: [],
+      })),
+      completed: [task("P13_M1A1-1", { closed_at: closed })],
+      notes: [
+        { id: "P13_M2A1 note 1", action: "M2A1", by: "coordinator", recorded: "2026-11-29 20:48", recorded_at: changed, body: "Direction changed to 14." },
+        { id: "P13_M1A2 note 1", action: "M1A2", by: "coordinator", recorded: "2026-11-29 19:24", recorded_at: closed - 30, body: "Verified." },
+        { id: "P13_M1A1 note 1", action: "M1A1", by: "coordinator", recorded: "2026-11-29 18:59", recorded_at: closed - 1500, body: "Started." },
+        { id: "P13_M3A2 note 1", action: "M3A2", by: "owner", recorded: "", recorded_at: changed + 100, body: "Plan only." },
+      ],
+    });
+    const groups = byLatestClosure(byAction(data));
+    expect(groups.map((g) => g.ref)).toEqual(["M2A1", "M1A1", "M1A2", "M3A1", "M3A2"]);
+    expect(actionCompletion(groups[0])).toEqual({ at: changed, approximate: true });
+    expect(actionCompletion(groups[1])).toEqual({ at: closed, approximate: false });
+    expect(actionCompletion(groups[4]).at).toBeNull();
+    render();
+    calls[0].resolve(data);
+    await settle();
+    expect([...container.querySelectorAll(".progress-action")].map((el) => el.getAttribute("aria-label")))
+      .toEqual(groups.map((g) => `Action ${g.ref}`));
+    for (const group of groups.slice(0, 3)) {
+      const completion = actionCompletion(group);
+      expect(q(`[aria-label="Action ${group.ref}"]`)!.textContent).toContain(`Completed ${when(completion.at, completion.approximate)}`);
+    }
+    expect(q('[aria-label="Action M3A1"]')!.textContent).toContain("Completed Unknown time");
+    expect(q('[aria-label="Action M3A2"]')!.textContent).not.toContain("Completed");
   });
 
   it("says why a result can't be opened", () => {

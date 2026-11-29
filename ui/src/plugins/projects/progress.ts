@@ -200,18 +200,33 @@ export function newestClosure(a: TaskRow, b: TaskRow): number {
   return (b.closed_at ?? 0) - (a.closed_at ?? 0);
 }
 
-export function latestClosure(group: ActionGroup): number | null {
-  return group.completed.reduce<number | null>((at, row) => (row.closed_at != null && (at == null || row.closed_at > at) ? row.closed_at : at), null);
+export function actionCompletion(group: ActionGroup): { at: number | null; approximate: boolean } {
+  let at: number | null = null;
+  let approximate = false;
+  for (const row of group.completed) {
+    if (row.closed_at != null && (at == null || row.closed_at > at)) {
+      at = row.closed_at;
+      approximate = row.closed_approx;
+    }
+  }
+  if (group.status === "done") {
+    for (const note of group.notes) {
+      if (note.recorded_at != null && (at == null || note.recorded_at > at)) {
+        at = note.recorded_at;
+        approximate = true;
+      }
+    }
+  }
+  return { at, approximate };
 }
 
-/**
- * Executions' order: actions with an open task first, in byAction's order, so work in hand stays at the top;
- * then by latest closure, newest first; then those with no closure time. Ties keep byAction's order.
- */
+/** Active work first, then newest action completion; unknown times and ties keep the base order. */
 export function byLatestClosure(groups: ActionGroup[]): ActionGroup[] {
-  const rank = (g: ActionGroup) => (g.active.length ? 0 : latestClosure(g) != null ? 1 : 2);
   return groups
-    .map((g, i) => ({ g, i, rank: rank(g), at: latestClosure(g) ?? 0 }))
+    .map((g, i) => {
+      const { at } = actionCompletion(g);
+      return { g, i, rank: g.active.length ? 0 : at != null ? 1 : 2, at: at ?? 0 };
+    })
     .sort((a, b) => a.rank - b.rank || (a.rank === 1 ? b.at - a.at : 0) || a.i - b.i)
     .map(({ g }) => g);
 }

@@ -6,7 +6,7 @@ import { useApp, type ViewOwner } from "../../store";
 import { other } from "../../tabs";
 import type { PluginContext } from "../types";
 import {
-  byAction, byLatestClosure, canOpen, chosenAfter, latestOnly, pick, progressPath, resultMeta, stateLabel, when,
+  actionCompletion, byAction, byLatestClosure, canOpen, chosenAfter, latestOnly, pick, progressPath, resultMeta, stateLabel, when,
   type ActionGroup, type Choice, type NoteRow, type Progress, type ResultFile, type TaskRow,
 } from "./progress";
 import { FEATURE } from "./state";
@@ -171,6 +171,7 @@ function Tasks({ title, rows, expanded, toggle }: Rows & { title: string; rows: 
 
 function Action({ group, onOpen, ...rows }: Rows & { group: ActionGroup; onOpen(file: ResultFile): void }) {
   const name = group.ref ?? "Unlinked";
+  const completion = actionCompletion(group);
   const empty = !group.active.length && !group.completed.length && !group.results.length && !group.notes.length;
   return (
     <li className="progress-action" aria-label={`Action ${name}`}>
@@ -179,6 +180,9 @@ function Action({ group, onOpen, ...rows }: Rows & { group: ActionGroup; onOpen(
         {group.status && <span className="progress-state">{group.status}</span>}
       </span>
       {group.title && <span className="progress-meta">{group.title}</span>}
+      {(completion.at != null || group.status === "done") && (
+        <span className="progress-meta">Completed {when(completion.at, completion.approximate)}</span>
+      )}
       {group.ref == null && <span className="progress-meta">Tasks whose records name no action.</span>}
       {empty && <p className="detail-empty">Nothing yet.</p>}
       <Tasks title="Active" rows={group.active} {...rows} />
