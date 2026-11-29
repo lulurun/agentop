@@ -433,12 +433,16 @@ test("the right panel shows details, changes, and files, and follows the selecti
   await expect(terminalText(page)).toContainText("fake agent ready", { timeout: 15_000 });
 
   const details = page.locator(".details");
-  await expect(details.getByText("trunk")).toBeVisible();
-  await expect(details.getByRole("button", { name: "notes.txt" })).toBeVisible();
+  const changes = details.getByRole("region", { name: "Changes" });
+  await expect(changes.getByText("trunk")).toBeVisible();
+  await expect(changes.getByRole("button", { name: /notes\.txt/ })).toBeVisible();
+  await expect(changes.getByRole("button", { name: /src\/inner\.txt/ })).toBeVisible();
+  const files = details.getByRole("region", { name: "Files" });
+  await expect(files.getByRole("button", { name: "notes.txt" })).toBeVisible();
 
-  await expect(details.getByRole("button", { name: "inner.txt" })).toBeHidden();
-  await details.getByRole("button", { name: "src" }).click();
-  await expect(details.getByRole("button", { name: "inner.txt" })).toBeVisible();
+  await expect(files.getByRole("button", { name: "inner.txt" })).toBeHidden();
+  await files.getByRole("button", { name: "src" }).click();
+  await expect(files.getByRole("button", { name: "inner.txt" })).toBeVisible();
 
   await page.keyboard.press("Control+Shift+Digit0");
   await expect(details).toBeHidden();
