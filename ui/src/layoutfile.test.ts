@@ -26,6 +26,16 @@ describe("the layout file", () => {
     expect(fromFile(JSON.parse(JSON.stringify(file)))).toEqual(view);
   });
 
+  it("keeps a diff tab's repository, stage and former path, and drops a stage it doesn't know", () => {
+    const file = { sessionId: "dev-a1", source: "workdir" as const, path: "code/app/new.py", view: "diff" as const, repo: "code/app", stage: "staged" as const, oldPath: "code/app/old.py" };
+    const staged: ProjectView = { ...view, layout: { ...view.layout, right: { tabs: [{ id: "t2", content: { kind: "file", file } }], active: "t2" } } };
+    expect(fromFile(JSON.parse(JSON.stringify(toFile(staged))))).toEqual(staged);
+    const odd = JSON.parse(JSON.stringify(toFile(staged)));
+    odd["mid-panel"].right.tabs[0].content.file.stage = "elsewhere";
+    const read = fromFile(odd) as ProjectView;
+    expect(read.layout.right!.tabs[0].content).toEqual({ kind: "file", file: { ...file, stage: undefined } });
+  });
+
   it("writes an area that isn't there as off, with no tabs", () => {
     const file = toFile({ ...view, layout: { ...view.layout, right: null, focused: "left" } });
     expect(file["mid-panel"].right).toEqual({ open: false, tabs: [], active: null });

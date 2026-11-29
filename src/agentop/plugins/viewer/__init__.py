@@ -139,20 +139,29 @@ def register(api):
         return {"path": path, "absolute": str(target), **result}
 
     @api.router.get("/diff")
-    async def read_diff(session: str, path: str):
-        """A changed file's diff against HEAD, for a file from the Changed list. The file may be deleted."""
+    async def read_diff(
+        session: str,
+        path: str,
+        repo: str = "",
+        stage: files.Stage | None = None,
+        old: str | None = None,
+    ):
+        """A changed file's diff, for a file from a changes list; the file may be deleted.
+
+        `path` and `old` are from the session's directory, `repo` the repository's folder in it.
+        """
         row = session_row(session)
         if not row.get("cwd"):
             raise HTTPException(404, "No such file")
         try:
-            result = await asyncio.to_thread(files.git_diff, row["cwd"], path)
+            result = await asyncio.to_thread(files.git_diff, row["cwd"], path, repo=repo, stage=stage, old=old)
+            _, target = files.resolve_inside(row["cwd"], path)
         except files.OutsideRoot:
             raise HTTPException(403, "That path is outside the session's directory") from None
         except FileNotFoundError:
             raise HTTPException(404, "This file has no changes") from None
         except PermissionError:
             raise HTTPException(403, "Permission denied") from None
-        _, target = files.resolve_inside(row["cwd"], path)
         return {"path": path, "absolute": str(target), **result}
 
     @api.router.get("/conversation")

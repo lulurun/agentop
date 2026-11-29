@@ -1,4 +1,5 @@
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Service } from "./service";
@@ -245,6 +246,36 @@ test("the Progress Viewer lists each action's results beneath it and opens a tex
   expect((await read("results/P1_M1A1_tests.txt")).status()).toBe(200);
   expect((await read("../../service.json")).status()).toBe(403);
   expect((await read(".project/tasks.json")).status()).toBe(403);
+});
+
+test("a Coordinator's Changes lists the repositories in its project folder, as a session's does", async ({ page }, info) => {
+  test.setTimeout(150_000);
+  const s = await open(page);
+  await projectButton(page).click();
+  await creator(page).getByLabel("Name").fill("work");
+  const create = creator(page).getByRole("button", { name: "Create", exact: true });
+  await expect(create).toBeEnabled();
+  await create.click();
+  await expect(page.getByTestId("terminal")).toContainText("fake agent ready", { timeout: 45_000 });
+
+  const repo = join(s.root, "state/projects/work/code/app");
+  mkdirSync(repo, { recursive: true });
+  const git = (...args: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args]);
+  writeFileSync(join(repo, "main.py"), "print(1)\n");
+  git("init", "-q", "-b", "main");
+  git("add", ".");
+  git("commit", "-q", "-m", "first");
+  writeFileSync(join(repo, "main.py"), "print(2)\n");
+
+  const right = page.getByRole("complementary", { name: "Right panel" });
+  const changes = right.getByRole("region", { name: "Changes" });
+  await changes.getByRole("button", { name: "Reload changes" }).click();
+  await expect(changes.getByText("1 repository with changes.")).toBeVisible();
+  await expect(changes.getByRole("button", { name: /^app/ })).toHaveAttribute("aria-expanded", "true");
+  await changes.getByRole("button", { name: /main\.py/ }).click();
+  await expect(page.getByLabel("Changes to code/app/main.py").locator('.diff-row[data-kind="add"]')).toHaveText(["1+print(2)"]);
+  await expect(right.getByRole("region", { name: "Files" })).toBeVisible();
+  await shot(page, info, "coordinator-changes");
 });
 
 test("every project keeps a Coordinator tab on the left and a Progress tab on the right that can't be closed or moved", async ({ page }, info) => {

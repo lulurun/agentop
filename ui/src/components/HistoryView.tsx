@@ -3,6 +3,7 @@ import type { HistoryConversation, HistoryItem, HistoryStats } from "../api/clie
 import { activeCount, useApp } from "../store";
 import { ChatView } from "./Conversation";
 import { Row, TokenRows } from "./DetailsPanel";
+import { PluginSlot } from "../plugins/Slot";
 import { FilesSection } from "./FilesSection";
 import { formatBytes, formatTitle } from "./format";
 import { Section } from "./Section";
@@ -190,6 +191,7 @@ export function PastDetails({ historyId }: { historyId: string }) {
       <Section id="transcript" title="Transcript">
         <TranscriptStats item={item} />
       </Section>
+      {item.cwd && <PluginSlot slot="right-panel" sessionId={item.id} />}
       {item.cwd && <FilesSection key={`files/${item.id}`} sessionId={item.id} tool={item.tool} />}
     </>
   );

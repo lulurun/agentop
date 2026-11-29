@@ -778,8 +778,12 @@ export interface components {
         };
         /** FileRefModel */
         FileRefModel: {
+            /** Oldpath */
+            oldPath?: string | null;
             /** Path */
             path: string;
+            /** Repo */
+            repo?: string | null;
             /** Sessionid */
             sessionId: string;
             /**
@@ -787,6 +791,8 @@ export interface components {
              * @enum {string}
              */
             source: "workdir" | "memory" | "transcript" | "project";
+            /** Stage */
+            stage?: ("staged" | "unstaged" | "untracked") | null;
             /** View */
             view?: "diff" | null;
         };

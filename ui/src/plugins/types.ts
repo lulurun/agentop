@@ -96,8 +96,11 @@ export interface PluginFeature {
 export interface UiPlugin {
   sessionBadge?: ComponentType<{ session: Session; plugin: PluginContext }>;
   feature?: PluginFeature;
-  /** A section in Sessions' right panel, titled with the plugin's name. */
-  rightPanel?: ComponentType<{ session: Session; plugin: PluginContext }>;
+  /**
+   * A section in a session's right panel, titled with the plugin's name, with a reload button that bumps `reload`.
+   * `session` is the live session; a past one has only `sessionId`, its History ID.
+   */
+  rightPanel?: ComponentType<{ sessionId: string; session?: Session; reload: number; plugin: PluginContext }>;
   settingsSection?: ComponentType<{ plugin: PluginContext }>;
   /**
    * Shows a file in a main-area tab. While a plugin with one is enabled, the

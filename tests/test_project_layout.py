@@ -152,3 +152,14 @@ def test_panel_widths_and_the_split_are_kept_and_bounded(client):
     too_far["mid-panel"]["split"] = 1.5
     assert client.put("/api/v2/projects/alpha/layout", json=too_far, headers=AUTH).status_code == 422
     assert client.get("/api/v2/projects/alpha/layout", headers=AUTH).json() == sized
+
+
+def test_a_diff_tab_keeps_its_repository_and_stage(client):
+    projects.create("alpha", "projects")
+    file = {"sessionId": "dev-a1b2c3", "source": "workdir", "path": "code/app/new.txt", "view": "diff", "repo": "code/app", "stage": "staged", "oldPath": "code/app/old.txt"}
+    value = layout()
+    value["mid-panel"]["right"]["tabs"][0]["content"]["file"] = file
+    assert client.put("/api/v2/projects/alpha/layout", json=value, headers=AUTH).status_code == 204
+    assert client.get("/api/v2/projects/alpha/layout", headers=AUTH).json() == value
+    file["stage"] = "elsewhere"
+    assert client.put("/api/v2/projects/alpha/layout", json=value, headers=AUTH).status_code == 422

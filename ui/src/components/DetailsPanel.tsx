@@ -208,8 +208,8 @@ export const DetailsPanel = memo(function DetailsPanel({ actions }: { actions?: 
       <Section id="usage" title="Token usage">
         <Usage session={session} />
       </Section>
-      {session.cwd && <FilesSection key={`files/${session.id}`} sessionId={session.id} tool={session.tool ?? null} />}
       <PluginSlot slot="right-panel" session={session} />
+      {session.cwd && <FilesSection key={`files/${session.id}`} sessionId={session.id} tool={session.tool ?? null} />}
       {session.managed && session.status === "running" && (
         <Section id="session-actions" title="Actions">
           <StopSession key={session.id} id={session.id} name={session.display_name} />

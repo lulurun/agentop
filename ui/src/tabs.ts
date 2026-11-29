@@ -15,9 +15,17 @@ export interface FileRef {
   source: FileSource;
   /** Relative to the source's folder. */
   path: string;
-  /** `diff` shows the file's changes against HEAD instead of its text, as a file from the Changed list does. */
+  /** `diff` shows the file's changes instead of its text, as a file from the Changes list does. */
   view?: "diff";
+  /** For a diff: the repository's folder, relative to the source's, that git runs in ("" for the folder itself). */
+  repo?: string;
+  /** For a diff: only the staged, unstaged or untracked change. Without it, the file against HEAD. */
+  stage?: DiffStage;
+  /** For a diff of a rename: the path it had, relative to the source's folder. */
+  oldPath?: string;
 }
+
+export type DiffStage = "staged" | "unstaged" | "untracked";
 
 export type TabContent =
   | { kind: "session"; sessionId: string }
@@ -130,7 +138,9 @@ export function sameContent(a: TabContent, b: TabContent): boolean {
       a.file.sessionId === b.file.sessionId &&
       a.file.source === b.file.source &&
       a.file.path === b.file.path &&
-      (a.file.view ?? null) === (b.file.view ?? null)
+      (a.file.view ?? null) === (b.file.view ?? null) &&
+      (a.file.repo ?? null) === (b.file.repo ?? null) &&
+      (a.file.stage ?? null) === (b.file.stage ?? null)
     );
   }
   if (a.kind === "plugin" && b.kind === "plugin") {

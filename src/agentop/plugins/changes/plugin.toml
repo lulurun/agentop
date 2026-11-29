@@ -1,0 +1,7 @@
+id = "changes"
+name = "Changes"
+version = "0.1.0"
+description = "Lists the git repositories in a session's directory, and two folder levels below it, that have uncommitted changes, with each changed file opening as its diff."
+plugin_api = 1
+default_enabled = true
+ui = ["right-panel"]

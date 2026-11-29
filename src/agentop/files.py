@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import subprocess
 from pathlib import Path
+from typing import Literal
 
 MAX_ENTRIES = 1000
 MAX_CHANGES = 500
@@ -124,28 +125,72 @@ MAX_DIFF_BYTES = 2 * 1024 * 1024
 _DIFF = ("diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M")
 
 
-def git_diff(root: str, relative: str, max_bytes: int = MAX_DIFF_BYTES) -> dict:
-    """A changed file's diff against HEAD, staged and unstaged together, as unified diff text.
+Stage = Literal["staged", "unstaged", "untracked"]
 
-    A file git doesn't track yet shows as wholly added. Raises FileNotFoundError
-    when the directory isn't a repository or the path has no change.
+
+def _inside(parent: Path, target: Path) -> bool:
+    return target == parent or parent in target.parents
+
+
+def git_diff(
+    root: str,
+    relative: str,
+    max_bytes: int = MAX_DIFF_BYTES,
+    repo: str = "",
+    stage: Stage | None = None,
+    old: str | None = None,
+) -> dict:
+    """A changed file's diff as unified diff text.
+
+    `relative` and `old` (a rename's former path) are from `root`; git runs in `repo`, a
+    repository's top below `root` ("" for root itself). Without `stage` it is the file
+    against HEAD, staged and unstaged together; a file git doesn't track yet shows as wholly
+    added. Raises OutsideRoot for a path outside `repo`, and FileNotFoundError when there is
+    no such repository or no change.
     """
-    real_root, target = resolve_inside(root, relative)
-    path = str(target.relative_to(real_root))
-    inside = _git(real_root, "rev-parse", "--is-inside-work-tree")
-    if inside is None or inside.returncode != 0:
+    real_root, repo_dir = resolve_inside(root, repo)
+    _, target = resolve_inside(root, relative)
+    if not _inside(repo_dir, target):
+        raise OutsideRoot(relative)
+    path = str(target.relative_to(repo_dir))
+    pathspec = [path]
+    if old:
+        _, before = resolve_inside(root, old)
+        if not _inside(repo_dir, before):
+            raise OutsideRoot(old)
+        pathspec.append(str(before.relative_to(repo_dir)))
+    if not repo_dir.is_dir():
         raise FileNotFoundError(relative)
-    has_head = (head := _git(real_root, "rev-parse", "--verify", "-q", "HEAD")) is not None and head.returncode == 0
-    result = _git(real_root, *_DIFF, "HEAD" if has_head else "--cached", "--", path)
-    if result is None or result.returncode != 0:
+    inside = _git(repo_dir, "rev-parse", "--is-inside-work-tree", "--show-toplevel")
+    if inside is None or inside.returncode != 0 or not inside.stdout.startswith("true"):
         raise FileNotFoundError(relative)
-    text = result.stdout
-    if not text:
-        untracked = _git(real_root, "ls-files", "--others", "--exclude-standard", "--", path)
-        if untracked and untracked.stdout.strip() and target.is_file():
-            # --no-index exits 1 when the files differ, which they always do here.
-            added = _git(real_root, *_DIFF, "--no-index", "--", "/dev/null", path)
-            text = added.stdout if added else ""
+    if repo and Path(os.path.realpath(inside.stdout.splitlines()[-1])) != repo_dir:
+        raise FileNotFoundError(relative)
+
+    def untracked() -> str:
+        listed = _git(repo_dir, "ls-files", "--others", "--exclude-standard", "--", path)
+        if not (listed and listed.stdout.strip() and target.is_file()):
+            return ""
+        # --no-index exits 1 when the files differ, which they always do here.
+        added = _git(repo_dir, *_DIFF, "--no-index", "--", "/dev/null", path)
+        return added.stdout if added else ""
+
+    if stage == "untracked":
+        text = untracked()
+    else:
+        if stage == "staged":
+            args = ["--cached"]
+        elif stage == "unstaged":
+            args = []
+        else:
+            has_head = (head := _git(repo_dir, "rev-parse", "--verify", "-q", "HEAD")) is not None and head.returncode == 0
+            args = ["HEAD" if has_head else "--cached"]
+        result = _git(repo_dir, *_DIFF, *args, "--", *pathspec)
+        if result is None or result.returncode != 0:
+            raise FileNotFoundError(relative)
+        text = result.stdout
+        if not text and stage is None:
+            text = untracked()
     if not text:
         raise FileNotFoundError(relative)
     data = text.encode("utf-8", errors="replace")

@@ -257,6 +257,9 @@ class FileRefModel(_Strict):
     source: Literal["workdir", "memory", "transcript", "project"]
     path: str = Field(max_length=4096)
     view: Literal["diff"] | None = None
+    repo: str | None = Field(None, max_length=4096)
+    stage: Literal["staged", "unstaged", "untracked"] | None = None
+    oldPath: str | None = Field(None, max_length=4096)
 
 
 class FileTabContent(_Strict):

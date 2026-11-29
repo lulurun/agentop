@@ -436,7 +436,6 @@ test("the right panel shows details, changes, and files, and follows the selecti
   await expect(details.getByText("trunk")).toBeVisible();
   await expect(details.getByRole("button", { name: "notes.txt" })).toBeVisible();
 
-  await details.getByRole("button", { name: "All" }).click();
   await expect(details.getByRole("button", { name: "inner.txt" })).toBeHidden();
   await details.getByRole("button", { name: "src" }).click();
   await expect(details.getByRole("button", { name: "inner.txt" })).toBeVisible();
@@ -466,7 +465,6 @@ test("switching sessions shows one Files section, for the selected session's dir
     ["two", "second-only.txt", "first-only.txt"],
   ]) {
     await row(page, name).click();
-    await details.getByRole("button", { name: "All" }).click();
     await expect(details.getByRole("button", { name: mine })).toBeVisible();
     await expect(details.getByRole("button", { name: theirs })).toHaveCount(0);
     await expect(details.getByRole("heading", { name: "Files" })).toHaveCount(1);
@@ -484,7 +482,6 @@ test("Files reloads the list it shows, keeping open folders open", async ({ page
   await startFromPrompt(page, { cwd: project, name: "one", wait: false });
 
   const files = page.locator(".details").getByRole("region", { name: "Files" });
-  await files.getByRole("button", { name: "All" }).click();
   await files.getByRole("button", { name: "src" }).click();
   await expect(files.getByRole("button", { name: "inner.txt" })).toBeVisible();
   writeFileSync(join(project, "added.txt"), "x");

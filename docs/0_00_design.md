@@ -509,7 +509,7 @@ The two top features follow the same split. **Sessions** (the `default` project)
 
 - Sessions: scan, start, stop, close, resume, rename and describe; `agentop send`.
 - The terminal bridge and tmux integration.
-- The middle panel's tabs, and the right panel: details, token usage, changed and all files.
+- The middle panel's tabs, and the right panel: details, token usage, changes (a plugin), files.
 - History, in Sessions' left panel.
 - Projects and their Coordinators, as a mechanism ([13](#13-projects)).
 - Service status, stop, restart, update, and sign-in.
@@ -530,6 +530,7 @@ Plugins can fail, be removed, or be disabled without stopping sessions, terminal
 | 05 | Waiting for input (`attention`) | Marks a session whose agent is waiting | [0_12_00_plugins.md](0_12_00_plugins.md#waiting-for-input-attention) |
 | 06 | File viewer (`viewer`) | Opens files, diffs, Markdown and transcripts in a tab | [0_12_00_plugins.md](0_12_00_plugins.md#file-viewer-viewer) |
 | 07 | Email code (`email-code`) | Sign in with a code sent by email | [0_12_00_plugins.md](0_12_00_plugins.md#email-code-email-code) |
+| 08 | Changes (`changes`) | The repositories in a session's directory, and two folders down, with uncommitted changes, each file opening as its diff | [0_12_00_plugins.md](0_12_00_plugins.md#changes-changes) |
 
 Handoff is not a plugin: `agentop send` and the `handoff` skill are enough ([4.6](#46-sending-between-sessions)).
 

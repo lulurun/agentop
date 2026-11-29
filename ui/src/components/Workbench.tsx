@@ -41,7 +41,8 @@ function useTabLabel(tab: Tab): { label: string; title: string; status?: string 
   const { file } = content;
   const where = file.source === "transcript" ? "transcript" : file.source === "project" ? `project ${file.sessionId}` : (session?.cwd ?? "");
   const diff = file.view === "diff";
-  return { label: diff ? `${baseName(file.path)} (diff)` : baseName(file.path), title: `${diff ? "Changes to " : ""}${file.path} (${where})` };
+  const kind = diff && file.stage ? `${file.stage} diff` : "diff";
+  return { label: diff ? `${baseName(file.path)} (${kind})` : baseName(file.path), title: `${diff ? "Changes to " : ""}${file.path} (${where})` };
 }
 
 /** Right-click menu for a tab. */

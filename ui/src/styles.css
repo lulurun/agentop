@@ -596,6 +596,10 @@ button.app-outdated:hover { background: var(--line); }
 .file-state[data-state="A"], .file-state[data-state="?"] { color: var(--running); }
 .file-state[data-state="D"] { color: var(--failed); }
 .file-glyph { flex: none; width: 1ch; color: var(--quiet); font-family: var(--code); font-size: 12px; line-height: 20px; }
+.changes-repo-name { font-weight: 600; }
+.changes-repo-body { padding-left: 12px; }
+.changes-stage-title { margin: 4px 0 0; color: var(--quiet); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
+.changes-from { color: var(--quiet); }
 .file-row span.file-size { flex: none; min-width: auto; margin-left: auto; padding-left: 8px; color: var(--quiet); font-size: 12px; line-height: 20px; }
 
 /* Main-area tabs: one or two groups side by side, each with its own tab bar */

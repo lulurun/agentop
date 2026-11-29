@@ -3,7 +3,7 @@
  * a lenient reader for files edited by hand, and the queue that loads and saves it per project.
  */
 import { readSide, readSplit, type Sizes } from "./sizes";
-import { keepShown, newTabId, type Area, type FileSource, type Group, type Layout, type Tab, type TabContent } from "./tabs";
+import { keepShown, newTabId, type Area, type DiffStage, type FileRef, type FileSource, type Group, type Layout, type Tab, type TabContent } from "./tabs";
 
 export const LAYOUT_VERSION = 1;
 
@@ -66,6 +66,7 @@ export function withoutSizes(file: LayoutFile): LayoutFile | null {
 }
 
 const SOURCES: FileSource[] = ["workdir", "memory", "transcript", "project"];
+const STAGES: DiffStage[] = ["staged", "unstaged", "untracked"];
 const str = (value: unknown, max = 200): value is string => typeof value === "string" && value.length > 0 && value.length <= max;
 
 /** A tab's content as the service accepts it, with nothing else in it; null if it isn't one. */
@@ -87,7 +88,12 @@ export function cleanContent(value: unknown): TabContent | null {
       const f = c.file as Record<string, unknown> | undefined;
       if (!f || !str(f.sessionId) || typeof f.path !== "string" || f.path.length > 4096 || !SOURCES.includes(f.source as FileSource)) return null;
       const file = { sessionId: f.sessionId, source: f.source as FileSource, path: f.path };
-      return { kind: "file", file: f.view === "diff" ? { ...file, view: "diff" } : file };
+      if (f.view !== "diff") return { kind: "file", file };
+      const diff: FileRef = { ...file, view: "diff" };
+      if (typeof f.repo === "string" && f.repo.length <= 4096) diff.repo = f.repo;
+      if (STAGES.includes(f.stage as DiffStage)) diff.stage = f.stage as DiffStage;
+      if (typeof f.oldPath === "string" && f.oldPath.length <= 4096) diff.oldPath = f.oldPath;
+      return { kind: "file", file: diff };
     }
     default:
       return null;

@@ -11,6 +11,7 @@ Optional features built on the agentop core. Where the line between core and plu
 | 05 | Waiting for input (`attention`) | Marks a session whose agent was working and has stopped | Yes | [below](#waiting-for-input-attention) |
 | 06 | File viewer (`viewer`) | Opens files, diffs, Markdown, images and transcripts from the right panel in a tab | Yes | [below](#file-viewer-viewer) |
 | 07 | Email code (`email-code`) | Sign in with a one-time code sent by email | No | [below](#email-code-email-code) |
+| 08 | Changes (`changes`) | Lists the git repositories in a session's directory and two folders down that have uncommitted changes, each file opening as its diff | Yes | [below](#changes-changes) |
 
 Handoff is not a plugin: `agentop send` and the `handoff` skill pass a side task to another session ([design 4.6](0_00_design.md#46-sending-between-sessions)). Plugins not built yet are in [9_backlog.md](9_backlog.md).
 
@@ -132,7 +133,7 @@ The web and desktop builds are static, and the desktop app has a strict script C
 | Slot | `plugin` key | Where it draws |
 |------|--------------|----------------|
 | `feature` | `feature` | A feature in the feature nav: a label, left and right panels, a background, the views its tabs show, and a pinned home view or, per project, a fixed view in each area ([0_10_ui.md](0_10_ui.md#rules-for-plugins)) |
-| `right-panel` | `rightPanel` | A section in Sessions' right panel |
+| `right-panel` | `rightPanel` | A section in a session's right panel, live or past, above Files, titled with the plugin's name and with a reload button. It gets the session's ID (a past one's History ID), the live session if it is one, and `reload`, bumped by the button |
 | `session-badge` | `sessionBadge` | A badge on a session row |
 | `settings-section` | `settingsSection` | A section in the service's Status, under Plugins |
 | `file-viewer` | `fileViewer` | The contents of a file tab. While one is enabled, files in the right panel open in a tab; without one, clicking copies the path |
@@ -182,12 +183,22 @@ Use `python tools/test_status.py --session <tmux-name>` to watch a managed sessi
 Fills the `file-viewer` slot: a file from the right panel (the working directory, the agent tool's memory folder, or a transcript), or a result from the Progress Viewer (the `project` source), opens in a tab.
 
 - **Text** with line numbers, coloured by language: 20 highlight.js grammars registered by hand through lowlight (`ui/src/plugins/viewer/highlight.ts`), the file's extension or name picking the language (`languageFor` in `paths.ts`). They live in a chunk of their own, fetched when a file is first opened. Files over 512 KB stay plain. `rehype-highlight` was tried and dropped: it bundles highlight.js's 37 common grammars whatever it is given.
-- **Diffs.** A file from the Changed list opens as its diff against HEAD (staged and unstaged together, deleted and new files too, `GET /diff`), with Open file to see its text. The diff view is not coloured yet.
+- **Diffs.** A file from the [Changes](#changes-changes) list opens as its diff (`GET /diff`), with Open file to see its text. Its tab names the repository (`repo`, its folder from the session's directory) and the stage: `staged` (index against HEAD, `old` naming a rename's former path), `unstaged` (working tree against the index) or `untracked` (the file as wholly added). Without them, as for a tab saved before, it is the file against HEAD, staged and unstaged together, run in the session's directory. Git runs only in the folder named, which must be a repository's top inside the session's directory, and the file must be inside it, both checked after links are resolved. The diff view is not coloured yet.
 - **Markdown** opens drawn (tables, task lists, fenced code coloured with the same grammars, its images, and links to files beside it opening in tabs), with Raw beside it. Images come from `GET /image` as data, since an `<img>` can't carry the token.
 - **Images** (PNG, JPEG, GIF, WebP, AVIF, BMP, ICO or SVG, up to 5 MB) open drawn in the middle of the tab.
 - **Transcripts** open as a conversation (`GET /conversation`, the latest 5000 messages), with Raw beside it; each tool's `AgentCli.conversation_reader` reads them, so this works without the Memory plugin.
 
 Only files in the session's working directory, its memory folder, or its transcript list can be read (`GET /file?session=…`), or, with `source=project&project=<name>`, a file in that project's folder outside its `.project/` records. The real path is checked after links are resolved, so neither `..` nor a link leads out; reads stop at 2 MB (images at 5 MB).
+
+### Changes (`changes`)
+
+Fills the `right-panel` slot with **Changes**, above Files, for every session with a directory: a Sessions session, a project's Coordinator or other session, a past one. It lists the git repositories with uncommitted changes in the session's directory (a Coordinator's is its project folder) and two folder levels below it, so a project's `code/<repo>` is found. `GET /changes?session=<id>` answers `{root, repos, clean, unreadable, truncated}`.
+
+- **Finding repositories** (`changes/repos.py`). The directory counts when it is anywhere inside a work tree, and then only its own part of that repository is listed, with paths from the directory. A folder below it counts when it holds `.git`; a repository inside another is listed on its own. Links are never entered, nor hidden folders (`.git`, `.venv`, a project's `.project`) or `node_modules`, `__pycache__`, `site-packages`, `venv` and `bower_components`. The walk stops after 2000 folders or 50 repositories (`truncated`), counts folders it can't read (`unreadable`), and runs git only where a repository starts, with the same guard as Files (no fsmonitor).
+- **Each repository** is `git status --porcelain=v2 --untracked-files=all`: branch, ahead and behind, and each file's staged and unstaged state, a rename's former path, conflicts and untracked files, up to 500 files. Only repositories with changes are listed, or ones git couldn't read, with git's message. `clean` counts the others.
+- **In the app.** Each repository is a row, its name (its path when two share a name) and how many files changed, folded; when only one is listed it starts open. Open, it shows its branch and its files under Conflicts, Staged, Unstaged and Untracked; a file staged and changed again since is under both. A file opens in the right area as that stage's diff, through the File viewer; an untracked folder (another repository inside) can't be diffed, and copies its path instead. The list refreshes every 10s while the page shows, and with the reload button; what is folded by hand stays so. A missing directory or one that can't be read says so.
+
+Turned off, Changes goes from the right panel and its route is gone; Files and the File viewer work as before. The core's `GET /sessions/{id}/changes` (the directory's own repository only) is kept for API clients.
 
 ### Email code (`email-code`)
 

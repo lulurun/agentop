@@ -1,7 +1,8 @@
-import { Component, Fragment, useEffect, useMemo, type MutableRefObject, type ReactNode } from "react";
+import { Component, Fragment, useEffect, useMemo, useState, type MutableRefObject, type ReactNode } from "react";
 import type { PluginInfo, Session } from "../api/client";
 import { onPluginEvent, useActiveClient, useApp } from "../store";
 import type { FileRef } from "../tabs";
+import { ReloadIcon } from "../components/icons";
 import { Section } from "../components/Section";
 import { pluginsFor, UI_PLUGINS } from "./registry";
 import type { PluginContext, Slot, TerminalInputControl, UiPlugin } from "./types";
@@ -33,17 +34,37 @@ export function usePluginContext(info: PluginInfo): PluginContext {
   }, [service, info]);
 }
 
-function Piece({ info, ui, slot, session }: { info: PluginInfo; ui: UiPlugin; slot: Slot; session?: Session }) {
+function RightPanelPiece({ info, ui, sessionId, session }: { info: PluginInfo; ui: UiPlugin; sessionId: string; session?: Session }) {
+  const plugin = usePluginContext(info);
+  const [reload, setReload] = useState(0);
+  const Panel = ui.rightPanel;
+  if (!Panel) return null;
+  const label = `Reload ${info.name.toLowerCase()}`;
+  return (
+    <Section
+      id={`plugin:${info.id}`}
+      title={info.name}
+      action={
+        <button type="button" className="icon section-action" aria-label={label} title={label} onClick={() => setReload((v) => v + 1)}>
+          <ReloadIcon />
+        </button>
+      }
+    >
+      <Panel sessionId={sessionId} session={session} reload={reload} plugin={plugin} />
+    </Section>
+  );
+}
+
+function Piece({ info, ui, slot, session, sessionId }: { info: PluginInfo; ui: UiPlugin; slot: Slot; session?: Session; sessionId?: string }) {
   const plugin = usePluginContext(info);
   switch (slot) {
     case "session-badge":
       return ui.sessionBadge && session ? <ui.sessionBadge session={session} plugin={plugin} /> : null;
-    case "right-panel":
-      return ui.rightPanel && session ? (
-        <Section id={`plugin:${info.id}`} title={info.name}>
-          <ui.rightPanel session={session} plugin={plugin} />
-        </Section>
-      ) : null;
+    case "right-panel": {
+      const id = session?.id ?? sessionId;
+      // Keyed by session, so nothing one session's piece fetched shows for the next.
+      return id ? <RightPanelPiece key={id} info={info} ui={ui} sessionId={id} session={session} /> : null;
+    }
     case "settings-section":
       return ui.settingsSection ? <ui.settingsSection plugin={plugin} /> : null;
     case "feature":
@@ -126,7 +147,7 @@ function PluginPanelPiece({ info, side }: { info: PluginInfo; side: "left" | "ri
 }
 
 /** Every enabled plugin's piece for a slot, each behind its own error boundary. */
-export function PluginSlot({ slot, session, only }: { slot: Slot; session?: Session; only?: string }) {
+export function PluginSlot({ slot, session, sessionId, only }: { slot: Slot; session?: Session; sessionId?: string; only?: string }) {
   const infos = useApp((s) => s.plugins);
   const pieces = pluginsFor(slot, infos).filter(({ info }) => !only || info.id === only);
   return (
@@ -134,7 +155,7 @@ export function PluginSlot({ slot, session, only }: { slot: Slot; session?: Sess
       {pieces.map(({ info, ui }) => (
         <Fragment key={info.id}>
           <PluginBoundary id={info.id}>
-            <Piece info={info} ui={ui} slot={slot} session={session} />
+            <Piece info={info} ui={ui} slot={slot} session={session} sessionId={sessionId} />
           </PluginBoundary>
         </Fragment>
       ))}

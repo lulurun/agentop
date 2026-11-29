@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as tabs from "./tabs";
-import type { Area, Layout, TabContent } from "./tabs";
+import type { Area, FileRef, Layout, TabContent } from "./tabs";
 
 const session = (sessionId: string): TabContent => ({ kind: "session", sessionId });
 const file = (path: string, sessionId = "a"): TabContent => ({ kind: "file", file: { sessionId, source: "workdir", path } });
@@ -220,6 +220,14 @@ describe("every feature's tabs", () => {
   it("a plugin's tabs close with it, pinned ones too", () => {
     const layout = tabs.open(tabs.pinnedLayout(dialogue), status, "left", "replace", id());
     expect(show(tabs.closeWhere(layout, (c) => c.kind === "plugin"))).toBe("[status] | - @left");
+  });
+
+  it("diff tabs are told apart by repository and stage", () => {
+    const diff = (more: Partial<FileRef>): TabContent => ({ kind: "file", file: { sessionId: "s", source: "workdir", path: "app/a.txt", view: "diff", ...more } });
+    expect(tabs.sameContent(diff({ repo: "app", stage: "staged" }), diff({ repo: "app", stage: "staged" }))).toBe(true);
+    expect(tabs.sameContent(diff({ repo: "app", stage: "staged" }), diff({ repo: "app", stage: "unstaged" }))).toBe(false);
+    expect(tabs.sameContent(diff({ repo: "app" }), diff({ repo: "" }))).toBe(false);
+    expect(tabs.sameContent(diff({}), diff({ stage: "unstaged" }))).toBe(false);
   });
 
   it("plugin tabs are told apart by view and key", () => {

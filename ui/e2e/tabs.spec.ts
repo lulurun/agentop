@@ -136,7 +136,6 @@ test("a file from the right panel opens in the right group, beside the terminal"
   await startSession(page, "demo", project);
 
   const details = page.locator(".details");
-  await details.getByRole("button", { name: "All" }).click();
   await details.getByRole("button", { name: "src" }).click();
   await details.getByRole("button", { name: "hello.py" }).click();
 
@@ -205,7 +204,6 @@ test("a Markdown file opens drawn, with its links and images", async ({ page }) 
   await startSession(page, "demo", project);
 
   const details = page.locator(".details");
-  await details.getByRole("button", { name: "All" }).click();
   await details.getByRole("button", { name: "docs" }).click();
   await details.getByRole("button", { name: "guide.md" }).click();
 
@@ -251,7 +249,6 @@ test("an image file opens drawn in the middle of the tab", async ({ page }) => {
   await startSession(page, "demo", project);
 
   const details = page.locator(".details");
-  await details.getByRole("button", { name: "All" }).click();
   await details.getByRole("button", { name: "dot.PNG" }).click();
 
   const main = page.locator(".main");
@@ -267,37 +264,138 @@ test("an image file opens drawn in the middle of the tab", async ({ page }) => {
   await expect(main.getByRole("button", { name: "Wrap" })).toHaveCount(0);
 });
 
-test("a file in the Changed list opens as its diff, and Open file shows its text", async ({ page }) => {
-  const s = await service("alpha");
-  const project = join(s.root, "project");
-  mkdirSync(project, { recursive: true });
-  const git = (...args: string[]) =>
-    execFileSync("git", ["-C", project, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args]);
-  writeFileSync(join(project, "app.py"), "one\ntwo\nthree\n");
-  writeFileSync(join(project, "gone.txt"), "bye\n");
-  git("init", "-q");
+function gitIn(folder: string) {
+  return (...args: string[]) => execFileSync("git", ["-C", folder, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args]);
+}
+
+/** A repository at `folder` with these files committed. */
+function repoAt(folder: string, files: Record<string, string>) {
+  mkdirSync(folder, { recursive: true });
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(folder, name), text);
+  const git = gitIn(folder);
+  git("init", "-q", "-b", "main");
   git("add", ".");
   git("commit", "-q", "-m", "first");
+  return git;
+}
+
+test("a file in the Changes list opens as its diff, and Open file shows its text", async ({ page }) => {
+  const s = await service("alpha");
+  const project = join(s.root, "project");
+  repoAt(project, { "app.py": "one\ntwo\nthree\n", "gone.txt": "bye\n" });
   writeFileSync(join(project, "app.py"), "one\ndeux\nthree\n");
   rmSync(join(project, "gone.txt"));
   await page.goto(s.signedInUrl);
   await startSession(page, "demo", project);
 
-  const details = page.locator(".details");
-  await details.getByRole("button", { name: "app.py" }).click();
+  // A session's own repository is the only one, so it shows open.
+  const changes = page.locator(".details").getByRole("region", { name: "Changes" });
+  await expect(changes.getByText("1 repository with changes.")).toBeVisible();
+  await changes.getByRole("button", { name: "app.py" }).click();
   const main = page.locator(".main");
-  await expect(main.getByRole("tab")).toHaveText(["New", "demo", "app.py (diff)"]);
+  await expect(main.getByRole("tab")).toHaveText(["New", "demo", "app.py (unstaged diff)"]);
   const diff = main.getByLabel("Changes to app.py");
   await expect(diff.locator('.diff-row[data-kind="del"]')).toHaveText(["2-two"]);
   await expect(diff.locator('.diff-row[data-kind="add"]')).toHaveText(["2+deux"]);
   await expect(main.locator(".viewer-meta")).toHaveText("+1 −1");
 
   await main.getByRole("button", { name: "Open file" }).click();
-  await expect(main.getByRole("tab")).toHaveText(["New", "demo", "app.py (diff)", "app.py"]);
+  await expect(main.getByRole("tab")).toHaveText(["New", "demo", "app.py (unstaged diff)", "app.py"]);
   await expect(main.getByLabel("Contents of app.py")).toHaveText("one\ndeux\nthree\n");
 
   // A deleted file opens too, as its removed lines, with nothing to open.
-  await details.getByRole("button", { name: "gone.txt" }).click();
+  await changes.getByRole("button", { name: "gone.txt" }).click();
   await expect(main.getByLabel("Changes to gone.txt").locator('.diff-row[data-kind="del"]')).toHaveText(["1-bye"]);
   await expect(main.getByRole("button", { name: "Open file" })).toHaveCount(0);
+  await expect(page.locator(".details").getByRole("region", { name: "Files" })).toBeVisible();
+});
+
+test("Changes lists the dirty repositories two folders down, each opening its own diffs", async ({ page }) => {
+  const s = await service("alpha");
+  // As a project folder: not a repository itself, with repositories under code/ and elsewhere.
+  const project = join(s.root, "project");
+  const app = repoAt(join(project, "code", "app"), { "a.txt": "app\n", "old.txt": "rename me\n".repeat(20) });
+  repoAt(join(project, "code", "clean"), { "a.txt": "x\n" });
+  repoAt(join(project, "other", "app"), { "a.txt": "other\n" });
+  repoAt(join(project, "deep", "er", "still"), { "a.txt": "x\n" });
+  writeFileSync(join(project, "code", "app", "a.txt"), "app two\n");
+  app("add", "a.txt");
+  writeFileSync(join(project, "code", "app", "a.txt"), "app three\n");
+  app("mv", "old.txt", "new.txt");
+  writeFileSync(join(project, "code", "app", "fresh.txt"), "fresh\n");
+  writeFileSync(join(project, "other", "app", "a.txt"), "other two\n");
+  writeFileSync(join(project, "deep", "er", "still", "a.txt"), "too deep\n");
+  await page.goto(s.signedInUrl);
+  await startSession(page, "demo", project);
+
+  const changes = page.locator(".details").getByRole("region", { name: "Changes" });
+  await expect(changes.getByText("2 repositories with changes, 1 clean.")).toBeVisible();
+  // Two share the name app, so each shows as its path; with two, both start shut.
+  const first = changes.getByRole("button", { name: /code\/app/ });
+  const second = changes.getByRole("button", { name: /other\/app/ });
+  await expect(first).toHaveAttribute("aria-expanded", "false");
+  await expect(second).toHaveAttribute("aria-expanded", "false");
+  await expect(changes.getByRole("button", { name: /still/ })).toHaveCount(0);
+
+  await first.click();
+  await expect(first).toHaveAttribute("aria-expanded", "true");
+  await expect(changes.locator(".changes-stage-title")).toHaveText(["Staged 2", "Unstaged 1", "Untracked 1"]);
+  const main = page.locator(".main");
+  await changes.getByRole("button", { name: /^M\s*a\.txt$/ }).first().click();
+  await expect(main.getByRole("tab", { name: "a.txt (staged diff)", selected: true })).toBeVisible();
+  await expect(main.getByLabel("Changes to code/app/a.txt").locator('.diff-row[data-kind="add"]')).toHaveText(["1+app two"]);
+  await changes.getByRole("button", { name: /^M\s*a\.txt$/ }).last().click();
+  await expect(main.getByRole("tab", { name: "a.txt (unstaged diff)", selected: true })).toBeVisible();
+  await expect(main.getByLabel("Changes to code/app/a.txt").locator('.diff-row[data-kind="add"]')).toHaveText(["1+app three"]);
+  await changes.getByRole("button", { name: /new\.txt from old\.txt/ }).click();
+  await expect(main.locator(".diff-notes")).toContainText("rename from old.txt");
+  await changes.getByRole("button", { name: /^N\s*fresh\.txt$/ }).click();
+  await expect(main.getByLabel("Changes to code/app/fresh.txt").locator('.diff-row[data-kind="add"]')).toHaveText(["1+fresh"]);
+
+  // The same path in the other repository opens that repository's change.
+  await second.click();
+  await changes.getByRole("button", { name: /^M\s*a\.txt$/ }).last().click();
+  await expect(main.getByLabel("Changes to other/app/a.txt").locator('.diff-row[data-kind="add"]')).toHaveText(["1+other two"]);
+
+  // Committing makes a repository clean, and Reload drops it from the list.
+  app("add", "-A");
+  app("commit", "-q", "-m", "second");
+  await changes.getByRole("button", { name: "Reload changes" }).click();
+  await expect(changes.getByText("1 repository with changes, 2 clean.")).toBeVisible();
+  // No other repository shares its name now, and it was unfolded by hand.
+  await expect(changes.getByRole("button", { name: /app/ })).toHaveAttribute("aria-expanded", "true");
+});
+
+test("Changes follows the selected session, and says when there is nothing to list", async ({ page }) => {
+  const s = await service("alpha");
+  const dirty = join(s.root, "project");
+  repoAt(dirty, { "a.txt": "x\n" });
+  writeFileSync(join(dirty, "a.txt"), "y\n");
+  const plain = join(s.root, "plain");
+  mkdirSync(plain);
+  const clean = join(s.root, "clean");
+  repoAt(clean, { "a.txt": "x\n" });
+  await page.goto(s.signedInUrl);
+  await startSession(page, "dirty", dirty);
+  await startSession(page, "plain", plain);
+  await startSession(page, "clean", clean);
+
+  const changes = page.locator(".details").getByRole("region", { name: "Changes" });
+  for (const [name, note] of [
+    ["dirty", "1 repository with changes."],
+    ["plain", "No git repositories here or two folders down."],
+    ["clean", "No uncommitted changes in the repository here."],
+    ["dirty", "1 repository with changes."],
+  ]) {
+    await page.locator(".main").getByRole("tab", { name }).click();
+    await expect(changes.getByText(note)).toBeVisible();
+    await expect(page.locator(".details").getByRole("heading", { name: "Changes" })).toHaveCount(1);
+  }
+
+  // Turned off, the section goes; Files stays.
+  const [connection] = await page.evaluate(() => JSON.parse(localStorage.getItem("agentop.connections") ?? "[]") as { token: string }[]);
+  const auth = { Authorization: `Bearer ${connection.token}` };
+  expect((await page.request.patch(`${s.url}/api/v2/plugins/changes`, { headers: auth, data: { enabled: false } })).ok()).toBe(true);
+  await expect(changes).toHaveCount(0);
+  await expect(page.locator(".details").getByRole("region", { name: "Files" })).toBeVisible();
 });

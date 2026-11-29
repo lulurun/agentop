@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { platform } from "../../platform";
 import { useApp } from "../../store";
-import type { FileRef } from "../../tabs";
+import type { DiffStage, FileRef } from "../../tabs";
 import { ChatView, type ChatMessage } from "../../components/Conversation";
 import { useArea } from "../../components/Workbench";
 import type { PluginContext, UiPlugin } from "../types";
@@ -74,7 +74,9 @@ function DiffLine({ row }: { row: DiffRow }) {
   );
 }
 
-/** A changed file's diff against HEAD, staged and unstaged together, with old and new line numbers. */
+const STAGE_LABELS: Record<DiffStage, string> = { staged: "Staged", unstaged: "Unstaged", untracked: "New" };
+
+/** A changed file's diff, with old and new line numbers: one stage of it, or against HEAD, staged and unstaged together. */
 function DiffViewer({ file, plugin }: { file: FileRef; plugin: PluginContext }) {
   const [result, setResult] = useState<FileDiff | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -84,6 +86,9 @@ function DiffViewer({ file, plugin }: { file: FileRef; plugin: PluginContext }) 
 
   const load = useCallback(() => {
     const query = new URLSearchParams({ session: file.sessionId, path: file.path });
+    if (file.repo !== undefined) query.set("repo", file.repo);
+    if (file.stage) query.set("stage", file.stage);
+    if (file.oldPath) query.set("old", file.oldPath);
     plugin.client.get<FileDiff>(`/diff?${query}`).then(
       (value) => {
         setResult(value);
@@ -91,7 +96,7 @@ function DiffViewer({ file, plugin }: { file: FileRef; plugin: PluginContext }) 
       },
       (failure: unknown) => setError(message(failure)),
     );
-  }, [file.sessionId, file.path, plugin.client]);
+  }, [file.sessionId, file.path, file.repo, file.stage, file.oldPath, plugin.client]);
   useEffect(load, [load]);
 
   const diff = useMemo(() => (result ? parseDiff(result.text) : null), [result]);
@@ -134,7 +139,7 @@ function DiffViewer({ file, plugin }: { file: FileRef; plugin: PluginContext }) 
     <div className="viewer">
       <div className="viewer-bar">
         <span className="viewer-path" title={result?.absolute ?? file.path}>
-          <span className="viewer-source">Diff</span>
+          <span className="viewer-source">{file.stage ? STAGE_LABELS[file.stage] : "Diff"}</span>
           {file.path}
         </span>
         {diff && (diff.added > 0 || diff.removed > 0) && (
@@ -149,7 +154,7 @@ function DiffViewer({ file, plugin }: { file: FileRef; plugin: PluginContext }) 
           <button
             type="button"
             title="Open the file as it is now"
-            onClick={() => openTab({ kind: "file", file: { ...file, view: undefined } }, area)}
+            onClick={() => openTab({ kind: "file", file: { sessionId: file.sessionId, source: file.source, path: file.path } }, area)}
           >
             Open file
           </button>

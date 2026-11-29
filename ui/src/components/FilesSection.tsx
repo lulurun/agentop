@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import type { FileEntry, FileListing, GitChanges } from "../api/client";
+import type { FileEntry, FileListing } from "../api/client";
 import { platform } from "../platform";
 import { useFileViewer } from "../plugins/Slot";
 import { useActiveClient, useApp } from "../store";
@@ -7,22 +7,11 @@ import { ReloadIcon } from "./icons";
 import { Section } from "./Section";
 import type { FileRef } from "../tabs";
 
-const REFRESH_MS = 10_000;
-
-const STATE_LABEL: Record<string, string> = {
-  M: "Modified",
-  A: "Added",
-  D: "Deleted",
-  R: "Renamed",
-  U: "Conflict",
-  "?": "New file",
-};
-
 /**
  * A file in a list. With a file viewer enabled it opens in a tab in the right
  * group. Without one, clicking copies its path.
  */
-function FileRow({ file, absolute, children }: { file: FileRef | null; absolute: string; children: ReactNode }) {
+export function FileRow({ file, absolute, children }: { file: FileRef | null; absolute: string; children: ReactNode }) {
   const viewer = useFileViewer();
   const openTab = useApp((s) => s.openTab);
   if (!viewer || !file) {
@@ -41,73 +30,6 @@ function FileRow({ file, absolute, children }: { file: FileRef | null; absolute:
     >
       {children}
     </button>
-  );
-}
-
-function Changed({ sessionId, version }: { sessionId: string; version: number }) {
-  const client = useActiveClient();
-  const [changes, setChanges] = useState<GitChanges | null>(null);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    const load = () => {
-      if (document.visibilityState === "hidden") return;
-      client.changes(sessionId).then(
-        (result) => {
-          if (!cancelled) {
-            setChanges(result);
-            setFailed(false);
-          }
-        },
-        () => !cancelled && setFailed(true),
-      );
-    };
-    load();
-    const timer = setInterval(load, REFRESH_MS);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [client, sessionId, version]);
-
-  if (failed) return <p className="file-note">Could not read this directory.</p>;
-  if (!changes) return null;
-  if (!changes.is_repo) return <p className="file-note">This directory isn't a git repository.</p>;
-
-  const position = [changes.ahead && `${changes.ahead} ahead`, changes.behind && `${changes.behind} behind`]
-    .filter(Boolean)
-    .join(", ");
-  return (
-    <>
-      <p className="file-note">
-        {changes.branch ?? "Detached HEAD"}
-        {position && `, ${position}`}
-      </p>
-      {changes.files.length === 0 && <p className="file-note">No changes.</p>}
-      <ul className="file-list">
-        {changes.files.map((file) => (
-          <li key={file.path}>
-            <FileRow
-              absolute={file.path}
-              // Changed paths are from the top of the repository. Only those inside the session's directory can be opened.
-              // They open as their diff, so a deleted file opens too.
-              file={
-                file.path.startsWith(changes.prefix)
-                  ? { sessionId, source: "workdir", path: file.path.slice(changes.prefix.length), view: "diff" }
-                  : null
-              }
-            >
-              <span className="file-state" data-state={file.status} title={STATE_LABEL[file.status]}>
-                {file.status === "?" ? "N" : file.status}
-              </span>
-              <span>{file.path}</span>
-            </FileRow>
-          </li>
-        ))}
-      </ul>
-      {changes.truncated && <p className="file-note">Showing the first {changes.files.length} files.</p>}
-    </>
   );
 }
 
@@ -191,11 +113,11 @@ function useHasMemory(sessionId: string, version: number): boolean {
 }
 
 export function FilesSection({ sessionId, tool }: { sessionId: string; tool: string | null }) {
-  const [tab, setTab] = useState<"changed" | "all" | "memory">("changed");
+  const [tab, setTab] = useState<"all" | "memory">("all");
   // Bumped by Reload: every list shown fetches again, keeping open folders open.
   const [version, setVersion] = useState(0);
   const hasMemory = useHasMemory(sessionId, version);
-  const shown = tab === "memory" && !hasMemory ? "changed" : tab;
+  const shown = tab === "memory" && !hasMemory ? "all" : tab;
   return (
     <Section
       id="files"
@@ -206,10 +128,9 @@ export function FilesSection({ sessionId, tool }: { sessionId: string; tool: str
         </button>
       }
     >
-      <div className="file-filters" role="group" aria-label="File filters">
-        <button type="button" aria-pressed={shown === "changed"} onClick={() => setTab("changed")}>Changed</button>
-        <button type="button" aria-pressed={shown === "all"} onClick={() => setTab("all")}>All</button>
-        {hasMemory && (
+      {hasMemory && (
+        <div className="file-filters" role="group" aria-label="File filters">
+          <button type="button" aria-pressed={shown === "all"} onClick={() => setTab("all")}>Directory</button>
           <button
             type="button"
             aria-pressed={shown === "memory"}
@@ -218,9 +139,8 @@ export function FilesSection({ sessionId, tool }: { sessionId: string; tool: str
           >
             {tool ? `${tool[0].toUpperCase()}${tool.slice(1)} memory` : "Memory"}
           </button>
-        )}
-      </div>
-      {shown === "changed" && <Changed sessionId={sessionId} version={version} />}
+        </div>
+      )}
       {shown === "all" && <Directory sessionId={sessionId} tree="workdir" path="" version={version} />}
       {shown === "memory" && <Directory sessionId={sessionId} tree="memory" path="" version={version} />}
     </Section>
