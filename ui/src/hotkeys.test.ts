@@ -1,16 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { layoutAction } from "./hotkeys";
+import { featureKey, layoutAction } from "./hotkeys";
 
 const key = (code: string, mods: Partial<KeyboardEventInit> = { ctrlKey: true, shiftKey: true }) => new KeyboardEvent("keydown", { code, ...mods });
 
 describe("layout keys", () => {
-  it("number the header from the left, with Settings and the right toggle on 9 and 0", () => {
+  it("number the header's controls from the left, 1 to 0", () => {
     expect(layoutAction(key("Digit1"))).toEqual({ do: "toggle-left" });
     expect(layoutAction(key("Digit2"))).toEqual({ do: "connections" });
     expect(layoutAction(key("Digit3"))).toEqual({ do: "feature", index: 0 });
-    expect(layoutAction(key("Digit8"))).toEqual({ do: "feature", index: 5 });
-    expect(layoutAction(key("Digit9"))).toEqual({ do: "settings" });
+    expect(layoutAction(key("Digit6"))).toEqual({ do: "feature", index: 3 });
+    expect(layoutAction(key("Digit7"))).toEqual({ do: "settings" });
+    expect(layoutAction(key("Digit8"))).toEqual({ do: "toggle-area", area: "left" });
+    expect(layoutAction(key("Digit9"))).toEqual({ do: "toggle-area", area: "right" });
     expect(layoutAction(key("Digit0"))).toEqual({ do: "toggle-right" });
+  });
+
+  it("give keys to the first four features only", () => {
+    expect([0, 1, 2, 3, 4].map(featureKey)).toEqual(["Ctrl+Shift+3", "Ctrl+Shift+4", "Ctrl+Shift+5", "Ctrl+Shift+6", undefined]);
   });
 
   it("focus with Q W E R, pick tabs with A to K, close with L", () => {

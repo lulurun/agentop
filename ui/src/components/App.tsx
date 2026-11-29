@@ -1,7 +1,7 @@
 import { modeStore } from "../plugins/input/state";
 import { useEffect, useRef, useSyncExternalStore, type CSSProperties } from "react";
 import { PluginPanel } from "../plugins/Slot";
-import { layoutAction, type PanelOrArea } from "../hotkeys";
+import { keyHint, layoutAction, type PanelOrArea } from "../hotkeys";
 import { currentFeature, layoutOf, layoutReady, panelsOf, useApp, widthsOf } from "../store";
 import type { Area } from "../tabs";
 import { DEFAULT_LEFT, DEFAULT_RIGHT, fitSides, MAX_SIDE, MIN_MIDDLE, MIN_SIDE } from "../sizes";
@@ -64,6 +64,11 @@ function runLayoutKey(event: KeyboardEvent) {
     case "toggle-right":
       if (here?.right) app.toggleRight();
       break;
+    case "toggle-area": {
+      const docked = window.innerWidth >= OVERLAYS;
+      if (!areaToggle(parseAreas(areasKey(app)), action.area, docked, linked).disabled) runAreaToggle(action.area, docked);
+      break;
+    }
     case "feature": {
       const target = features[action.index];
       if (target) app.setFeature(target.id);
@@ -109,27 +114,25 @@ export function useWindowWidth(): number {
 const OVERLAYS = 900;
 
 type AreaState = "absent" | "hidden" | "shown";
+type Areas = { left: AreaState; right: AreaState; focused: Area };
 
 /** The middle panel's two areas as the header's toggles see them, as one string so the store's other changes don't draw them again. */
-function useAreas(): { left: AreaState; right: AreaState; focused: Area } | null {
-  const key = useApp((s) => {
-    const feature = currentFeature(s);
-    if (!layoutReady(s, feature)) return "";
-    const layout = layoutOf(s, feature);
-    const of = (area: Area) => (!layout[area] ? "absent" : layout[area]!.hidden ? "hidden" : "shown");
-    return `${of("left")} ${of("right")} ${layout.focused}`;
-  });
+function areasKey(s: ReturnType<typeof useApp.getState>): string {
+  const feature = currentFeature(s);
+  if (!layoutReady(s, feature)) return "";
+  const layout = layoutOf(s, feature);
+  const of = (area: Area) => (!layout[area] ? "absent" : layout[area]!.hidden ? "hidden" : "shown");
+  return `${of("left")} ${of("right")} ${layout.focused}`;
+}
+
+function parseAreas(key: string): Areas | null {
   if (!key) return null;
   const [left, right, focused] = key.split(" ") as [AreaState, AreaState, Area];
   return { left, right, focused };
 }
 
-/** The toggle of one area of the middle panel. Where only one area fits, it shows that area instead. */
-function AreaToggle({ area, docked, linked }: { area: Area; docked: boolean; linked: boolean }) {
-  const areas = useAreas();
-  const toggleArea = useApp((s) => s.toggleArea);
-  const focusArea = useApp((s) => s.focusArea);
-  const feature = useApp(currentFeature);
+/** What an area toggle shows and whether it can be used; its click and its key both go by this. */
+function areaToggle(areas: Areas | null, area: Area, docked: boolean, linked: boolean) {
   const name = area === "left" ? "left area" : "right area";
   const state = linked && areas ? areas[area] : "absent";
   const otherShown = !!areas && areas[area === "left" ? "right" : "left"] === "shown";
@@ -137,11 +140,24 @@ function AreaToggle({ area, docked, linked }: { area: Area; docked: boolean; lin
   const showing = state === "shown" && (docked || !otherShown || areas!.focused === area);
   const othersShowing = docked ? otherShown : otherShown && !showing;
   const disabled = state === "absent" || (showing && !othersShowing);
+  const key = keyHint(area === "left" ? "8" : "9");
   const title =
     state === "absent" ? `No tabs in the ${name}`
     : disabled ? `The ${name} is the only one shown`
-    : docked ? `${showing ? "Hide" : "Show"} the ${name}`
-    : `Show the ${name}`;
+    : `${docked && showing ? "Hide" : "Show"} the ${name} (${key})`;
+  return { name, showing, disabled, title };
+}
+
+function runAreaToggle(area: Area, docked: boolean) {
+  const app = useApp.getState();
+  if (docked) app.toggleArea(area);
+  else app.focusArea(currentFeature(app), area);
+}
+
+/** The toggle of one area of the middle panel. Where only one area fits, it shows that area instead. */
+function AreaToggle({ area, docked, linked }: { area: Area; docked: boolean; linked: boolean }) {
+  const areas = parseAreas(useApp(areasKey));
+  const { name, showing, disabled, title } = areaToggle(areas, area, docked, linked);
   return (
     <button
       type="button"
@@ -150,7 +166,7 @@ function AreaToggle({ area, docked, linked }: { area: Area; docked: boolean; lin
       aria-pressed={showing}
       title={title}
       disabled={disabled}
-      onClick={() => (docked ? toggleArea(area) : focusArea(feature, area))}
+      onClick={() => runAreaToggle(area, docked)}
     >
       <ToolbarIcon side={area === "left" ? "mid-left" : "mid-right"} filled={showing} />
     </button>
@@ -205,7 +221,10 @@ export function App() {
   return (
     <div ref={appRef} className="app" data-left={showLeft} data-right={showRight} data-feature={current.id} style={docked ? sizes : undefined}>
       <header className="header">
-        <img className="brand" src="./logo.svg" alt="agentop" width={22} height={22} draggable={false} />
+        {/* Always in their places: a part this feature lacks, or no connection, leaves its toggle disabled. */}
+        <button type="button" className="icon header-left" aria-label="Toggle left panel" aria-pressed={showLeft} disabled={!hasLeft} title={hasLeft ? "Toggle left panel (Ctrl+Shift+1)" : "No left panel here"} onClick={toggleLeft}>
+          <ToolbarIcon side="left" filled={showLeft} />
+        </button>
         <div className="header-title">
           <ServiceSwitcher />
           {linked && <FeatureNav />}
@@ -213,12 +232,8 @@ export function App() {
           <UpdateBadge />
         </div>
         <div className="header-tools" role="group" aria-label="Settings and layout">
-          <button type="button" className="icon" aria-label="Settings" title="Settings (Ctrl+Shift+9)" onClick={() => setDialog("settings")}>
+          <button type="button" className="icon" aria-label="Settings" title="Settings (Ctrl+Shift+7)" onClick={() => setDialog("settings")}>
             <GearIcon />
-          </button>
-          {/* Always in their places: a part this feature lacks, or no connection, leaves its toggle disabled. */}
-          <button type="button" className="icon" aria-label="Toggle left panel" aria-pressed={showLeft} disabled={!hasLeft} title={hasLeft ? "Toggle left panel (Ctrl+Shift+1)" : "No left panel here"} onClick={toggleLeft}>
-            <ToolbarIcon side="left" filled={showLeft} />
           </button>
           <AreaToggle area="left" docked={docked} linked={linked} />
           <AreaToggle area="right" docked={docked} linked={linked} />

@@ -10,14 +10,15 @@ export type LayoutAction =
   | { do: "connections" }
   | { do: "feature"; index: number }
   | { do: "settings" }
+  | { do: "toggle-area"; area: "left" | "right" }
   | { do: "toggle-right" }
   | { do: "focus"; target: PanelOrArea }
   | { do: "tab"; index: number }
   | { do: "close-tab" }
   | { do: "toggle-input" };
 
-/** How many features the nav's keys reach, Ctrl+Shift+3 to 8. */
-export const FEATURE_KEYS = 6;
+/** How many features the nav's keys reach, Ctrl+Shift+3 to 6. */
+export const FEATURE_KEYS = 4;
 
 const FOCUS: Record<string, PanelOrArea> = { KeyQ: "left-panel", KeyW: "left-area", KeyE: "right-area", KeyR: "right-panel" };
 const TABS = ["KeyA", "KeyS", "KeyD", "KeyF", "KeyG", "KeyH", "KeyJ", "KeyK"];
@@ -30,7 +31,9 @@ export function layoutAction(event: KeyboardEvent): LayoutAction | null {
     const n = Number(digit);
     if (n === 1) return { do: "toggle-left" };
     if (n === 2) return { do: "connections" };
-    if (n === 9) return { do: "settings" };
+    if (n === 7) return { do: "settings" };
+    if (n === 8) return { do: "toggle-area", area: "left" };
+    if (n === 9) return { do: "toggle-area", area: "right" };
     if (n === 0) return { do: "toggle-right" };
     return { do: "feature", index: n - 3 };
   }

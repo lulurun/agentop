@@ -175,10 +175,10 @@ input::placeholder { color: var(--quiet); }
   background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
-.brand { flex: none; display: block; width: 22px; height: 22px; border-radius: 5px; user-select: none; }
 .header-tools { display: flex; flex: none; align-items: center; gap: 2px; }
-.header-tools button.icon:disabled { opacity: 0.35; }
-.header-tools button.icon[aria-pressed="true"] { color: var(--text); }
+.header-left { flex: none; }
+.header-tools button.icon:disabled, .header-left:disabled { opacity: 0.35; }
+.header-tools button.icon[aria-pressed="true"], .header-left[aria-pressed="true"] { color: var(--text); }
 .header-title {
   display: flex;
   flex: 1;
@@ -1014,7 +1014,7 @@ body[data-resizing] iframe { pointer-events: none; }
   .features-compact { display: block; }
   .header { gap: 6px; padding: 0 6px; }
   .header-tools { gap: 0; }
-  .header-tools button.icon { width: 28px; }
+  .header-tools button.icon, button.icon.header-left { width: 28px; }
 }
 
 /* Sessions stays mounted under the other features, at full size so its terminals don't resize. */
