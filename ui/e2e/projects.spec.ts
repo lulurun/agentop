@@ -184,7 +184,7 @@ test.describe("on a narrow screen", () => {
   });
 });
 
-test("the Progress Viewer lists each action's results beneath it and opens a text result in a file tab", async ({ page }, info) => {
+test("the Progress Viewer groups each action's tasks and results under Executions and opens a text result in a file tab", async ({ page }, info) => {
   test.setTimeout(150_000);
   const s = await open(page);
   await projectButton(page).click();
@@ -215,7 +215,10 @@ test("the Progress Viewer lists each action's results beneath it and opens a tex
   await expect(areaTabs(page, "Right")).toHaveText(["Progress: results"]);
   await page.getByRole("button", { name: "Refresh" }).click();
   const viewer = page.locator(".progress-viewer");
-  const m1a1 = viewer.getByRole("list", { name: "Results of M1A1", exact: true });
+  await expect(viewer.locator(".panel-section")).toHaveText([/^Direction 1/, /^Plan/, /^Executions/]);
+  const action = viewer.getByRole("listitem", { name: "Action M1A1", exact: true });
+  await expect(action.getByRole("button", { name: /P1_M1A1-1/ })).toBeVisible();
+  const m1a1 = action.getByRole("list", { name: "Results of M1A1", exact: true });
   await expect(m1a1.getByRole("listitem")).toHaveText([
     /^old-report\.mdartifact of P1_M1A1-1/,
     /^P1_M1A1_report\.mdsupporting/,
@@ -224,7 +227,7 @@ test("the Progress Viewer lists each action's results beneath it and opens a tex
   await expect(viewer.getByRole("list", { name: "Results of M1A10", exact: true }).getByRole("listitem")).toHaveText([/^P1_M1A10_other\.md/]);
   await expect(viewer.getByText("P2_M1A1_next.md")).toHaveCount(0);
   await m1a1.scrollIntoViewIfNeeded();
-  await shot(page, info, "results-by-action");
+  await shot(page, info, "executions-by-action");
 
   const asked = page.waitForRequest((r) => r.url().includes("/plugins/viewer/file?"));
   await m1a1.getByRole("button", { name: "P1_M1A1_tests.txt" }).click();

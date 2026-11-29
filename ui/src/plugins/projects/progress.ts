@@ -181,3 +181,71 @@ export function stateLabel(row: TaskRow): string {
   const label = STATE_LABELS[row.state] ?? row.state;
   return row.blocked ? `${label} (blocked)` : label;
 }
+
+/** One action's place in Executions: its tasks, result files and notes. `ref` is null for unlinked tasks. */
+export interface ActionGroup {
+  ref: string | null;
+  title: string | null;
+  status: string | null;
+  active: TaskRow[];
+  completed: TaskRow[];
+  results: ResultFile[];
+  more: number;
+  notes: NoteRow[];
+}
+
+/** Newest closure first, unknown times last; for a sort, which is stable, so ties keep the service's order. */
+export function newestClosure(a: TaskRow, b: TaskRow): number {
+  if ((a.closed_at == null) !== (b.closed_at == null)) return a.closed_at == null ? 1 : -1;
+  return (b.closed_at ?? 0) - (a.closed_at ?? 0);
+}
+
+export function latestClosure(group: ActionGroup): number | null {
+  return group.completed.reduce<number | null>((at, row) => (row.closed_at != null && (at == null || row.closed_at > at) ? row.closed_at : at), null);
+}
+
+/**
+ * Executions' order: actions with an open task first, in byAction's order, so work in hand stays at the top;
+ * then by latest closure, newest first; then those with no closure time. Ties keep byAction's order.
+ */
+export function byLatestClosure(groups: ActionGroup[]): ActionGroup[] {
+  const rank = (g: ActionGroup) => (g.active.length ? 0 : latestClosure(g) != null ? 1 : 2);
+  return groups
+    .map((g, i) => ({ g, i, rank: rank(g), at: latestClosure(g) ?? 0 }))
+    .sort((a, b) => a.rank - b.rank || (a.rank === 1 ? b.at - a.at : 0) || a.i - b.i)
+    .map(({ g }) => g);
+}
+
+function refOrder(ref: string): [number, number] {
+  const m = /^M(\d+)A(\d+)$/.exec(ref);
+  return m ? [Number(m[1]), Number(m[2])] : [Infinity, Infinity];
+}
+
+/** Every record grouped by action: the plan's order first, then actions only records name, then unlinked tasks. */
+export function byAction(data: Progress): ActionGroup[] {
+  const groups = new Map<string, ActionGroup>();
+  const blank = (ref: string | null): ActionGroup =>
+    ({ ref, title: null, status: null, active: [], completed: [], results: [], more: 0, notes: [] });
+  for (const a of data.actions ?? []) {
+    groups.set(a.ref, { ...blank(a.ref), title: a.title, status: a.status, results: a.results, more: a.more ?? 0 });
+  }
+  const extra = new Map<string, ActionGroup>();
+  const unlinked = blank(null);
+  const group = (ref: string | null) => {
+    if (!ref) return unlinked;
+    let g = groups.get(ref) ?? extra.get(ref);
+    if (!g) extra.set(ref, (g = blank(ref)));
+    return g;
+  };
+  for (const row of data.active) group(row.unlinked ? null : row.action).active.push(row);
+  for (const row of data.completed) group(row.unlinked ? null : row.action).completed.push(row);
+  for (const note of data.notes) group(note.action).notes.push(note);
+  for (const g of [...groups.values(), ...extra.values(), unlinked]) g.completed.sort(newestClosure);
+  const later = [...extra.values()].sort((a, b) => {
+    const [x, y] = [refOrder(a.ref!), refOrder(b.ref!)];
+    return x[0] - y[0] || x[1] - y[1] || a.ref!.localeCompare(b.ref!);
+  });
+  const all = [...groups.values(), ...later];
+  if (unlinked.active.length || unlinked.completed.length || unlinked.notes.length) all.push(unlinked);
+  return all;
+}

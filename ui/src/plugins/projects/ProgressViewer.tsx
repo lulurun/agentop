@@ -6,8 +6,8 @@ import { useApp, type ViewOwner } from "../../store";
 import { other } from "../../tabs";
 import type { PluginContext } from "../types";
 import {
-  canOpen, chosenAfter, latestOnly, pick, progressPath, resultMeta, stateLabel, when,
-  type ActionResults, type Choice, type NoteRow, type Progress, type ResultFile, type TaskRow,
+  byAction, byLatestClosure, canOpen, chosenAfter, latestOnly, pick, progressPath, resultMeta, stateLabel, when,
+  type ActionGroup, type Choice, type NoteRow, type Progress, type ResultFile, type TaskRow,
 } from "./progress";
 import { FEATURE } from "./state";
 
@@ -113,7 +113,7 @@ function Task({ row, open, onToggle }: { row: TaskRow; open: boolean; onToggle()
           <span className="progress-state">{stateLabel(row)}</span>
         </span>
         <span className="progress-meta">
-          {row.unlinked ? "Unlinked" : row.action} · {row.session ?? "unknown session"}
+          {row.session ?? "unknown session"}
           {tool && ` · ${tool}`}
         </span>
         <span className="progress-meta">{time}</span>
@@ -138,39 +138,6 @@ function Note({ note }: { note: NoteRow }) {
   );
 }
 
-function Execution({ data, expanded, toggle }: { data: Progress; expanded: Set<string>; toggle(id: string): void }) {
-  if (!data.active.length && !data.completed.length && !data.notes.length) {
-    return <p className="detail-empty">{data.missing.executions ? "No execution recorded for this direction yet." : "No tasks or notes yet."}</p>;
-  }
-  const list = (title: string, rows: TaskRow[]) =>
-    rows.length > 0 && (
-      <>
-        <h4 className="progress-group">{title} ({rows.length})</h4>
-        <ul className="progress-list">
-          {rows.map((row) => (
-            <Task key={row.id} row={row} open={expanded.has(row.id)} onToggle={() => toggle(row.id)} />
-          ))}
-        </ul>
-      </>
-    );
-  return (
-    <>
-      {list("Active", data.active)}
-      {list("Completed, newest first", data.completed)}
-      {data.notes.length > 0 && (
-        <>
-          <h4 className="progress-group">Notes ({data.notes.length})</h4>
-          <ul className="progress-list">
-            {data.notes.map((note) => (
-              <Note key={note.id} note={note} />
-            ))}
-          </ul>
-        </>
-      )}
-    </>
-  );
-}
-
 function Result({ file, onOpen }: { file: ResultFile; onOpen(file: ResultFile): void }) {
   return (
     <li className="progress-result" data-problem={file.problem ?? undefined}>
@@ -186,35 +153,77 @@ function Result({ file, onOpen }: { file: ResultFile; onOpen(file: ResultFile): 
   );
 }
 
-function Results({ data, onOpen }: { data: Progress; onOpen(file: ResultFile): void }) {
-  const actions = data.actions ?? [];
-  if (!actions.length) return <p className="detail-empty">No actions in this direction's plan yet.</p>;
+type Rows = { expanded: Set<string>; toggle(id: string): void };
+
+function Tasks({ title, rows, expanded, toggle }: Rows & { title: string; rows: TaskRow[] }) {
+  if (!rows.length) return null;
+  return (
+    <>
+      <h4 className="progress-group">{title} ({rows.length})</h4>
+      <ul className="progress-list">
+        {rows.map((row) => (
+          <Task key={row.id} row={row} open={expanded.has(row.id)} onToggle={() => toggle(row.id)} />
+        ))}
+      </ul>
+    </>
+  );
+}
+
+function Action({ group, onOpen, ...rows }: Rows & { group: ActionGroup; onOpen(file: ResultFile): void }) {
+  const name = group.ref ?? "Unlinked";
+  const empty = !group.active.length && !group.completed.length && !group.results.length && !group.notes.length;
+  return (
+    <li className="progress-action" aria-label={`Action ${name}`}>
+      <span className="progress-row-head">
+        <span className="progress-id">{name}</span>
+        {group.status && <span className="progress-state">{group.status}</span>}
+      </span>
+      {group.title && <span className="progress-meta">{group.title}</span>}
+      {group.ref == null && <span className="progress-meta">Tasks whose records name no action.</span>}
+      {empty && <p className="detail-empty">Nothing yet.</p>}
+      <Tasks title="Active" rows={group.active} {...rows} />
+      <Tasks title="Completed, newest first" rows={group.completed} {...rows} />
+      {group.results.length > 0 && (
+        <>
+          <h4 className="progress-group">Results ({group.results.length + group.more})</h4>
+          <ul className="progress-results" aria-label={`Results of ${name}`}>
+            {group.results.map((file) => (
+              <Result key={file.path} file={file} onOpen={onOpen} />
+            ))}
+            {group.more ? <li className="detail-empty">and {group.more} more in results/</li> : null}
+          </ul>
+        </>
+      )}
+      {group.notes.length > 0 && (
+        <>
+          <h4 className="progress-group">Notes ({group.notes.length})</h4>
+          <ul className="progress-list">
+            {group.notes.map((note) => (
+              <Note key={note.id} note={note} />
+            ))}
+          </ul>
+        </>
+      )}
+    </li>
+  );
+}
+
+function Executions({ data, onOpen, ...rows }: Rows & { data: Progress; onOpen(file: ResultFile): void }) {
+  const groups = byLatestClosure(byAction(data));
   return (
     <>
       {data.results_truncated && (
         <p className="detail-empty" role="status">results/ holds too many entries; only the first ones were looked at.</p>
       )}
-      <ul className="progress-list" aria-label="Results by action">
-        {actions.map((a: ActionResults) => (
-          <li key={a.ref} className="progress-action">
-            <span className="progress-row-head">
-              <span className="progress-id">{a.ref}</span>
-              {a.status && <span className="progress-state">{a.status}</span>}
-            </span>
-            {a.title && <span className="progress-meta">{a.title}</span>}
-            {a.results.length ? (
-              <ul className="progress-results" aria-label={`Results of ${a.ref}`}>
-                {a.results.map((file) => (
-                  <Result key={file.path} file={file} onOpen={onOpen} />
-                ))}
-                {a.more ? <li className="detail-empty">and {a.more} more in results/</li> : null}
-              </ul>
-            ) : (
-              <p className="detail-empty">No results yet.</p>
-            )}
-          </li>
-        ))}
-      </ul>
+      {groups.length ? (
+        <ul className="progress-list" aria-label="Executions by action">
+          {groups.map((group) => (
+            <Action key={group.ref ?? ""} group={group} onOpen={onOpen} {...rows} />
+          ))}
+        </ul>
+      ) : (
+        <p className="detail-empty">{data.missing.executions ? "No execution recorded for this direction yet." : "No actions, tasks or notes yet."}</p>
+      )}
     </>
   );
 }
@@ -338,11 +347,8 @@ export function ProgressViewer({ plugin, project }: { plugin: PluginContext; pro
           <Section id={`projects:progress:${project}:plan`} title="Plan">
             {data.plan == null ? <p className="detail-empty">PLAN.md is missing from track/{data.generation}.</p> : <Doc text={data.plan} />}
           </Section>
-          <Section id={`projects:progress:${project}:results`} title="Results by action">
-            <Results data={data} onOpen={openResult} />
-          </Section>
-          <Section id={`projects:progress:${project}:execution`} title="Execution">
-            <Execution data={data} expanded={expanded} toggle={toggle} />
+          <Section id={`projects:progress:${project}:execution`} title="Executions">
+            <Executions data={data} onOpen={openResult} expanded={expanded} toggle={toggle} />
           </Section>
         </>
       )}

@@ -8,7 +8,7 @@ import { Workbench } from "../../components/Workbench";
 import { useApp, layoutOf } from "../../store";
 import { plugin as projectsPlugin } from "./index";
 import { ProgressViewer } from "./ProgressViewer";
-import { canOpen, chosenAfter, isProjectCoordinator, latestOnly, pick, progressPath, resultMeta, type Progress, type ResultFile, type TaskRow } from "./progress";
+import { byAction, byLatestClosure, canOpen, chosenAfter, isProjectCoordinator, latestOnly, pick, progressPath, resultMeta, type Progress, type ResultFile, type TaskRow } from "./progress";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -198,15 +198,16 @@ describe("Projects workbench", () => {
 });
 
 describe("Progress Viewer", () => {
-  it("renders the direction, plan and execution groups in order", async () => {
+  it("renders only the Direction, Plan and Executions sections, with each action's records beneath it", async () => {
     render();
     expect(container.textContent).toContain("Loading the track");
     calls[0].resolve(progress());
     await settle();
+    expect([...container.querySelectorAll(".panel-section")].map((el) => el.getAttribute("aria-label"))).toEqual(["Direction 2", "Plan", "Executions"]);
     expect(container.textContent).toContain("Ship the viewer.");
     expect(container.textContent).toContain("M1 Build");
     expect([...container.querySelectorAll(".progress-id")].map((el) => el.textContent)).toEqual([
-      "P2_M1A1-3", "P2_M1A1-2", "P2_M1A1-1", "M1A1 note",
+      "M1A1", "P2_M1A1-3", "P2_M1A1-2", "P2_M1A1-1", "M1A1 note",
     ]);
     expect(container.textContent).toContain("Awaiting review (blocked)");
     expect(container.textContent).toContain("by owner");
@@ -327,6 +328,8 @@ describe("Progress Viewer", () => {
           { ref: "M1A10", title: null, status: null, results: [file({ name: "P2_M1A10_a.md", path: "results/P2_M1A10_a.md", task: "P2_M1A10-1", kind: "artifact", problem: "missing", size: null })] },
           { ref: "M1A2", title: "Later", status: "planned", results: [], more: 0 },
         ],
+        active: [],
+        completed: [task("P2_M1A10-1", { action: "M1A10", closed_at: 1_800_000_000 }), task("P2_M1A1-2"), task("P2_M1A1-1")],
       }));
       await settle();
       const first = q('[aria-label="Results of M1A1"]')!;
@@ -338,7 +341,12 @@ describe("Progress Viewer", () => {
       expect(first.querySelectorAll("button")).toHaveLength(2);
       expect(q('[aria-label="Results of M1A10"]')!.textContent).toContain("not written");
       expect(q('[aria-label="Results of M1A10"] button')).toBeNull();
-      expect(container.textContent).toContain("No results yet.");
+      expect(q('[aria-label="Action M1A2"]')!.textContent).toContain("Nothing yet.");
+      expect(q('[aria-label="Action M1A1"]')!.textContent).toContain("P2_M1A1-1");
+      // Nothing is open, so M1A10's newer closure puts it before M1A1; M1A2 has none and comes last.
+      expect([...container.querySelectorAll(".progress-action")].map((el) => el.getAttribute("aria-label"))).toEqual([
+        "Action M1A10", "Action M1A1", "Action M1A2",
+      ]);
 
       click(byText("button", "P2_M1A1_tests.txt"));
       expect(openTabIn).toHaveBeenCalledWith(
@@ -350,6 +358,63 @@ describe("Progress Viewer", () => {
     } finally {
       act(() => useApp.setState({ openTabIn: original.openTabIn }));
     }
+  });
+
+  it("groups every task, result and note by action, keeping unlinked and legacy records", () => {
+    const file: ResultFile = { name: "r", path: "results/P2_M1A2_r.md", task: null, kind: "supporting", size: 1, problem: null };
+    const data = progress({
+      actions: [
+        { ref: "M1A2", title: "Second", status: "planned", results: [file], more: 3 },
+        { ref: "M1A1", title: "First", status: "done", results: [] },
+      ],
+      active: [task("P2_M1A1-3", { status: "open", state: "awaiting report" }), task("t7", { action: null, unlinked: true, status: "open" })],
+      completed: [task("P2_M2A1-1", { action: "M2A1" }), task("P2_M1A10-1", { action: "M1A10" }), task("P2_M1A1-2"), task("t6", { action: null, unlinked: true })],
+      notes: [
+        { id: "P2_M1A2 note 1", action: "M1A2", by: "owner", recorded: "", recorded_at: null, body: "a" },
+        { id: "P2_M3A1 note 1", action: "M3A1", by: "owner", recorded: "", recorded_at: null, body: "b" },
+      ],
+    });
+    const groups = byAction(data);
+    expect(groups.map((g) => g.ref)).toEqual(["M1A2", "M1A1", "M1A10", "M2A1", "M3A1", null]);
+    const [m1a2, m1a1, m1a10, , m3a1, unlinked] = groups;
+    expect([m1a2.title, m1a2.results, m1a2.more, m1a2.notes.map((n) => n.id)]).toEqual(["Second", [file], 3, ["P2_M1A2 note 1"]]);
+    expect([m1a1.active.map((t) => t.id), m1a1.completed.map((t) => t.id)]).toEqual([["P2_M1A1-3"], ["P2_M1A1-2"]]);
+    expect([m1a10.title, m1a10.completed.map((t) => t.id)]).toEqual([null, ["P2_M1A10-1"]]);
+    expect(m3a1.notes).toHaveLength(1);
+    expect([unlinked.active.map((t) => t.id), unlinked.completed.map((t) => t.id)]).toEqual([["t7"], ["t6"]]);
+    const count = (key: "active" | "completed" | "notes") => groups.reduce((n, g) => n + g[key].length, 0);
+    expect([count("active"), count("completed"), count("notes")]).toEqual([2, 4, 2]);
+    // An older service sends no actions: groups come from the records alone, and nothing unlinked means no Unlinked group.
+    expect(byAction(progress()).map((g) => g.ref)).toEqual(["M1A1"]);
+    expect(byAction(progress({ active: [], completed: [], notes: [] }))).toEqual([]);
+  });
+
+  it("orders Executions: open work first, then by latest closure newest first, then actions with no closure time", () => {
+    const at = (closed_at: number | null) => ({ closed_at });
+    const data = progress({
+      actions: ["M1A1", "M1A2", "M1A3", "M1A4", "M1A5", "M1A6"].map((ref) => ({ ref, title: null, status: null, results: [] })),
+      active: [task("P2_M1A5-2", { action: "M1A5", status: "open", closed_at: null }), task("P2_M1A2-9", { action: "M1A2", status: "open", closed_at: null })],
+      completed: [
+        task("P2_M1A1-1", { action: "M1A1", ...at(100) }),
+        task("P2_M1A3-1", { action: "M1A3", ...at(300) }), task("P2_M1A3-2", { action: "M1A3", ...at(null) }), task("P2_M1A3-3", { action: "M1A3", ...at(500) }),
+        task("P2_M1A4-1", { action: "M1A4", ...at(500) }),
+        task("P2_M1A6-1", { action: "M1A6", ...at(null) }),
+        task("P2_M1A5-1", { action: "M1A5", ...at(900) }),
+        task("t1", { action: null, unlinked: true, ...at(200) }),
+        task("P2_M2A1-2", { action: "M2A1", ...at(400) }), task("P2_M2A1-1", { action: "M2A1", ...at(400) }),
+      ],
+      notes: [{ id: "P2_M9A9 note 1", action: "M9A9", by: "owner", recorded: "", recorded_at: 1, body: "x" }],
+    });
+    const groups = byLatestClosure(byAction(data));
+    // M1A3 and M1A4 tie at 500 and keep the plan's order; M1A6's only task has no closure time.
+    expect(groups.map((g) => g.ref)).toEqual(["M1A2", "M1A5", "M1A3", "M1A4", "M2A1", null, "M1A1", "M1A6", "M9A9"]);
+    const m1a3 = groups.find((g) => g.ref === "M1A3")!;
+    expect(m1a3.completed.map((t) => t.id)).toEqual(["P2_M1A3-3", "P2_M1A3-1", "P2_M1A3-2"]);
+    // Equal times keep the order the service sent.
+    expect(groups.find((g) => g.ref === "M2A1")!.completed.map((t) => t.id)).toEqual(["P2_M2A1-2", "P2_M2A1-1"]);
+    const count = (key: "active" | "completed" | "notes") => groups.reduce((n, g) => n + g[key].length, 0);
+    expect([groups.length, count("active"), count("completed"), count("notes")]).toEqual([9, 2, 10, 1]);
+    expect(byLatestClosure(byAction(data)).map((g) => g.ref)).toEqual(groups.map((g) => g.ref));
   });
 
   it("says why a result can't be opened", () => {
