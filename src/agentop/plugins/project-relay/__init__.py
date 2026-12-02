@@ -1,2 +1,31 @@
 def register(api) -> None:
-    """Register the CLI-only pilot with the service's plugin loader."""
+    import asyncio
+
+    from agentop import projects
+
+    from . import recovery, relay, workflow
+
+    def tick():
+        for project in projects.list_projects(projects.RELAY):
+            if not relay.enabled():
+                return
+            name = project['name']
+            try:
+                with relay.locked(name, wait=False):
+                    data = relay.state(name)
+                    if (data.get('pending_task') or data.get('pending_record') or data.get('queued_revision') or
+                        not data.get('checkpoint', {}).get('projected', True) or data['run_state'] == 'closed' or
+                        any(d['delivery_state'] not in ('confirmed', 'superseded') for d in data['deliveries'].values())):
+                        workflow.recover_task(name, data)
+                        recovery.reconcile(name, data)
+            except BlockingIOError:
+                continue
+            except (OSError, ValueError) as exc:
+                api.log.warning('Cannot reconcile Project Relay %s: %s', name, exc)
+
+    async def recover():
+        while True:
+            await asyncio.to_thread(tick)
+            await asyncio.sleep(2)
+
+    api.task(recover)

@@ -6,6 +6,7 @@ Written by agentop's commands only; generations older than the current one are n
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -141,8 +142,12 @@ def log_task(project: str, task: dict, event: str, **extra) -> None:
         **extra,
     }
     root(project).mkdir(parents=True, exist_ok=True)
+    durable = "relay_event" in extra
     with open(_log_path(project), "a") as f:
-        f.write(json.dumps(line, ensure_ascii=False) + "\n")
+        f.write(("\n" if durable else "") + json.dumps(line, ensure_ascii=False) + "\n")
+        if durable:
+            f.flush()
+            os.fsync(f.fileno())
 
 
 def task_log(project: str) -> list[dict]:
@@ -793,7 +798,7 @@ def readable_execution(path: Path) -> str:
     return "\n\n".join("\n".join(e["lines"]).strip() for e in _file_entries(path))
 
 
-def add_note(project: str, ref: str, text: str, by: str = "coordinator") -> str:
+def add_note(project: str, ref: str, text: str, by: str = "coordinator", *, entry_id: str | None = None) -> str:
     text = _block(text)
     if not text:
         raise TrackError("A note needs the text: what was done, and where the result is")
@@ -804,8 +809,10 @@ def add_note(project: str, ref: str, text: str, by: str = "coordinator") -> str:
     n = generation(project)
     path = _writable(project, n) / f"EXECUTION_M{m}.md"
     prefix = f"P{n}_M{m}A{a} note "
-    k = max((int(e["id"][len(prefix):]) for e in _file_entries(path) if e["id"].startswith(prefix)), default=0) + 1
-    heading = f"{prefix}{k}"
+    if entry_id is None:
+        numbers = [e["id"][len(prefix):] for e in _file_entries(path) if e["id"].startswith(prefix)]
+        entry_id = str(max((int(n) for n in numbers if n.isdecimal()), default=0) + 1)
+    heading = f"{prefix}{entry_id}"
     lines = f"## {heading}  by: {by}\n{_when(time.time())}\n\n{text}".split("\n")
     _replace_entry(path, heading, "\n".join([_record(heading, lines), *lines]) + "\n", n, m)
     return heading

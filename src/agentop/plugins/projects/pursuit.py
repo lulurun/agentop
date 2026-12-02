@@ -59,11 +59,17 @@ def _events_path(project: str) -> Path:
     return _meta(project) / "events.jsonl"
 
 
-def load_tasks(project: str) -> list[dict]:
+def load_tasks(project: str, *, strict: bool = False) -> list[dict]:
     try:
         data = json.loads(_tasks_path(project).read_text())
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return []
+    except (OSError, ValueError) as exc:
+        if strict:
+            raise OSError(f"Cannot read {project} task records: {exc}") from exc
+        return []
+    if strict and (not isinstance(data, dict) or not isinstance(data.get("tasks"), list)):
+        raise OSError(f"Invalid {project} task records")
     return data.get("tasks", []) if isinstance(data, dict) else []
 
 
@@ -74,9 +80,17 @@ def _save_tasks(project: str, tasks: list[dict]) -> None:
 def log(project: str, kind: str, **fields) -> dict:
     event = {"at": time.time(), "kind": kind, **fields}
     _meta(project).mkdir(parents=True, exist_ok=True)
-    with open(_events_path(project), "a") as f:
-        f.write(json.dumps(event, ensure_ascii=False) + "\n")
+    _append_event(_events_path(project), event, durable="relay_event" in fields)
     return event
+
+
+def _append_event(path: Path, event: dict, *, durable: bool) -> None:
+    with open(path, "a") as f:
+        # A retry starts on its own line even if the previous process died mid-record.
+        f.write(("\n" if durable else "") + json.dumps(event, ensure_ascii=False) + "\n")
+        if durable:
+            f.flush()
+            os.fsync(f.fileno())
 
 
 def events(project: str, since: float = 0.0) -> list[dict]:
@@ -254,22 +268,25 @@ def awaiting_report(task: dict) -> bool:
     return task["status"] == "open" and task["rounds"][-1].get("reported_at") is None
 
 
-def _update(project: str, session: str, change, event: str, *, task_id: str | None = None) -> dict:
+def _update(project: str, session: str, change, event: str, *, task_id: str | None = None, relay_event: str | None = None) -> dict:
     with _locked(project):
-        tasks = load_tasks(project)
+        tasks = load_tasks(project, strict=relay_event is not None)
         task = next((t for t in tasks if t["status"] == "open"
                      and (t["id"] == task_id if task_id is not None else _is(t, session))), None)
         if task is None:
             raise PursuitError(f"{session} has no open task. agentop coordinator task list shows them")
         change(task)
+        if relay_event is not None:
+            task["relay_event"] = {"id": relay_event, "kind": event}
         _save_tasks(project, tasks)
-        track.on_task(project, task, event, [t for t in tasks if t["status"] == "open"])
+        if relay_event is None:
+            track.on_task(project, task, event, [t for t in tasks if t["status"] == "open"])
         return task
 
 
 def open_task(project: str, session: str, tool: str, cwd: str, goal: str, accept: list[str], artifact: str,
               action: str | None = None, model: str | None = None, brief: str = "", *,
-              dispatch: dict | None = None) -> dict:
+              dispatch: dict | None = None, relay_event: str | None = None) -> dict:
     """Record a new task before its session starts; with a track, its ID comes from the counter. Raises PursuitError."""
     goal = goal.strip()
     accept = [a.strip() for a in accept if a.strip()]
@@ -283,7 +300,7 @@ def open_task(project: str, session: str, tool: str, cwd: str, goal: str, accept
     with _locked(project):
         if not projects.exists(project):
             raise PursuitError(f"No project called {project}")
-        tasks = load_tasks(project)
+        tasks = load_tasks(project, strict=relay_event is not None)
         if close_request(project):
             raise PursuitError("No new task starts: project close is pending; drain existing tasks, then close")
         if any(t["status"] == "open" and t["session"].lower() == session.lower() for t in tasks):
@@ -320,14 +337,19 @@ def open_task(project: str, session: str, tool: str, cwd: str, goal: str, accept
             "opened_at": time.time(),
             "rounds": [{"sent_at": time.time()}],
         }
+        if relay_event is not None:
+            task["relay_event"] = {"id": relay_event, "kind": "open"}
         tasks.append(task)
         _save_tasks(project, tasks)
-        track.on_task(project, task, "open", [t for t in tasks if t["status"] == "open"])
-    log(project, "task.open", task=task["id"], session=session, tool=tool)
+        if relay_event is None:
+            track.on_task(project, task, "open", [t for t in tasks if t["status"] == "open"])
+    if relay_event is None:
+        log(project, "task.open", task=task["id"], session=session, tool=tool)
     return task
 
 
-def report(project: str, session: str, summary: str, blocked: bool = False, *, task_id: str | None = None) -> dict:
+def report(project: str, session: str, summary: str, blocked: bool = False, *, task_id: str | None = None,
+           relay_event: str | None = None, artifact_sha256: str | None = None) -> dict:
     """The session's result for the current round. Without `blocked`, its artifact must exist. Raises PursuitError."""
     if not summary.strip():
         raise PursuitError("A report needs a summary: what you did, and the evidence it works")
@@ -342,9 +364,12 @@ def report(project: str, session: str, summary: str, blocked: bool = False, *, t
                 f"The artifact {task['artifact']} does not exist. Write it, or report with --blocked and say what stops you"
             )
         current.update(reported_at=time.time(), summary=summary.strip(), blocked=blocked, artifact_present=present)
+        if artifact_sha256 is not None:
+            current["artifact_sha256"] = artifact_sha256
 
-    task = _update(project, session, change, "report", task_id=task_id)
-    log(project, "task.report", task=task["id"], session=task["session"], round=len(task["rounds"]), blocked=blocked)
+    task = _update(project, session, change, "report", task_id=task_id, relay_event=relay_event)
+    if relay_event is None:
+        log(project, "task.report", task=task["id"], session=task["session"], round=len(task["rounds"]), blocked=blocked)
     return task
 
 
@@ -356,7 +381,7 @@ def _reported(task: dict) -> None:
         )
 
 
-def accept(project: str, session: str, checked: str, *, task_id: str | None = None) -> dict:
+def accept(project: str, session: str, checked: str, *, task_id: str | None = None, relay_event: str | None = None) -> dict:
     """Accept the current round's result. Raises PursuitError."""
     if not checked.strip():
         raise PursuitError("Accepting needs --checked: what you verified yourself, against which criteria")
@@ -367,12 +392,13 @@ def accept(project: str, session: str, checked: str, *, task_id: str | None = No
             raise PursuitError(f"The artifact {task['artifact']} does not exist, so the result can't be accepted")
         task.update(status="accepted", closed_at=time.time(), checked=checked.strip())
 
-    task = _update(project, session, change, "accept", task_id=task_id)
-    log(project, "task.accept", task=task["id"], session=task["session"], rounds=len(task["rounds"]))
+    task = _update(project, session, change, "accept", task_id=task_id, relay_event=relay_event)
+    if relay_event is None:
+        log(project, "task.accept", task=task["id"], session=task["session"], rounds=len(task["rounds"]))
     return task
 
 
-def reject(project: str, session: str, feedback: str) -> dict:
+def reject(project: str, session: str, feedback: str, *, task_id: str | None = None, relay_event: str | None = None) -> dict:
     """Send the result back for another round. Raises PursuitError, also when the rounds are used up."""
     if not feedback.strip():
         raise PursuitError("Feedback is needed: which criterion failed, and what to change")
@@ -387,20 +413,22 @@ def reject(project: str, session: str, feedback: str) -> dict:
         task["rounds"][-1]["feedback"] = feedback.strip()
         task["rounds"].append({"sent_at": time.time()})
 
-    task = _update(project, session, change, "reject")
-    log(project, "task.reject", task=task["id"], session=task["session"], round=len(task["rounds"]) - 1)
+    task = _update(project, session, change, "reject", task_id=task_id, relay_event=relay_event)
+    if relay_event is None:
+        log(project, "task.reject", task=task["id"], session=task["session"], round=len(task["rounds"]) - 1)
     return task
 
 
-def fail(project: str, session: str, note: str) -> dict:
+def fail(project: str, session: str, note: str, *, task_id: str | None = None, relay_event: str | None = None) -> dict:
     if not note.strip():
         raise PursuitError("Failing needs --note: what is missing, and what you will do instead")
 
     def change(task):
         task.update(status="failed", closed_at=time.time(), note=note.strip())
 
-    task = _update(project, session, change, "fail")
-    log(project, "task.fail", task=task["id"], session=task["session"], rounds=len(task["rounds"]))
+    task = _update(project, session, change, "fail", task_id=task_id, relay_event=relay_event)
+    if relay_event is None:
+        log(project, "task.fail", task=task["id"], session=task["session"], rounds=len(task["rounds"]))
     return task
 
 

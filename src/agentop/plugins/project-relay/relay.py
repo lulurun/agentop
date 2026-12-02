@@ -1,4 +1,4 @@
-"""Role sessions and the initial approved plan for the Project Relay pilot."""
+"""Project Relay role sessions and persisted state."""
 
 from __future__ import annotations
 
@@ -7,18 +7,22 @@ import json
 from contextlib import contextmanager
 from dataclasses import asdict
 
-from agentop import agentclis, jsonfile, ops, projects, registry, starting
-from agentop.plugins.projects import track
+from agentop import agentclis, jsonfile, ops, paths, projects, registry, starting
+from agentop.plugin_manifest import read_flags
 from agentop.results import OpsError
 from agentop.tmux import Session
 
-REVISION = "P1R1"
 ROLE_NAMES = {"paxton": "Paxton", "fox": "Fox"}
 
 
 class Conflict(ValueError):
     pass
 
+
+def enabled() -> bool:
+    flags = read_flags(paths.state_dir() / 'plugins.json') or {}
+    flag = flags.get(projects.RELAY)
+    return isinstance(flag, dict) and flag.get('enabled') is True
 
 def catalog(include_absent: bool) -> list[dict]:
     installed = [agent.name for agent in agentclis.installed()]
@@ -42,17 +46,27 @@ def pair(tool: str, model: str | None) -> dict:
 
 
 @contextmanager
-def locked(project: str):
+def locked(project: str, *, wait: bool = True):
     with (projects.meta_dir(project) / "relay.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
         yield
 
 
 def state(project: str) -> dict:
     try:
-        return json.loads((projects.meta_dir(project) / "relay.json").read_text())
+        data = json.loads((projects.meta_dir(project) / "relay.json").read_text())
     except FileNotFoundError:
-        return {"roles": {}, "approved_revision": None, "executing_revision": None}
+        data = {"roles": {}, "approved_revision": None, "executing_revision": None}
+    except ValueError as exc:
+        raise OSError(f"Cannot read {project} Relay state: {exc}") from exc
+    for key in ("plans", "deliveries", "requests", "inbox", "decisions", "projected_tasks", "reviews"):
+        data.setdefault(key, {})
+    data.setdefault("events", [])
+    data.setdefault("run_state", "running" if data["executing_revision"] else "idle")
+    if data.get("plan"):
+        data["plans"].setdefault(data["approved_revision"], data.pop("plan"))
+        data.setdefault("track_revision", data["approved_revision"])
+    return data
 
 
 def save(project: str, data: dict) -> None:
@@ -78,8 +92,8 @@ def _orientation(project: dict, role: str) -> str:
     if role == "paxton":
         instructions = (
             "Discuss the direction and plan with the owner. After explicit approval, use `agentop project-relay "
-            "plan publish --help` to publish the initial plan. After the owner authorizes execution, run "
-            "`agentop project-relay run start --revision P1R1` to start Fox."
+            "plan draft save --help` to save a private draft and `plan publish --help` to approve a revision. "
+            "Use `run --help` for owner-authorized execution controls and `inbox list` to read passive updates."
         )
     else:
         instructions = (
@@ -87,7 +101,8 @@ def _orientation(project: dict, role: str) -> str:
             "Use `agentop project-relay agents` or `agentop project-relay task recommend --tier standard` "
             "to choose a Worker CLI and model for each approved action. Use `task start --help` for dispatch. "
             "After a Worker reports, inspect the saved artifact against its criteria and record your verification "
-            "with `agentop project-relay task accept`."
+            "with `agentop project-relay task accept`, `reject` or `fail`. End your turn with one of the "
+            "`agentop project-relay yield` commands. Read `status` again after a clear."
         )
     return f"You are {ROLE_NAMES[role]} for the Project Relay project {name}. The project folder is {folder}.\n\n{instructions}"
 
@@ -118,8 +133,6 @@ def ensure_role(project: dict, data: dict, role: str) -> dict:
     entry = {"session": session, "ready": False, "resume_from": resume,
              "oriented": can_resume and previous.get("oriented", False)}
     data["roles"][role] = entry
-    if role == "fox":
-        data["executing_revision"] = data["approved_revision"]
     save(name, data)
 
     params = start_params(selection)
@@ -149,53 +162,3 @@ def _items(value, field: str) -> list:
     if not isinstance(value, list) or not value:
         raise ValueError(f"{field} needs a nonempty list")
     return value
-
-
-def _object(value, fields: set[str], name: str) -> dict:
-    if not isinstance(value, dict) or set(value) != fields:
-        raise ValueError(f"{name} must contain {', '.join(sorted(fields))}")
-    return value
-
-
-def initial_plan(document, approval: str) -> dict:
-    document = _object(document, {"schema_version", "direction", "milestones"}, "plan")
-    if type(document["schema_version"]) is not int or document["schema_version"] != 1:
-        raise ValueError("schema_version must be 1")
-    milestones = []
-    for number, raw in enumerate(_items(document["milestones"], "milestones"), 1):
-        milestone = _object(raw, {"title", "actions"}, "milestone")
-        actions = []
-        for index, raw_action in enumerate(_items(milestone["actions"], "actions"), 1):
-            action = _object(raw_action, {"title", "goal", "acceptance"}, "action")
-            actions.append({"id": f"M{number}A{index}", "title": text(action["title"], "action title"),
-                            "goal": text(action["goal"], "goal"),
-                            "acceptance": [text(item, "criterion") for item in _items(action["acceptance"], "acceptance")]})
-        milestones.append({"id": f"M{number}", "title": text(milestone["title"], "milestone title"), "actions": actions})
-    return {"schema_version": 1, "revision": REVISION, "direction": text(document["direction"], "direction"),
-            "milestones": milestones, "approval": text(approval, "approval")}
-
-
-def publish(project: str, data: dict, approved: dict) -> None:
-    previous = data.get("plan")
-    if previous is not None:
-        if previous != approved:
-            raise Conflict(f"{REVISION} is already approved. The pilot supports one revision")
-        return
-    if track.generation(project) > 1:
-        raise Conflict("This Relay project already has a later track")
-
-    target = track.gen_dir(project, 1)
-    target.mkdir(parents=True, exist_ok=True)
-    track._sole_write(track.direction_path(project, 1), track._direction_file(1, approved["direction"]))
-    milestones = []
-    for m, milestone in enumerate(approved["milestones"], 1):
-        actions = [
-            {"m": m, "a": a, "title": track._one_line(action["title"], "Missing action title"), "status": "planned",
-             "links": "", "tail": "", "notes": []}
-            for a, action in enumerate(milestone["actions"], 1)
-        ]
-        milestones.append({"m": m, "title": track._one_line(milestone["title"], "Missing milestone title"),
-                           "status": "planned", "body": [], "actions": actions})
-    track.save_plan(project, {"head": track._plan_file(1).splitlines(), "milestones": milestones}, 1)
-    data.update(approved_revision=REVISION, plan=approved)
-    save(project, data)
