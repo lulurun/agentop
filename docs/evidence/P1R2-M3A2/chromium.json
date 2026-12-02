@@ -1,0 +1,299 @@
+{
+  "receipts": [
+    {
+      "label": "saved aliases",
+      "code": 0,
+      "result": {
+        "inventory": {
+          "connections": [
+            "Desk",
+            "Expired Desk",
+            "source-A"
+          ],
+          "projects": [],
+          "sessions": []
+        },
+        "request_id": "t9_j7uK6UqdLeiomscWqZmjAtNw2WoRzz6abBp79jkY",
+        "status": "listed",
+        "reason": "listed"
+      }
+    },
+    {
+      "label": "destination inventory",
+      "code": 0,
+      "result": {
+        "target": {
+          "connection": "Desk"
+        },
+        "inventory": {
+          "connections": [],
+          "projects": [
+            "default",
+            "relay-fixture",
+            "work"
+          ],
+          "sessions": [
+            {
+              "project": "default",
+              "session": "target-y-1583ku",
+              "name": "target-y"
+            },
+            {
+              "project": "work",
+              "session": "Coordinator-n1ed0j",
+              "name": "Coordinator"
+            },
+            {
+              "project": "work",
+              "session": "target-y-uv0m8v",
+              "name": "target-y"
+            },
+            {
+              "project": "relay-fixture",
+              "session": "Paxton-u8lhkl",
+              "name": "Paxton"
+            }
+          ]
+        },
+        "request_id": "gMaNxSu2hny6xvU2CYIItGzD2cjYJz1eD_Say9fHXCU",
+        "status": "listed",
+        "reason": "listed"
+      }
+    },
+    {
+      "label": "ambiguous session",
+      "code": 1,
+      "result": {
+        "target": {
+          "connection": "Desk"
+        },
+        "matches": [
+          "default/target-y (target-y-1583ku)",
+          "work/target-y (target-y-uv0m8v)"
+        ],
+        "request_id": "bz2I86oD2-aKxWybgD5UF0rtG3nXwA_XOLuigniFm34",
+        "status": "failed",
+        "reason": "ambiguous_target"
+      }
+    },
+    {
+      "label": "Unicode stdin",
+      "code": 0,
+      "result": {
+        "target": {
+          "connection": "Desk",
+          "project": "default",
+          "session": "target-y-1583ku",
+          "name": "target-y"
+        },
+        "request_id": "zSyXeZxBwYC9NpzT8KZOZJfNt_R7z6JWkFmgbJLJNc4",
+        "status": "submitted",
+        "reason": "submitted"
+      }
+    },
+    {
+      "label": "existing Coordinator",
+      "code": 0,
+      "result": {
+        "target": {
+          "connection": "Desk",
+          "project": "work",
+          "session": "Coordinator-n1ed0j",
+          "name": "Coordinator"
+        },
+        "request_id": "FTfhqh13BnhCB_oHepruNJZHFhys_NS-GSIr7XdJadc",
+        "status": "submitted",
+        "reason": "submitted"
+      }
+    },
+    {
+      "label": "existing Paxton",
+      "code": 0,
+      "result": {
+        "target": {
+          "connection": "Desk",
+          "project": "relay-fixture",
+          "session": "Paxton-u8lhkl",
+          "name": "Paxton"
+        },
+        "request_id": "3ZYO_LEybZgmRdUZUvFUdbHCAd65ytiuCdkC1bAKOxM",
+        "status": "submitted",
+        "reason": "submitted"
+      }
+    },
+    {
+      "label": "binary source file",
+      "code": 0,
+      "result": {
+        "target": {
+          "connection": "Desk",
+          "project": "default",
+          "session": "target-y-1583ku",
+          "name": "target-y"
+        },
+        "request_id": "3yAGzWChGXgMo95wFIlTYIDZyqmcfkvEqiYMsGNpmCc",
+        "status": "submitted",
+        "reason": "submitted"
+      }
+    },
+    {
+      "label": "unsafe terminal input",
+      "code": 1,
+      "result": {
+        "status": "failed",
+        "reason": "invalid_payload"
+      }
+    },
+    {
+      "label": "oversized prompt",
+      "code": 1,
+      "result": {
+        "status": "failed",
+        "reason": "invalid_payload"
+      }
+    },
+    {
+      "label": "oversized file",
+      "code": 1,
+      "result": {
+        "status": "failed",
+        "reason": "payload_too_large"
+      }
+    },
+    {
+      "label": "unmanaged target",
+      "code": 1,
+      "result": {
+        "target": {
+          "connection": "Desk",
+          "session": "claude-unmanaged-target",
+          "name": "claude-unmanaged-target"
+        },
+        "request_id": "0SR-23lBy_o7wNyLgmduMk5AEa35rcTaSe4X-6lfQks",
+        "status": "failed",
+        "reason": "target_not_writable"
+      }
+    },
+    {
+      "label": "expired saved credential",
+      "code": 1,
+      "result": {
+        "target": {
+          "connection": "Expired Desk"
+        },
+        "request_id": "tMASq2TsO0Hfb1Plkf2x1409jRuHoTzAuWxptHs-QW0",
+        "status": "failed",
+        "reason": "destination_signed_out"
+      }
+    },
+    {
+      "label": "TLS redirect to HTTP",
+      "code": 1,
+      "result": {
+        "target": {
+          "connection": "Desk"
+        },
+        "request_id": "l7fd5PNksZnwOc3vYp-GwZXJ09nJt_OZf6Z1fFH07RQ",
+        "status": "failed",
+        "reason": "destination_unavailable"
+      }
+    },
+    {
+      "label": "target changed after resolution",
+      "code": 1,
+      "result": {
+        "target": {
+          "connection": "Desk",
+          "project": "default",
+          "session": "target-y-1583ku",
+          "name": "target-y"
+        },
+        "request_id": "ql5lHR__RHuUY9Kkhk5RIW6RRGDEtIt09eMMaB9fVj8",
+        "status": "failed",
+        "reason": "stale_target"
+      }
+    },
+    {
+      "label": "lost destination response",
+      "code": 2,
+      "result": {
+        "target": {
+          "connection": "Desk",
+          "project": "default",
+          "session": "target-y-1583ku",
+          "name": "target-y"
+        },
+        "request_id": "iK2WiBQTG1CUHnkmFHokK3axx9yy7UqfqX2TK_5D8SY",
+        "status": "unknown",
+        "reason": "dispatch_unconfirmed"
+      }
+    },
+    {
+      "label": "lost dispatch grant",
+      "code": 2,
+      "result": {
+        "target": {
+          "connection": "Desk",
+          "project": "default",
+          "session": "target-y-1583ku",
+          "name": "target-y"
+        },
+        "request_id": "iOL-RHLR980-UMULgjNAewD4OK1lqu70ikbLHVFme98",
+        "status": "unknown",
+        "reason": "request_timed_out"
+      }
+    },
+    {
+      "label": "ambiguous alias",
+      "code": 1,
+      "result": {
+        "target": {
+          "connection": "Desk"
+        },
+        "request_id": "30Fz2wtYibOw3yXRIdfdSScRJkiwOtS7xGfprA4x-40",
+        "status": "failed",
+        "reason": "ambiguous_connection"
+      }
+    },
+    {
+      "label": "revoked destination client",
+      "code": 1,
+      "result": {
+        "target": {
+          "connection": "Desk"
+        },
+        "request_id": "Tc033GHv4gqRVJOsVQ69ubvi1qfTNNWVU-cCIVXqsiI",
+        "status": "failed",
+        "reason": "destination_signed_out"
+      }
+    }
+  ],
+  "exactStdinBytes": 63,
+  "binary": {
+    "bytes": 1024,
+    "sha256": "785b0751fc2c53dc14a4ce3d800e69ef9ce1009eb327ccf458afe09c242c26c9"
+  },
+  "crossClientClaim": 403,
+  "lostGrant": 1,
+  "duplicateGrant": 409,
+  "destinationPostsBeforeFaults": 4,
+  "lostDestinationResponse": {
+    "upstreamStatusCodes": [
+      200,
+      409,
+      409
+    ],
+    "terminalSubmissions": 1
+  },
+  "tls": {
+    "trustedWss": true,
+    "unknownAuthorityRejected": true,
+    "wrongHostnameRejected": true,
+    "downgradeRedirects": 1
+  },
+  "disabled": {
+    "cliExit": 1,
+    "ingressRemoved": true,
+    "oldRouteStatus": 404
+  }
+}
