@@ -5,7 +5,9 @@ agentop's own record of a project is in its `.project/` folder: project.json and
 
 from __future__ import annotations
 
+import fcntl
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -16,6 +18,7 @@ from agentop.paths import projects_dir
 DEFAULT = "default"
 CORE = "core"
 COORDINATOR = "Coordinator"
+RELAY = "project-relay"
 META_DIR = ".project"
 CODE_DIR = "code"
 LAYOUT_FILE = "layout.json"
@@ -77,17 +80,33 @@ def list_projects(owner: str | None = None) -> list[dict]:
     return sorted(found, key=lambda p: (p.get("created_at") or 0, p["name"]))
 
 
-def create(name: str, owner: str, welcome: str = "", instructions: str = "") -> dict:
+def create(name: str, owner: str, welcome: str = "", instructions: str = "", *,
+           fresh: bool = False, settings: dict | None = None) -> dict:
     """Make the folder and its record, or the record only on a closed project's kept folder. Raises ProjectError."""
     if not is_valid_name(name):
         raise ProjectError("A project's name is 1-96 lowercase letters, digits, '-' or '_', starting with a letter or digit")
-    if exists(name):
-        raise ProjectError(f"There is a project called {name} already")
-    meta_dir(name).mkdir(parents=True, exist_ok=True)
-    (folder(name) / CODE_DIR).mkdir(exist_ok=True)
-    record = {"owner": owner, "created_at": time.time(), "welcome": welcome, "instructions": instructions}
-    write_json_atomic(_meta_path(name), record)
-    return get(name)
+    root = projects_dir()
+    root.mkdir(parents=True, exist_ok=True)
+    fd = os.open(root, os.O_RDONLY)
+    try:
+        # A kept folder must not be adopted by another creator before its new record lands.
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        if exists(name):
+            raise ProjectError(f"There is a project called {name} already")
+        if fresh:
+            try:
+                folder(name).mkdir()
+            except FileExistsError:
+                raise ProjectError(f"There is already a folder for {name}") from None
+        meta_dir(name).mkdir(parents=True, exist_ok=True)
+        (folder(name) / CODE_DIR).mkdir(exist_ok=True)
+        record = {"owner": owner, "created_at": time.time(), "welcome": welcome, "instructions": instructions}
+        if settings is not None:
+            record["settings"] = settings
+        write_json_atomic(_meta_path(name), record)
+        return get(name)
+    finally:
+        os.close(fd)
 
 
 def adopt(name: str, owner: str, welcome: str = "", instructions: str = "") -> dict:
@@ -112,9 +131,9 @@ def fill_in(name: str, welcome: str, instructions: str) -> dict:
     return get(name)
 
 
-def has_coordinator(name: str) -> bool:
-    """The one difference between projects: `default` is driven by the owner, every other one by its Coordinator."""
-    return name != DEFAULT
+def has_coordinator(name: str, record: dict | None = None) -> bool:
+    """Whether the project uses the legacy Coordinator."""
+    return name != DEFAULT and (record if record is not None else get(name) or {}).get("owner") != RELAY
 
 
 def ensure_default() -> dict:

@@ -84,9 +84,9 @@ def _place(agent: AgentCli, name: str | None, short_name: str, project: str, rea
 
 
 def _launch_params(params: dict | None, cwd: str, project: str) -> dict:
-    """The owner's own sessions get remote control; a Coordinator's session outside its folder gets the folder."""
+    """Sessions outside a non-default project's folder get access to that folder."""
     params = dict(params or {})
-    if not projects.has_coordinator(project):
+    if project == projects.DEFAULT:
         params["remote_control"] = True
         return params
     folder = os.path.realpath(projects.folder(project))
@@ -108,7 +108,7 @@ def first_prompt(name: str, prompt: str, project: str | None = None, display_nam
     display_name = display_name or record.get("display_name") or _bare(name)
     agent = _agent(record.get("tool") or "")
     found = projects.get(project)
-    if found and projects.has_coordinator(project) and display_name != projects.COORDINATOR:
+    if found and projects.has_coordinator(project, found) and display_name != projects.COORDINATOR:
         prompt = f"{coordinator.member_header(found, display_name)}\n\n{prompt.strip()}"
     # Before the tool is ready, a paste is dropped without a word.
     time.sleep(agent.boot_seconds)
@@ -257,11 +257,13 @@ def resume_session(
     name: str | None = None,
     on_progress=None,
     project: str = projects.DEFAULT,
+    *,
+    params: dict | None = None,
 ) -> StartResult:
     """Resume a saved agent session in a new tmux window. Raises as start does."""
     agent = _agent(tool)
     name = _place(agent, name, short_name, project, False, True)
-    params = _launch_params(None, cwd, project)
+    params = _launch_params(params, cwd, project)
     return _record_start(
         tool,
         cwd,

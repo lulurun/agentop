@@ -254,10 +254,11 @@ def awaiting_report(task: dict) -> bool:
     return task["status"] == "open" and task["rounds"][-1].get("reported_at") is None
 
 
-def _update(project: str, session: str, change, event: str) -> dict:
+def _update(project: str, session: str, change, event: str, *, task_id: str | None = None) -> dict:
     with _locked(project):
         tasks = load_tasks(project)
-        task = next((t for t in tasks if t["status"] == "open" and _is(t, session)), None)
+        task = next((t for t in tasks if t["status"] == "open"
+                     and (t["id"] == task_id if task_id is not None else _is(t, session))), None)
         if task is None:
             raise PursuitError(f"{session} has no open task. agentop coordinator task list shows them")
         change(task)
@@ -267,7 +268,8 @@ def _update(project: str, session: str, change, event: str) -> dict:
 
 
 def open_task(project: str, session: str, tool: str, cwd: str, goal: str, accept: list[str], artifact: str,
-              action: str | None = None, model: str | None = None, brief: str = "") -> dict:
+              action: str | None = None, model: str | None = None, brief: str = "", *,
+              dispatch: dict | None = None) -> dict:
     """Record a new task before its session starts; with a track, its ID comes from the counter. Raises PursuitError."""
     goal = goal.strip()
     accept = [a.strip() for a in accept if a.strip()]
@@ -313,6 +315,7 @@ def open_task(project: str, session: str, tool: str, cwd: str, goal: str, accept
             "accept": accept,
             "artifact": artifact,
             **({"artifact_requested": requested} if requested != artifact else {}),
+            **({"dispatch": dispatch} if dispatch is not None else {}),
             "status": "open",
             "opened_at": time.time(),
             "rounds": [{"sent_at": time.time()}],
@@ -324,7 +327,7 @@ def open_task(project: str, session: str, tool: str, cwd: str, goal: str, accept
     return task
 
 
-def report(project: str, session: str, summary: str, blocked: bool = False) -> dict:
+def report(project: str, session: str, summary: str, blocked: bool = False, *, task_id: str | None = None) -> dict:
     """The session's result for the current round. Without `blocked`, its artifact must exist. Raises PursuitError."""
     if not summary.strip():
         raise PursuitError("A report needs a summary: what you did, and the evidence it works")
@@ -340,7 +343,7 @@ def report(project: str, session: str, summary: str, blocked: bool = False) -> d
             )
         current.update(reported_at=time.time(), summary=summary.strip(), blocked=blocked, artifact_present=present)
 
-    task = _update(project, session, change, "report")
+    task = _update(project, session, change, "report", task_id=task_id)
     log(project, "task.report", task=task["id"], session=task["session"], round=len(task["rounds"]), blocked=blocked)
     return task
 
@@ -353,7 +356,7 @@ def _reported(task: dict) -> None:
         )
 
 
-def accept(project: str, session: str, checked: str) -> dict:
+def accept(project: str, session: str, checked: str, *, task_id: str | None = None) -> dict:
     """Accept the current round's result. Raises PursuitError."""
     if not checked.strip():
         raise PursuitError("Accepting needs --checked: what you verified yourself, against which criteria")
@@ -364,7 +367,7 @@ def accept(project: str, session: str, checked: str) -> dict:
             raise PursuitError(f"The artifact {task['artifact']} does not exist, so the result can't be accepted")
         task.update(status="accepted", closed_at=time.time(), checked=checked.strip())
 
-    task = _update(project, session, change, "accept")
+    task = _update(project, session, change, "accept", task_id=task_id)
     log(project, "task.accept", task=task["id"], session=task["session"], rounds=len(task["rounds"]))
     return task
 

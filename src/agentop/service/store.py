@@ -574,11 +574,13 @@ class SessionStore:
         """
         if tool is not None:
             self.check_coordinator_tool(project, tool, available)
-        if not projects.has_coordinator(project):
+        if project == projects.DEFAULT:
             raise StoreError(400, f"The {project} project has no Coordinator")
         found = await asyncio.to_thread(projects.get, project)
         if found is None:
             raise StoreError(404, f"No project called {project}")
+        if not projects.has_coordinator(project, found):
+            raise StoreError(400, f"The {project} project has no Coordinator")
         name = projects.COORDINATOR
         running = self.running_coordinator(project)
         if running:
