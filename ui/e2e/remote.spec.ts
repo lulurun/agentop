@@ -130,8 +130,19 @@ test("the app loaded through the proxy over plain HTTP works, and refuses to add
 
   await page.goto(`http://${lanAddress}:${proxy.port}/agentop/#token=${devhost.token}`);
   expect(await page.evaluate(() => isSecureContext)).toBe(false);
+  await expect(page.locator(".link-connected")).toBeVisible();
+  const headers = await page.evaluate(() => ({
+    Authorization: `Bearer ${JSON.parse(localStorage.getItem("agentop.connections") ?? "[]")[0].token}`,
+  }));
+  const enabled = await page.request.patch(`${devhost.url}/api/v2/plugins/remote-bridge`, {
+    headers, data: { enabled: true },
+  });
+  expect(enabled.ok()).toBe(true);
+  await page.reload();
+  const terminalSocket = page.waitForEvent("websocket", (socket) => new URL(socket.url()).pathname.endsWith("/terminal"));
   await startSession(page, devhost, "plain-http");
   await expect(terminalText(page)).toContainText("fake agent ready", { timeout: 15_000 });
+  expect(new URL((await terminalSocket).url()).searchParams.has("attachment")).toBe(false);
 
   await page.locator(".switcher-current").click();
   await page.getByRole("menuitem", { name: "Connect to a service" }).click();

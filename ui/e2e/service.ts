@@ -31,6 +31,26 @@ touch ${root}/updating
 
 const PYTHON = process.env.AGENTOP_E2E_PYTHON ?? `${process.env.HOME}/.pyenv/versions/3.13.9/bin/python`;
 
+const RECORDING_AGENT = `#!${PYTHON}
+import base64, json, os, sys, tty
+from pathlib import Path
+
+tty.setraw(0)
+session_dir = Path.home() / ".claude/sessions"
+session_dir.mkdir(parents=True, exist_ok=True)
+(session_dir / f"{os.getpid()}.json").write_text(json.dumps({"sessionId": f"fake-{os.getpid()}"}))
+output = Path.home() / f"terminal-{os.getpid()}.jsonl"
+output.touch()
+os.write(1, b"\\x1b[?2004hfake agent ready\\r\\nshift+tab to cycle\\r\\n")
+pending = b""
+with output.open("a", buffering=1) as log:
+    while chunk := os.read(0, 4096):
+        pending += chunk
+        while b"\\x1b[201~\\r" in pending:
+            frame, pending = pending.split(b"\\x1b[201~\\r", 1)
+            log.write(json.dumps(base64.b64encode(frame + b"\\x1b[201~\\r").decode()) + "\\n")
+`;
+
 // Workers running at once each get their own block of ports.
 let nextPort = 19800 + Number(process.env.TEST_PARALLEL_INDEX ?? 0) * 500 + Math.floor(Math.random() * 400);
 
@@ -138,6 +158,30 @@ export class Service {
     return execFileSync(PYTHON, ["-m", "agentop.cli", ...args], {
       encoding: "utf8", env: { ...this.env(), TMUX: "", TMUX_PANE: pane },
     });
+  }
+
+  recordingAgents() {
+    for (const tool of ["claude", "codex"]) {
+      writeFileSync(join(this.root, "bin", tool), RECORDING_AGENT);
+    }
+    return this;
+  }
+
+  runFromPane(session: string, args: string[], stdin: Buffer = Buffer.alloc(0)) {
+    const directory = mkdtempSync(join(this.root, "cli-"));
+    const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
+    const input = join(directory, "in");
+    const output = join(directory, "out");
+    const error = join(directory, "err");
+    const done = join(directory, "exit");
+    writeFileSync(input, stdin);
+    const command = [PYTHON, "-m", "agentop.cli", ...args].map(quote).join(" ");
+    this.tmux("new-window", "-d", "-t", `=${session}:`,
+      `${command} <${quote(input)} >${quote(output)} 2>${quote(error)}; echo $? >${quote(done)}`);
+    return () => {
+      if (!existsSync(done) || !readFileSync(done, "utf8").trim()) return undefined;
+      return { code: Number(readFileSync(done, "utf8")), stdout: readFileSync(output, "utf8"), stderr: readFileSync(error, "utf8") };
+    };
   }
 
   async stop() {
