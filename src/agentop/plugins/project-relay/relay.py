@@ -162,3 +162,24 @@ def _items(value, field: str) -> list:
     if not isinstance(value, list) or not value:
         raise ValueError(f"{field} needs a nonempty list")
     return value
+
+
+def create_project(name: str, selections: dict, *, caller: tuple | None = None) -> dict:
+    """Create or recover Paxton; a None caller represents the external owner."""
+    if name == projects.DEFAULT or not projects.is_valid_name(name):
+        raise ValueError("Choose a non-default project name (1–96 lowercase letters, digits, '-' or '_')")
+    settings = {role: pair(selections[role]["tool"], selections[role].get("model"))
+                for role in ROLE_NAMES}
+    if caller:
+        raise Conflict("Create or recover Paxton from outside a managed session")
+    project = projects.get(name)
+    if project is None:
+        project = projects.create(name, projects.RELAY, fresh=True, settings=settings)
+    if project.get("owner") != projects.RELAY or project.get("settings") != settings:
+        raise Conflict(f"{name} is already in use with different project settings")
+    with locked(name):
+        data = state(name)
+        if data["run_state"] == "closed":
+            raise Conflict(f"{name} is closed; use status to inspect its records")
+        paxton = ensure_role(project, data, "paxton")
+    return {"project": name, "folder": project["folder"], "selections": settings, "paxton_session": paxton["session"]}

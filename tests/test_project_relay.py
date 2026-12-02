@@ -905,3 +905,68 @@ def test_next_run_wakes_existing_fox_once(local, monkeypatch, clear, defer_deliv
     assert 'Paxton started revision P1R2' in local.messages[p.fox][-1]
     assert 'agentop project-relay status' in local.messages[p.fox][-1]
     assert [launch.name for launch in local.launches if launch.role == 'Fox'] == [p.fox]
+
+
+def test_owner_http_routes_share_creation_and_keep_reads_passive(local, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from agentop.plugin_manifest import DEFAULT_ROOT
+    from agentop.service.app import create_app
+    from agentop.service.config import Settings
+    from agentop.service.identity import Identity
+    from agentop.service.plugins import PluginHost
+    from tests.conftest import signed_in
+    from tests.test_plugins import QuietStore
+
+    store = QuietStore()
+    host = PluginHost(store, roots=[DEFAULT_ROOT], data_dir=paths.data_dir())
+    monkeypatch.setattr(host, '_folders', lambda: [DEFAULT_ROOT / 'project-relay', DEFAULT_ROOT / 'projects'])
+    app = create_app(Settings(), Identity('service-token', 'iid', 'test'), store, host,
+                     clients=signed_in('test-token'))
+    auth = {'Authorization': 'Bearer test-token'}
+    base = '/api/v2/plugins/project-relay'
+    body = {'name': 'pilot', 'paxton': {'tool': 'codex', 'model': 'GPT-6.2-Sol'},
+            'fox': {'tool': 'claude', 'model': None}}
+    with TestClient(app) as client:
+        assert client.get(f'{base}/agents', headers=auth).status_code == 404
+        enabled = client.patch('/api/v2/plugins/project-relay', json={'enabled': True}, headers=auth)
+        assert enabled.status_code == 200, enabled.text
+        assert enabled.json()['ui'] == ['feature']
+        assert client.get(f'{base}/agents').status_code == 401
+        agents = client.get(f'{base}/agents', headers=auth).json()
+        assert {row['tool'] for row in agents} == {'codex', 'claude'}
+        for change in ({'name': 'default'}, {'fox': {'tool': 'antigravity'}},
+                       {'fox': {'tool': 'claude', 'model': 'no-such-model'}}):
+            bad = client.post(f'{base}/projects', json={**body, **change}, headers=auth)
+            assert bad.status_code == 400, bad.text
+        assert not projects.exists('pilot')
+        assert client.post(f'{base}/projects', json={**body, 'command': 'run start'}, headers=auth).status_code == 422
+        # A service inherited from a managed shell still represents its authenticated owner.
+        projects.create('legacy', 'projects')
+        registry.upsert_session('owner-session', {'managed': True, 'project': 'legacy', 'display_name': 'Worker'})
+        local.here.session = 'owner-session'
+        before = ops.current_session()
+        created = client.post(f'{base}/projects', json=body, headers=auth)
+        assert created.status_code == 201, created.text
+        assert ops.current_session() == before
+        assert [launch.role for launch in local.launches] == ['Paxton']
+        assert created.json()['selections']['fox']['model'] is None
+        assert client.post(f'{base}/projects', json=body, headers=auth).json()['paxton_session'] == created.json()['paxton_session']
+        assert client.post(f'{base}/projects', json={**body, 'fox': {'tool': 'codex'}}, headers=auth).status_code == 409
+        assert [p['name'] for p in client.get(f'{base}/projects', headers=auth).json()] == ['pilot']
+        assert [p['name'] for p in client.get('/api/v2/plugins/projects/projects', headers=auth).json()] == ['legacy']
+        for suffix in ('status', 'progress'):
+            assert client.get(f'{base}/projects/pilot/{suffix}', headers=auth).status_code == 200
+            assert client.get(f'{base}/projects/legacy/{suffix}', headers=auth).status_code == 404
+            assert client.get(f'{base}/projects/missing/{suffix}', headers=auth).status_code == 404
+        assert client.get('/api/v2/plugins/projects/projects/pilot/progress', headers=auth).status_code == 404
+        assert client.get(f'{base}/projects/pilot/progress?generation=0', headers=auth).status_code == 422
+        local.here.session = None
+        local.run('project-relay', 'status', '--project', 'pilot', '--json')
+        assert [launch.role for launch in local.launches] == ['Paxton']
+        local.here.fail_prompt = True
+        failed = client.post(f'{base}/projects', json={**body, 'name': 'launch-error'}, headers=auth)
+        assert failed.status_code == 502 and 'simulated missing prompt' in failed.json()['detail']
+        local.here.fail_prompt = False
+        assert client.patch('/api/v2/plugins/project-relay', json={'enabled': False}, headers=auth).status_code == 200
+        assert client.get(f'{base}/projects/pilot/status', headers=auth).status_code == 404

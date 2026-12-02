@@ -310,6 +310,28 @@ describe("Progress Viewer", () => {
     expect(container.textContent).toContain("No track yet: this project keeps its state outside track/.");
   });
 
+  it("opens Relay results in the Relay owner even after a service switch", async () => {
+    const original = useApp.getState();
+    const openTabIn = vi.fn();
+    act(() => useApp.setState({ activeId: "relay-service", openTabIn }));
+    try {
+      act(() => root.render(createElement(ProgressViewer, { plugin: { ...plugin, id: "project-relay" }, project: "pilot" })));
+      calls[0].resolve(progress({ project: "pilot", actions: [{ ref: "M1A1", title: "Proof", status: "done", results: [
+        { name: "proof.md", path: "results/proof.md", task: null, kind: "supporting", size: 10, problem: null },
+      ] }] }));
+      await settle();
+      act(() => useApp.setState({ activeId: "other-service" }));
+      click(byText("button", "proof.md"));
+      expect(openTabIn).toHaveBeenCalledWith(
+        { connection: "relay-service", feature: "plugin:project-relay", project: "pilot" },
+        { kind: "file", file: { sessionId: "pilot", source: "project", path: "results/proof.md" } },
+        expect.any(String), "replace",
+      );
+    } finally {
+      act(() => useApp.setState(original));
+    }
+  });
+
   it("lists each action's results beneath it and opens a text result in this project's view", async () => {
     const original = useApp.getState();
     const openTabIn = vi.fn();

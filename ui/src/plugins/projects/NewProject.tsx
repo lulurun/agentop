@@ -62,10 +62,10 @@ export function NewProject({ plugin }: { plugin: PluginContext }) {
       return;
     }
     updateDraft(owner.connection, { name: "", busy: false, error: "" });
+    await listing.load(plugin, owner.connection).catch(() => undefined);
     const app = useApp.getState();
     app.closeTabsIn(owner, isCreator);
     if (app.activeId !== owner.connection) return;
-    await listing.load(plugin).catch(() => undefined);
     if (isShown(useApp.getState(), owner)) await openProject(owner.connection, wanted, true);
   }
 

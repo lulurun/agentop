@@ -4,6 +4,9 @@ def register(api) -> None:
     from agentop import projects
 
     from . import recovery, relay, workflow
+    from .http import register_routes
+
+    register_routes(api)
 
     def tick():
         for project in projects.list_projects(projects.RELAY):

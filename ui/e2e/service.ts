@@ -115,7 +115,10 @@ export class Service {
   }
 
   async start() {
-    this.process = spawn(PYTHON, ["-m", "agentop.cli", "serve", "--port", String(this.port), "--name", this.name], {
+    const command = process.env.AGENTOP_E2E_WEB_DIR
+      ? ["-c", "import os; from pathlib import Path; import agentop.service.app as app; app._WEB_DIR = Path(os.environ['AGENTOP_E2E_WEB_DIR']); from agentop.cli import main; main()"]
+      : ["-m", "agentop.cli"];
+    this.process = spawn(PYTHON, [...command, "serve", "--port", String(this.port), "--name", this.name], {
       env: this.env(),
       stdio: "ignore",
     });
@@ -128,6 +131,13 @@ export class Service {
       await new Promise((r) => setTimeout(r, 100));
     }
     throw new Error("service did not start");
+  }
+
+  cli(args: string[], session?: string): string {
+    const pane = session ? this.tmux("display-message", "-p", "-t", `=${session}:`, "#{pane_id}").trim() : "";
+    return execFileSync(PYTHON, ["-m", "agentop.cli", ...args], {
+      encoding: "utf8", env: { ...this.env(), TMUX: "", TMUX_PANE: pane },
+    });
   }
 
   async stop() {

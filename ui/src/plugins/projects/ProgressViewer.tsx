@@ -9,7 +9,6 @@ import {
   actionCompletion, byAction, byLatestClosure, canOpen, chosenAfter, latestOnly, pick, progressPath, resultMeta, stateLabel, when,
   type ActionGroup, type Choice, type NoteRow, type Progress, type ResultFile, type TaskRow,
 } from "./progress";
-import { FEATURE } from "./state";
 
 const Markdown = lazy(() => import("./Markdown"));
 
@@ -243,7 +242,7 @@ export function ProgressViewer({ plugin, project }: { plugin: PluginContext; pro
   choiceRef.current = choice;
   // The view this viewer was opened in, so a result opens among this project's tabs on this service, whatever is shown later.
   const connection = useRef(useApp.getState().activeId).current;
-  const owner = useMemo((): ViewOwner => ({ connection, feature: FEATURE, project }), [connection, project]);
+  const owner = useMemo((): ViewOwner => ({ connection, feature: `plugin:${plugin.id}`, project }), [connection, plugin.id, project]);
   const area = useArea();
   const openTabIn = useApp((s) => s.openTabIn);
   const openResult = useCallback(
@@ -338,7 +337,7 @@ export function ProgressViewer({ plugin, project }: { plugin: PluginContext; pro
       )}
       {data && !data.missing.track && (
         <>
-          <Section id={`projects:progress:${project}:direction`} title={`Direction ${data.generation}`}>
+          <Section id={`${plugin.id}:progress:${project}:direction`} title={`Direction ${data.generation}`}>
             {data.direction == null ? (
               <p className="detail-empty">DIRECTION.md is missing from track/{data.generation}.</p>
             ) : (
@@ -348,10 +347,10 @@ export function ProgressViewer({ plugin, project }: { plugin: PluginContext; pro
               </>
             )}
           </Section>
-          <Section id={`projects:progress:${project}:plan`} title="Plan">
+          <Section id={`${plugin.id}:progress:${project}:plan`} title="Plan">
             {data.plan == null ? <p className="detail-empty">PLAN.md is missing from track/{data.generation}.</p> : <Doc text={data.plan} />}
           </Section>
-          <Section id={`projects:progress:${project}:execution`} title="Executions">
+          <Section id={`${plugin.id}:progress:${project}:execution`} title="Executions">
             <Executions data={data} onOpen={openResult} expanded={expanded} toggle={toggle} />
           </Section>
         </>

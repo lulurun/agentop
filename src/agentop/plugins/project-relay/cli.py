@@ -218,24 +218,10 @@ def recommend(args) -> dict:
 
 
 def create(args) -> dict:
-    name = args.name
-    if name == projects.DEFAULT or not projects.is_valid_name(name):
-        raise ValueError("Choose a non-default project name (1–96 lowercase letters, digits, '-' or '_')")
-    settings = {role: relay.pair(getattr(args, f"{role}_tool"), getattr(args, f"{role}_model"))
-                for role in relay.ROLE_NAMES}
-    if ops.current_session():
-        raise relay.Conflict("Create or recover Paxton from outside a managed session")
-    project = projects.get(name)
-    if project is None:
-        project = projects.create(name, projects.RELAY, fresh=True, settings=settings)
-    if project.get("owner") != projects.RELAY or project.get("settings") != settings:
-        raise relay.Conflict(f"{name} is already in use with different project settings")
-    with relay.locked(name):
-        data = relay.state(name)
-        if data["run_state"] == "closed":
-            raise relay.Conflict(f"{name} is closed; use status to inspect its records")
-        paxton = relay.ensure_role(project, data, "paxton")
-    return {"project": name, "folder": project["folder"], "selections": settings, "paxton_session": paxton["session"]}
+    return relay.create_project(args.name, {
+        role: {"tool": getattr(args, f"{role}_tool"), "model": getattr(args, f"{role}_model")}
+        for role in relay.ROLE_NAMES
+    }, caller=ops.current_session())
 
 
 def _document(path):
@@ -446,6 +432,10 @@ def _task_view(task, data):
 
 def status(args):
     project, _ = _project(args)
+    return project_status(project)
+
+
+def project_status(project: dict) -> dict:
     name = project['name']
     with relay.locked(name):
         data = relay.state(name)

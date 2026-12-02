@@ -156,6 +156,18 @@ The owner's own projects. Each has a goal and a Coordinator session the owner ta
 
 Routes: `GET`, `POST /projects`, `DELETE /projects/{name}`, `POST /projects/{name}/coordinator`, `GET /projects/{name}/pursuit`.
 
+### Project Relay (`project-relay`)
+
+Off by default. When enabled, **Project Relay** appears beside Projects in the feature nav. It shares Projects' layout and visual components, with its own project list, creation draft, scopes and tabs. A Relay project always has **Paxton: <name>** in the left area and **Progress: <name>** in the right. Its session sidebar, terminals, details, history and result files use the existing components. Projects does not list Relay projects.
+
+New project takes independent Paxton and Fox tool/model selections from Relay's installed-agent catalog, including **Configured default** for each model. Creation validates both pairs, saves the selections and creates only Paxton. Browsing, switching projects and opening Progress Viewer never starts a role. Paxton starts Fox with the existing approved-plan `agentop project-relay run start` command; Fox then appears as an ordinary project session. Details also shows saved role selections, run state and a passive unread-inbox count, refreshed every five seconds.
+
+Authenticated plugin routes use the same operations as the Relay commands, without a shell dispatcher. `POST /projects` takes `{name, paxton: {tool, model}, fox: {tool, model}}`. Its caller is the signed-in external owner even if the service inherited a managed shell; CLI creation still rejects managed-session callers. Invalid selections answer 400, lifecycle conflicts 409, launch or filesystem errors 502, and malformed request bodies 422. Read routes check Relay ownership; a missing or foreign project answers 404. Plugin disable gates every route with 404 and removes the UI.
+
+Routes: `GET /agents`, `GET`, `POST /projects`, `GET /projects/{name}/status`, `GET /projects/{name}/progress?generation=<n>`. Progress reads the existing Projects progress model through Relay's own ownership check. The core project-layout and file-viewer mechanisms remain shared; each project has one owner and its own folder.
+
+This UI does not implement a plan editor, approval controls, execution controls or decision/inbox management. Those remain Relay commands in the role terminals. Input Reception keeps its generic behavior; Relay-specific planning-context restoration and a complete real-agent lifecycle pilot are not verified by this UI slice. The passive count does not acknowledge inbox entries or answer decisions.
+
 ### Dialogues (`dialogue`)
 
 Two agents work together on one task. An orchestrator passes messages between them, following a scenario. The Dialogues feature starts them with a wizard that fills in the scenario's brief, and shows both agents side by side (live and read-only while running, as transcripts after), with stats and artifacts on the right. Each dialogue is a project with its own Coordinator. `agentop dialogue` starts and manages them too. See [0_12_02_dialogue.md](0_12_02_dialogue.md).
