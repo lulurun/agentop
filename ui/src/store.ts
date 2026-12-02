@@ -624,7 +624,7 @@ export function useActiveClient(): ServiceClient {
   const url = useApp((s) => activeConnection(s)?.url ?? "");
   const signedIn = useApp((s) => !!activeConnection(s)?.token);
   return useMemo(
-    () => new ServiceClient(url, () => useApp.getState().connections.find((c) => c.id === id)?.token ?? ""),
+    () => new ServiceClient(url, () => useApp.getState().connections.find((c) => c.id === id && c.url === url)?.token ?? ""),
     // signedIn: signing in or out is a different client, so what it shows loads again.
     [id, url, signedIn],
   );

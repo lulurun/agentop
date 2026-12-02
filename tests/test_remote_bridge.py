@@ -1,0 +1,245 @@
+"""Private browser leases and local peer ingress, using isolated tmux."""
+from __future__ import annotations
+
+import asyncio
+import importlib
+import json
+import os
+import shlex
+import socket
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+from starlette.requests import HTTPConnection
+
+from agentop import tmux
+from agentop.service.api.transport import encrypted_or_loopback
+from agentop.service.app import create_app
+from agentop.service.config import Settings
+from agentop.service.identity import Identity
+from agentop.service.plugins import DEFAULT_ROOT, PluginHost
+from tests.conftest import signed_in
+from tests.test_plugins import QuietStore
+
+pytestmark = pytest.mark.skipif(not hasattr(socket, "SO_PEERCRED"), reason="Linux peer credentials")
+
+ROOT = "/api/v2"
+BRIDGE = ROOT + "/plugins/remote-bridge/sessions/sid"
+ADMIN = ROOT + "/plugins/remote-bridge"
+OWNER = {"Authorization": "Bearer owner"}
+
+
+def eventually(fn):
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        result = fn()
+        if result:
+            return result
+        time.sleep(0.025)
+    raise AssertionError("Bridge condition timed out")
+
+
+@pytest.fixture
+def service(tmux_server, tmp_path):
+    assert tmux.Session.new("source", str(tmp_path))
+    store = QuietStore()
+    store.set_rows({"sid": {
+        "id": "sid", "managed": True, "status": "running", "tmux": {"session": "source"},
+    }})
+    clients = signed_in("owner")
+    _, other = clients.add("other", 3600, None)
+    host = PluginHost(store, roots=[DEFAULT_ROOT])
+    app = create_app(Settings(), Identity("test", "test", "test"), store, host, clients=clients)
+    with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as http:
+        yield http, {"Authorization": f"Bearer {other}"}, tmp_path
+
+
+def enable(http):
+    result = http.patch(ADMIN, headers=OWNER, json={"enabled": True})
+    assert result.json()["state"] == "enabled", result.text
+    path = importlib.import_module("agentop.plugins.remote-bridge.protocol").socket_path()
+    eventually(path.exists)
+
+
+def proof(http, headers=OWNER):
+    response = http.post(ROOT + "/tickets", headers=headers, json={"purpose": "terminal", "session_id": "sid"})
+    ticket = response.json()["ticket"]
+    url = f"ws://127.0.0.1{ROOT}/ws/sessions/sid/terminal?attachment=true&ticket={ticket}"
+    with http.websocket_connect(url) as terminal:
+        offer = terminal.receive_json()
+        assert offer["type"] == "attachment"
+        return {"proof": offer["proof"]}
+
+
+def bind(http):
+    response = http.post(BRIDGE + "/attach", headers=OWNER, json=proof(http))
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "no-store"
+    return response.json()
+
+
+def start_source(tmp_path, *, replay=None):
+    output = tmp_path / f"result-{time.monotonic_ns()}.json"
+    call = r"""
+import importlib, json, socket, sys
+from pathlib import Path
+
+package = 'agentop.plugins.remote-bridge.'
+payload = {'op': 'fake', 'text': '私的な prompt\n$HOME'}
+if sys.argv[2]:
+    p = importlib.import_module(package + 'protocol')
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+        connection.connect(str(p.socket_path()))
+        with connection.makefile('rb') as reader:
+            assert p.read_frame(reader.readline())['status'] == 'ready'
+            connection.sendall(p.frame({'request_id': sys.argv[2], 'payload': payload}))
+            outcome = p.read_frame(reader.readline())
+else:
+    outcome = importlib.import_module(package + 'client').submit(payload)
+Path(sys.argv[1]).write_text(json.dumps(outcome))
+"""
+    argv = ["env", f"PYTHONPATH={Path('src').resolve()}", f"AGENTOP_HOME={os.environ['AGENTOP_HOME']}",
+            sys.executable, "-c", call, str(output), replay or ""]
+    result = tmux.run("new-window", "-d", "-t", "source:", shlex.join(argv), text=True)
+    assert result.returncode == 0, result.stderr
+    return lambda: json.loads(eventually(lambda: output.read_text() if output.is_file() else ""))
+
+
+def claim(http, lease):
+    response = http.post(BRIDGE + "/claim", headers=OWNER, json=lease)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def finish_work(http, lease, work, action, **body):
+    return http.post(f"{BRIDGE}/requests/{work['request_id']}/{action}", headers=OWNER, json={**lease, **body})
+
+
+@pytest.mark.parametrize("scheme,host,peer,allowed", [
+    ("http", "localhost", "127.0.0.1", True),
+    ("ws", "[::1]", "::1", True),
+    ("http", "remote.example", "127.0.0.1", False),
+    ("ws", "127.0.0.1", "192.0.2.5", False),
+    ("https", "remote.example", "192.0.2.5", True),
+    ("wss", "remote.example", "192.0.2.5", True),
+])
+def test_transport_requires_encryption_outside_loopback(scheme, host, peer, allowed):
+    connection = HTTPConnection({
+        "type": "websocket" if scheme.startswith("ws") else "http",
+        "scheme": scheme,
+        "path": "/",
+        "headers": [(b"host", host.encode())],
+        "client": (peer, 50000),
+    })
+    assert encrypted_or_loopback(connection) is allowed
+
+
+def test_verified_ingress_and_exclusive_private_attachment(service, monkeypatch):
+    http, other, tmp_path = service
+    plugins = http.get(ADMIN.rsplit("/", 1)[0], headers=OWNER).json()
+    assert next(item for item in plugins if item["id"] == "remote-bridge")["state"] == "disabled"
+    assert http.post(BRIDGE + "/claim", headers=OWNER, json={}).status_code == 404
+    enable(http)
+    offer = proof(http)
+    assert http.post(BRIDGE + "/attach", headers=other, json=offer).status_code == 403
+    lease = http.post(BRIDGE + "/attach", headers=OWNER, json=offer).json()
+    assert http.post(BRIDGE + "/attach", headers=OWNER, json=offer).status_code == 403
+    assert http.post(BRIDGE + "/attach", headers=other, json=proof(http, other)).status_code == 409
+    assert http.post(BRIDGE + "/attach", headers=OWNER, json=proof(http)).status_code == 409
+
+    pane = tmux.Session.list_panes("source", "#{pane_id}")[0]
+    monkeypatch.setenv("TMUX_PANE", pane)
+    submit = importlib.import_module("agentop.plugins.remote-bridge.client").submit
+    assert submit({"text": "spoofed"}) == {"status": "failed", "reason": "unverified_source_session"}
+
+    outcome = start_source(tmp_path)
+    assert http.post(BRIDGE + "/claim", headers=other, json=lease).status_code == 403
+    assert http.post(BRIDGE + "/claim", headers=OWNER, json={"capability": "a" * 43}).status_code == 403
+    assert http.post(BRIDGE + "/claim", json=lease).status_code == 401
+    assert http.post("http://remote.example" + BRIDGE + "/claim", headers=OWNER, json=lease).status_code == 403
+    def concurrent_claim():
+        with ThreadPoolExecutor(2) as pool:
+            responses = list(pool.map(lambda _: claim(http, lease), range(2)))
+        claimed = [response for response in responses if response is not None]
+        assert len(claimed) <= 1
+        return claimed[0] if claimed else None
+
+    work = eventually(concurrent_claim)
+    assert work["payload"] == {"op": "fake", "text": "私的な prompt\n$HOME"}
+    assert claim(http, lease) is None
+    for action in ("dispatch", "receipt"):
+        assert http.post(f"{BRIDGE}/requests/{work['request_id']}/{action}", headers=other, json={
+            **lease, "status": "submitted", "reason": "submitted",
+        }).status_code == 403
+
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(lambda _: finish_work(http, lease, work, "dispatch").status_code, range(2)))
+    assert sorted(results) == [200, 409]
+    receipt = {"status": "submitted", "reason": "submitted"}
+    assert finish_work(http, lease, work, "receipt", **receipt).status_code == 200
+    assert finish_work(http, lease, work, "receipt", **receipt).status_code == 409
+    assert outcome() == {**receipt, "request_id": work["request_id"]}
+    assert start_source(tmp_path, replay=work["request_id"])()["reason"] == "invalid_or_incomplete_submission"
+    assert claim(http, lease) is None
+
+
+@pytest.mark.parametrize("action,phase,status,reason", [
+    ("release", "claimed", "failed", "client_disconnected"),
+    ("release", "dispatching", "unknown", "client_disconnected"),
+    ("disable", "claimed", "failed", "bridge_disabled_or_stopped"),
+    ("disable", "dispatching", "unknown", "bridge_disabled_or_stopped"),
+])
+def test_disconnect_disable_and_reconnect(service, action, phase, status, reason):
+    http, _, tmp_path = service
+    enable(http)
+    lease = bind(http)
+    outcome = start_source(tmp_path)
+    work = eventually(lambda: claim(http, lease))
+    if phase == "dispatching":
+        assert finish_work(http, lease, work, "dispatch").status_code == 200
+    if action == "release":
+        assert http.post(BRIDGE + "/release", headers=OWNER, json=lease).status_code == 200
+        assert claim(http, bind(http)) is None
+    else:
+        assert http.patch(ADMIN, headers=OWNER, json={"enabled": False}).json()["state"] == "disabled"
+        assert http.post(BRIDGE + "/claim", headers=OWNER, json=lease).status_code == 404
+        enable(http)
+    assert outcome() == {"request_id": work["request_id"], "status": status, "reason": reason}
+    assert http.post(BRIDGE + "/claim", headers=OWNER, json=lease).status_code == 403
+    assert finish_work(http, lease, work, "dispatch").status_code == 403
+
+
+def test_silent_disconnect_and_fresh_service_reject_old_dispatch():
+    state = importlib.import_module("agentop.plugins.remote-bridge.state")
+
+    async def exercise():
+        now = 0
+
+        def fresh():
+            bridge = state.Bridge(lambda _: "source", lambda _: "sid", clock=lambda: now)
+            bridge.running = True
+            return bridge
+
+        for dispatched in (False, True):
+            bridge = fresh()
+            lease = bridge.attach("sid", "owner", lambda _: True)
+            request = bridge.submit(lease, "old", {"text": "private"})
+            bridge.claim(lease)
+            if dispatched:
+                bridge.advance(lease, "old", "claimed").phase = "dispatching"
+            now += 16
+            bridge.sweep()
+            assert request.result.result()["status"] == ("unknown" if dispatched else "failed")
+            replacement = fresh()
+            new = replacement.attach("sid", "owner", lambda _: True)
+            with pytest.raises(HTTPException, match="No matching bridge lease"):
+                replacement.authorize("sid", "owner", lease.capability)
+            with pytest.raises(HTTPException, match="required state"):
+                replacement.advance(new, "old", "claimed")
+
+    asyncio.run(exercise())

@@ -101,6 +101,11 @@ class PluginAPI:
         self._tasks: list[Callable] = []
         self._on_disable: list[Callable] = []
         self._transcript_archive: Path | None = None
+        self._terminal_attachment = False
+
+    def offer_terminal_attachment(self) -> None:
+        """Allow writable terminal clients to request a one-use attachment proof."""
+        self._terminal_attachment = True
 
     def offer_transcript_archive(self, root: Path) -> None:
         """Offer a copy of the tools' transcripts, a folder per tool in each tool's own layout.
@@ -147,6 +152,12 @@ class PluginAPI:
         from agentop.status_feed import socket_path
 
         return socket_path(self._host.flags_path.parent)
+
+    def managed_terminal(self, session_id: str) -> str | None:
+        return self._host.store.managed_terminal(session_id)
+
+    def managed_session_for_terminal(self, terminal: str) -> str | None:
+        return self._host.store.managed_session_for_terminal(terminal)
 
     def sessions(self) -> list[dict]:
         """A snapshot of the session list. Changing it changes nothing."""
@@ -324,6 +335,9 @@ class PluginHost:
     def is_enabled(self, plugin_id: str) -> bool:
         plugin = self.plugins.get(plugin_id)
         return plugin is not None and plugin.state == ENABLED
+
+    def offers_terminal_attachment(self) -> bool:
+        return any(p.state == ENABLED and p.api and p.api._terminal_attachment for p in self.plugins.values())
 
     def login_methods(self) -> list[dict]:
         """The enabled plugins that are a way to sign in, for the sign-in screen."""

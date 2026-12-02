@@ -11,6 +11,7 @@ from agentop.tmux import Session
 
 from .. import auth, terminal
 from .context import Context, Ctx
+from .transport import encrypted_or_loopback
 
 WS_INVALID_TICKET = 4401
 WS_NO_SESSION = 4404
@@ -91,6 +92,7 @@ async def session_terminal(
     cols: int = 80,
     rows: int = 24,
     readonly: bool = False,
+    attachment: bool = False,
 ):
     client_id = ctx.tickets.consume(ticket, auth.terminal_scope(session_id))
     if client_id is None:
@@ -107,6 +109,10 @@ async def session_terminal(
 
     async def bridge():
         try:
+            if (attachment and not read_only and ctx.store.managed_terminal(session_id) == tmux_session
+                    and ctx.plugins and ctx.plugins.offers_terminal_attachment() and encrypted_or_loopback(ws)):
+                proof = ctx.tickets.issue(auth.attachment_scope(session_id), client_id)
+                await ws.send_json({"type": "attachment", "proof": proof})
             await terminal.bridge(ws, tmux_session, cols, rows, read_only)
         except WebSocketDisconnect:
             pass

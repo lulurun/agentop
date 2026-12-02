@@ -1,3 +1,4 @@
+import { bridgeTerminalUrl } from "../api/bridgeTransport";
 import { ClipboardAddon } from "@xterm/addon-clipboard";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
@@ -103,10 +104,11 @@ interface Props {
   keyboard?: MutableRefObject<((data: string) => boolean) | null>;
   /** A mouse click on the terminal while `typing` is off, so the input below can take the keyboard. */
   onWatchedClick?: () => void;
+  onAttachment?: (proof: string) => void;
 }
 
 /** The only code that touches xterm, so the terminal library can be replaced in one place. */
-export function TerminalView({ client, sessionId, focusRequest, locked = false, overlay, searchable = true, readOnly = false, typing = true, keyboard, onWatchedClick }: Props) {
+export function TerminalView({ client, sessionId, focusRequest, locked = false, overlay, searchable = true, readOnly = false, typing = true, keyboard, onWatchedClick, onAttachment }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const lockedRef = useRef(locked || readOnly);
   const searchableRef = useRef(searchable);
@@ -220,7 +222,9 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
       if (disposed) return;
       let url: string;
       try {
-        url = await client.terminalUrl(sessionId, terminal.cols, terminal.rows, readOnly);
+        url = onAttachment && !readOnly
+          ? await bridgeTerminalUrl(client, sessionId, terminal.cols, terminal.rows)
+          : await client.terminalUrl(sessionId, terminal.cols, terminal.rows, readOnly);
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) return;
         scheduleRetry();
@@ -241,6 +245,7 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
       socket.onmessage = (message) => {
         if (typeof message.data === "string") {
           const control = JSON.parse(message.data);
+          if (control.type === "attachment" && typeof control.proof === "string") onAttachment?.(control.proof);
           if (control.type === "closed") closing = control.reason === "detached" ? "detached" : "ended";
           if (control.type === "size" && readOnly) {
             windowSize = { cols: control.cols, rows: control.rows };
@@ -295,7 +300,7 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
       terminal.dispose();
       term.current = null;
     };
-  }, [client, sessionId, readOnly]);
+  }, [client, sessionId, readOnly, onAttachment]);
 
   useLayoutEffect(() => {
     if (focusRequest && !lockedRef.current) term.current?.focus();

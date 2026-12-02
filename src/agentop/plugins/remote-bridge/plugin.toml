@@ -1,0 +1,6 @@
+id = "remote-bridge"
+name = "Remote bridge"
+version = "0.1.0"
+description = "Connects a managed source session to its attached client for private requests and receipts."
+plugin_api = 1
+default_enabled = false

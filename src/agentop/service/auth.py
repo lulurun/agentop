@@ -41,6 +41,10 @@ def terminal_scope(session_id: str) -> str:
     return f"terminal:{session_id}"
 
 
+def attachment_scope(session_id: str) -> str:
+    return f"terminal-attachment:{session_id}"
+
+
 def bearer_value(authorization: str | None) -> str | None:
     scheme, _, value = (authorization or "").partition(" ")
     value = value.strip()
@@ -243,12 +247,15 @@ class TicketStore:
         self._tickets[ticket] = (scope, client_id, now + TICKET_TTL_SECONDS)
         return ticket
 
-    def consume(self, ticket: str | None, scope: str) -> str | None:
+    def consume(self, ticket: str | None, scope: str, *, client_id: str | None = None) -> str | None:
         """Spend a ticket, returning the client it was issued to. Any attempt uses it up, even for the wrong scope."""
-        entry = self._tickets.pop(ticket, None) if ticket else None
+        entry = self._tickets.get(ticket) if ticket else None
         if entry is None:
             return None
-        ticket_scope, client_id, expires = entry
-        if hmac.compare_digest(ticket_scope, scope) and self._clock() < expires:
-            return client_id
+        ticket_scope, owner, expires = entry
+        if client_id is not None and owner != client_id:
+            return None
+        del self._tickets[ticket]
+        if hmac.compare_digest(ticket_scope.encode(), scope.encode()) and self._clock() < expires:
+            return owner
         return None
