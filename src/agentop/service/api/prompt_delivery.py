@@ -2,15 +2,18 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 import subprocess
+import time
+from contextlib import closing
 from importlib import import_module
-from typing import Literal
+from typing import Annotated, Literal
 
 import psutil
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from pydantic import BaseModel, Field, ValidationError
 
-from agentop import ops, projects
+from agentop import ops, paths, projects
 from agentop.agentclis import get_agent
 from agentop.prompt import MAX_BYTES, MAX_CHARS, UNSAFE_CONTROL
 from agentop.tmux import PasteError, PromptPane
@@ -19,6 +22,9 @@ from .context import AUTHED, Ctx, Me
 from .transport import read_bounded_body, require_transport
 
 router = APIRouter(dependencies=[*AUTHED, Depends(require_transport)], include_in_schema=False)
+REPLAY_SECONDS = 300
+MAX_RESERVATIONS = 4096
+RequestID = Annotated[str, Path(pattern=r"^[A-Za-z0-9_-]{43}$")]
 
 
 class Rejected(Exception):
@@ -83,9 +89,32 @@ def foreground(process: psutil.Process) -> bool:
     return result.returncode == 0 and len(groups) == 2 and groups[0].isdigit() and groups[0] == groups[1]
 
 
-@router.post("/sessions/{session_id}/submit-prompt")
-async def submit_prompt(session_id: str, request: Request, ctx: Ctx, me: Me):
+def reserve_submission(client: str, request_id: str) -> None:
+    # Chromium can replay the POST after losing the response headers. Commit before touching tmux.
+    path = paths.state_dir() / "remote-submissions.sqlite3"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path, timeout=3)) as db, db:
+        db.execute("PRAGMA synchronous = FULL")
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("""CREATE TABLE IF NOT EXISTS submissions (
+            client TEXT, request_id TEXT, expires REAL, PRIMARY KEY (client, request_id)
+        ) WITHOUT ROWID""")
+        now = time.time()
+        db.execute("DELETE FROM submissions WHERE expires <= ?", (now,))
+        if db.execute("SELECT 1 FROM submissions WHERE client = ? AND request_id = ?", (client, request_id)).fetchone():
+            raise HTTPException(409, "Prompt submission already reserved")
+        if db.execute("SELECT COUNT(*) FROM submissions").fetchone()[0] >= MAX_RESERVATIONS:
+            raise HTTPException(503, "Prompt submission capacity reached")
+        db.execute("INSERT INTO submissions VALUES (?, ?, ?)", (client, request_id, now + REPLAY_SECONDS))
+
+
+@router.post("/sessions/{session_id}/submit-prompt/{request_id}")
+async def submit_prompt(session_id: str, request_id: RequestID, request: Request, ctx: Ctx, me: Me):
     body = await read_submission(request)
+    try:
+        await asyncio.to_thread(reserve_submission, me.id, request_id)
+    except (OSError, sqlite3.Error):
+        raise HTTPException(503, "Prompt reservation unavailable") from None
     original = ctx.store.get(session_id)
     terminal = ctx.store.managed_terminal(session_id)
     agent = get_agent((original or {}).get("tool") or "")

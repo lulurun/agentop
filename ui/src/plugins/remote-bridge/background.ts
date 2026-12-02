@@ -10,7 +10,7 @@ export type Receipt =
   | { status: "submitted"; reason: "submitted" }
   | { status: "unknown"; reason: "dispatch_unconfirmed" };
 
-type Delivery = { target: Required<Target>; submit: (signal: AbortSignal) => Promise<Receipt> };
+type Delivery = { target: Required<Target>; submit: (signal: AbortSignal, requestId: string) => Promise<Receipt> };
 export type Prepare = (payload: Work["payload"], signal: AbortSignal) => Promise<Receipt | Delivery>;
 
 const PLUGIN = "remote-bridge";
@@ -30,7 +30,7 @@ async function process(
   const { granted } = await post<{ granted: boolean }>(`${request}/dispatch`, { target: prepared.target });
   if (!granted) return;
   signal.throwIfAborted();
-  const result = await prepared.submit(signal).catch((): Receipt => ({
+  const result = await prepared.submit(signal, work.request_id).catch((): Receipt => ({
     status: "unknown", reason: "dispatch_unconfirmed",
   }));
   await post(`${request}/receipt`, result);

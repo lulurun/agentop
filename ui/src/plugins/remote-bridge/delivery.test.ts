@@ -52,7 +52,7 @@ async function exercise(payload: Record<string, unknown>, options: {
     if (reply) return reply;
     if (path === "sessions") return Response.json([session]);
     if (path === "projects") return Response.json([{ name: "work" }]);
-    if (path === "sessions/build-1/submit-prompt") return Response.json({ status: "submitted" });
+    if (path === "sessions/build-1/submit-prompt/request") return Response.json({ status: "submitted" });
     throw new Error("Unexpected destination request");
   }));
   const worker = new BridgeBackground(prepareRemote(() => options.saved?.(saved) ?? [saved]));
@@ -79,7 +79,7 @@ it("resolves the destination alias, reads its sessions, and submits exact text o
   expect(receipts).toEqual([{ capability: "private-capability", status: "submitted", reason: "submitted" }]);
   expect(calls.map(({ path, method, token, body }) => ({ path, method, token, body }))).toEqual([
     { path: "sessions", method: "GET", token: "Bearer destination-token", body: undefined },
-    { path: "sessions/build-1/submit-prompt", method: "POST", token: "Bearer rotated-destination-token",
+    { path: "sessions/build-1/submit-prompt/request", method: "POST", token: "Bearer rotated-destination-token",
       body: { project: "work", pid: 123, created_at: 42, name: "build", route: "session", text } },
   ]);
 });
@@ -91,7 +91,7 @@ it.each(["Coordinator", "Paxton"])("uses the destination's exact %s role session
       if (path === "sessions/build-1") return Response.json({ ...session, display_name: name });
     },
   });
-  expect(calls.map(({ path }) => path)).toEqual(["projects/work/prompt-target", "sessions/build-1", "sessions/build-1/submit-prompt"]);
+  expect(calls.map(({ path }) => path)).toEqual(["projects/work/prompt-target", "sessions/build-1", "sessions/build-1/submit-prompt/request"]);
   expect(calls[2].body).toMatchObject({ route: "project", name });
   expect(grants[0].body?.target).toMatchObject({ name, session: "build-1" });
 });
@@ -125,7 +125,7 @@ it("reports duplicate session names and accepts an explicit project scope", asyn
     reason: "ambiguous_target", matches: ["work/build (build-1)", "other/build (build-2)"],
   });
   const scoped = await exercise({ ...send, scope: "work" }, options);
-  expect(scoped.calls.at(-1)?.path).toBe("sessions/build-1/submit-prompt");
+  expect(scoped.calls.at(-1)?.path).toBe("sessions/build-1/submit-prompt/request");
 });
 
 it.each([{ status: "exited" }, { readonly: true }, { managed: false }])("rejects an ineligible exact target %j", async (change) => {
@@ -157,7 +157,7 @@ it("refuses an insecure destination and never forwards a renewed token to a chan
 
 it.each(["stale_target", "lost-response"])("never retries or falls back after %s", async (outcome) => {
   const result = await exercise(send, { destination: (path) => {
-    if (!path.endsWith("/submit-prompt")) return;
+    if (!path.endsWith("/submit-prompt/request")) return;
     if (outcome === "lost-response") throw new TypeError("response lost");
     return Response.json({ status: "rejected", reason: outcome });
   } });

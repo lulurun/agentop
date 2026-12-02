@@ -131,12 +131,13 @@ export function prepareRemote(connections: () => Connection[]): Prepare {
       name: selected.display_name, route: byProject ? "project" : "session", text };
     return {
       target: resolved,
-      async submit(signal): Promise<Receipt> {
+      async submit(signal, requestId): Promise<Receipt> {
         if (!current()) return failed("stale_target");
         if (!client.token) return failed("destination_signed_out");
         try {
           const response = await bridgePost<{ status: string; reason?: string }>(
-            client, `sessions/${encodeURIComponent(resolved.session)}/submit-prompt`, body, signal, { timeoutMs: DELIVERY_TIMEOUT_MS },
+            client, `sessions/${encodeURIComponent(resolved.session)}/submit-prompt/${encodeURIComponent(requestId)}`,
+            body, signal, { timeoutMs: DELIVERY_TIMEOUT_MS },
           );
           if (response.status === "submitted") return { status: "submitted", reason: "submitted" };
           if (response.status === "rejected" && response.reason && sendFailures.has(response.reason)) {

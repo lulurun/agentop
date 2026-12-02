@@ -3,8 +3,10 @@ import importlib
 import shlex
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from secrets import token_urlsafe
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from agentop import ops, projects, registry, tmux
@@ -59,7 +61,8 @@ def destination(fake_agents, tmp_path, monkeypatch):
 
 
 def send(http, row, text="test", route="session", **kwargs):
-    path = f"{API}/sessions/{row['id']}/submit-prompt"
+    request_id = kwargs.get("request_id") or token_urlsafe(32)
+    path = f"{API}/sessions/{row['id']}/submit-prompt/{request_id}"
     return http.post(path, headers=kwargs.get("headers", AUTH), json={
         "project": row["project"], "pid": row["pid"], "created_at": row["created_at"],
         "name": row["display_name"], "text": text, "route": route,
@@ -75,6 +78,43 @@ def test_delivers_exact_bytes_and_confirmed_enter(destination):
     expected = b"\x1b[200~" + text.encode() + b"\x1b[201~\r"
     assert eventually(lambda: raw.read_bytes() if raw.stat().st_size >= len(expected) else None) == expected
     assert not other.read_bytes()
+
+
+def test_concurrent_and_replayed_submissions_reserve_before_terminal_input(destination):
+    http, _, create, clients = destination
+    raw, row = create("build-1", "build")
+    other, second = create("build-2", "other")
+    request_id = token_urlsafe(32)
+    with ThreadPoolExecutor(2) as pool:
+        responses = list(pool.map(lambda _: send(http, row, request_id=request_id), range(2)))
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    assert next(response for response in responses if response.is_success).json() == {"status": "submitted"}
+    renewed = clients.authenticate("destination-client")
+    _, token = clients.renew(renewed.id, 3600, "destination-client")
+    assert send(http, second, request_id=request_id, headers={"Authorization": f"Bearer {token}"}).status_code == 409
+    expected = b"\x1b[200~test\x1b[201~\r"
+    assert eventually(raw.read_bytes) == expected
+    assert not other.read_bytes()
+    assert http.post(f"{API}/sessions/{row['id']}/submit-prompt", headers=AUTH, json={}).status_code == 404
+
+
+def test_submission_reservations_expire_and_fail_closed_at_capacity(tmp_path, monkeypatch):
+    delivery = importlib.import_module("agentop.service.api.prompt_delivery")
+    monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
+    clock = 1000
+    monkeypatch.setattr(delivery, "time", type("Clock", (), {"time": staticmethod(lambda: clock)}))
+    monkeypatch.setattr(delivery, "MAX_RESERVATIONS", 2)
+    request = token_urlsafe(32)
+    delivery.reserve_submission("a", request)
+    delivery.reserve_submission("b", request)
+    with pytest.raises(HTTPException) as duplicate:
+        delivery.reserve_submission("a", request)
+    assert duplicate.value.status_code == 409
+    with pytest.raises(HTTPException) as capacity:
+        delivery.reserve_submission("a", token_urlsafe(32))
+    assert capacity.value.status_code == 503
+    clock += delivery.REPLAY_SECONDS
+    delivery.reserve_submission("a", request)
 
 
 def test_stale_target_revalidated_inside_typing_lock(destination, monkeypatch):
@@ -143,7 +183,7 @@ def test_destination_requires_auth_transport_and_bounded_safe_text(destination):
     http, _, create, clients = destination
     raw, row = create("build-1", "build")
     assert send(http, row, headers={}).status_code == 401
-    route = f"{API}/sessions/{row['id']}/submit-prompt"
+    route = f"{API}/sessions/{row['id']}/submit-prompt/{token_urlsafe(32)}"
     assert http.post(f"http://remote.example{route}", headers=AUTH, json={}).status_code == 403
     for text in ("private\x1b[201~", "secret" * 17_000, "secret" * 100_000):
         result = send(http, row, text)
