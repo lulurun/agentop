@@ -37,6 +37,22 @@ def test_hook_records_no_user_content(tmp_path):
     assert json.loads(path.read_text())["kind"] == "shell"
 
 
+def test_hook_records_only_relay_restoration_marker_and_identity(tmp_path):
+    path = tmp_path / "events"
+    hook = signals.Path(signals.__file__).with_name("signal_hook.py")
+    for event in (
+        {"hook_event_name": "SessionStart", "source": "clear"},
+        {"hook_event_name": "UserPromptSubmit", "prompt": "[Project Relay restoration B-P1R2-M4A1]\nprivate"},
+    ):
+        subprocess.run([sys.executable, str(hook), str(path), "codex"],
+                       input=json.dumps({**event, "session_id": "thread-new"}), text=True, check=True)
+    raw = path.read_text()
+    start, receipt = [json.loads(line) for line in raw.splitlines()]
+    assert start["source"] == "clear"
+    assert receipt["conversation"] == "thread-new" and receipt["relay_restore"] == "B-P1R2-M4A1"
+    assert "private" not in raw
+
+
 def test_interruption_fallback_requires_seen_busy():
     fallback = signals.ScreenFallback()
     status = signals.Status("working", 1, "UserPromptSubmit", "claude", True)

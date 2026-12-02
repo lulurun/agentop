@@ -10,6 +10,8 @@ names a tool itself.
 
 from __future__ import annotations
 
+import fcntl
+import hashlib
 import json
 import random
 import re
@@ -18,12 +20,14 @@ import shutil
 import string
 import threading
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
 from agentop import launcher, oneshot
 from agentop.conversation import Reader
+from agentop.paths import state_dir
 from agentop.results import SavedSession, StartFailed, StartResult
 from agentop.tmux import PromptPane, Session
 
@@ -49,10 +53,17 @@ _typing: dict[str, threading.Lock] = {}
 _typing_guard = threading.Lock()
 
 
-def typing(session: str) -> threading.Lock:
-    """The lock that queues what is typed into a session, so another prompt can't land between a paste and its Enter."""
+@contextmanager
+def typing(session: str) -> Iterator[None]:
+    """Serialize terminal submissions from the service and CLI."""
     with _typing_guard:
-        return _typing.setdefault(session, threading.Lock())
+        lock = _typing.setdefault(session, threading.Lock())
+    folder = state_dir() / "typing"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    key = hashlib.sha256(session.encode()).hexdigest()
+    with lock, (folder / key).open("a") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        yield
 
 
 def files_under(base: Path) -> Iterator[Path]:
@@ -111,6 +122,7 @@ class AgentCli:
     # What starts the input line, and each earlier prompt the screen shows above it; None for a tool
     # whose screen isn't read, so agentop never clears it on its own.
     prompt_mark: str | None = None
+    prompt_tail: re.Pattern[str] | None = None
     # Drawn at the top of a new conversation, so it is on screen right after /clear.
     banner: str | None = None
 
@@ -118,11 +130,22 @@ class AgentCli:
         """Whether text sits in the input line, from a capture with escapes (placeholders are dim); None if unknown."""
         if not self.prompt_mark:
             return None
-        lines = [line for line in screen.splitlines() if _plain(line).lstrip().startswith(self.prompt_mark)]
-        if not lines:
-            return None
-        raw = lines[-1]
-        return bool(_undimmed(raw[raw.index(self.prompt_mark) + len(self.prompt_mark):]).strip())
+        lines = screen.splitlines()
+        for index in range(len(lines) - 1, -1, -1):
+            raw = lines[index]
+            if not _plain(raw).lstrip().startswith(self.prompt_mark):
+                continue
+            if _undimmed(raw[raw.index(self.prompt_mark) + len(self.prompt_mark):]).strip():
+                return True
+            if self.prompt_tail is not None:
+                for line in lines[index + 1:]:
+                    plain = _plain(line).strip()
+                    if self.prompt_tail.fullmatch(plain):
+                        break
+                    if plain:
+                        return True
+            return False
+        return None
 
     def cleared(self, screen: str) -> bool:
         """Whether a plain capture shows a new conversation: the banner, and no earlier prompt but /clear."""

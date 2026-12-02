@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import hashlib
-
 from agentop import agentclis, conversation, ops, projects, registry
 from agentop.plugins.projects import pursuit, track, wake
 from agentop.results import OpsError
 from agentop.tmux import PasteError, Session
 
-from . import plans, relay
+from . import boundary, plans, relay
 
 
 def project_task(project, data, task):
@@ -36,7 +34,7 @@ def prompt_seen(session, marker):
     agent = agentclis.get_agent(row.get('tool') or '')
     if agent is None:
         return False
-    current = agent.conversation_id(row.get('pid'))
+    current = agent.conversation_id(row.get('agent_pid'))
     for sid in dict.fromkeys((current, row.get('agent_session_id'))):
         if not sid:
             continue
@@ -50,7 +48,7 @@ def prompt_seen(session, marker):
 
 def pane_for(session):
     row = registry.load()['sessions'].get(session, {})
-    return wake.pane_of({**row, 'id': session, 'tmux': {'session': session}})
+    return wake.pane_of({**row, 'pid': row.get('agent_pid'), 'id': session, 'tmux': {'session': session}})
 
 
 def safe_to_type(session):
@@ -127,54 +125,6 @@ def _deliver(project, data, item, target, live):
                 error=None if confirmed else 'Prompt submission is unverified; inspect the session before retrying')
 
 
-def _clear(project, data, item, target, live):
-    if target not in live:
-        item['error'] = 'Fox is offline'
-        if item.get('attempted_session'):
-            item['delivery_state'] = 'unknown'
-        return
-    pane = pane_for(target)
-    if pane is None:
-        return
-    prior = item.get('attempted_session')
-    if prior and prior != target and data['roles']['fox'].get('ready'):
-        item.update(delivery_state='superseded', error=None)
-        return
-    if prior:
-        now = pane.conversation()
-        changed = prior == target and now and item.get('conversation') and now != item['conversation']
-        screen = pane.screen()
-        screen_cleared = (prior == target and wake.known(pane.status()) and pane.agent.cleared(screen)
-                          and hashlib.sha256(screen.encode()).hexdigest() != item.get('screen_hash'))
-        if not (changed or screen_cleared):
-            item.update(delivery_state='unknown', error='Fox clear could not be verified; inspect the saved checkpoint')
-            return
-        proof = 'observed cleared context'
-    else:
-        status = wake.known(pane.status())
-        checkpoint = data['checkpoint']
-        if not status or status.state != 'done' or status.since < checkpoint['at']:
-            item['error'] = 'Awaiting a verified Fox turn end after the checkpoint'
-            return
-        reason = wake.session_blocker(pane)
-        if reason:
-            item['error'] = reason
-            return
-        if not relay.enabled():
-            return
-        item.update(delivery_state='sending', attempted_session=target, conversation=pane.conversation(),
-                    screen_hash=hashlib.sha256(pane.screen().encode()).hexdigest())
-        relay.save(project, data)
-        proof = wake.clear(pane)
-        if not proof:
-            item.update(delivery_state='unknown', error='Fox clear could not be verified; inspect the saved checkpoint')
-            return
-    item.update(delivery_state='confirmed', proof=proof, error=None)
-    if data['run_state'] not in ('complete', 'closed') and data['checkpoint']['kind'] == 'waiting':
-        queue(data, f"{item['event_id']}:resume", 'resume', 'fox',
-              'Run `agentop project-relay status --json` and resume from the saved checkpoint and pending work.')
-
-
 def _checkpoint(project, data):
     cp = data.get('checkpoint')
     if not cp or cp.get('projected'):
@@ -190,8 +140,6 @@ def _checkpoint(project, data):
         data['inbox'][eid] = {'event_id': eid, 'kind': cp['kind'], 'revision': cp['revision'],
                               'checkpoint_id': cp['checkpoint_id'], 'question_id': cp.get('question_id'),
                               'at': cp['at'], 'read': False}
-    if cp['clear']:
-        queue(data, f"{cp['checkpoint_id']}:clear", 'clear', 'fox')
     relay.save(project, data)
 
 
@@ -208,6 +156,8 @@ def _record(project, data):
         track.add_note(project, record['ref'], record['text'], entry_id=f"relay-{record['id']}")
         if record['done']:
             track.set_action(project, record['ref'], 'done')
+            if record.get('origin'):
+                boundary.record(project, data, record['event'], record['origin'])
     elif kind == 'review':
         path = projects.folder(project) / record['path']
         path.parent.mkdir(exist_ok=True)
@@ -225,8 +175,10 @@ def records(project, data):
         event = task.get('relay_event')
         if event and data['projected_tasks'].get(task['id']) != event['id']:
             project_task(project, data, task)
-    if data['run_state'] == 'closed' and ' closed by Fox' not in (track.closed_state(project) or ''):
-        track.mark(project, 'closed', 'Fox', data.get('close_reason', ''))
+    if data['run_state'] == 'closed':
+        actor = data.get('closed_by', 'Fox')
+        if f' closed by {actor}' not in (track.closed_state(project) or ''):
+            track.mark(project, 'closed', actor, data.get('close_reason', ''))
     _checkpoint(project, data)
     if not data.get('pending_task'):
         plans.adopt(project, data)
@@ -238,8 +190,10 @@ def reconcile(project, data):
     if live is None:
         return
     tasks = {task['id']: task for task in pursuit.load_tasks(project)}
-    deliveries = sorted(data['deliveries'].values(), key=lambda row: row['kind'] != 'clear')
-    for item in deliveries:
+    boundary.reconcile(project, data, live)
+    open_tasks = any(task['status'] == 'open' for task in tasks.values())
+    uncertain_legacy = boundary.legacy_uncertain(data)
+    for item in data['deliveries'].values():
         if not relay.enabled():
             break
         if item['delivery_state'] in ('confirmed', 'superseded'):
@@ -263,18 +217,20 @@ def reconcile(project, data):
                 if target in live:
                     ops.stop(target)
                 item.update(delivery_state='confirmed', error=None)
-            elif kind == 'clear':
-                _clear(project, data, item, target, live)
-            elif data['run_state'] != 'closed' and not _brief_held(data, item, task):
-                clearing = any(d['kind'] == 'clear' and d['delivery_state'] in ('queued', 'sending', 'unknown')
-                               for d in data['deliveries'].values())
-                if item['target'] != 'fox' or not clearing:
+            elif kind == 'clear' and not item.get('attempted_session'):
+                item.update(delivery_state='superseded', error='Replaced by action-boundary resets')
+            elif kind == 'resume':
+                item.update(delivery_state='superseded', error='Legacy restoration requires inspection')
+            elif kind not in ('boundary', 'clear') and data['run_state'] != 'closed' and not _brief_held(data, item, task):
+                if item['target'] != 'fox' or not (uncertain_legacy or boundary.holds_fox(data, open_tasks=open_tasks)):
                     _deliver(project, data, item, target, live)
         except (OSError, OpsError, PasteError) as exc:
             item.update(delivery_state='unknown', error=str(exc))
     if data['run_state'] == 'closed' and relay.enabled():
         for role in relay.ROLE_NAMES:
             session = data['roles'].get(role, {}).get('session')
+            if role == 'fox' and boundary.holds_stop(project, data, session):
+                continue
             if session in live:
                 try:
                     if not safe_to_type(session):

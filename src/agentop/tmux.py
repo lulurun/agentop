@@ -52,16 +52,17 @@ class PromptPane:
     server_pid: str
     pane_pid: int
     live: Callable[[], bool]
+    detached: bool = False
 
     @classmethod
-    def active(cls, session: str, live: Callable[[], bool]) -> PromptPane | None:
+    def active(cls, session: str, live: Callable[[], bool], *, detached: bool = False) -> PromptPane | None:
         fmt = "#{pane_id} #{pid} #{pane_pid} #{pane_dead} #{bracket_paste_flag}"
         try:
             result = run("display-message", "-p", "-t", pane_target(session), fmt, text=True)
             pane, server, pid, dead, bracketed = result.stdout.split()
             if (not result.returncode and pane.startswith("%") and pane[1:].isdigit() and server.isdigit()
                     and dead == "0" and bracketed == "1"):
-                return cls(pane, server, int(pid), live)
+                return cls(pane, server, int(pid), live, detached)
         except (*_ERRORS, ValueError):
             pass
         return None
@@ -71,7 +72,11 @@ class PromptPane:
             raise PasteError("Agent process exited")
         # Check the pane in tmux's command queue so a dead pane or plain paste cannot receive the prompt.
         identity = "#{pid}:#{pane_pid}:#{pane_dead}:#{bracket_paste_flag}:#{pane_in_mode}"
-        condition = f"#{{==:{identity},{self.server_pid}:{self.pane_pid}:0:1:0}}"
+        expected = f"{self.server_pid}:{self.pane_pid}:0:1:0"
+        if self.detached:
+            identity += ":#{session_attached}"
+            expected += ":0"
+        condition = f"#{{==:{identity},{expected}}}"
         result = run("if-shell", "-F", "-t", self.id, condition,
                      f"{command} ; display-message -p agentop-submitted", timeout=30, text=True)
         if result.returncode or result.stdout.strip() != "agentop-submitted":
@@ -89,15 +94,22 @@ class PromptPane:
     def enter(self) -> None:
         self._run(f"send-keys -t {self.id} Enter")
 
+    def clear_context(self) -> None:
+        self._run(f"send-keys -t {self.id} -l /clear ; send-keys -t {self.id} Enter")
+
+    def screen(self, escapes: bool = False) -> str:
+        return CapturePane.screen(self.id, escapes, pinned=True)
+
 
 class CapturePane:
     """Static helpers for capturing tmux pane content."""
 
     @staticmethod
-    def screen(session: str, escapes: bool = False) -> str:
+    def screen(session: str, escapes: bool = False, *, pinned: bool = False) -> str:
         """Return the text currently visible on screen (no scrollback); with escapes, its colours and attributes too."""
         try:
-            r = run("capture-pane", "-t", pane_target(session), "-p", *(["-e"] if escapes else []), text=True)
+            target = session if pinned else pane_target(session)
+            r = run("capture-pane", "-t", target, "-p", *(["-e"] if escapes else []), text=True)
             return r.stdout if r.returncode == 0 else ""
         except _ERRORS:
             return ""

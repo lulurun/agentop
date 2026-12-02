@@ -172,3 +172,28 @@ def test_deliver_takes_the_pane_out_of_copy_mode_first(monkeypatch):
     monkeypatch.setattr(Session, "send_keys", staticmethod(lambda name, *k: calls.append(k)))
     agentclis.get_agent("claude").deliver("t", "hello")
     assert calls == ["leave", "paste", ("Enter",)]
+
+
+def test_pinned_clear_submits_literal_slash_and_enter_only_to_ready_pane(tmux_server, tmp_path):
+    script, out = tmp_path / "raw.py", tmp_path / "raw.out"
+    script.write_text(READ_RAW)
+    _new("fox")
+    Session.send_keys("fox", f"python3 {script} {out}", "Enter")
+    pane = None
+    for _ in range(100):
+        pane = tmux.PromptPane.active("fox", lambda: True, detached=True)
+        if pane and out.with_suffix(".out.ready").exists():
+            break
+        tmux.subprocess.run(["sleep", "0.05"])
+    assert pane is not None
+    tmux.run("copy-mode", "-t", pane.id)
+    with pytest.raises(PasteError):
+        pane.clear_context()
+    pane.leave_mode()
+    pane.clear_context()
+    Session.send_keys("fox", "done")
+    for _ in range(100):
+        if out.exists():
+            break
+        tmux.subprocess.run(["sleep", "0.05"])
+    assert out.read_bytes() == b"/clear\rdone"

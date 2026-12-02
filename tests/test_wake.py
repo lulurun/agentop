@@ -208,6 +208,8 @@ def test_a_placeholder_screen_hint_is_not_a_draft(alpha):
         agent = FakePane(tool).agent
         assert agent.draft(SCREENS[tool]["hint"]) is False
         assert agent.draft(SCREENS[tool]["draft"]) is True
+        multiline = SCREENS[tool]["draft"].replace("half a thought", "\n\n  Continued after an empty first line")
+        assert agent.draft(multiline) is True
         assert agent.cleared(plain(SCREENS[tool]["cleared"]))
         assert not agent.cleared(plain(SCREENS[tool]["old"]))
 

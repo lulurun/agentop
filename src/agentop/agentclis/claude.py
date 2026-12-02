@@ -88,6 +88,7 @@ class ClaudeAgentCli(AgentCli):
     # Shown under the input box, and not on the trust prompt.
     READY_MARKER = "shift+tab to cycle"
     prompt_mark = "❯"
+    prompt_tail = re.compile(r"[─━]+")
     banner = "Claude Code v"
     context_window = 200_000
     TRUST_YES = "yes, i trust this folder"

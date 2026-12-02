@@ -16,7 +16,7 @@ from agentop.plugins.projects import pursuit, review, track
 from agentop.results import OpsError
 from agentop.tmux import Session
 
-from . import plans, recovery, relay, workflow
+from . import boundary, plans, recovery, relay, workflow
 
 
 def register_cli(cli) -> None:
@@ -40,6 +40,11 @@ def register_cli(cli) -> None:
         create_parser.add_argument(f"--{role}-tool", required=True)
         create_parser.add_argument(f"--{role}-model")
     command(commands, "status", status, "Show the approved plan, role selections and Worker tasks")
+    head = command(commands, "recovery", recovery_head, "Read Fox's compact recovery checkpoint")
+    head.add_argument("--reset")
+    head.add_argument("--events", action="store_true")
+    head.add_argument("--after")
+    head.add_argument("--limit", type=int, default=20)
 
     def group(parent, name, help):
         return parent.add_parser(name, help=help).add_subparsers(required=True)
@@ -58,6 +63,7 @@ def register_cli(cli) -> None:
     view = show.add_mutually_exclusive_group()
     view.add_argument("--draft", action="store_true")
     view.add_argument("--revision")
+    show.add_argument("--action")
     publish = request(command(plan, "publish", plan_publish, "Publish the exact owner-approved draft"), required=False)
     source = publish.add_mutually_exclusive_group(required=True)
     source.add_argument("--draft")
@@ -112,8 +118,9 @@ def register_cli(cli) -> None:
         for field in fields:
             stop.add_argument(f"--{field}", required=True)
         flags = stop.add_mutually_exclusive_group()
-        flags.add_argument("--clear", action="store_true")
-        flags.add_argument("--keep", action="store_true")
+        flags.add_argument("--clear", action="store_true", help="Compatibility flag; action boundaries control clearing")
+        flags.add_argument("--keep", action="store_true", help="Compatibility flag; action boundaries still apply")
+        stop.add_argument("--concerns")
         if kind == "owner":
             stop.add_argument("--action")
             stop.add_argument("--meanwhile", default="")
@@ -134,6 +141,7 @@ def register_cli(cli) -> None:
     history = command(execution, "show", execution_show, "Read execution events in order")
     history.add_argument("--revision")
     history.add_argument("--action")
+    history.add_argument("--event")
     history.add_argument("--after")
     history.add_argument("--limit", type=int, default=50)
     reconcile = command(commands, "reconcile", reconcile_delivery, "Reconcile records and verified delivery")
@@ -162,7 +170,7 @@ def run(args: argparse.Namespace) -> None:
     try:
         read_fields = ("file", "approval", "reason", "selection_reason", "prompt", "summary", "checked",
                        "feedback", "note", "next", "question", "recommend", "default", "meanwhile",
-                       "need", "tried", "answer", "text", "reflection")
+                       "need", "tried", "answer", "text", "reflection", "concerns")
         if sum(getattr(args, field, None) == "-" for field in read_fields if field != "question" or hasattr(args, "kind")) > 1:
             raise ValueError("Only one argument may read stdin")
         found = args.handle(args)
@@ -250,6 +258,8 @@ def _write(args, role, operation, payload, commit, *, effects=True):
                 raise relay.Conflict('Only the assigned Worker may report this task')
         elif role:
             relay.require_role(project, data, here, role)
+        if role == 'fox' and boundary.pending(data):
+            boundary.reconcile(name, data, Session.list_all() or {}, receipt_only=True)
         result = workflow.request(name, data, here, args.request_id, operation, payload,
                                   lambda eid, sig: commit(project, data, here, eid, sig))
         if effects:
@@ -303,6 +313,8 @@ def plan_show(args):
         data = relay.state(name)
         if args.draft:
             _private(project, data, here)
+            if args.action:
+                raise ValueError('--action requires a published revision')
             if not data.get('draft'):
                 raise relay.Conflict('Paxton has no saved draft')
             return _overview(name, data, data['draft'])
@@ -310,6 +322,11 @@ def plan_show(args):
         plan = data['plans'].get(revision)
         if args.revision and plan is None:
             raise relay.Conflict(f'No approved revision {revision}')
+        if args.action:
+            action = plans.actions(plan).get(args.action)
+            if not action:
+                raise relay.Conflict(f'No action {args.action} in revision {revision}')
+            return _overview(name, data, {'revision': revision, 'action': action})
         return _overview(name, data, {'plan': plan, 'document': None if plan is None else
                                       {key: plan[key] for key in ('schema_version', 'direction', 'milestones')}})
 
@@ -381,9 +398,21 @@ def run_control(args):
                     raise relay.Conflict(f'Cannot pause a {state} run')
                 if kind == 'close' and state in ('closing', 'closed'):
                     raise relay.Conflict(f'The project is already {state}')
-                data['run_state'] = 'paused' if kind == 'pause' else 'closing'
-                if kind == 'close':
+                if kind == 'pause':
+                    data['run_state'] = 'paused'
+                else:
                     data['close_reason'] = reason
+                    reset = boundary.pending(data)
+                    boundary_held = reset or boundary.legacy_uncertain(data)
+                    if state == 'complete' or (boundary_held and not pursuit.open_tasks(name)):
+                        data.update(run_state='closed', executing_revision=None, queued_revision=None, closed_by='Paxton')
+                        if reset:
+                            data['close_boundary'] = reset['event_id']
+                        for decision in data['decisions'].values():
+                            if not decision.get('answer'):
+                                decision['superseded'] = f'I-{eid}'
+                    else:
+                        data['run_state'] = 'closing'
             iid = f'I-{eid}'
             result = {'instruction_id': iid, 'instruction': kind}
             workflow.event(data, iid, f'run.{kind}', revision=args.revision, reason=reason)
@@ -395,21 +424,23 @@ def run_control(args):
                     recovery.queue(data, iid, 'start', 'fox',
                                    f'Paxton started revision {args.revision} with instruction {iid}.\n\n'
                                    f'{relay.orientation(project, "fox")}', revision=args.revision)
-                else:
+                elif data['run_state'] != 'closed':
                     recovery.queue(data, iid, 'instruction', 'fox',
                                    f'Paxton recorded {kind}. Read `agentop project-relay status` and inspect the instruction {iid}.')
-                result['delivery_id'] = iid
+                if iid in data['deliveries']:
+                    result['delivery_id'] = iid
             return result
 
         result = workflow.request(name, data, here, args.request_id, f'run.{kind}', [args.revision, reason], commit)
         fox = data['roles'].get('fox', {})
         delivery = data['deliveries'].get(result.get('delivery_id'), {})
-        if kind in ('start', 'resume', 'close') and data['run_state'] in ('running', 'closing'):
+        if kind in ('start', 'resume', 'close') and data['run_state'] in ('running', 'closing') and not boundary.pending(data):
             deferred = kind == 'start' and delivery.get('delivery_state') in ('queued', 'sending', 'unknown')
             fox = relay.ensure_role(project, data, 'fox', defer_prompt=deferred)
         recovery.reconcile(name, data)
         return _overview(name, data, {**result, 'run_state': data['run_state'], 'fox_session': fox.get('session'),
-                                      'delivery_state': delivery.get('delivery_state', 'confirmed' if fox.get('ready') else 'queued')})
+                                      'delivery_state': delivery.get('delivery_state', 'confirmed' if fox.get('ready')
+                                                                     or data['run_state'] == 'closed' else 'queued')})
 
 
 def _task(name, task_id):
@@ -435,6 +466,28 @@ def status(args):
     return project_status(project)
 
 
+def recovery_head(args):
+    project, _ = _project(args)
+    name = project['name']
+    with relay.locked(name):
+        data = relay.state(name)
+        resets = [row for row in data['deliveries'].values() if row['kind'] == 'boundary']
+        if args.reset:
+            item = next((row for row in resets if row['event_id'] == args.reset), None)
+            if item is None:
+                raise relay.Conflict(f'No Fox action boundary {args.reset}')
+        else:
+            item = boundary.pending(data) or (resets[-1] if resets else None)
+        if item is None:
+            return {'project': name, 'recovery': None}
+        if args.events:
+            return {'project': name, 'reset_id': item['event_id'],
+                    **_page(item.get('restore_events', ()), args.after, args.limit)}
+        return {'project': name, 'recovery': item.get('restore_head', item['head']),
+                'reset': {key: value for key, value in item.items()
+                          if key not in ('head', 'restore_head', 'restore_events', 'outcome')}}
+
+
 def project_status(project: dict) -> dict:
     name = project['name']
     with relay.locked(name):
@@ -446,7 +499,8 @@ def project_status(project: dict) -> dict:
             selection = relay.selected(project, role)
             roles[role] = {**entry, **selection, 'effective_model': selection['model'] or 'Configured default',
                            'tmux_present': None if live is None else entry.get('session') in live}
-        deliveries = [{key: value for key, value in item.items() if key != 'text'}
+        deliveries = [{key: value for key, value in item.items()
+                       if key not in ('text', 'head', 'restore_head', 'restore_events', 'outcome')}
                       for item in data['deliveries'].values() if item['delivery_state'] not in ('confirmed', 'superseded')]
         return _overview(name, data, {'folder': project['folder'], 'run_state': data['run_state'], 'roles': roles,
                                       'queued_plan': data['plans'].get(data.get('queued_revision')),
@@ -500,6 +554,7 @@ def task_start(args):
         workflow.validate_revision(data, args.revision)
         if data['run_state'] != 'running':
             raise relay.Conflict(f"Dispatch is paused while the run is {data['run_state']}")
+        boundary.require_restored(data)
         action = _eligible(name, data, args.action)
         tasks = pursuit.load_tasks(name)
         if any(t['status'] == 'open' and t['action'] == args.action for t in tasks):
@@ -583,8 +638,9 @@ def task_decide(args):
         if keep and stop_affected:
             raise relay.Conflict('The owner asked Fox to stop the affected Worker; omit --keep')
         mutate = getattr(pursuit, args.kind)
+        origin = boundary.anchor(name, data) if args.kind == 'accept' else None
         return workflow.task_commit(name, data, eid, sig, keep, lambda: mutate(
-            name, task['session'], text, task_id=args.task, relay_event=eid))
+            name, task['session'], text, task_id=args.task, relay_event=eid), origin=origin)
 
     return _write(args, 'fox', f'task.{args.kind}', [args.task, rid, text, keep], commit)
 
@@ -592,11 +648,13 @@ def task_decide(args):
 def yield_turn(args):
     fields = {field: relay.text(_read(getattr(args, field)), field) for field in args.fields}
     fields['next'] = pursuit.check_next(_read(args.next))
+    if args.concerns is not None:
+        fields['concerns'] = relay.text(_read(args.concerns), 'unresolved concerns')
     if args.kind == 'owner':
         fields.update(action=args.action, meanwhile=_read(args.meanwhile).strip())
     return _write(args, 'fox', f'yield.{args.kind}', [args.revision, fields, args.clear, args.keep],
                   lambda project, data, here, eid, sig: workflow.checkpoint(
-                      project['name'], data, eid, args.kind, args.revision, fields, args.clear))
+                      project['name'], data, eid, args.kind, args.revision, fields))
 
 
 def _decision(data, question):
@@ -667,6 +725,11 @@ def execution_show(args):
     project, _ = _project(args)
     name = project['name']
     data = relay.state(name)
+    if args.event:
+        row = next((entry for entry in data['events'] if entry['event_id'] == args.event), None)
+        if row is None:
+            raise relay.Conflict(f'No execution event {args.event}')
+        return _overview(name, data, {'event': row})
     revision = args.revision or data['executing_revision'] or data['approved_revision']
     if revision and revision not in data['plans']:
         raise relay.Conflict(f'No approved revision {revision}')
@@ -685,7 +748,7 @@ def reconcile_delivery(args):
         if args.retry:
             reason = relay.text(_read(args.reason), 'retry reason')
             item = data['deliveries'].get(args.retry, {})
-            if item.get('delivery_state') != 'unknown' or item['kind'] in ('clear', 'stop'):
+            if item.get('delivery_state') != 'unknown' or item['kind'] in ('boundary', 'clear', 'resume', 'stop'):
                 raise relay.Conflict('Retry requires an unverified prompt delivery. Use status to inspect it')
             if item['kind'] == 'brief' and not item.get('launched'):
                 raise relay.Conflict('Worker launch is unverified. Inspect its effects and record a task decision')
@@ -725,16 +788,28 @@ def execution_note(args):
         if args.done:
             if data['run_state'] != 'running':
                 raise relay.Conflict('The run must be running to complete an action')
+            boundary.require_restored(data)
             _eligible(name, data, args.action)
             if not args.evidence:
                 raise ValueError('--done requires --evidence')
+        hashes = {}
         for path in args.evidence:
-            if not pursuit.resolve_artifact(name, path).is_file():
+            artifact = pursuit.resolve_artifact(name, path)
+            if not artifact.is_file():
                 raise relay.Conflict(f'No evidence at {path}')
+            if args.done:
+                with artifact.open('rb') as stream:
+                    hashes[path] = hashlib.file_digest(stream, 'sha256').hexdigest()
         evidence = '\n\nEvidence: ' + ', '.join(args.evidence) if args.evidence else ''
         data['pending_record'] = {'kind': 'note', 'ref': args.action, 'text': text + evidence, 'done': args.done, 'id': eid}
-        workflow.event(data, eid, 'note', revision=args.revision, action=args.action, text=text, evidence=args.evidence, done=args.done)
-        return {'event_id': eid, 'action': args.action}
+        workflow.event(data, eid, 'note', revision=args.revision, action=args.action, text=text,
+                       evidence=args.evidence, evidence_sha256=hashes, done=args.done)
+        if args.done:
+            data['pending_record'].update(event=data['events'][-1], origin=boundary.anchor(name, data))
+        result = {'event_id': eid, 'action': args.action}
+        if args.done:
+            result['reset_id'] = boundary.reset_id(args.revision, args.action)
+        return result
 
     return _write(args, 'fox', 'note', [args.revision, args.action, text, args.evidence, args.done], commit)
 

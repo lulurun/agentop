@@ -169,6 +169,8 @@ Routes: `GET /agents`, `GET`, `POST /projects`, `GET /projects/{name}/status`, `
 
 This UI does not implement a plan editor, approval controls, execution controls or decision/inbox management. Those remain Relay commands in the role terminals. Input Reception keeps its generic behavior; Relay-specific planning-context restoration and a complete real-agent lifecycle pilot are not verified by this UI slice. The passive count does not acknowledge inbox entries or answer decisions.
 
+See [Fox action boundaries and recovery](0_12_09_project_relay.md) for the execution lifecycle.
+
 ### Dialogues (`dialogue`)
 
 Two agents work together on one task. An orchestrator passes messages between them, following a scenario. The Dialogues feature starts them with a wizard that fills in the scenario's brief, and shows both agents side by side (live and read-only while running, as transcripts after), with stats and artifacts on the right. Each dialogue is a project with its own Coordinator. `agentop dialogue` starts and manages them too. See [0_12_02_dialogue.md](0_12_02_dialogue.md).

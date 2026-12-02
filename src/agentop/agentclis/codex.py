@@ -93,6 +93,7 @@ class CodexAgentCli(AgentCli):
     # The status line under the prompt: "<model> · <folder> · <thread name, or its first message cut with …>".
     _FOOTER_RE = re.compile(r"^\s*\S[^·\n]* · (?P<cwd>[~/][^·\n]*?) · (?P<name>[^·\n]+?)\s*$", re.MULTILINE)
     prompt_mark = "›"
+    prompt_tail = re.compile(r"\S[^·]* · [~/][^·]*(?: · .*)?")
     banner = ">_ OpenAI Codex"
     _RESUME_RE = re.compile(r"\bresume\s+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b")
 
@@ -247,6 +248,15 @@ class CodexAgentCli(AgentCli):
     def session_id_after(self, pid: int, started: float) -> Optional[str]:
         """Codex's log keeps which thread each process worked on, after it exits."""
         return self._logged_thread_id(pid, started)
+
+    def conversation_id(self, pid: int | None) -> str | None:
+        if not pid:
+            return None
+        try:
+            start = psutil.Process(pid).create_time()
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            return None
+        return self._logged_thread_id(pid, start) or self._footer_thread_id(pid)
 
     def _thread_id(self, pid: int) -> Optional[str]:
         """The thread a running codex works on: from its log, its pane's footer, else from `codex resume <id>`."""

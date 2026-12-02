@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from agentop.plugins.projects import pursuit, track
 
-from . import plans, recovery, relay
+from . import boundary, plans, recovery, relay
 
 
 def revisions(project, data):
@@ -40,8 +40,8 @@ def request(project, data, here, request_id, operation, payload, commit):
     return result
 
 
-def task_commit(project, data, eid, signature, keep, mutate):
-    data['pending_task'] = {'event_id': eid, 'signature': signature, 'keep': keep}
+def task_commit(project, data, eid, signature, keep, mutate, *, origin=None):
+    data['pending_task'] = {'event_id': eid, 'signature': signature, 'keep': keep, 'origin': origin}
     relay.save(project, data)
     mutate()
     return recover_task(project, data)
@@ -81,6 +81,8 @@ def recover_task(project, data):
           task_id=tid, round=round_n, artifact=task['artifact'], report_id=report_id(task),
           checked=task.get('checked'), note=task.get('note'),
           artifact_sha256=task['rounds'][-1].get('artifact_sha256'))
+    if kind == 'accept' and pending.get('origin'):
+        result['reset_id'] = boundary.record(project, data, data['events'][-1], pending['origin'], task=task)
     data['requests'][eid] = {'signature': pending['signature'], 'result': result}
     data.pop('pending_task')
     relay.save(project, data)
@@ -120,7 +122,7 @@ def validate_active(data, revision):
         raise relay.Conflict(f'The run is {state}')
 
 
-def checkpoint(project, data, eid, kind, revision, fields, clear):
+def checkpoint(project, data, eid, kind, revision, fields):
     validate_active(data, revision)
     state = data['run_state']
     tasks = pursuit.open_tasks(project)
@@ -129,7 +131,8 @@ def checkpoint(project, data, eid, kind, revision, fields, clear):
     if kind in ('done', 'waiting') and pending:
         raise relay.Conflict(f"Resolve the pending reports first: {', '.join(pending)}")
     close = kind == 'done' and state == 'closing'
-    if kind == 'waiting' and not (tasks or data.get('queued_revision') or state in ('paused', 'closing') or
+    if kind == 'waiting' and not (boundary.pending(data) or tasks or data.get('queued_revision') or
+                                   state in ('paused', 'closing') or
                                    any(not (row.get('answer') or row.get('superseded')) for row in decisions.values())):
         raise relay.Conflict('Waiting requires pending work, a transition, or a pause')
     if kind == 'done':
@@ -153,7 +156,7 @@ def checkpoint(project, data, eid, kind, revision, fields, clear):
         raise relay.Conflict(f'{ref} is outside revision {revision}')
     cp = {'checkpoint_id': f'C-{eid}', 'kind': kind, 'revision': revision, 'at': time.time(),
           'actions': sorted({t['action'] for t in tasks} | ({ref} if ref else set())),
-          'tasks': [t['id'] for t in tasks], 'pending_reports': pending, 'clear': clear and not close,
+          'tasks': [t['id'] for t in tasks], 'pending_reports': pending,
           'events': [row['event_id'] for row in data['events'][data.get('checkpoint_cursor', 0):]], **fields}
     if kind == 'owner':
         current = next((q for q in decisions.values() if not (q.get('answer') or q.get('superseded')) and
@@ -174,12 +177,9 @@ def checkpoint(project, data, eid, kind, revision, fields, clear):
                     decision['superseded'] = cp['checkpoint_id']
         data['run_state'] = 'closed' if close else 'complete'
         data['executing_revision'] = None
-    if old := data.get('checkpoint'):
-        clear_item = data['deliveries'].get(f"{old['checkpoint_id']}:clear")
-        if clear_item and clear_item['delivery_state'] != 'confirmed':
-            clear_item.update(delivery_state='superseded', error=None)
     cp['pending_decisions'] = [qid for qid, decision in decisions.items() if not (decision.get('answer') or decision.get('superseded'))]
     data['checkpoint'] = cp
+    boundary.rearm(project, data, cp)
     data.setdefault('checkpoints', {})[cp['checkpoint_id']] = cp
     event(data, cp['checkpoint_id'], 'yield', revision=revision, checkpoint_id=cp['checkpoint_id'], action=ref)
     data['checkpoint_cursor'] = len(data['events'])

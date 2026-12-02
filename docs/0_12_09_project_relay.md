@@ -1,0 +1,38 @@
+# Project Relay
+
+Relay creates one reset record per completed action and revision from an accepted Worker report or a direct `note --done` with evidence. The record links the completion event and its pinned criteria to a durable recovery checkpoint. A Worker report, a rejection, a correction or a failed attempt preserves Fox's current conversation. Open Worker tasks can continue to report while a boundary is pending. Once those tasks drain and the reset is pending, Relay holds Fox wakeups and includes them in the recovery packet after the clear.
+
+Fox can inspect and record decisions, checkpoints and reviews while the reset is pending. New Worker dispatch and further direct action completion wait for verified restoration. To leave the next step and unresolved concerns, use `yield waiting --revision REV --next TEXT --concerns TEXT` or the appropriate owner, blocked or done yield. The completion itself saves a default checkpoint. If an owner prompt or another Worker wake starts a later turn, Fox can use a fresh yield on the same conversation to establish its turn end. The compatibility flags `--keep` and `--clear` do not change these rules.
+
+Relay saves the checkpoint before sending `/clear`. It requires a lifecycle `Stop` after the checkpoint, the original managed Fox process and conversation, and proof of an empty prompt. A tmux attachment defers terminal writes so an owner using the terminal can finish and detach. A changed session, unrecognized prompt, pending draft, or missing hook evidence leaves the reset pending. Claude and Codex provide lifecycle hooks. Configurations without verifiable hooks and prompt detection cannot advance through an automatic reset.
+
+The recovery checkpoint records revisions, current and candidate action and criteria references, Fox's verified rationale, artifact links, evidence fingerprints, concerns, open work and decisions, and a next step. Fox gets a bounded packet with pointers to `plan show`, `execution show`, `task show`, `decision show` and the paginated event references. `agentop project-relay recovery --reset ID` shows the recorded checkpoint, conversation identities, timestamps and proof. Relay reserves each clear and restoration before submitting it and verifies the restoration through Fox's lifecycle receipt. When a submission is uncertain, reconciliation observes it without resending. Paxton and Workers keep their conversations.
+
+Pausing suspends new clear and restoration submissions. Resuming continues reconciliation against the pinned Fox process. Once the run is complete, Relay can verify the final safe clear and leaves Fox idle. Any additional queued boundaries are retired when there is no continuing turn. A later run needs explicit owner-authorized `run start` and approved new work. Closing retires unattempted resets and suppresses restoration. Paxton can close a run held by a boundary once its Worker tasks have drained. In-flight attempts remain inspectable and can still be verified. A closed run never starts Fox for recovery. Earlier optional clear records are retained for inspection.
+
+## P1R2 M4A1 verification
+
+The change was developed in the isolated `relay/p1-m1a1-bridge` worktree from `fe4a554`. M2A2 and M3A1 were accepted before work began. The accepted remote plugin commits are ancestors of this change.
+
+| Criterion | Implementation and verification |
+|---|---|
+| 1. One obligation per verified completion | `workflow.py` and `recovery.py` project accepted Worker results and direct completion notes into `boundary.py`. The reset ID is keyed by pinned revision and action. Request replay and interrupted record projection keep the same reset and checkpoint IDs. Tests exercise both completion paths, direct-note replay after a write interruption, and acceptance recovery. |
+| 2. Preserve review and correction context | Report, reject and fail paths leave the reset queue unchanged. Existing Workers can report and receive corrections while another action has a pending boundary. Tests cover raw report arrival, rejection and resubmission, failure followed by a reassigned attempt, and two accepted actions queued from the same conversation. |
+| 3. Compact durable recovery | `boundary.py` saves revisions, criteria references, rationale, artifact paths and fingerprints, open work, decision IDs, concerns and a next step. Artifact and execution references carry commit and test evidence. `recovery`, `plan show --action`, `execution show --event` and event paging give targeted access. The twenty-action harness checks each packet for the current rationale and rejects any prior action's rationale. Each packet in that fixture is under 3,000 bytes. |
+| 4. Gate dispatch and preserve run controls | `cli.py` checks the boundary before new Worker dispatch and direct completion. The harness verifies the gate with `--keep` and confirms dispatch after a restoration receipt. Terminal completion can clear without waking Fox. A later approved run needs an explicit start. Paxton can close a boundary-held run after its Workers drain. |
+| 5. Safe reset and visible uncertainty | `boundary.py`, `tmux.py` and the agent adapters check the pinned process and pane, lifecycle `Stop`, attached clients and empty prompt. The hook logs conversation and lifecycle metadata. Tests exercise permission input, drafts, newer prompts, an attached client, replacement and a lost clear acknowledgement. An isolated tmux pane captures literal `/clear` followed by Enter and refuses it in copy mode. |
+| 6. Restore once and reconcile durable state | Relay persists each terminal reservation before writing and uses an exact restoration receipt. A lost acknowledgement stays visible across repeated state reloads. Tests cover delayed proof, replay, concurrent reconciliation, pause and resume with queued decisions and revisions, plugin disable and close during a blocked restoration. The existing isolated service test also exercises recovery of a persisted Worker report. |
+| 7. Twenty sequential boundaries | `test_twenty_compact_action_boundaries` alternates ten direct notes and ten accepted Worker reports, including a rejection round. It observes exactly twenty clears and twenty restoration receipts with distinct old and new conversation IDs. Deferred and unknown outcomes have dedicated fixtures. |
+| 8. Orientation, docs and isolation | `relay.py` orients Fox to the enforced lifecycle and CLI recovery path. This document and the CLI reference describe the rules. The shared checkout and accepted remote plugin files were left intact. All terminal effects used isolated fixtures. |
+
+Verification commands from the isolated worktree
+
+```sh
+python -m pytest -q tests/test_project_relay.py tests/test_signals.py tests/test_tmux.py tests/test_wake.py tests/test_remote_bridge.py tests/test_remote_file.py
+python -m pytest -q -k 'not test_generated_api_schema_is_current'
+git diff --check
+```
+
+The focused run passed 135 tests. The backend regression run passed 835 tests with the generated schema check excluded. The schema check independently failed on an untouched archive of `fe4a554` because the checked-in OpenAPI version is `2.15.0` and the generator reports `2.17.0`.
+
+The twenty-action harness uses simulated lifecycle hooks and a synthetic terminal. The raw tmux submission test runs on a private tmux server. A real-model lifecycle pilot remains unverified. No live service was restarted or deployed and no live session was cleared manually. Unknown outcomes can require owner inspection if neither clear evidence nor a restoration receipt appears. Automated continuation requires the original verifiable Fox process and an unattached terminal for writes. The reset records contain lifecycle IDs and timestamps for M4A2.

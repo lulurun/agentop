@@ -101,8 +101,13 @@ def orientation(project: dict, role: str) -> str:
             "Use `agentop project-relay agents` or `agentop project-relay task recommend --tier standard` "
             "to choose a Worker CLI and model for each approved action. Use `task start --help` for dispatch. "
             "After a Worker reports, inspect the saved artifact against its criteria and record your verification "
-            "with `agentop project-relay task accept`, `reject` or `fail`. End your turn with one of the "
-            "`agentop project-relay yield` commands. Read `status` again after a clear."
+            "with `agentop project-relay task accept`, `reject` or `fail`. Record commit and test evidence "
+            "and any concerns in the artifact or your verification. Accept and direct `note --done` save an action "
+            "boundary. Reports, corrections and failed attempts preserve your context. Before the next action, "
+            "end the turn with `yield waiting --revision <revision> --next <specific next step>` or the appropriate "
+            "owner, blocked or done yield. Relay verifies your turn ended, clears the Fox conversation and "
+            "wakes you with a compact recovery checkpoint when work continues. Read `agentop project-relay recovery` "
+            "and follow its links as needed. Use `yield done` after milestone closure and run review."
         )
     return f"You are {ROLE_NAMES[role]} for the Project Relay project {name}. The project folder is {folder}.\n\n{instructions}"
 
