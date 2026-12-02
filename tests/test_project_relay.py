@@ -221,11 +221,41 @@ def test_catalog_and_invalid_role_pairs_write_nothing(local):
         ("--fox-tool", "antigravity"),
         ("--fox-model", "gpt-6-luna"),
         ("--paxton-tool", "imaginary"),
-        ("--fox-tool", "codex", "--fox-model", "gpt-6.2-sol"),
     )
     for override in invalid:
         local.run("project-relay", "create", "invalid", *PAIR_ARGS, *override, code=2)
         assert snapshot(paths.data_dir()) == before and not local.launches
+
+
+@pytest.mark.parametrize(("model_args", "model"), [
+    (("--paxton-model", "GPT-6.2-Sol", "--fox-model", "gpt-6.2-sol"), "gpt-6.2-sol"),
+    ((), None),
+])
+def test_matching_role_pairs_launch_separate_sessions(local, model_args, model):
+    local.set_flags(**{"project-relay": True})
+    run = local.run
+    created = run("project-relay", "create", "pilot", "--paxton-tool", "codex", "--fox-tool", "codex",
+                  *model_args, "--json")
+    assert created["selections"] == {role: {"tool": "codex", "model": model} for role in ("paxton", "fox")}
+    assert projects.get("pilot")["settings"] == created["selections"]
+    paxton = local.here.session = created["paxton_session"]
+    plan = local.root / "plan.json"
+    plan.write_text(json.dumps({
+        "schema_version": 1, "direction": "Check matching selections",
+        "milestones": [{"title": "Pilot", "actions": [
+            {"title": "Check roles", "goal": "Launch both roles", "acceptance": ["Two managed sessions"]},
+        ]}],
+    }))
+    run("project-relay", "plan", "publish", "--file", str(plan), "--approval", "Owner approved")
+    fox = run("project-relay", "run", "start", "--revision", "P1R1", "--json")["fox_session"]
+    assert paxton != fox
+    assert local.launches == [
+        Launch("codex", "Paxton", model, paxton, None),
+        Launch("codex", "Fox", model, fox, None),
+    ]
+    sessions = registry.load()["sessions"]
+    assert sessions[paxton]["managed"] and sessions[fox]["managed"]
+    assert sessions[paxton]["agent_session_id"] != sessions[fox]["agent_session_id"]
 
 
 def test_relay_worker_lifecycle_with_role_recovery_and_two_selections(local):

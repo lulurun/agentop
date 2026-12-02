@@ -132,8 +132,6 @@ def create(args) -> dict:
         raise ValueError("Choose a non-default project name (1–96 lowercase letters, digits, '-' or '_')")
     settings = {role: relay.pair(getattr(args, f"{role}_tool"), getattr(args, f"{role}_model"))
                 for role in relay.ROLE_NAMES}
-    if settings["paxton"] == settings["fox"]:
-        raise ValueError("Choose distinct Paxton and Fox CLI/model pairs")
     if ops.current_session():
         raise relay.Conflict("Create or recover Paxton from outside a managed session")
     project = projects.get(name)
