@@ -60,7 +60,9 @@ These are the tests that need a real person at a real PC: a display, a keyboard,
 | C6 | Compare the WebGL and DOM renderers on the PC, and pick the default | A renderer choice written into the plan | Not run |
 | C7 | Ctrl+B followed by a tmux command (for example `Ctrl+B d`) | Reaches tmux; detach shows "Detached" with Attach again | Not run |
 | C8 | Select text and press Ctrl+Shift+C | Copied to the clipboard | Not run |
-| C9 | Ctrl+Shift+/, search for text on screen, Escape | Matches are highlighted; Escape returns focus to the terminal | Not run |
+| C9 | Ctrl+Shift+/ from xterm, its tab toolbar, then the input bar; also use Search in a read-only terminal. Type mixed-case text and `.*`; Enter, Shift+Enter, Escape | Only the visible focused pane opens; literal, case-insensitive matches have highlights/count, wrap in both directions; empty/no-match feedback; Escape restores prior focus. Only loaded terminal buffer is searched | Chromium fixture verified; real tmux/desktop check pending |
+| C9a | Search a text file and Markdown Preview/Raw using shortcut and Search; cross inline bold/code, follow a link after closing; navigate to an offscreen match | Highlights/count/navigation preserve syntax, markup and links; Escape restores focus; Raw also searches source. Empty files show no matches; truncated files say only loaded content is searched | Chromium fixture verified; desktop check pending |
+| C9b | Put a terminal beside a file, switch focus and repeat shortcut with searches open; hide a cached terminal; try images, binary, diffs and Conversation | Each shortcut reaches its pane, hidden panes stay idle, no unusable search on unsupported views; Alt/Meta added to Ctrl+Shift+/ do nothing | Chromium fixture verified for terminal/files/images/binary; diff/conversation excluded by implementation |
 | C10 | Click a URL printed in the terminal | Opens in a new tab | Not run |
 | C11 | Restart the service while a terminal is open | "Reconnecting…", then the terminal comes back by itself | Not run |
 | C12 | Leave a terminal open while the PC sleeps, then wake it | The terminal reconnects | Not run |

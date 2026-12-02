@@ -9,6 +9,7 @@ import "@xterm/xterm/css/xterm.css";
 import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { ApiError, type ServiceClient } from "../api/client";
 import { layoutAction } from "../hotkeys";
+import { SearchBar, usePaneSearch } from "../search/PaneSearch";
 import { platform } from "../platform";
 import { loadSettings } from "../settings";
 import { terminalClipboard } from "./clipboard";
@@ -115,8 +116,21 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
   const search = useRef<SearchAddon | null>(null);
   const reattach = useRef<() => void>(() => {});
   const [status, setStatus] = useState<Status>("connecting");
-  const [searching, setSearching] = useState(false);
-  const [query, setQuery] = useState("");
+  const paneSearch = usePaneSearch(!locked, () => term.current?.focus());
+  const [matches, setMatches] = useState({ resultIndex: 0, resultCount: 0 });
+  const searchOptions = { regex: false, caseSensitive: false, decorations: {
+    matchBackground: "#775c16", matchOverviewRuler: "#e5bb53",
+    activeMatchBackground: "#ffe08a", activeMatchColorOverviewRuler: "#ffe08a",
+  } };
+  const navigate = (previous: boolean) => {
+    if (!paneSearch.query) return;
+    if (previous) search.current?.findPrevious(paneSearch.query, searchOptions);
+    else search.current?.findNext(paneSearch.query, searchOptions);
+  };
+  useEffect(() => {
+    if (paneSearch.opened && paneSearch.query) search.current?.findNext(paneSearch.query, { ...searchOptions, incremental: true });
+    else { search.current?.clearDecorations(); setMatches({ resultIndex: 0, resultCount: 0 }); }
+  }, [paneSearch.query, paneSearch.opened]);
 
   useEffect(() => {
     let disposed = false;
@@ -150,6 +164,7 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
     };
     const searchAddon = new SearchAddon();
     search.current = searchAddon;
+    const results = searchAddon.onDidChangeResults(setMatches);
     terminal.loadAddon(fit);
     terminal.loadAddon(searchAddon);
     terminal.loadAddon(new Unicode11Addon());
@@ -165,11 +180,6 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
 
     terminal.attachCustomKeyEventHandler((event) => {
       if (layoutAction(event)) return false;
-      if (event.type === "keydown" && event.ctrlKey && event.shiftKey && event.code === "Slash") {
-        event.preventDefault();
-        setSearching(true);
-        return false;
-      }
       const copy = event.type === "keydown" && event.ctrlKey && event.shiftKey && event.code === "KeyC";
       if (copy && terminal.hasSelection()) {
         event.preventDefault();
@@ -280,6 +290,8 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
       stopTouchScroll();
       inputs.forEach((input) => input.dispose());
       ws?.close();
+      results.dispose();
+      search.current = null;
       terminal.dispose();
       term.current = null;
     };
@@ -296,7 +308,6 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
     terminal.options.disableStdin = locked || readOnly;
     if (locked) {
       terminal.blur();
-      setSearching(false);
     }
   }, [locked, readOnly]);
 
@@ -309,7 +320,7 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
   }, [typing]);
 
   return (
-    <div className="terminal" data-status={status} data-locked={locked || undefined} data-readonly={readOnly || undefined} data-typing={typing ? undefined : "off"}>
+    <div ref={paneSearch.scope} tabIndex={-1} data-search-scope={!locked || undefined} className="terminal" data-status={status} data-locked={locked || undefined} data-readonly={readOnly || undefined} data-typing={typing ? undefined : "off"}>
       <div
         className="terminal-host"
         ref={host}
@@ -323,30 +334,8 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
         }}
       />
       {locked && overlay}
-      {searching && (
-        <form
-          className="terminal-search"
-          onSubmit={(event) => {
-            event.preventDefault();
-            search.current?.findNext(query);
-          }}
-        >
-          <input
-            autoFocus
-            aria-label="Search terminal"
-            placeholder="Search this screen"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                search.current?.clearDecorations();
-                setSearching(false);
-                term.current?.focus();
-              }
-            }}
-          />
-        </form>
-      )}
+      {!locked && <button className="terminal-search-open" type="button" title="Search terminal (Ctrl+Shift+/)" onClick={paneSearch.open}>Search</button>}
+      {paneSearch.opened && <SearchBar search={paneSearch} label="Search terminal" count={matches.resultCount} index={matches.resultIndex} navigate={navigate} note={`${matches.resultCount === 1000 ? "Match count is capped at 1000. " : ""}Loaded terminal buffer only; older tmux history is not searched.}`} />}
       {status === "reconnecting" && !locked && <div className="terminal-note">Reconnecting…</div>}
       {status === "detached" && !locked && (
         <div className="terminal-note">

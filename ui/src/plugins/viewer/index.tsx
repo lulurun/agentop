@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { SearchBar, usePaneSearch, useTextMatches } from "../../search/PaneSearch";
 import { platform } from "../../platform";
 import { useApp } from "../../store";
 import type { DiffStage, FileRef } from "../../tabs";
@@ -277,6 +278,9 @@ function TextViewer({ file, plugin }: { file: FileRef; plugin: PluginContext }) 
     return ["raw"];
   }, [result, file.path]);
   const showing: Mode = mode && modes.includes(mode) ? mode : modes[0];
+  const canSearch = !!result && !result.binary && !error && showing !== "conversation";
+  const paneSearch = usePaneSearch(canSearch);
+  const matches = useTextMatches(paneSearch.scope, paneSearch.query, paneSearch.opened, result, showing);
   const openLinked = useCallback(
     (path: string) => openTab({ kind: "file", file: { sessionId: file.sessionId, source: file.source, path } }, area),
     [file, openTab, area],
@@ -350,7 +354,7 @@ function TextViewer({ file, plugin }: { file: FileRef; plugin: PluginContext }) 
   }
 
   return (
-    <div className="viewer">
+    <div className="viewer" ref={paneSearch.scope} tabIndex={-1} data-search-scope={canSearch || undefined}>
       <div className="viewer-bar">
         <span className="viewer-path" title={result?.absolute ?? file.path}>
           {file.source === "transcript" && <span className="viewer-source">Transcript</span>}
@@ -363,6 +367,7 @@ function TextViewer({ file, plugin }: { file: FileRef; plugin: PluginContext }) 
             {showing === "conversation" ? chat && `, ${chat.total} messages` : !result.binary && `, ${lines} lines`}
           </span>
         )}
+        {canSearch && <button type="button" title="Search file (Ctrl+Shift+/)" onClick={paneSearch.open}>Search</button>}
         {modes.length > 1 && (
           <span className="viewer-modes" role="group" aria-label="Show as">
             {modes.map((m) => (
@@ -386,6 +391,8 @@ function TextViewer({ file, plugin }: { file: FileRef; plugin: PluginContext }) 
           </button>
         )}
       </div>
+      {paneSearch.opened && <SearchBar search={paneSearch} label="Search file" count={matches.count} index={matches.index} navigate={matches.navigate}
+        note={result?.truncated ? "Only the loaded portion is searched; the rest of this file is not loaded." : "Searches displayed text in this view."} />}
       {body}
     </div>
   );

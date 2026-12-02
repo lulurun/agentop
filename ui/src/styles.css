@@ -464,12 +464,12 @@ button.app-outdated:hover { background: var(--line); }
   transform: translateX(-50%);
   white-space: nowrap;
 }
-.terminal-search {
-  position: absolute;
-  top: 8px;
-  right: 16px;
-  width: 240px;
-}
+.terminal-search-open { position: absolute; top: 8px; right: 16px; z-index: 2; }
+.pane-search { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; background: var(--raised); border: 1px solid var(--line); flex: none; }
+.pane-search input { min-width: 80px; flex: 1; width: 140px; }
+.pane-search small { flex-basis: 100%; }
+.terminal .pane-search { position: absolute; top: 8px; right: 16px; z-index: 3; width: min(430px, calc(100% - 32px)); }
+
 
 .banner {
   display: flex;

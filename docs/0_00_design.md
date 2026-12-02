@@ -275,7 +275,7 @@ So all terminal code sits behind one `TerminalView` component with a `renderer: 
 - **The user's own tmux server is used**, so `tmux attach` from any terminal still works and the session appears there too. The wrapper also supports a private socket, so tests never touch live sessions.
 - **Scrolling.** With the global `mouse` off, the wheel cannot reach tmux scrollback, so agentop sets `mouse on` per session at creation, leaving the global option and other sessions unchanged. The cost is that selection is captured by tmux, so plain-text selection uses Shift+drag, and tmux copies reach the system clipboard over OSC 52 and `addon-clipboard`. Check S3 tests this path.
 - **Sizing.** With tmux's default `window-size latest`, the window follows the most recently active client: the size follows whoever is working.
-- **Scrollback is tmux's.** xterm's own buffer is small, because tmux replays the screen on attach.
+- **Scrollback is tmux's.** xterm's own buffer is small, because tmux replays the screen on attach. The pane's Search button and Ctrl+Shift+/ search only that loaded buffer, not older tmux history; keys, navigation and file search are described in [UI keys](0_10_ui.md#keys).
 - **Few live terminals.** Each tab group keeps its last 3 sessions attached but hidden, so going back to one is instant; each holds a WebGL context and a socket, and a browser allows about 16 contexts ([0_10_ui.md](0_10_ui.md#tabs)).
 
 ## 6 Security
