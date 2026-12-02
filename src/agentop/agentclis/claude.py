@@ -302,6 +302,7 @@ class ClaudeAgentCli(AgentCli):
             samples[msg_id] = usage.sample(
                 ("claude", msg_id), at if at is not None else epoch(record.get("timestamp")),
                 msg.get("model") or previous.get("model"),
+                kind="unavailable" if all(value is None for value in (*inputs, output)) else "request",
                 uncached_input_tokens=uncached, cache_read_input_tokens=read, cache_write_input_tokens=write,
                 output_tokens=output,
                 total_input_tokens=sum(inputs) if None not in inputs else None)

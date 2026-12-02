@@ -1,8 +1,10 @@
 import asyncio
+import hashlib
 import json
+import os
 import sys
 import time
-from collections import namedtuple
+from collections import Counter, namedtuple
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from importlib import import_module
@@ -18,6 +20,7 @@ from agentop.plugins.projects import progress, pursuit, track
 from agentop.results import OpsError, StartResult
 from agentop.status_feed import SessionStatus
 from agentop.tmux import PromptPane, Session
+from test_request_usage import claude_message, codex_count
 
 Launch = namedtuple("Launch", "tool role model name resumed")
 
@@ -52,7 +55,8 @@ def local(tmp_path, monkeypatch, capsys):
             from agentop.conversation import Message
 
             def read(row, context):
-                yield Message(row["id"], "user", row["text"])
+                if "id" in row and "text" in row:
+                    yield Message(row["id"], "user", row["text"])
 
             return read, {}
 
@@ -148,6 +152,10 @@ def local(tmp_path, monkeypatch, capsys):
             self.text = text
 
         def enter(self):
+            saved = snapshot_state()['deliveries']
+            reset_id = self.text.splitlines()[0].split()[-1][:-1]
+            reset = saved[reset_id]
+            assert reset['restore_state'] == 'sending' and reset['clear_state'] == 'confirmed'
             restores.append(self.text)
             record(self.name, self.text)
             if here.restore_receipt:
@@ -230,6 +238,10 @@ PAIR_ARGS = ("--paxton-tool", "codex", "--paxton-model", "GPT-6.2-Sol",
 
 def snapshot(path):
     return {p.relative_to(path): p.read_bytes() if p.is_file() else None for p in path.rglob("*")}
+
+
+def snapshot_state():
+    return json.loads((projects.meta_dir('pilot') / 'relay.json').read_text())
 
 
 def test_default_off_and_legacy_isolation(local):
@@ -503,10 +515,10 @@ def publish(local, document, base, change, replace=None, extra=()):
     return draft, args, relay_command(local, *args)
 
 
-def pilot(local, *, count=2):
+def pilot(local, *, count=2, fox_args=PAIR_ARGS[4:]):
     local.set_flags(**{'project-relay': True})
     local.here.transcript = True
-    created = relay_command(local, 'create', 'pilot', *PAIR_ARGS)
+    created = relay_command(local, 'create', 'pilot', *PAIR_ARGS[:4], *fox_args)
     local.here.session = created['paxton_session']
     document = {'schema_version': 1, 'direction': 'Verify the local Relay lifecycle', 'milestones': [
         {'title': 'Pilot', 'actions': [{'title': f'Check {n}', 'goal': f'Verify result {n}', 'acceptance': [f'Evidence {n}']}
@@ -1034,11 +1046,62 @@ def test_owner_http_routes_share_creation_and_keep_reads_passive(local, monkeypa
         assert client.get(f'{base}/projects/pilot/status', headers=auth).status_code == 404
 
 
-def test_twenty_compact_action_boundaries(local):
-    p = pilot(local, count=20)
+class UsageFixture:
+    def __init__(self, local, fox, tool):
+        self.local, self.fox, self.tool = local, fox, tool
+        self.totals = {}
+
+    def request(self, sample, tokens, output):
+        local = self.local
+        conversation = local.conversations[self.fox]
+        at = time.time()
+        read, write = tokens // 5, 5
+        if self.tool == 'codex':
+            last = {'input_tokens': tokens, 'cached_input_tokens': read, 'cache_write_input_tokens': write,
+                    'output_tokens': output}
+            total = self.totals.setdefault(conversation, Counter())
+            total.update(last)
+            rows = [{'type': 'turn_context', 'payload': {'model': 'gpt-fixture'}}, codex_count(at, dict(total), last)]
+            rows.append(rows[-1])
+        else:
+            counts = {'input_tokens': tokens - read - write, 'cache_read_input_tokens': read,
+                      'cache_creation_input_tokens': write, 'output_tokens': output}
+            rows = [claude_message(at, sample, {**counts, 'output_tokens': 0}),
+                    claude_message(at, f'{sample}-side', counts, isSidechain=True),
+                    claude_message(at, sample, counts)]
+        with (local.root / f'{conversation}.jsonl').open('a') as stream:
+            stream.writelines(json.dumps(row) + '\n' for row in rows)
+
+
+def export_boundary_evidence(local, tool, evidence, metrics):
+    if destination := os.environ.get('RELAY_VALIDATION_OUTPUT'):
+        folder = Path(destination)
+        folder.mkdir(parents=True, exist_ok=True)
+        args = ('metrics', '--project', 'pilot', '--revision', 'P1R1', '--action', 'M1A2')
+        example = relay_command(local, *args)
+        text = local.run('project-relay', *args).out
+        (folder / f'{tool}.json').write_text(json.dumps({
+            'boundaries': evidence, 'summary': {key: value for key, value in metrics.items() if key != 'cycles'},
+            'filtered_cli_json': example, 'filtered_cli_text': text,
+        }, indent=2) + '\n')
+
+
+@pytest.mark.parametrize('tool', ['codex', 'claude', 'antigravity'])
+def test_twenty_compact_action_boundaries(local, monkeypatch, tool):
+    models = {'codex': 'GPT-6.2-Sol', 'claude': 'Sonnet 5.5'}
+    if tool == 'antigravity':
+        fake_binary = local.root / 'bin' / 'missing-antigravity-relay-test'
+        fake_binary.write_text('#!/bin/sh\nexit 99\n')
+        fake_binary.chmod(0o755)
+    fox_args = ('--fox-tool', tool, *(('--fox-model', models[tool]) if tool in models else ()))
+    count = 20 if tool in models else 2
+    p = pilot(local, count=count, fox_args=fox_args)
+    monkeypatch.setattr(local.boundary.metrics, 'RECOVERY_SETTLE', 0)
+    usage = UsageFixture(local, p.fox, tool)
+    evidence = []
     (p.folder / 'direct.md').write_text('Commit and test evidence\n')
     local.here.session = p.fox
-    for i in range(1, 21):
+    for i in range(1, count + 1):
         action = f'M1A{i}'
         reset_id = f'B-P1R1-{action}'
         rationale = f'verification-{i:02d} ' + 'test output ' * 160
@@ -1058,11 +1121,14 @@ def test_twenty_compact_action_boundaries(local):
                 local.here.session = p.fox
             args = ('task', 'accept', task['id'], '--report', submitted['report_id'],
                     '--checked', rationale, '--request-id', f'accept-{i}', '--keep')
+        local.signal(p.fox, 'UserPromptSubmit')
+        if tool in models:
+            usage.request(f'{i}-before', 1000 + 100 * i, 20 + i)
         committed = relay_command(local, *args)
         assert committed['reset_id'] == reset_id
         assert relay_command(local, *args) == committed
         assert len(local.clears) == i - 1
-        if i < 20:
+        if i < count:
             dispatch(local, p, f'M1A{i + 1}', request=f'premature-{i}', code=3)
         relay_command(local, 'yield', 'waiting', '--revision', 'P1R1', '--next', f'Check the next action after {action}.',
                       '--concerns', f'Only concern for {action}', '--keep', '--request-id', f'yield-{i}')
@@ -1070,7 +1136,8 @@ def test_twenty_compact_action_boundaries(local):
         assert result['event_id'] == reset_id
         assert result['clear_state'] == result['restore_state'] == 'confirmed'
         assert result['pre_conversation'] != result['post_conversation']
-        assert result['clear_at'] >= result['stop_at']
+        assert result['origin']['at'] <= result['stop_at'] <= result['clear_at'] <= result['post_session_start']
+        assert result['post_session_start'] <= result['clear_verified_at'] <= result['restore_at'] <= result['restored_at']
         assert len(local.restores) == len(local.clears) == i
         marker, _, payload = local.restores[-1].splitlines()
         assert reset_id in marker and len(local.restores[-1].encode()) < 3_000
@@ -1082,12 +1149,77 @@ def test_twenty_compact_action_boundaries(local):
         assert head['verified_outcome']['rationale'].startswith(f'verification-{i:02d} ')
         assert head['approved_revision'] == head['executing_revision'] == 'P1R1'
         assert head['concerns'] == f'Only concern for {action}'
-        assert (head['next_action'] or {}).get('action') == (f'M1A{i + 1}' if i < 20 else None)
+        assert (head['next_action'] or {}).get('action') == (f'M1A{i + 1}' if i < count else None)
+        artifact, = head['verified_outcome']['artifacts']['first']
+        assert artifact['sha256'] == hashlib.sha256((p.folder / artifact['path']).read_bytes()).hexdigest()
+        if tool in models and i != 3:
+            usage.request(f'{i}-recovery-first', 100 + 10 * i, 7)
+            usage.request(f'{i}-recovery-last', 200 + 10 * i, 11)
+        local.signal(p.fox, 'Stop')
+        relay_command(local, 'reconcile')
+        evidence.append({'action': action, 'checkpoint': result['checkpoint_id'], 'reset': reset_id,
+                         'completion_event': head['verified_outcome']['event_id'], 'yield_checkpoint': head['fox_checkpoint'],
+                         'old_conversation': result['pre_conversation'], 'new_conversation': result['post_conversation'],
+                         'packet_bytes': len(local.restores[-1].encode()), 'artifact': artifact})
 
     stored = relay_command(local, 'reconcile')['deliveries']
-    assert len([row for row in stored if row['kind'] == 'boundary']) == 20
-    assert local.clears == [p.fox] * 20
-    assert len(local.restores) == 20
+    assert len([row for row in stored if row['kind'] == 'boundary']) == count
+    assert local.clears == [p.fox] * count
+    assert len(local.restores) == count
+    for key in ('checkpoint', 'reset', 'completion_event', 'yield_checkpoint', 'old_conversation', 'new_conversation'):
+        assert len({row[key] for row in evidence}) == count
+    assert [row['new_conversation'] for row in evidence[:-1]] == [row['old_conversation'] for row in evidence[1:]]
+
+    metrics = relay_command(local, 'metrics', '--project', 'pilot', '--revision', 'P1R1')
+    assert metrics['schema_version'] == 1
+    assert metrics['resets']['clear_success'] == metrics['resets']['restoration_success'] == count
+    deltas = []
+    for i, (cycle, row) in enumerate(zip(metrics['cycles'], evidence, strict=True), 1):
+        assert cycle['old_conversation_id'] == row['old_conversation']
+        assert cycle['new_conversation_id'] == row['new_conversation']
+        measured = cycle['action_usage']['tokens']
+        if tool == 'antigravity':
+            assert cycle['action_window']['telemetry'] == cycle['recovery_window']['telemetry'] == 'unsupported_tool'
+            assert all(value is None for value in measured.values())
+        else:
+            before = 1000 + 100 * i
+            assert measured['total_input_tokens'] == before and measured['output_tokens'] == 20 + i
+            assert measured['uncached_input_tokens'] == before - before // 5 - 5
+            assert cycle['pre_clear_context']['input_tokens'] == before
+        estimate = cycle['potential_no_clear_estimate']
+        if tool == 'antigravity' or i == 3:
+            assert estimate is None and cycle['estimate_unavailable_reason'] == 'missing_context_pair'
+            assert cycle['recovery_usage']['tokens']['total_input_tokens'] is None
+        else:
+            recovery = 300 + 20 * i
+            assert cycle['first_post_restore_context']['input_tokens'] == 100 + 10 * i
+            assert cycle['observed_request_input_reduction'] == before - (100 + 10 * i)
+            assert cycle['recovery_usage']['tokens']['total_input_tokens'] == recovery
+            assert cycle['recovery_usage']['tokens']['output_tokens'] == 18
+            assert estimate['measured_recovery_requests'] == 2 and estimate['hypothetical_requests'] == 1
+            assert estimate['potential_input_token_reduction'] == before - recovery
+            deltas.append(before - recovery)
+        row.update(timestamps=cycle['timestamps'], clear_proof=cycle['clear_proof'],
+                   restoration_proof=cycle['restoration_proof'], action_usage=measured,
+                   recovery_usage=cycle['recovery_usage']['tokens'],
+                   pre_clear_input=(cycle['pre_clear_context'] or {}).get('input_tokens'),
+                   first_post_restore_input=(cycle['first_post_restore_context'] or {}).get('input_tokens'),
+                   recovery_telemetry=cycle['recovery_window']['telemetry'],
+                   observed_input_difference=cycle['observed_request_input_reduction'], estimate=estimate,
+                   estimate_unavailable_reason=cycle['estimate_unavailable_reason'])
+    summary = metrics['potential_no_clear_estimate']
+    assert summary['eligible_cycles'] == len(deltas)
+    assert summary['potential_input_token_reduction'] == (sum(deltas) if deltas else None)
+    if tool in models:
+        assert metrics['context_coverage'] == {'pre_clear_samples': 20, 'post_restore_samples': 19, 'paired_samples': 19}
+        assert metrics['measured_usage']['coverage']['request_samples'] == 58
+        assert metrics['measured_usage']['tokens']['total_input_tokens'] == 50_840
+        assert metrics['recovery_usage']['tokens']['total_input_tokens'] == 9_840
+    else:
+        assert metrics['context_coverage'] == {'pre_clear_samples': 0, 'post_restore_samples': 0, 'paired_samples': 0}
+    relay_command(local, 'reconcile')
+    assert relay_command(local, 'metrics', '--project', 'pilot', '--revision', 'P1R1') == metrics
+    export_boundary_evidence(local, tool, evidence, metrics)
 
 
 def test_reset_defers_for_busy_input_draft_and_attached_client(local):
@@ -1237,6 +1369,98 @@ def test_unknown_attempts_are_observed_without_repeating(local):
     assert local.clears == [p.fox] and len(local.restores) == 1
 
 
+def test_interrupted_restore_keeps_the_saved_send_reservation(local, monkeypatch):
+    p = pilot(local)
+    (p.folder / 'proof.md').write_text('Evidence')
+    local.here.session = p.fox
+    local.here.restore_receipt = False
+    relay_command(local, 'note', 'M1A1', '--revision', 'P1R1', '--text', 'Verified', '--evidence', 'proof.md',
+                  '--done', '--request-id', 'complete')
+    local.signal(p.fox, 'Stop')
+    relay_command(local, 'reconcile')
+    relay_command(local, 'reconcile')
+    assert snapshot_state()['deliveries']['B-P1R1-M1A1']['clear_state'] == 'confirmed'
+    terminal = PromptPane.active(p.fox, None, detached=True)
+    enter = type(terminal).enter
+
+    class ProcessLost(BaseException):
+        pass
+
+    def interrupted_submission(pane):
+        enter(pane)
+        raise ProcessLost
+
+    with monkeypatch.context() as patch:
+        patch.setattr(type(terminal), 'enter', interrupted_submission)
+        with pytest.raises(ProcessLost):
+            relay_command(local, 'reconcile')
+
+    assert snapshot_state()['deliveries']['B-P1R1-M1A1']['restore_state'] == 'sending'
+    for _ in range(2):
+        relay_command(local, 'reconcile')
+    assert relay_command(local, 'recovery')['reset']['restore_state'] == 'unknown'
+    assert local.clears == [p.fox] and len(local.restores) == 1
+    local.acknowledge(p.fox, local.restores[0])
+    relay_command(local, 'reconcile')
+    assert relay_command(local, 'recovery')['reset']['restore_state'] == 'confirmed'
+    assert local.clears == [p.fox] and len(local.restores) == 1
+
+
+def test_codex_conversation_can_first_be_identified_at_the_restore_receipt(local):
+    p = pilot(local, fox_args=('--fox-tool', 'codex', '--fox-model', 'GPT-6.2-Sol'))
+    (p.folder / 'proof.md').write_text('Evidence')
+    local.here.session = p.fox
+    local.here.clear_mode = 'manual'
+    local.here.restore_receipt = False
+    relay_command(local, 'note', 'M1A1', '--revision', 'P1R1', '--text', 'Verified', '--evidence', 'proof.md',
+                  '--done', '--request-id', 'complete')
+    assert finish_boundary(local, p.fox)['clear_state'] == 'unknown'
+    local.cleared[p.fox] = 'fresh'
+    local.signal(p.fox, 'SessionStart', source='clear', conversation=None)
+    relay_command(local, 'reconcile')
+    reset = relay_command(local, 'recovery')['reset']
+    assert reset['clear_state'] == 'confirmed' and reset['post_conversation'] is None
+    relay_command(local, 'reconcile')
+    assert len(local.restores) == 1
+    local.conversations[p.fox] = 'codex-allocated-on-first-prompt'
+    local.acknowledge(p.fox, local.restores[0])
+    relay_command(local, 'reconcile')
+    reset = relay_command(local, 'recovery')['reset']
+    assert reset['restore_state'] == 'confirmed' and reset['post_conversation'] == local.conversations[p.fox]
+    assert local.clears == [p.fox] and len(local.restores) == 1
+
+
+def test_clipped_recovery_interval_can_be_counted_once_as_action_usage(local, monkeypatch):
+    p = pilot(local, fox_args=('--fox-tool', 'codex', '--fox-model', 'GPT-6.2-Sol'))
+    (p.folder / 'proof.md').write_text('Evidence')
+    local.here.session = p.fox
+    local.here.restore_receipt = False
+    monkeypatch.setattr(local.boundary.metrics, 'RECOVERY_SETTLE', 0)
+
+    def complete(action):
+        relay_command(local, 'note', action, '--revision', 'P1R1', '--text', 'Verified', '--evidence', 'proof.md',
+                      '--done', '--request-id', f'complete-{action}')
+
+    complete('M1A1')
+    assert finish_boundary(local, p.fox)['restore_state'] == 'unknown'
+    transcript = local.root / f'{local.conversations[p.fox]}.jsonl'
+    # The first cumulative counter predates the receipt and contributes no new usage.
+    transcript.write_text(json.dumps(codex_count(time.time(), {'input_tokens': 500}, None)) + '\n')
+    local.acknowledge(p.fox, local.restores[0])
+    with transcript.open('a') as stream:
+        stream.write(json.dumps(codex_count(time.time(), {'input_tokens': 540}, None)) + '\n')
+    local.signal(p.fox, 'Stop')
+    relay_command(local, 'reconcile')
+    complete('M1A2')
+
+    result = relay_command(local, 'metrics')
+    first, second = result['cycles']
+    assert first['recovery_usage']['tokens']['total_input_tokens'] is None
+    assert second['action_usage']['coverage']['cumulative_intervals'] == 1
+    assert result['measured_usage']['tokens']['total_input_tokens'] == 40
+    assert relay_command(local, 'metrics', '--action', 'M1A2')['measured_usage'] == second['action_usage']
+
+
 def test_replaced_process_and_disabled_plugin_do_not_clear(local):
     p = pilot(local)
     local.here.session = p.fox
@@ -1359,6 +1583,10 @@ def test_owner_prompt_after_clear_blocks_restoration_and_close_remains_available
     relay_command(local, 'reconcile')
     relay_command(local, 'reconcile')
     assert relay_command(local, 'recovery')['reset']['clear_state'] == 'confirmed'
+    local.drafts[p.fox] = 'Owner draft after clear'
+    relay_command(local, 'reconcile')
+    assert relay_command(local, 'recovery')['reset']['restore_state'] == 'pending'
+    assert not local.restores and local.drafts.pop(p.fox) == 'Owner draft after clear'
     local.signal(p.fox, 'UserPromptSubmit')
     local.signal(p.fox, 'Stop')
     relay_command(local, 'reconcile')

@@ -196,15 +196,20 @@ def report(project, data, *, revision=None, action=None):
     items = sorted((item for item in data['deliveries'].values() if item['kind'] == 'boundary'),
                    key=lambda item: item['created_at'])
     owned = {item['event_id']: ([], []) for item in items}
-    seen = set()
-    # Verified recovery windows get attribution before overlapping action reads of the same conversation.
+    candidates = {}
+    # Recovery owns attributable samples first. A clipped interval can still fit an action window.
     for phase, column in (('recovery', 1), ('action', 0)):
         for item in items:
             reset = item['event_id']
             for row in ledger.get(reset, {}).get(phase, {}).get('samples', ()):
-                if row['id'] not in seen:
-                    seen.add(row['id'])
-                    owned[reset][column].append(row)
+                prior = candidates.get(row['id'])
+                if prior is None or (prior[2]['kind'] == 'unavailable' and row['kind'] != 'unavailable'):
+                    candidates[row['id']] = reset, column, row
+    for reset, column, row in candidates.values():
+        owned[reset][column].append(row)
+    for windows in owned.values():
+        for rows in windows:
+            rows.sort(key=lambda row: row['at'])
     cycles, samples, recovery_samples = [], [], []
     estimated_sources = set()
     for item in items:

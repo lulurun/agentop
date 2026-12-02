@@ -65,10 +65,12 @@ def test_claude_request_ids_and_additive_cache_fields(tmp_path):
     write(path, [claude_message(10, 'msg-a', counts),
                  claude_message(11, 'side', counts, isSidechain=True),
                  claude_message(12, 'msg-a', {**counts, 'output_tokens': 9}),
-                 claude_message(13, 'msg-b', {'input_tokens': 7, 'output_tokens': 0})])
-    one, two = get_agent('claude').request_usage(path)
+                 claude_message(13, 'msg-b', {'input_tokens': 7, 'output_tokens': 0}),
+                 claude_message(14, 'missing-usage', {})])
+    one, two, missing = get_agent('claude').request_usage(path)
     assert (one['at'], one['total_input_tokens'], one['uncached_input_tokens'], one['output_tokens']) == (10, 70, 2, 9)
     assert two['uncached_input_tokens'] == 7 and two['output_tokens'] == 0
     assert two['total_input_tokens'] is None and two['cache_read_input_tokens'] is None
+    assert missing['kind'] == 'unavailable' and missing['total_input_tokens'] is None
     assert 'fixture private text' not in json.dumps([one, two])
     assert transcripts.request_usage('antigravity', 'unsupported-conversation') == ('unsupported_tool', [])
