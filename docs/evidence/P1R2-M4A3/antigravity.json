@@ -1,0 +1,383 @@
+{
+  "boundaries": [
+    {
+      "action": "M1A1",
+      "checkpoint": "C-B-P1R1-M1A1",
+      "reset": "B-P1R1-M1A1",
+      "completion_event": "e48a82fdb2847e1cf2f40435",
+      "yield_checkpoint": "C-728dc7c03e737e1211feefce",
+      "old_conversation": "conversation-2",
+      "new_conversation": "Fox-pvezp6-reset-1",
+      "packet_bytes": 1982,
+      "artifact": {
+        "path": "direct.md",
+        "sha256": "e87d0b77723e5d43ffba11d70a38a2f6fdd8b8d346d5957d1587c546c88e7273"
+      },
+      "timestamps": {
+        "checkpoint_anchor_at": 1796229018.1324923,
+        "created_at": 1796229018.020994,
+        "stop_at": 1796229018.134569,
+        "clear_at": 1796229018.1554615,
+        "clear_verified_at": 1796229018.168064,
+        "post_session_start": 1796229018.1561682,
+        "restore_at": 1796229018.1802258,
+        "restored_at": 1796229018.1810286,
+        "retired_at": null
+      },
+      "clear_proof": "SessionStart(clear) and fresh prompt screen",
+      "restoration_proof": "Fox UserPromptSubmit hook",
+      "action_usage": {
+        "uncached_input_tokens": null,
+        "cache_read_input_tokens": null,
+        "cache_write_input_tokens": null,
+        "output_tokens": null,
+        "total_input_tokens": null
+      },
+      "recovery_usage": {
+        "uncached_input_tokens": null,
+        "cache_read_input_tokens": null,
+        "cache_write_input_tokens": null,
+        "output_tokens": null,
+        "total_input_tokens": null
+      },
+      "pre_clear_input": null,
+      "first_post_restore_input": null,
+      "recovery_telemetry": "unsupported_tool",
+      "observed_input_difference": null,
+      "estimate": null,
+      "estimate_unavailable_reason": "missing_context_pair"
+    },
+    {
+      "action": "M1A2",
+      "checkpoint": "C-B-P1R1-M1A2",
+      "reset": "B-P1R1-M1A2",
+      "completion_event": "740d7181518ae446465ba340",
+      "yield_checkpoint": "C-9c6db138ebbabf48cd1a5d34",
+      "old_conversation": "Fox-pvezp6-reset-1",
+      "new_conversation": "Fox-pvezp6-reset-2",
+      "packet_bytes": 1994,
+      "artifact": {
+        "path": "results/P1_M1A2_evidence.md",
+        "sha256": "c279d37f3931dc3695479ceb61ad5332b728f6b17a58f85ea0677c9bb18dc9f7"
+      },
+      "timestamps": {
+        "checkpoint_anchor_at": 1796229018.4091773,
+        "created_at": 1796229018.3841944,
+        "stop_at": 1796229018.4120586,
+        "clear_at": 1796229018.4323058,
+        "clear_verified_at": 1796229018.4498534,
+        "post_session_start": 1796229018.43312,
+        "restore_at": 1796229018.461489,
+        "restored_at": 1796229018.4624996,
+        "retired_at": null
+      },
+      "clear_proof": "SessionStart(clear) and fresh prompt screen",
+      "restoration_proof": "Fox UserPromptSubmit hook",
+      "action_usage": {
+        "uncached_input_tokens": null,
+        "cache_read_input_tokens": null,
+        "cache_write_input_tokens": null,
+        "output_tokens": null,
+        "total_input_tokens": null
+      },
+      "recovery_usage": {
+        "uncached_input_tokens": null,
+        "cache_read_input_tokens": null,
+        "cache_write_input_tokens": null,
+        "output_tokens": null,
+        "total_input_tokens": null
+      },
+      "pre_clear_input": null,
+      "first_post_restore_input": null,
+      "recovery_telemetry": "unsupported_tool",
+      "observed_input_difference": null,
+      "estimate": null,
+      "estimate_unavailable_reason": "missing_context_pair"
+    }
+  ],
+  "summary": {
+    "project": "pilot",
+    "schema_version": 1,
+    "measured_usage": {
+      "tokens": {
+        "uncached_input_tokens": null,
+        "cache_read_input_tokens": null,
+        "cache_write_input_tokens": null,
+        "output_tokens": null,
+        "total_input_tokens": null
+      },
+      "coverage": {
+        "samples": 0,
+        "request_samples": 0,
+        "cumulative_intervals": 0,
+        "unavailable_samples": 0,
+        "field_samples": {
+          "uncached_input_tokens": 0,
+          "cache_read_input_tokens": 0,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 0,
+          "total_input_tokens": 0
+        }
+      }
+    },
+    "recovery_usage": {
+      "tokens": {
+        "uncached_input_tokens": null,
+        "cache_read_input_tokens": null,
+        "cache_write_input_tokens": null,
+        "output_tokens": null,
+        "total_input_tokens": null
+      },
+      "coverage": {
+        "samples": 0,
+        "request_samples": 0,
+        "cumulative_intervals": 0,
+        "unavailable_samples": 0,
+        "field_samples": {
+          "uncached_input_tokens": 0,
+          "cache_read_input_tokens": 0,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 0,
+          "total_input_tokens": 0
+        }
+      }
+    },
+    "resets": {
+      "cycles": 2,
+      "clear_success": 2,
+      "clear_failed_or_unverified": 0,
+      "restoration_success": 2,
+      "restoration_failed_or_unverified": 0,
+      "clear_statuses": {
+        "confirmed": 2
+      },
+      "restoration_statuses": {
+        "confirmed": 2
+      }
+    },
+    "context_coverage": {
+      "pre_clear_samples": 0,
+      "post_restore_samples": 0,
+      "paired_samples": 0
+    },
+    "potential_no_clear_estimate": {
+      "method": "one_request_retained_history",
+      "eligible_cycles": 0,
+      "confirmed_restorations": 2,
+      "excluded_cycles_by_reason": {
+        "missing_context_pair": 2
+      },
+      "hypothetical_requests": 0,
+      "measured_recovery_requests": 0,
+      "hypothetical_no_clear_input_tokens": null,
+      "measured_recovery_input_tokens": null,
+      "potential_input_token_reduction": null
+    }
+  },
+  "filtered_cli_json": {
+    "project": "pilot",
+    "schema_version": 1,
+    "measured_usage": {
+      "tokens": {
+        "uncached_input_tokens": null,
+        "cache_read_input_tokens": null,
+        "cache_write_input_tokens": null,
+        "output_tokens": null,
+        "total_input_tokens": null
+      },
+      "coverage": {
+        "samples": 0,
+        "request_samples": 0,
+        "cumulative_intervals": 0,
+        "unavailable_samples": 0,
+        "field_samples": {
+          "uncached_input_tokens": 0,
+          "cache_read_input_tokens": 0,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 0,
+          "total_input_tokens": 0
+        }
+      }
+    },
+    "recovery_usage": {
+      "tokens": {
+        "uncached_input_tokens": null,
+        "cache_read_input_tokens": null,
+        "cache_write_input_tokens": null,
+        "output_tokens": null,
+        "total_input_tokens": null
+      },
+      "coverage": {
+        "samples": 0,
+        "request_samples": 0,
+        "cumulative_intervals": 0,
+        "unavailable_samples": 0,
+        "field_samples": {
+          "uncached_input_tokens": 0,
+          "cache_read_input_tokens": 0,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 0,
+          "total_input_tokens": 0
+        }
+      }
+    },
+    "resets": {
+      "cycles": 1,
+      "clear_success": 1,
+      "clear_failed_or_unverified": 0,
+      "restoration_success": 1,
+      "restoration_failed_or_unverified": 0,
+      "clear_statuses": {
+        "confirmed": 1
+      },
+      "restoration_statuses": {
+        "confirmed": 1
+      }
+    },
+    "context_coverage": {
+      "pre_clear_samples": 0,
+      "post_restore_samples": 0,
+      "paired_samples": 0
+    },
+    "potential_no_clear_estimate": {
+      "method": "one_request_retained_history",
+      "eligible_cycles": 0,
+      "confirmed_restorations": 1,
+      "excluded_cycles_by_reason": {
+        "missing_context_pair": 1
+      },
+      "hypothetical_requests": 0,
+      "measured_recovery_requests": 0,
+      "hypothetical_no_clear_input_tokens": null,
+      "measured_recovery_input_tokens": null,
+      "potential_input_token_reduction": null
+    },
+    "cycles": [
+      {
+        "project": "pilot",
+        "revision": "P1R1",
+        "action": "M1A2",
+        "reset_id": "B-P1R1-M1A2",
+        "checkpoint_id": "C-B-P1R1-M1A2",
+        "completion_event_id": "740d7181518ae446465ba340",
+        "trigger": "task.accept",
+        "fox_session": "Fox-pvezp6",
+        "tool": "antigravity",
+        "model": null,
+        "old_conversation_id": "Fox-pvezp6-reset-1",
+        "new_conversation_id": "Fox-pvezp6-reset-2",
+        "timestamps": {
+          "checkpoint_anchor_at": 1796229018.4091773,
+          "created_at": 1796229018.3841944,
+          "stop_at": 1796229018.4120586,
+          "clear_at": 1796229018.4323058,
+          "clear_verified_at": 1796229018.4498534,
+          "post_session_start": 1796229018.43312,
+          "restore_at": 1796229018.461489,
+          "restored_at": 1796229018.4624996,
+          "retired_at": null
+        },
+        "clear_status": "confirmed",
+        "clear_proof": "SessionStart(clear) and fresh prompt screen",
+        "restoration_status": "confirmed",
+        "restoration_proof": "Fox UserPromptSubmit hook",
+        "delivery_status": "confirmed",
+        "error": null,
+        "action_window": {
+          "phase": "pre_clear",
+          "telemetry": "unsupported_tool",
+          "tool": "antigravity",
+          "conversation_id": "Fox-pvezp6-reset-1",
+          "start_at": 1.0,
+          "end_at": 1796229018.4323058,
+          "unplaced_samples": 0,
+          "captured_at": 1796229018.432322,
+          "turn_started_at": 1796229018.3701494
+        },
+        "recovery_window": {
+          "phase": "stop_verified",
+          "telemetry": "unsupported_tool",
+          "tool": "antigravity",
+          "conversation_id": "Fox-pvezp6-reset-2",
+          "start_at": 1796229018.4624996,
+          "end_at": 1796229018.4853702,
+          "unplaced_samples": 0,
+          "captured_at": 1796229018.495316,
+          "finished": true
+        },
+        "action_usage": {
+          "tokens": {
+            "uncached_input_tokens": null,
+            "cache_read_input_tokens": null,
+            "cache_write_input_tokens": null,
+            "output_tokens": null,
+            "total_input_tokens": null
+          },
+          "coverage": {
+            "samples": 0,
+            "request_samples": 0,
+            "cumulative_intervals": 0,
+            "unavailable_samples": 0,
+            "field_samples": {
+              "uncached_input_tokens": 0,
+              "cache_read_input_tokens": 0,
+              "cache_write_input_tokens": 0,
+              "output_tokens": 0,
+              "total_input_tokens": 0
+            }
+          }
+        },
+        "recovery_usage": {
+          "tokens": {
+            "uncached_input_tokens": null,
+            "cache_read_input_tokens": null,
+            "cache_write_input_tokens": null,
+            "output_tokens": null,
+            "total_input_tokens": null
+          },
+          "coverage": {
+            "samples": 0,
+            "request_samples": 0,
+            "cumulative_intervals": 0,
+            "unavailable_samples": 0,
+            "field_samples": {
+              "uncached_input_tokens": 0,
+              "cache_read_input_tokens": 0,
+              "cache_write_input_tokens": 0,
+              "output_tokens": 0,
+              "total_input_tokens": 0
+            }
+          }
+        },
+        "measured_usage": {
+          "tokens": {
+            "uncached_input_tokens": null,
+            "cache_read_input_tokens": null,
+            "cache_write_input_tokens": null,
+            "output_tokens": null,
+            "total_input_tokens": null
+          },
+          "coverage": {
+            "samples": 0,
+            "request_samples": 0,
+            "cumulative_intervals": 0,
+            "unavailable_samples": 0,
+            "field_samples": {
+              "uncached_input_tokens": 0,
+              "cache_read_input_tokens": 0,
+              "cache_write_input_tokens": 0,
+              "output_tokens": 0,
+              "total_input_tokens": 0
+            }
+          }
+        },
+        "pre_clear_context": null,
+        "first_post_restore_context": null,
+        "observed_request_input_reduction": null,
+        "potential_no_clear_estimate": null,
+        "estimate_unavailable_reason": "missing_context_pair"
+      }
+    ]
+  },
+  "filtered_cli_text": "Fox metrics for pilot\nObserved tokens: uncached in unavailable (0/0 samples), cache-read in unavailable (0/0 samples), cache-write in unavailable (0/0 samples), output unavailable (0/0 samples), total in unavailable (0/0 samples)\nObserved recovery tokens (included above): uncached in unavailable (0/0 samples), cache-read in unavailable (0/0 samples), cache-write in unavailable (0/0 samples), output unavailable (0/0 samples), total in unavailable (0/0 samples)\nClears: 1/1 verified, 0 failed or unverified\nRestorations: 1 verified, 0 failed or unverified\nRequest-input coverage: 0 pre-clear, 0 first post-restore, 0 paired\nPotential no-clear input-token reduction (estimate): unavailable from 0/1 verified restorations, 0 hypothetical requests versus 0 observed recovery requests\n\nP1R1 M1A2 (B-P1R1-M1A2) | Fox-pvezp6 / antigravity / unknown model\n  Clear confirmed, restoration confirmed\n  Action: uncached in unavailable (0/0 samples), cache-read in unavailable (0/0 samples), cache-write in unavailable (0/0 samples), output unavailable (0/0 samples), total in unavailable (0/0 samples)\n  Recovery: uncached in unavailable (0/0 samples), cache-read in unavailable (0/0 samples), cache-write in unavailable (0/0 samples), output unavailable (0/0 samples), total in unavailable (0/0 samples)\n  Telemetry windows: action pre_clear / unsupported_tool, recovery stop_verified / unsupported_tool\n  Observed request input: unavailable pre-clear, unavailable first post-restore, unavailable difference\n  Potential no-clear input-token reduction (estimate): unavailable (missing context pair)\n"
+}

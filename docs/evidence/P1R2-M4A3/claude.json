@@ -1,0 +1,1381 @@
+{
+  "boundaries": [
+    {
+      "action": "M1A1",
+      "checkpoint": "C-B-P1R1-M1A1",
+      "reset": "B-P1R1-M1A1",
+      "completion_event": "e48a82fdb2847e1cf2f40435",
+      "yield_checkpoint": "C-728dc7c03e737e1211feefce",
+      "old_conversation": "conversation-2",
+      "new_conversation": "Fox-5hcdsi-reset-1",
+      "packet_bytes": 1982,
+      "artifact": {
+        "path": "direct.md",
+        "sha256": "e87d0b77723e5d43ffba11d70a38a2f6fdd8b8d346d5957d1587c546c88e7273"
+      },
+      "timestamps": {
+        "checkpoint_anchor_at": 1796229010.652871,
+        "created_at": 1796229010.5547287,
+        "stop_at": 1796229010.6564841,
+        "clear_at": 1796229010.6881964,
+        "clear_verified_at": 1796229010.700571,
+        "post_session_start": 1796229010.689114,
+        "restore_at": 1796229010.7118003,
+        "restored_at": 1796229010.7127533,
+        "retired_at": null
+      },
+      "clear_proof": "SessionStart(clear) and fresh prompt screen",
+      "restoration_proof": "Fox UserPromptSubmit hook",
+      "action_usage": {
+        "uncached_input_tokens": 875,
+        "cache_read_input_tokens": 220,
+        "cache_write_input_tokens": 5,
+        "output_tokens": 21,
+        "total_input_tokens": 1100
+      },
+      "recovery_usage": {
+        "uncached_input_tokens": 246,
+        "cache_read_input_tokens": 64,
+        "cache_write_input_tokens": 10,
+        "output_tokens": 18,
+        "total_input_tokens": 320
+      },
+      "pre_clear_input": 1100,
+      "first_post_restore_input": 110,
+      "recovery_telemetry": "observed",
+      "observed_input_difference": 990,
+      "estimate": {
+        "method": "one_request_retained_history",
+        "hypothetical_requests": 1,
+        "measured_recovery_requests": 2,
+        "hypothetical_no_clear_input_tokens": 1100,
+        "measured_recovery_input_tokens": 320,
+        "potential_input_token_reduction": 780
+      },
+      "estimate_unavailable_reason": null
+    },
+    {
+      "action": "M1A2",
+      "checkpoint": "C-B-P1R1-M1A2",
+      "reset": "B-P1R1-M1A2",
+      "completion_event": "740d7181518ae446465ba340",
+      "yield_checkpoint": "C-9c6db138ebbabf48cd1a5d34",
+      "old_conversation": "Fox-5hcdsi-reset-1",
+      "new_conversation": "Fox-5hcdsi-reset-2",
+      "packet_bytes": 2044,
+      "artifact": {
+        "path": "results/P1_M1A2_evidence.md",
+        "sha256": "c279d37f3931dc3695479ceb61ad5332b728f6b17a58f85ea0677c9bb18dc9f7"
+      },
+      "timestamps": {
+        "checkpoint_anchor_at": 1796229011.0270495,
+        "created_at": 1796229010.9247715,
+        "stop_at": 1796229011.0309665,
+        "clear_at": 1796229011.058114,
+        "clear_verified_at": 1796229011.0718763,
+        "post_session_start": 1796229011.0593457,
+        "restore_at": 1796229011.0841522,
+        "restored_at": 1796229011.0855067,
+        "retired_at": null
+      },
+      "clear_proof": "SessionStart(clear) and fresh prompt screen",
+      "restoration_proof": "Fox UserPromptSubmit hook",
+      "action_usage": {
+        "uncached_input_tokens": 955,
+        "cache_read_input_tokens": 240,
+        "cache_write_input_tokens": 5,
+        "output_tokens": 22,
+        "total_input_tokens": 1200
+      },
+      "recovery_usage": {
+        "uncached_input_tokens": 262,
+        "cache_read_input_tokens": 68,
+        "cache_write_input_tokens": 10,
+        "output_tokens": 18,
+        "total_input_tokens": 340
+      },
+      "pre_clear_input": 1200,
+      "first_post_restore_input": 120,
+      "recovery_telemetry": "observed",
+      "observed_input_difference": 1080,
+      "estimate": {
+        "method": "one_request_retained_history",
+        "hypothetical_requests": 1,
+        "measured_recovery_requests": 2,
+        "hypothetical_no_clear_input_tokens": 1200,
+        "measured_recovery_input_tokens": 340,
+        "potential_input_token_reduction": 860
+      },
+      "estimate_unavailable_reason": null
+    },
+    {
+      "action": "M1A3",
+      "checkpoint": "C-B-P1R1-M1A3",
+      "reset": "B-P1R1-M1A3",
+      "completion_event": "feaa2788081ebb05b0ba34cc",
+      "yield_checkpoint": "C-3fd5b4ba2f0b1373ce99d9d8",
+      "old_conversation": "Fox-5hcdsi-reset-2",
+      "new_conversation": "Fox-5hcdsi-reset-3",
+      "packet_bytes": 1982,
+      "artifact": {
+        "path": "direct.md",
+        "sha256": "e87d0b77723e5d43ffba11d70a38a2f6fdd8b8d346d5957d1587c546c88e7273"
+      },
+      "timestamps": {
+        "checkpoint_anchor_at": 1796229011.2459888,
+        "created_at": 1796229011.141077,
+        "stop_at": 1796229011.2512891,
+        "clear_at": 1796229011.2720783,
+        "clear_verified_at": 1796229011.2927415,
+        "post_session_start": 1796229011.2794535,
+        "restore_at": 1796229011.306174,
+        "restored_at": 1796229011.3078725,
+        "retired_at": null
+      },
+      "clear_proof": "SessionStart(clear) and fresh prompt screen",
+      "restoration_proof": "Fox UserPromptSubmit hook",
+      "action_usage": {
+        "uncached_input_tokens": 1035,
+        "cache_read_input_tokens": 260,
+        "cache_write_input_tokens": 5,
+        "output_tokens": 23,
+        "total_input_tokens": 1300
+      },
+      "recovery_usage": {
+        "uncached_input_tokens": null,
+        "cache_read_input_tokens": null,
+        "cache_write_input_tokens": null,
+        "output_tokens": null,
+        "total_input_tokens": null
+      },
+      "pre_clear_input": 1300,
+      "first_post_restore_input": null,
+      "recovery_telemetry": "observed",
+      "observed_input_difference": null,
+      "estimate": null,
+      "estimate_unavailable_reason": "missing_context_pair"
+    },
+    {
+      "action": "M1A4",
+      "checkpoint": "C-B-P1R1-M1A4",
+      "reset": "B-P1R1-M1A4",
+      "completion_event": "692a3146c5d2f2abfb1eef15",
+      "yield_checkpoint": "C-33ca0001059f1001d22abb50",
+      "old_conversation": "Fox-5hcdsi-reset-3",
+      "new_conversation": "Fox-5hcdsi-reset-4",
+      "packet_bytes": 2044,
+      "artifact": {
+        "path": "results/P1_M1A4_evidence.md",
+        "sha256": "ecdf36f1983bbfc908f7aef5e8a887589a3d789a32b4d9dadf01e36f4308808d"
+      },
+      "timestamps": {
+        "checkpoint_anchor_at": 1796229011.583381,
+        "created_at": 1796229011.478375,
+        "stop_at": 1796229011.5899162,
+        "clear_at": 1796229011.6180515,
+        "clear_verified_at": 1796229011.6331499,
+        "post_session_start": 1796229011.6198013,
+        "restore_at": 1796229011.6470659,
+        "restored_at": 1796229011.6489663,
+        "retired_at": null
+      },
+      "clear_proof": "SessionStart(clear) and fresh prompt screen",
+      "restoration_proof": "Fox UserPromptSubmit hook",
+      "action_usage": {
+        "uncached_input_tokens": 1115,
+        "cache_read_input_tokens": 280,
+        "cache_write_input_tokens": 5,
+        "output_tokens": 24,
+        "total_input_tokens": 1400
+      },
+      "recovery_usage": {
+        "uncached_input_tokens": 294,
+        "cache_read_input_tokens": 76,
+        "cache_write_input_tokens": 10,
+        "output_tokens": 18,
+        "total_input_tokens": 380
+      },
+      "pre_clear_input": 1400,
+      "first_post_restore_input": 140,
+      "recovery_telemetry": "observed",
+      "observed_input_difference": 1260,
+      "estimate": {
+        "method": "one_request_retained_history",
+        "hypothetical_requests": 1,
+        "measured_recovery_requests": 2,
+        "hypothetical_no_clear_input_tokens": 1400,
+        "measured_recovery_input_tokens": 380,
+        "potential_input_token_reduction": 1020
+      },
+      "estimate_unavailable_reason": null
+    },
+    {
+      "action": "M1A5",
+      "checkpoint": "C-B-P1R1-M1A5",
+      "reset": "B-P1R1-M1A5",
+      "completion_event": "614f13b9ed638e30e14c42e1",
+      "yield_checkpoint": "C-d8c5b51eb0fb98928e8cc9fe",
+      "old_conversation": "Fox-5hcdsi-reset-4",
+      "new_conversation": "Fox-5hcdsi-reset-5",
+      "packet_bytes": 1982,
+      "artifact": {
+        "path": "direct.md",
+        "sha256": "e87d0b77723e5d43ffba11d70a38a2f6fdd8b8d346d5957d1587c546c88e7273"
+      },
+      "timestamps": {
+        "checkpoint_anchor_at": 1796229011.8854792,
+        "created_at": 1796229011.7810173,
+        "stop_at": 1796229011.8917758,
+        "clear_at": 1796229011.9177542,
+        "clear_verified_at": 1796229011.9341972,
+        "post_session_start": 1796229011.919702,
+        "restore_at": 1796229011.948387,
+        "restored_at": 1796229011.9504766,
+        "retired_at": null
+      },
+      "clear_proof": "SessionStart(clear) and fresh prompt screen",
+      "restoration_proof": "Fox UserPromptSubmit hook",
+      "action_usage": {
+        "uncached_input_tokens": 1195,
+        "cache_read_input_tokens": 300,
+        "cache_write_input_tokens": 5,
+        "output_tokens": 25,
+        "total_input_tokens": 1500
+      },
+      "recovery_usage": {
+        "uncached_input_tokens": 310,
+        "cache_read_input_tokens": 80,
+        "cache_write_input_tokens": 10,
+        "output_tokens": 18,
+        "total_input_tokens": 400
+      },
+      "pre_clear_input": 1500,
+      "first_post_restore_input": 150,
+      "recovery_telemetry": "observed",
+      "observed_input_difference": 1350,
+      "estimate": {
+        "method": "one_request_retained_history",
+        "hypothetical_requests": 1,
+        "measured_recovery_requests": 2,
+        "hypothetical_no_clear_input_tokens": 1500,
+        "measured_recovery_input_tokens": 400,
+        "potential_input_token_reduction": 1100
+      },
+      "estimate_unavailable_reason": null
+    },
+    {
+      "action": "M1A6",
+      "checkpoint": "C-B-P1R1-M1A6",
+      "reset": "B-P1R1-M1A6",
+      "completion_event": "3df43f682378d33c924ba52a",
+      "yield_checkpoint": "C-62008e42976bfe93b2a5c290",
+      "old_conversation": "Fox-5hcdsi-reset-5",
+      "new_conversation": "Fox-5hcdsi-reset-6",
+      "packet_bytes": 2044,
+      "artifact": {
+        "path": "results/P1_M1A6_evidence.md",
+        "sha256": "ecdf36f1983bbfc908f7aef5e8a887589a3d789a32b4d9dadf01e36f4308808d"
+      },
+      "timestamps": {
+        "checkpoint_anchor_at": 1796229012.2422614,
+        "created_at": 1796229012.1210828,
+        "stop_at": 1796229012.250482,
+        "clear_at": 1796229012.2731948,
+        "clear_verified_at": 1796229012.2908406,
+        "post_session_start": 1796229012.2757206,
+        "restore_at": 1796229012.3064535,
+        "restored_at": 1796229012.3089678,
+        "retired_at": null
+      },
+      "clear_proof": "SessionStart(clear) and fresh prompt screen",
+      "restoration_proof": "Fox UserPromptSubmit hook",
+      "action_usage": {
+        "uncached_input_tokens": 1275,
+        "cache_read_input_tokens": 320,
+        "cache_write_input_tokens": 5,
+        "output_tokens": 26,
+        "total_input_tokens": 1600
+      },
+      "recovery_usage": {
+        "uncached_input_tokens": 326,
+        "cache_read_input_tokens": 84,
+        "cache_write_input_tokens": 10,
+        "output_tokens": 18,
+        "total_input_tokens": 420
+      },
+      "pre_clear_input": 1600,
+      "first_post_restore_input": 160,
+      "recovery_telemetry": "observed",
+      "observed_input_difference": 1440,
+      "estimate": {
+        "method": "one_request_retained_history",
+        "hypothetical_requests": 1,
+        "measured_recovery_requests": 2,
+        "hypothetical_no_clear_input_tokens": 1600,
+        "measured_recovery_input_tokens": 420,
+        "potential_input_token_reduction": 1180
+      },
+      "estimate_unavailable_reason": null
+    },
+    {
+      "action": "M1A7",
+      "checkpoint": "C-B-P1R1-M1A7",
+      "reset": "B-P1R1-M1A7",
+      "completion_event": "dc6a80dd0eed54adb265d6ed",
+      "yield_checkpoint": "C-527e44101bb03a1dd3eb6f0e",
+      "old_conversation": "Fox-5hcdsi-reset-6",
+      "new_conversation": "Fox-5hcdsi-reset-7",
+      "packet_bytes": 1982,
+      "artifact": {
+        "path": "direct.md",
+        "sha256": "e87d0b77723e5d43ffba11d70a38a2f6fdd8b8d346d5957d1587c546c88e7273"
+      },
+      "timestamps": {
+        "checkpoint_anchor_at": 1796229012.4961262,
+        "created_at": 1796229012.3752742,
+        "stop_at": 1796229012.5039008,
+        "clear_at": 1796229012.5252583,
+        "clear_verified_at": 1796229012.5426838,
+        "post_session_start": 1796229012.5277689,
+        "restore_at": 1796229012.557219,
+        "restored_at": 1796229012.5598187,
+        "retired_at": null
+      },
+      "clear_proof": "SessionStart(clear) and fresh prompt screen",
+      "restoration_proof": "Fox UserPromptSubmit hook",
+      "action_usage": {
+        "uncached_input_tokens": 1355,
+        "cache_read_input_tokens": 340,
+        "cache_write_input_tokens": 5,
+        "output_tokens": 27,
+        "total_input_tokens": 1700
+      },
+      "recovery_usage": {
+        "uncached_input_tokens": 342,
+        "cache_read_input_tokens": 88,
+        "cache_write_input_tokens": 10,
+        "output_tokens": 18,
+        "total_input_tokens": 440
+      },
+      "pre_clear_input": 1700,
+      "first_post_restore_input": 170,
+      "recovery_telemetry": "observed",
+      "observed_input_difference": 1530,
+      "estimate": {
+        "method": "one_request_retained_history",
+        "hypothetical_requests": 1,
+        "measured_recovery_requests": 2,
+        "hypothetical_no_clear_input_tokens": 1700,
+        "measured_recovery_input_tokens": 440,
+        "potential_input_token_reduction": 1260
+      },
+      "estimate_unavailable_reason": null
+    },
+    {
+      "action": "M1A8",
+      "checkpoint": "C-B-P1R1-M1A8",
+      "reset": "B-P1R1-M1A8",
+      "completion_event": "a3064b93eca8d72a3bc92349",
+      "yield_checkpoint": "C-f56cb0b5dc24a36bc40cf03d",
+      "old_conversation": "Fox-5hcdsi-reset-7",
+      "new_conversation": "Fox-5hcdsi-reset-8",
+      "packet_bytes": 2044,
+      "artifact": {
+        "path": "results/P1_M1A8_evidence.md",
+        "sha256": "ecdf36f1983bbfc908f7aef5e8a887589a3d789a32b4d9dadf01e36f4308808d"
+      },
+      "timestamps": {
+        "checkpoint_anchor_at": 1796229012.8480895,
+        "created_at": 1796229012.7356691,
+        "stop_at": 1796229012.8571098,
+        "clear_at": 1796229012.8796673,
+        "clear_verified_at": 1796229012.8987489,
+        "post_session_start": 1796229012.8831258,
+        "restore_at": 1796229012.921777,
+        "restored_at": 1796229012.9253874,
+        "retired_at": null
+      },
+      "clear_proof": "SessionStart(clear) and fresh prompt screen",
+      "restoration_proof": "Fox UserPromptSubmit hook",
+      "action_usage": {
+        "uncached_input_tokens": 1435,
+        "cache_read_input_tokens": 360,
+        "cache_write_input_tokens": 5,
+        "output_tokens": 28,
+        "total_input_tokens": 1800
+      },
+      "recovery_usage": {
+        "uncached_input_tokens": 358,
+        "cache_read_input_tokens": 92,
+        "cache_write_input_tokens": 10,
+        "output_tokens": 18,
+        "total_input_tokens": 460
+      },
+      "pre_clear_input": 1800,
+      "first_post_restore_input": 180,
+      "recovery_telemetry": "observed",
+      "observed_input_difference": 1620,
+      "estimate": {
+        "method": "one_request_retained_history",
+        "hypothetical_requests": 1,
+        "measured_recovery_requests": 2,
+        "hypothetical_no_clear_input_tokens": 1800,
+        "measured_recovery_input_tokens": 460,
+        "potential_input_token_reduction": 1340
+      },
+      "estimate_unavailable_reason": null
+    },
+    {
+      "action": "M1A9",
+      "checkpoint": "C-B-P1R1-M1A9",
+      "reset": "B-P1R1-M1A9",
+      "completion_event": "da795d7e602753e2a6327842",
+      "yield_checkpoint": "C-decf9dbdb89540f9d9b106ba",
+      "old_conversation": "Fox-5hcdsi-reset-8",
+      "new_conversation": "Fox-5hcdsi-reset-9",
+      "packet_bytes": 1983,
+      "artifact": {
+        "path": "direct.md",
+        "sha256": "e87d0b77723e5d43ffba11d70a38a2f6fdd8b8d346d5957d1587c546c88e7273"
+      },
+      "timestamps": {
+        "checkpoint_anchor_at": 1796229013.1082437,
+        "created_at": 1796229012.989203,
+        "stop_at": 1796229013.1181514,
+        "clear_at": 1796229013.1400511,
+        "clear_verified_at": 1796229013.160809,
+        "post_session_start": 1796229013.142905,
+        "restore_at": 1796229013.18455,
+        "restored_at": 1796229013.1878412,
+        "retired_at": null
+      },
+      "clear_proof": "SessionStart(clear) and fresh prompt screen",
+      "restoration_proof": "Fox UserPromptSubmit hook",
+      "action_usage": {
+        "uncached_input_tokens": 1515,
+        "cache_read_input_tokens": 380,
+        "cache_write_input_tokens": 5,
+        "output_tokens": 29,
+        "total_input_tokens": 1900
+      },
+      "recovery_usage": {
+        "uncached_input_tokens": 374,
+        "cache_read_input_tokens": 96,
+        "cache_write_input_tokens": 10,
+        "output_tokens": 18,
+        "total_input_tokens": 480
+      },
+      "pre_clear_input": 1900,
+      "first_post_restore_input": 190,
+      "recovery_telemetry": "observed",
+      "observed_input_difference": 1710,
+      "estimate": {
+        "method": "one_request_retained_history",
+        "hypothetical_requests": 1,
+        "measured_recovery_requests": 2,
+        "hypothetical_no_clear_input_tokens": 1900,
+        "measured_recovery_input_tokens": 480,
+        "potential_input_token_reduction": 1420
+      },
+      "estimate_unavailable_reason": null
+    },
+    {
+      "action": "M1A10",
+      "checkpoint": "C-B-P1R1-M1A10",
+      "reset": "B-P1R1-M1A10",
+      "completion_event": "eccdeb4caeef6dd36a6bc1cb",
+      "yield_checkpoint": "C-6ed728468109c777f05ae1d7",
+      "old_conversation": "Fox-5hcdsi-reset-9",
+      "new_conversation": "Fox-5hcdsi-reset-10",
+      "packet_bytes": 2054,
+      "artifact": {
+        "path": "results/P1_M1A10_evidence.md",
+        "sha256": "ecdf36f1983bbfc908f7aef5e8a887589a3d789a32b4d9dadf01e36f4308808d"
+      },
+      "timestamps": {
+        "checkpoint_anchor_at": 1796229013.5465438,
+        "created_at": 1796229013.43577,
+        "stop_at": 1796229013.5575504,
+        "clear_at": 1796229013.587488,
+        "clear_verified_at": 1796229013.6082873,
+        "post_session_start": 1796229013.5914843,
+        "restore_at": 1796229013.6271074,
+        "restored_at": 1796229013.6305435,
+        "retired_at": null
+      },
+      "clear_proof": "SessionStart(clear) and fresh prompt screen",
+      "restoration_proof": "Fox UserPromptSubmit hook",
+      "action_usage": {
+        "uncached_input_tokens": 1595,
+        "cache_read_input_tokens": 400,
+        "cache_write_input_tokens": 5,
+        "output_tokens": 30,
+        "total_input_tokens": 2000
+      },
+      "recovery_usage": {
+        "uncached_input_tokens": 390,
+        "cache_read_input_tokens": 100,
+        "cache_write_input_tokens": 10,
+        "output_tokens": 18,
+        "total_input_tokens": 500
+      },
+      "pre_clear_input": 2000,
+      "first_post_restore_input": 200,
+      "recovery_telemetry": "observed",
+      "observed_input_difference": 1800,
+      "estimate": {
+        "method": "one_request_retained_history",
+        "hypothetical_requests": 1,
+        "measured_recovery_requests": 2,
+        "hypothetical_no_clear_input_tokens": 2000,
+        "measured_recovery_input_tokens": 500,
+        "potential_input_token_reduction": 1500
+      },
+      "estimate_unavailable_reason": null
+    },
+    {
+      "action": "M1A11",
+      "checkpoint": "C-B-P1R1-M1A11",
+      "reset": "B-P1R1-M1A11",
+      "completion_event": "e4623cf2bb64a8c7f22ad0f2",
+      "yield_checkpoint": "C-0df3a46457fec46910566967",
+      "old_conversation": "Fox-5hcdsi-reset-10",
+      "new_conversation": "Fox-5hcdsi-reset-11",
+      "packet_bytes": 1989,
+      "artifact": {
+        "path": "direct.md",
+        "sha256": "e87d0b77723e5d43ffba11d70a38a2f6fdd8b8d346d5957d1587c546c88e7273"
+      },
+      "timestamps": {
+        "checkpoint_anchor_at": 1796229013.8136675,
+        "created_at": 1796229013.6967072,
+        "stop_at": 1796229013.8265138,
+        "clear_at": 1796229013.8588722,
+        "clear_verified_at": 1796229013.8816955,
+        "post_session_start": 1796229013.862977,
+        "restore_at": 1796229013.9007847,
+        "restored_at": 1796229013.9055622,
+        "retired_at": null
+      },
+      "clear_proof": "SessionStart(clear) and fresh prompt screen",
+      "restoration_proof": "Fox UserPromptSubmit hook",
+      "action_usage": {
+        "uncached_input_tokens": 1675,
+        "cache_read_input_tokens": 420,
+        "cache_write_input_tokens": 5,
+        "output_tokens": 31,
+        "total_input_tokens": 2100
+      },
+      "recovery_usage": {
+        "uncached_input_tokens": 406,
+        "cache_read_input_tokens": 104,
+        "cache_write_input_tokens": 10,
+        "output_tokens": 18,
+        "total_input_tokens": 520
+      },
+      "pre_clear_input": 2100,
+      "first_post_restore_input": 210,
+      "recovery_telemetry": "observed",
+      "observed_input_difference": 1890,
+      "estimate": {
+        "method": "one_request_retained_history",
+        "hypothetical_requests": 1,
+        "measured_recovery_requests": 2,
+        "hypothetical_no_clear_input_tokens": 2100,
+        "measured_recovery_input_tokens": 520,
+        "potential_input_token_reduction": 1580
+      },
+      "estimate_unavailable_reason": null
+    },
+    {
+      "action": "M1A12",
+      "checkpoint": "C-B-P1R1-M1A12",
+      "reset": "B-P1R1-M1A12",
+      "completion_event": "16827b2c8df79a1e6c3f18f0",
+      "yield_checkpoint": "C-8a688b5f1fdff0e44041fb06",
+      "old_conversation": "Fox-5hcdsi-reset-11",
+      "new_conversation": "Fox-5hcdsi-reset-12",
+      "packet_bytes": 2054,
+      "artifact": {
+        "path": "results/P1_M1A12_evidence.md",
+        "sha256": "ecdf36f1983bbfc908f7aef5e8a887589a3d789a32b4d9dadf01e36f4308808d"
+      },
+      "timestamps": {
+        "checkpoint_anchor_at": 1796229014.2407672,
+        "created_at": 1796229014.1117973,
+        "stop_at": 1796229014.258615,
+        "clear_at": 1796229014.2814755,
+        "clear_verified_at": 1796229014.303443,
+        "post_session_start": 1796229014.2851505,
+        "restore_at": 1796229014.3216996,
+        "restored_at": 1796229014.332266,
+        "retired_at": null
+      },
+      "clear_proof": "SessionStart(clear) and fresh prompt screen",
+      "restoration_proof": "Fox UserPromptSubmit hook",
+      "action_usage": {
+        "uncached_input_tokens": 1755,
+        "cache_read_input_tokens": 440,
+        "cache_write_input_tokens": 5,
+        "output_tokens": 32,
+        "total_input_tokens": 2200
+      },
+      "recovery_usage": {
+        "uncached_input_tokens": 422,
+        "cache_read_input_tokens": 108,
+        "cache_write_input_tokens": 10,
+        "output_tokens": 18,
+        "total_input_tokens": 540
+      },
+      "pre_clear_input": 2200,
+      "first_post_restore_input": 220,
+      "recovery_telemetry": "observed",
+      "observed_input_difference": 1980,
+      "estimate": {
+        "method": "one_request_retained_history",
+        "hypothetical_requests": 1,
+        "measured_recovery_requests": 2,
+        "hypothetical_no_clear_input_tokens": 2200,
+        "measured_recovery_input_tokens": 540,
+        "potential_input_token_reduction": 1660
+      },
+      "estimate_unavailable_reason": null
+    },
+    {
+      "action": "M1A13",
+      "checkpoint": "C-B-P1R1-M1A13",
+      "reset": "B-P1R1-M1A13",
+      "completion_event": "dc641ee0475a66eea3500a47",
+      "yield_checkpoint": "C-3b114ef1fc41b358762b31ef",
+      "old_conversation": "Fox-5hcdsi-reset-12",
+      "new_conversation": "Fox-5hcdsi-reset-13",
+      "packet_bytes": 1989,
+      "artifact": {
+        "path": "direct.md",
+        "sha256": "e87d0b77723e5d43ffba11d70a38a2f6fdd8b8d346d5957d1587c546c88e7273"
+      },
+      "timestamps": {
+        "checkpoint_anchor_at": 1796229014.5292847,
+        "created_at": 1796229014.401153,
+        "stop_at": 1796229014.545149,
+        "clear_at": 1796229014.5690978,
+        "clear_verified_at": 1796229014.5939739,
+        "post_session_start": 1796229014.57345,
+        "restore_at": 1796229014.6233115,
+        "restored_at": 1796229014.6283386,
+        "retired_at": null
+      },
+      "clear_proof": "SessionStart(clear) and fresh prompt screen",
+      "restoration_proof": "Fox UserPromptSubmit hook",
+      "action_usage": {
+        "uncached_input_tokens": 1835,
+        "cache_read_input_tokens": 460,
+        "cache_write_input_tokens": 5,
+        "output_tokens": 33,
+        "total_input_tokens": 2300
+      },
+      "recovery_usage": {
+        "uncached_input_tokens": 438,
+        "cache_read_input_tokens": 112,
+        "cache_write_input_tokens": 10,
+        "output_tokens": 18,
+        "total_input_tokens": 560
+      },
+      "pre_clear_input": 2300,
+      "first_post_restore_input": 230,
+      "recovery_telemetry": "observed",
+      "observed_input_difference": 2070,
+      "estimate": {
+        "method": "one_request_retained_history",
+        "hypothetical_requests": 1,
+        "measured_recovery_requests": 2,
+        "hypothetical_no_clear_input_tokens": 2300,
+        "measured_recovery_input_tokens": 560,
+        "potential_input_token_reduction": 1740
+      },
+      "estimate_unavailable_reason": null
+    },
+    {
+      "action": "M1A14",
+      "checkpoint": "C-B-P1R1-M1A14",
+      "reset": "B-P1R1-M1A14",
+      "completion_event": "719cab8589c77c55f5bf764e",
+      "yield_checkpoint": "C-49d0efc353488f923827bf50",
+      "old_conversation": "Fox-5hcdsi-reset-13",
+      "new_conversation": "Fox-5hcdsi-reset-14",
+      "packet_bytes": 2054,
+      "artifact": {
+        "path": "results/P1_M1A14_evidence.md",
+        "sha256": "ecdf36f1983bbfc908f7aef5e8a887589a3d789a32b4d9dadf01e36f4308808d"
+      },
+      "timestamps": {
+        "checkpoint_anchor_at": 1796229014.9618673,
+        "created_at": 1796229014.8442748,
+        "stop_at": 1796229014.9758427,
+        "clear_at": 1796229015.0095396,
+        "clear_verified_at": 1796229015.0345044,
+        "post_session_start": 1796229015.0141804,
+        "restore_at": 1796229015.059937,
+        "restored_at": 1796229015.0654986,
+        "retired_at": null
+      },
+      "clear_proof": "SessionStart(clear) and fresh prompt screen",
+      "restoration_proof": "Fox UserPromptSubmit hook",
+      "action_usage": {
+        "uncached_input_tokens": 1915,
+        "cache_read_input_tokens": 480,
+        "cache_write_input_tokens": 5,
+        "output_tokens": 34,
+        "total_input_tokens": 2400
+      },
+      "recovery_usage": {
+        "uncached_input_tokens": 454,
+        "cache_read_input_tokens": 116,
+        "cache_write_input_tokens": 10,
+        "output_tokens": 18,
+        "total_input_tokens": 580
+      },
+      "pre_clear_input": 2400,
+      "first_post_restore_input": 240,
+      "recovery_telemetry": "observed",
+      "observed_input_difference": 2160,
+      "estimate": {
+        "method": "one_request_retained_history",
+        "hypothetical_requests": 1,
+        "measured_recovery_requests": 2,
+        "hypothetical_no_clear_input_tokens": 2400,
+        "measured_recovery_input_tokens": 580,
+        "potential_input_token_reduction": 1820
+      },
+      "estimate_unavailable_reason": null
+    },
+    {
+      "action": "M1A15",
+      "checkpoint": "C-B-P1R1-M1A15",
+      "reset": "B-P1R1-M1A15",
+      "completion_event": "e7d5333a4ad8e9885cb98a51",
+      "yield_checkpoint": "C-253aead29e97a4b4738ee1b1",
+      "old_conversation": "Fox-5hcdsi-reset-14",
+      "new_conversation": "Fox-5hcdsi-reset-15",
+      "packet_bytes": 1989,
+      "artifact": {
+        "path": "direct.md",
+        "sha256": "e87d0b77723e5d43ffba11d70a38a2f6fdd8b8d346d5957d1587c546c88e7273"
+      },
+      "timestamps": {
+        "checkpoint_anchor_at": 1796229015.3382003,
+        "created_at": 1796229015.2086592,
+        "stop_at": 1796229015.3534527,
+        "clear_at": 1796229015.3809662,
+        "clear_verified_at": 1796229015.4055707,
+        "post_session_start": 1796229015.3858755,
+        "restore_at": 1796229015.4253705,
+        "restored_at": 1796229015.4300675,
+        "retired_at": null
+      },
+      "clear_proof": "SessionStart(clear) and fresh prompt screen",
+      "restoration_proof": "Fox UserPromptSubmit hook",
+      "action_usage": {
+        "uncached_input_tokens": 1995,
+        "cache_read_input_tokens": 500,
+        "cache_write_input_tokens": 5,
+        "output_tokens": 35,
+        "total_input_tokens": 2500
+      },
+      "recovery_usage": {
+        "uncached_input_tokens": 470,
+        "cache_read_input_tokens": 120,
+        "cache_write_input_tokens": 10,
+        "output_tokens": 18,
+        "total_input_tokens": 600
+      },
+      "pre_clear_input": 2500,
+      "first_post_restore_input": 250,
+      "recovery_telemetry": "observed",
+      "observed_input_difference": 2250,
+      "estimate": {
+        "method": "one_request_retained_history",
+        "hypothetical_requests": 1,
+        "measured_recovery_requests": 2,
+        "hypothetical_no_clear_input_tokens": 2500,
+        "measured_recovery_input_tokens": 600,
+        "potential_input_token_reduction": 1900
+      },
+      "estimate_unavailable_reason": null
+    },
+    {
+      "action": "M1A16",
+      "checkpoint": "C-B-P1R1-M1A16",
+      "reset": "B-P1R1-M1A16",
+      "completion_event": "f8220169f624c49a502b3eeb",
+      "yield_checkpoint": "C-88e7645af9704d066cfab6a7",
+      "old_conversation": "Fox-5hcdsi-reset-15",
+      "new_conversation": "Fox-5hcdsi-reset-16",
+      "packet_bytes": 2054,
+      "artifact": {
+        "path": "results/P1_M1A16_evidence.md",
+        "sha256": "ecdf36f1983bbfc908f7aef5e8a887589a3d789a32b4d9dadf01e36f4308808d"
+      },
+      "timestamps": {
+        "checkpoint_anchor_at": 1796229015.7735105,
+        "created_at": 1796229015.6435423,
+        "stop_at": 1796229015.7926257,
+        "clear_at": 1796229015.8175673,
+        "clear_verified_at": 1796229015.846025,
+        "post_session_start": 1796229015.822295,
+        "restore_at": 1796229015.8660228,
+        "restored_at": 1796229015.871345,
+        "retired_at": null
+      },
+      "clear_proof": "SessionStart(clear) and fresh prompt screen",
+      "restoration_proof": "Fox UserPromptSubmit hook",
+      "action_usage": {
+        "uncached_input_tokens": 2075,
+        "cache_read_input_tokens": 520,
+        "cache_write_input_tokens": 5,
+        "output_tokens": 36,
+        "total_input_tokens": 2600
+      },
+      "recovery_usage": {
+        "uncached_input_tokens": 486,
+        "cache_read_input_tokens": 124,
+        "cache_write_input_tokens": 10,
+        "output_tokens": 18,
+        "total_input_tokens": 620
+      },
+      "pre_clear_input": 2600,
+      "first_post_restore_input": 260,
+      "recovery_telemetry": "observed",
+      "observed_input_difference": 2340,
+      "estimate": {
+        "method": "one_request_retained_history",
+        "hypothetical_requests": 1,
+        "measured_recovery_requests": 2,
+        "hypothetical_no_clear_input_tokens": 2600,
+        "measured_recovery_input_tokens": 620,
+        "potential_input_token_reduction": 1980
+      },
+      "estimate_unavailable_reason": null
+    },
+    {
+      "action": "M1A17",
+      "checkpoint": "C-B-P1R1-M1A17",
+      "reset": "B-P1R1-M1A17",
+      "completion_event": "84a2369bb493463cac88ea87",
+      "yield_checkpoint": "C-922b196eb8ef82a57fd41a25",
+      "old_conversation": "Fox-5hcdsi-reset-16",
+      "new_conversation": "Fox-5hcdsi-reset-17",
+      "packet_bytes": 1989,
+      "artifact": {
+        "path": "direct.md",
+        "sha256": "e87d0b77723e5d43ffba11d70a38a2f6fdd8b8d346d5957d1587c546c88e7273"
+      },
+      "timestamps": {
+        "checkpoint_anchor_at": 1796229016.0778718,
+        "created_at": 1796229015.9513626,
+        "stop_at": 1796229016.094685,
+        "clear_at": 1796229016.123919,
+        "clear_verified_at": 1796229016.1503794,
+        "post_session_start": 1796229016.1296208,
+        "restore_at": 1796229016.1746333,
+        "restored_at": 1796229016.181824,
+        "retired_at": null
+      },
+      "clear_proof": "SessionStart(clear) and fresh prompt screen",
+      "restoration_proof": "Fox UserPromptSubmit hook",
+      "action_usage": {
+        "uncached_input_tokens": 2155,
+        "cache_read_input_tokens": 540,
+        "cache_write_input_tokens": 5,
+        "output_tokens": 37,
+        "total_input_tokens": 2700
+      },
+      "recovery_usage": {
+        "uncached_input_tokens": 502,
+        "cache_read_input_tokens": 128,
+        "cache_write_input_tokens": 10,
+        "output_tokens": 18,
+        "total_input_tokens": 640
+      },
+      "pre_clear_input": 2700,
+      "first_post_restore_input": 270,
+      "recovery_telemetry": "observed",
+      "observed_input_difference": 2430,
+      "estimate": {
+        "method": "one_request_retained_history",
+        "hypothetical_requests": 1,
+        "measured_recovery_requests": 2,
+        "hypothetical_no_clear_input_tokens": 2700,
+        "measured_recovery_input_tokens": 640,
+        "potential_input_token_reduction": 2060
+      },
+      "estimate_unavailable_reason": null
+    },
+    {
+      "action": "M1A18",
+      "checkpoint": "C-B-P1R1-M1A18",
+      "reset": "B-P1R1-M1A18",
+      "completion_event": "be8f5b1bcd9f58375a7c84e7",
+      "yield_checkpoint": "C-9e7a871ad9653209680d6992",
+      "old_conversation": "Fox-5hcdsi-reset-17",
+      "new_conversation": "Fox-5hcdsi-reset-18",
+      "packet_bytes": 2054,
+      "artifact": {
+        "path": "results/P1_M1A18_evidence.md",
+        "sha256": "ecdf36f1983bbfc908f7aef5e8a887589a3d789a32b4d9dadf01e36f4308808d"
+      },
+      "timestamps": {
+        "checkpoint_anchor_at": 1796229016.569595,
+        "created_at": 1796229016.426734,
+        "stop_at": 1796229016.587603,
+        "clear_at": 1796229016.6122105,
+        "clear_verified_at": 1796229016.642095,
+        "post_session_start": 1796229016.6182811,
+        "restore_at": 1796229016.6731927,
+        "restored_at": 1796229016.6790438,
+        "retired_at": null
+      },
+      "clear_proof": "SessionStart(clear) and fresh prompt screen",
+      "restoration_proof": "Fox UserPromptSubmit hook",
+      "action_usage": {
+        "uncached_input_tokens": 2235,
+        "cache_read_input_tokens": 560,
+        "cache_write_input_tokens": 5,
+        "output_tokens": 38,
+        "total_input_tokens": 2800
+      },
+      "recovery_usage": {
+        "uncached_input_tokens": 518,
+        "cache_read_input_tokens": 132,
+        "cache_write_input_tokens": 10,
+        "output_tokens": 18,
+        "total_input_tokens": 660
+      },
+      "pre_clear_input": 2800,
+      "first_post_restore_input": 280,
+      "recovery_telemetry": "observed",
+      "observed_input_difference": 2520,
+      "estimate": {
+        "method": "one_request_retained_history",
+        "hypothetical_requests": 1,
+        "measured_recovery_requests": 2,
+        "hypothetical_no_clear_input_tokens": 2800,
+        "measured_recovery_input_tokens": 660,
+        "potential_input_token_reduction": 2140
+      },
+      "estimate_unavailable_reason": null
+    },
+    {
+      "action": "M1A19",
+      "checkpoint": "C-B-P1R1-M1A19",
+      "reset": "B-P1R1-M1A19",
+      "completion_event": "41bc94d52efaac681dc8f5ad",
+      "yield_checkpoint": "C-1ac37ba4adbf78c3e5f0dc20",
+      "old_conversation": "Fox-5hcdsi-reset-18",
+      "new_conversation": "Fox-5hcdsi-reset-19",
+      "packet_bytes": 1989,
+      "artifact": {
+        "path": "direct.md",
+        "sha256": "e87d0b77723e5d43ffba11d70a38a2f6fdd8b8d346d5957d1587c546c88e7273"
+      },
+      "timestamps": {
+        "checkpoint_anchor_at": 1796229016.9020517,
+        "created_at": 1796229016.7594724,
+        "stop_at": 1796229016.9199946,
+        "clear_at": 1796229016.9451816,
+        "clear_verified_at": 1796229016.972217,
+        "post_session_start": 1796229016.9507933,
+        "restore_at": 1796229017.0799356,
+        "restored_at": 1796229017.0862155,
+        "retired_at": null
+      },
+      "clear_proof": "SessionStart(clear) and fresh prompt screen",
+      "restoration_proof": "Fox UserPromptSubmit hook",
+      "action_usage": {
+        "uncached_input_tokens": 2315,
+        "cache_read_input_tokens": 580,
+        "cache_write_input_tokens": 5,
+        "output_tokens": 39,
+        "total_input_tokens": 2900
+      },
+      "recovery_usage": {
+        "uncached_input_tokens": 534,
+        "cache_read_input_tokens": 136,
+        "cache_write_input_tokens": 10,
+        "output_tokens": 18,
+        "total_input_tokens": 680
+      },
+      "pre_clear_input": 2900,
+      "first_post_restore_input": 290,
+      "recovery_telemetry": "observed",
+      "observed_input_difference": 2610,
+      "estimate": {
+        "method": "one_request_retained_history",
+        "hypothetical_requests": 1,
+        "measured_recovery_requests": 2,
+        "hypothetical_no_clear_input_tokens": 2900,
+        "measured_recovery_input_tokens": 680,
+        "potential_input_token_reduction": 2220
+      },
+      "estimate_unavailable_reason": null
+    },
+    {
+      "action": "M1A20",
+      "checkpoint": "C-B-P1R1-M1A20",
+      "reset": "B-P1R1-M1A20",
+      "completion_event": "2f1984aad30fc7419e9b9a15",
+      "yield_checkpoint": "C-2bddbe0b02e24792df38f25b",
+      "old_conversation": "Fox-5hcdsi-reset-19",
+      "new_conversation": "Fox-5hcdsi-reset-20",
+      "packet_bytes": 2003,
+      "artifact": {
+        "path": "results/P1_M1A20_evidence.md",
+        "sha256": "ecdf36f1983bbfc908f7aef5e8a887589a3d789a32b4d9dadf01e36f4308808d"
+      },
+      "timestamps": {
+        "checkpoint_anchor_at": 1796229017.3944287,
+        "created_at": 1796229017.3301382,
+        "stop_at": 1796229017.4141343,
+        "clear_at": 1796229017.4469552,
+        "clear_verified_at": 1796229017.4757133,
+        "post_session_start": 1796229017.4529197,
+        "restore_at": 1796229017.500285,
+        "restored_at": 1796229017.5067353,
+        "retired_at": null
+      },
+      "clear_proof": "SessionStart(clear) and fresh prompt screen",
+      "restoration_proof": "Fox UserPromptSubmit hook",
+      "action_usage": {
+        "uncached_input_tokens": 2395,
+        "cache_read_input_tokens": 600,
+        "cache_write_input_tokens": 5,
+        "output_tokens": 40,
+        "total_input_tokens": 3000
+      },
+      "recovery_usage": {
+        "uncached_input_tokens": 550,
+        "cache_read_input_tokens": 140,
+        "cache_write_input_tokens": 10,
+        "output_tokens": 18,
+        "total_input_tokens": 700
+      },
+      "pre_clear_input": 3000,
+      "first_post_restore_input": 300,
+      "recovery_telemetry": "observed",
+      "observed_input_difference": 2700,
+      "estimate": {
+        "method": "one_request_retained_history",
+        "hypothetical_requests": 1,
+        "measured_recovery_requests": 2,
+        "hypothetical_no_clear_input_tokens": 3000,
+        "measured_recovery_input_tokens": 700,
+        "potential_input_token_reduction": 2300
+      },
+      "estimate_unavailable_reason": null
+    }
+  ],
+  "summary": {
+    "project": "pilot",
+    "schema_version": 1,
+    "measured_usage": {
+      "tokens": {
+        "uncached_input_tokens": 40382,
+        "cache_read_input_tokens": 10168,
+        "cache_write_input_tokens": 290,
+        "output_tokens": 952,
+        "total_input_tokens": 50840
+      },
+      "coverage": {
+        "samples": 58,
+        "request_samples": 58,
+        "cumulative_intervals": 0,
+        "unavailable_samples": 0,
+        "field_samples": {
+          "uncached_input_tokens": 58,
+          "cache_read_input_tokens": 58,
+          "cache_write_input_tokens": 58,
+          "output_tokens": 58,
+          "total_input_tokens": 58
+        }
+      }
+    },
+    "recovery_usage": {
+      "tokens": {
+        "uncached_input_tokens": 7682,
+        "cache_read_input_tokens": 1968,
+        "cache_write_input_tokens": 190,
+        "output_tokens": 342,
+        "total_input_tokens": 9840
+      },
+      "coverage": {
+        "samples": 38,
+        "request_samples": 38,
+        "cumulative_intervals": 0,
+        "unavailable_samples": 0,
+        "field_samples": {
+          "uncached_input_tokens": 38,
+          "cache_read_input_tokens": 38,
+          "cache_write_input_tokens": 38,
+          "output_tokens": 38,
+          "total_input_tokens": 38
+        }
+      }
+    },
+    "resets": {
+      "cycles": 20,
+      "clear_success": 20,
+      "clear_failed_or_unverified": 0,
+      "restoration_success": 20,
+      "restoration_failed_or_unverified": 0,
+      "clear_statuses": {
+        "confirmed": 20
+      },
+      "restoration_statuses": {
+        "confirmed": 20
+      }
+    },
+    "context_coverage": {
+      "pre_clear_samples": 20,
+      "post_restore_samples": 19,
+      "paired_samples": 19
+    },
+    "potential_no_clear_estimate": {
+      "method": "one_request_retained_history",
+      "eligible_cycles": 19,
+      "confirmed_restorations": 20,
+      "excluded_cycles_by_reason": {
+        "missing_context_pair": 1
+      },
+      "hypothetical_requests": 19,
+      "measured_recovery_requests": 38,
+      "hypothetical_no_clear_input_tokens": 39700,
+      "measured_recovery_input_tokens": 9840,
+      "potential_input_token_reduction": 29860
+    }
+  },
+  "filtered_cli_json": {
+    "project": "pilot",
+    "schema_version": 1,
+    "measured_usage": {
+      "tokens": {
+        "uncached_input_tokens": 1217,
+        "cache_read_input_tokens": 308,
+        "cache_write_input_tokens": 15,
+        "output_tokens": 40,
+        "total_input_tokens": 1540
+      },
+      "coverage": {
+        "samples": 3,
+        "request_samples": 3,
+        "cumulative_intervals": 0,
+        "unavailable_samples": 0,
+        "field_samples": {
+          "uncached_input_tokens": 3,
+          "cache_read_input_tokens": 3,
+          "cache_write_input_tokens": 3,
+          "output_tokens": 3,
+          "total_input_tokens": 3
+        }
+      }
+    },
+    "recovery_usage": {
+      "tokens": {
+        "uncached_input_tokens": 262,
+        "cache_read_input_tokens": 68,
+        "cache_write_input_tokens": 10,
+        "output_tokens": 18,
+        "total_input_tokens": 340
+      },
+      "coverage": {
+        "samples": 2,
+        "request_samples": 2,
+        "cumulative_intervals": 0,
+        "unavailable_samples": 0,
+        "field_samples": {
+          "uncached_input_tokens": 2,
+          "cache_read_input_tokens": 2,
+          "cache_write_input_tokens": 2,
+          "output_tokens": 2,
+          "total_input_tokens": 2
+        }
+      }
+    },
+    "resets": {
+      "cycles": 1,
+      "clear_success": 1,
+      "clear_failed_or_unverified": 0,
+      "restoration_success": 1,
+      "restoration_failed_or_unverified": 0,
+      "clear_statuses": {
+        "confirmed": 1
+      },
+      "restoration_statuses": {
+        "confirmed": 1
+      }
+    },
+    "context_coverage": {
+      "pre_clear_samples": 1,
+      "post_restore_samples": 1,
+      "paired_samples": 1
+    },
+    "potential_no_clear_estimate": {
+      "method": "one_request_retained_history",
+      "eligible_cycles": 1,
+      "confirmed_restorations": 1,
+      "excluded_cycles_by_reason": {},
+      "hypothetical_requests": 1,
+      "measured_recovery_requests": 2,
+      "hypothetical_no_clear_input_tokens": 1200,
+      "measured_recovery_input_tokens": 340,
+      "potential_input_token_reduction": 860
+    },
+    "cycles": [
+      {
+        "project": "pilot",
+        "revision": "P1R1",
+        "action": "M1A2",
+        "reset_id": "B-P1R1-M1A2",
+        "checkpoint_id": "C-B-P1R1-M1A2",
+        "completion_event_id": "740d7181518ae446465ba340",
+        "trigger": "task.accept",
+        "fox_session": "Fox-5hcdsi",
+        "tool": "claude",
+        "model": "claude-test",
+        "old_conversation_id": "Fox-5hcdsi-reset-1",
+        "new_conversation_id": "Fox-5hcdsi-reset-2",
+        "timestamps": {
+          "checkpoint_anchor_at": 1796229011.0270495,
+          "created_at": 1796229010.9247715,
+          "stop_at": 1796229011.0309665,
+          "clear_at": 1796229011.058114,
+          "clear_verified_at": 1796229011.0718763,
+          "post_session_start": 1796229011.0593457,
+          "restore_at": 1796229011.0841522,
+          "restored_at": 1796229011.0855067,
+          "retired_at": null
+        },
+        "clear_status": "confirmed",
+        "clear_proof": "SessionStart(clear) and fresh prompt screen",
+        "restoration_status": "confirmed",
+        "restoration_proof": "Fox UserPromptSubmit hook",
+        "delivery_status": "confirmed",
+        "error": null,
+        "action_window": {
+          "phase": "pre_clear",
+          "telemetry": "observed",
+          "tool": "claude",
+          "conversation_id": "Fox-5hcdsi-reset-1",
+          "start_at": 1.0,
+          "end_at": 1796229011.058114,
+          "unplaced_samples": 0,
+          "captured_at": 1796229011.0581765,
+          "turn_started_at": 1796229010.908242
+        },
+        "recovery_window": {
+          "phase": "stop_verified",
+          "telemetry": "observed",
+          "tool": "claude",
+          "conversation_id": "Fox-5hcdsi-reset-2",
+          "start_at": 1796229011.0855067,
+          "end_at": 1796229011.1115673,
+          "unplaced_samples": 0,
+          "captured_at": 1796229011.121632,
+          "finished": true
+        },
+        "action_usage": {
+          "tokens": {
+            "uncached_input_tokens": 955,
+            "cache_read_input_tokens": 240,
+            "cache_write_input_tokens": 5,
+            "output_tokens": 22,
+            "total_input_tokens": 1200
+          },
+          "coverage": {
+            "samples": 1,
+            "request_samples": 1,
+            "cumulative_intervals": 0,
+            "unavailable_samples": 0,
+            "field_samples": {
+              "uncached_input_tokens": 1,
+              "cache_read_input_tokens": 1,
+              "cache_write_input_tokens": 1,
+              "output_tokens": 1,
+              "total_input_tokens": 1
+            }
+          }
+        },
+        "recovery_usage": {
+          "tokens": {
+            "uncached_input_tokens": 262,
+            "cache_read_input_tokens": 68,
+            "cache_write_input_tokens": 10,
+            "output_tokens": 18,
+            "total_input_tokens": 340
+          },
+          "coverage": {
+            "samples": 2,
+            "request_samples": 2,
+            "cumulative_intervals": 0,
+            "unavailable_samples": 0,
+            "field_samples": {
+              "uncached_input_tokens": 2,
+              "cache_read_input_tokens": 2,
+              "cache_write_input_tokens": 2,
+              "output_tokens": 2,
+              "total_input_tokens": 2
+            }
+          }
+        },
+        "measured_usage": {
+          "tokens": {
+            "uncached_input_tokens": 1217,
+            "cache_read_input_tokens": 308,
+            "cache_write_input_tokens": 15,
+            "output_tokens": 40,
+            "total_input_tokens": 1540
+          },
+          "coverage": {
+            "samples": 3,
+            "request_samples": 3,
+            "cumulative_intervals": 0,
+            "unavailable_samples": 0,
+            "field_samples": {
+              "uncached_input_tokens": 3,
+              "cache_read_input_tokens": 3,
+              "cache_write_input_tokens": 3,
+              "output_tokens": 3,
+              "total_input_tokens": 3
+            }
+          }
+        },
+        "pre_clear_context": {
+          "kind": "request_input",
+          "sample_id": "6a77f14d5c0ada262780dff86dcd55ba03cabcf61b08def7cf2263090eb930ab",
+          "at": 1796229010.908322,
+          "model": "claude-test",
+          "input_tokens": 1200,
+          "output_tokens": 22
+        },
+        "first_post_restore_context": {
+          "kind": "request_input",
+          "sample_id": "371a71cb262ba6680ae2bb7093f94c35a6bb93c7dac4584f8fbdccc6117711e8",
+          "at": 1796229011.111438,
+          "model": "claude-test",
+          "input_tokens": 120,
+          "output_tokens": 7
+        },
+        "observed_request_input_reduction": 1080,
+        "potential_no_clear_estimate": {
+          "method": "one_request_retained_history",
+          "hypothetical_requests": 1,
+          "measured_recovery_requests": 2,
+          "hypothetical_no_clear_input_tokens": 1200,
+          "measured_recovery_input_tokens": 340,
+          "potential_input_token_reduction": 860
+        },
+        "estimate_unavailable_reason": null
+      }
+    ]
+  },
+  "filtered_cli_text": "Fox metrics for pilot\nObserved tokens: uncached in 1,217 (3/3 samples), cache-read in 308 (3/3 samples), cache-write in 15 (3/3 samples), output 40 (3/3 samples), total in 1,540 (3/3 samples)\nObserved recovery tokens (included above): uncached in 262 (2/2 samples), cache-read in 68 (2/2 samples), cache-write in 10 (2/2 samples), output 18 (2/2 samples), total in 340 (2/2 samples)\nClears: 1/1 verified, 0 failed or unverified\nRestorations: 1 verified, 0 failed or unverified\nRequest-input coverage: 1 pre-clear, 1 first post-restore, 1 paired\nPotential no-clear input-token reduction (estimate): 860 from 1/1 verified restorations, 1 hypothetical requests versus 2 observed recovery requests\n\nP1R1 M1A2 (B-P1R1-M1A2) | Fox-5hcdsi / claude / claude-test\n  Clear confirmed, restoration confirmed\n  Action: uncached in 955 (1/1 samples), cache-read in 240 (1/1 samples), cache-write in 5 (1/1 samples), output 22 (1/1 samples), total in 1,200 (1/1 samples)\n  Recovery: uncached in 262 (2/2 samples), cache-read in 68 (2/2 samples), cache-write in 10 (2/2 samples), output 18 (2/2 samples), total in 340 (2/2 samples)\n  Telemetry windows: action pre_clear / observed, recovery stop_verified / observed\n  Observed request input: 1,200 pre-clear, 120 first post-restore, 1,080 difference\n  Potential no-clear input-token reduction (estimate): 860\n"
+}
