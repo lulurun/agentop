@@ -10,13 +10,14 @@ from dataclasses import dataclass
 
 import psutil
 
-from agentop import agentclis, projects, registry
+from agentop import agentclis, projects
+from agentop.agent_instance import foreground as _foreground
 from agentop.agentclis.base import typing
 from agentop.plugins.projects import pursuit, track, wake
 from agentop.prompt import UNSAFE_CONTROL
 from agentop.tmux import PasteError, PromptPane
 
-from . import metrics, plans, relay
+from . import metrics, plans, relay, workers
 
 LIMIT = 6
 SIGNALS_IGNORED = {('Notification', 'idle_prompt')}
@@ -48,14 +49,6 @@ def require_restored(data):
                              "and end the turn with a checkpoint when ready")
 
 
-def _identity(project, session):
-    row = registry.load()['sessions'].get(session, {})
-    if (row.get('project') != project or not row.get('managed') or row.get('readonly')
-            or row.get('status') != 'running' or not row.get('agent_pid') or not row.get('agent_started')):
-        return None
-    return {key: row[key] for key in ('tool', 'agent_pid', 'agent_started', 'created_at')}
-
-
 def _hooks(pane):
     return [row for row in wake.hook_events(pane) or ()
             if row.get('tool') == pane.agent.name and isinstance(row.get('at'), (float, int))
@@ -68,7 +61,7 @@ def _conversation(pane, hooks):
 
 def anchor(project, data):
     session = data['roles']['fox']['session']
-    identity = _identity(project, session)
+    identity = workers.managed_identity(project, session)
     agent = agentclis.get_agent(identity['tool']) if identity else None
     pane = wake.Pane(agent, session, identity['agent_pid'], session) if agent else None
     hooks = _hooks(pane) if pane else []
@@ -98,6 +91,7 @@ def record(project, data, event, origin, *, task=None):
                         'rationale': _short(event.get('checked') or event.get('text')),
                         'report_summary': _short(task['rounds'][-1].get('summary')) if task else None,
                         'task_id': event.get('task_id'), 'report_id': event.get('report_id'),
+                        'cleanup_id': event.get('cleanup_id'),
                         'artifacts': _listed([{'path': _short(path, 240), 'sha256': digest} for path, digest in evidence.items()]),
                         'execution_record': str(track.execution_path(project, generation, milestone))}}
     item['head'] = head(project, data, item)
@@ -138,6 +132,7 @@ def head(project, data, item):
         next_step = f'Check the current approved criteria and dependencies for {candidate}, then dispatch it if eligible.'
     else:
         next_step = 'Check milestone closure, record the run review and yield done if the run is complete.'
+    cleanup = data['deliveries'].get(item['outcome'].get('cleanup_id'))
     return {**workflow.revisions(project, data), 'run_state': data['run_state'], 'checkpoint_id': item['checkpoint_id'],
             'reset_id': item['event_id'], 'completion': _action_ref(data, item['revision'], item['action']),
             'next_action': _action_ref(data, revision, candidate) if candidate else None, 'verified_outcome': item['outcome'],
@@ -146,6 +141,7 @@ def head(project, data, item):
             'open_tasks': _listed([task['id'] for task in tasks]),
             'pending_reports': _listed([rid for task in tasks if (rid := workflow.report_id(task))]),
             'open_decisions': _listed(questions), 'pending_events': _listed([d['event_id'] for d in _fox_events(data)]),
+            'worker_cleanup': workers.summary(cleanup) if cleanup else None,
             'next': _short(checkpoint['next']) if use_yield else next_step}
 
 
@@ -174,7 +170,7 @@ class Target:
 def target(project, data, item):
     origin = item['origin']
     session = origin['session']
-    identity = _identity(project, session)
+    identity = workers.managed_identity(project, session)
     if data['roles'].get('fox', {}).get('session') != session or not identity or identity != origin['identity']:
         return None
     agent = agentclis.get_agent(identity['tool'])
@@ -192,15 +188,6 @@ def target(project, data, item):
     except (OSError, psutil.Error, subprocess.SubprocessError):
         return None
     return Target(wake.Pane(agent, session, process.pid, session), terminal)
-
-
-def _foreground(process):
-    if not process.is_running() or process.status() == psutil.STATUS_ZOMBIE:
-        return False
-    result = subprocess.run(['ps', '-o', 'pgid=', '-o', 'tpgid=', '-p', str(process.pid)],
-                            capture_output=True, text=True, timeout=3, check=False)
-    groups = result.stdout.split()
-    return result.returncode == 0 and len(groups) == 2 and groups[0].isdigit() and groups[0] == groups[1]
 
 
 def _prepare(target):
@@ -419,7 +406,7 @@ def reconcile_metrics(project, data, live):
         session = origin['session']
         agent = agentclis.get_agent(identity.get('tool'))
         hooks = _hooks(wake.Pane(agent, session, identity.get('agent_pid'), session)) if agent else []
-        live_identity = _identity(project, session)
+        live_identity = workers.managed_identity(project, session)
         if live_identity and live_identity != identity:
             hooks = [row for row in hooks if row['at'] < live_identity['agent_started']]
         pinned = (session in live and data['roles'].get('fox', {}).get('session') == session
@@ -443,4 +430,5 @@ def holds_stop(project, data, session):
     if pending(data) or legacy_uncertain(data):
         return True
     item = data['deliveries'].get(data.get('close_boundary'))
-    return bool(item and (session != item['origin']['session'] or _identity(project, session) != item['origin']['identity']))
+    return bool(item and (session != item['origin']['session']
+                          or workers.managed_identity(project, session) != item['origin']['identity']))

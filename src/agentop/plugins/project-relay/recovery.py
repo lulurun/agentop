@@ -7,7 +7,7 @@ from agentop.plugins.projects import pursuit, track, wake
 from agentop.results import OpsError
 from agentop.tmux import PasteError, Session
 
-from . import boundary, plans, relay
+from . import boundary, plans, relay, workers
 
 
 def project_task(project, data, task):
@@ -96,7 +96,9 @@ def _deliver(project, data, item, target, live):
                 return
             item['launch_started'] = True
             relay.save(project, data)
-            ops.start(task['tool'], task['cwd'], task['session'], params, name=target, project=project)
+            started = ops.start(task['tool'], task['cwd'], task['session'], params, name=target, project=project)
+            item['worker_identity'] = workers.pin_launch(project, task, started)
+            relay.save(project, data)
         elif registry.load()['sessions'].get(target, {}).get('status') != 'running':
             item.update(delivery_state='unknown', error='Worker session exists with uncertain launch state')
             return
@@ -186,17 +188,18 @@ def records(project, data):
 
 def reconcile(project, data):
     records(project, data)
+    tasks = {task['id']: task for task in pursuit.load_tasks(project, strict=True)}
     live = Session.list_all()
+    workers.reconcile(project, data, tasks, live)
     if live is None:
         return
-    tasks = {task['id']: task for task in pursuit.load_tasks(project)}
     boundary.reconcile(project, data, live)
     open_tasks = any(task['status'] == 'open' for task in tasks.values())
     uncertain_legacy = boundary.legacy_uncertain(data)
     for item in data['deliveries'].values():
         if not relay.enabled():
             break
-        if item['delivery_state'] in ('confirmed', 'superseded'):
+        if item['delivery_state'] in ('confirmed', 'superseded') or item['kind'] == 'stop':
             continue
         kind = item['kind']
         target = item['target']
@@ -213,11 +216,7 @@ def reconcile(project, data):
             item.update(delivery_state='confirmed', proof='Fox recorded a decision', error=None)
             continue
         try:
-            if kind == 'stop':
-                if target in live:
-                    ops.stop(target)
-                item.update(delivery_state='confirmed', error=None)
-            elif kind == 'clear' and not item.get('attempted_session'):
+            if kind == 'clear' and not item.get('attempted_session'):
                 item.update(delivery_state='superseded', error='Replaced by action-boundary resets')
             elif kind == 'resume':
                 item.update(delivery_state='superseded', error='Legacy restoration requires inspection')

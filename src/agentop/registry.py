@@ -125,6 +125,15 @@ def _project_of(name: str) -> str | None:
     return next((p for p in _project_names() if name in _read(p)), None)
 
 
+@contextmanager
+def locked_session(name: str):
+    """Hold the registry assignment stable while applying one session operation."""
+    with _exclusive():
+        rows = [{**row, "project": project} for project in _project_names()
+                if (row := _read(project).get(name)) is not None]
+        yield rows[0] if len(rows) == 1 else {}
+
+
 def upsert_session(name: str, fields: dict):
     """Merge fields into a record. A value of None removes that field.
 

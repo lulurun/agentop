@@ -16,7 +16,7 @@ from agentop.plugins.projects import pursuit, review, track
 from agentop.results import OpsError
 from agentop.tmux import Session
 
-from . import boundary, metrics, plans, recovery, relay, workflow
+from . import boundary, metrics, plans, recovery, relay, workers, workflow
 
 
 def register_cli(cli) -> None:
@@ -101,13 +101,15 @@ def register_cli(cli) -> None:
     report.add_argument("--blocked", action="store_true")
     for kind, field in (("accept", "checked"), ("reject", "feedback"), ("fail", "note")):
         decision = request(command(tasks, kind, task_decide, f"{kind.capitalize()} a Worker task"), required=kind != "accept")
+        if kind == "accept":
+            decision.description = "Record verified evidence and queue Worker closure. Then save Fox's next step with yield and end the turn."
         decision.set_defaults(kind=kind, field=field)
         decision.add_argument("task")
         decision.add_argument(f"--{field}", required=True)
         if kind != "fail":
             decision.add_argument("--report", required=True)
         if kind != "reject":
-            decision.add_argument("--keep", action="store_true")
+            decision.add_argument("--keep", action="store_true", help=argparse.SUPPRESS)
     command(tasks, "show", task_show, "Read a Worker task and its report").add_argument("task")
     command(tasks, "list", task_list, "List Worker tasks").add_argument("--all", action="store_true")
 
@@ -148,8 +150,8 @@ def register_cli(cli) -> None:
     history.add_argument("--after")
     history.add_argument("--limit", type=int, default=50)
     reconcile = command(commands, "reconcile", reconcile_delivery, "Reconcile records and verified delivery")
-    reconcile.add_argument("--retry", help="Retry a delivery after inspecting the intended session")
-    reconcile.add_argument("--reason", help="Evidence that the earlier prompt did not reach the session")
+    reconcile.add_argument("--retry", help="Retry a prompt or Worker cleanup after inspecting the intended session")
+    reconcile.add_argument("--reason", help="Evidence supporting the retry")
     milestone = group(commands, "milestone", "Record milestone outcomes")
     close = request(command(milestone, "close", milestone_close, "Record a completed milestone"))
     close.add_argument("milestone")
@@ -459,10 +461,12 @@ def _task_view(task, data):
     rid = workflow.report_id(task)
     brief_id = f"{task['id']}:brief:{len(task['rounds'])}"
     delivery = data['deliveries'].get(brief_id, {})
+    cleanup = data['deliveries'].get(f"{task['id']}:stop")
     return {**task, 'task_id': task['id'], 'report_id': rid,
             'pending_report_id': rid if task['status'] == 'open' else None,
             'brief_delivery_id': brief_id if delivery else None, 'brief_text': delivery.get('text'),
             'delivery_state': delivery.get('delivery_state', 'confirmed' if rid else 'unknown'),
+            'worker_cleanup': workers.summary(cleanup) if cleanup else None,
             'startup_error': data.get('worker_startup_errors', {}).get(task['id'])}
 
 
@@ -495,7 +499,9 @@ def recovery_head(args):
         if args.events:
             return {'project': name, 'reset_id': item['event_id'],
                     **_page(item.get('restore_events', ()), args.after, args.limit)}
-        return {'project': name, 'recovery': item.get('restore_head', item['head']),
+        head = item.get('restore_head', item['head'])
+        cleanup = data['deliveries'].get(item['outcome'].get('cleanup_id'))
+        return {'project': name, 'recovery': {**head, 'worker_cleanup': workers.summary(cleanup)} if cleanup else head,
                 'reset': {key: value for key, value in item.items()
                           if key not in ('head', 'restore_head', 'restore_events', 'outcome')}}
 
@@ -580,7 +586,7 @@ def task_start(args):
         session = agentclis.get_agent(args.tool).new_session_name(args.name)
         dispatch = {'revision': args.revision, 'selection_reason': reason, 'session': session, 'prompt': prompt,
                     'no_remote_control': args.no_remote_control}
-        return workflow.task_commit(name, data, eid, sig, True, lambda: pursuit.open_task(
+        return workflow.task_commit(name, data, eid, sig, lambda: pursuit.open_task(
             name, args.name, args.tool, str(cwd), action['goal'], action['acceptance'], args.artifact,
             action=args.action, model=selection['model'], brief=f'Selection reason: {reason}\n{prompt}',
             dispatch=dispatch, relay_event=eid))
@@ -623,16 +629,18 @@ def task_report(args):
         path = pursuit.resolve_artifact(name, task['artifact']) if args.blocked else _require_artifact(name, task)
         with path.open('rb') if path.is_file() else nullcontext() as artifact:
             digest = hashlib.file_digest(artifact, 'sha256').hexdigest() if artifact is not None else None
-        return workflow.task_commit(name, data, eid, sig, True, lambda: pursuit.report(
+        return workflow.task_commit(name, data, eid, sig, lambda: pursuit.report(
             name, task['session'], summary, args.blocked, task_id=args.task, relay_event=eid, artifact_sha256=digest))
 
     return _write(args, 'worker', 'task.report', [args.task, args.round, summary, args.blocked], commit)
 
 
 def task_decide(args):
+    if getattr(args, 'keep', False):
+        raise relay.Conflict(f'task {args.kind} --keep is no longer supported. Omit --keep; terminal Worker tasks '
+                             'require cleanup. Fox checkpoints use the separate yield command.')
     text = relay.text(_read(getattr(args, args.field)), args.field)
     rid = getattr(args, 'report', None)
-    keep = getattr(args, 'keep', False)
 
     def commit(project, data, here, eid, sig):
         name = project['name']
@@ -648,14 +656,20 @@ def task_decide(args):
         stop_affected = queued.get('stop_affected') and task['action'] in queued['affected_actions']
         if args.kind == 'reject' and (data['run_state'] == 'closing' or stop_affected):
             raise relay.Conflict('An owner instruction asks Fox to drain this task; accept or fail it and record partial effects')
-        if keep and stop_affected:
-            raise relay.Conflict('The owner asked Fox to stop the affected Worker; omit --keep')
         mutate = getattr(pursuit, args.kind)
         origin = boundary.anchor(name, data) if args.kind == 'accept' else None
-        return workflow.task_commit(name, data, eid, sig, keep, lambda: mutate(
+        return workflow.task_commit(name, data, eid, sig, lambda: mutate(
             name, task['session'], text, task_id=args.task, relay_event=eid), origin=origin)
 
-    return _write(args, 'fox', f'task.{args.kind}', [args.task, rid, text, keep], commit)
+    # Preserve the request signature for retries of decisions recorded without --keep.
+    result = _write(args, 'fox', f'task.{args.kind}', [args.task, rid, text, False], commit)
+    if args.kind == 'accept':
+        revision = result['executing_revision'] or result['approved_revision']
+        result['next_step'] = (f"Save Fox's next step with `agentop project-relay yield waiting --revision "
+                               f"{revision} --next <specific next step>` or the appropriate "
+                               'owner, blocked or done yield. End the turn so Relay can verify the action-boundary reset. '
+                               'Read recovery and status on restoration.')
+    return result
 
 
 def yield_turn(args):
@@ -761,11 +775,16 @@ def reconcile_delivery(args):
         if args.retry:
             reason = relay.text(_read(args.reason), 'retry reason')
             item = data['deliveries'].get(args.retry, {})
-            if item.get('delivery_state') != 'unknown' or item['kind'] in ('boundary', 'clear', 'resume', 'stop'):
-                raise relay.Conflict('Retry requires an unverified prompt delivery. Use status to inspect it')
-            if item['kind'] == 'brief' and not item.get('launched'):
+            if item.get('kind') == 'stop' and item['delivery_state'] in ('sending', 'unknown'):
+                if not item.get('identity'):
+                    raise relay.Conflict('Worker cleanup lacks a pinned launch identity. Inspect the original session and task records')
+                item.update(retry_at=0, retry_reason=reason)
+            elif item.get('delivery_state') != 'unknown' or item['kind'] in ('boundary', 'clear', 'resume', 'stop'):
+                raise relay.Conflict('Retry requires an unverified prompt delivery or Worker cleanup. Inspect status')
+            elif item['kind'] == 'brief' and not item.get('launched'):
                 raise relay.Conflict('Worker launch is unverified. Inspect its effects and record a task decision')
-            item.update(delivery_state='queued', retry_reason=reason, retried=True)
+            else:
+                item.update(delivery_state='queued', retry_reason=reason, retried=True)
             relay.save(name, data)
         recovery.reconcile(name, data)
         return _overview(name, data, {'deliveries': list(data['deliveries'].values())})

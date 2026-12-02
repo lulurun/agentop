@@ -2,10 +2,12 @@
 
 import time
 
-from agentop.results import StopResult
-from agentop import agent_instance
+import pytest
+
+from agentop import agent_instance, tmux
 from agentop.agent_instance import AgentInstance
-from agentop.tmux import Session
+from agentop.results import StopResult
+from agentop.tmux import PasteError, Session, StopPane
 from tests.conftest import FakeAgent
 
 # Ignores Ctrl-C like a real agent CLI, logs each line it reads, and quits on /exit.
@@ -89,3 +91,27 @@ def test_a_session_stopped_from_a_process_of_its_own_still_goes(tmux_server, tmp
         assert time.monotonic() < deadline, "the detached stop never closed the session"
         time.sleep(0.2)
     assert "/exit" in (tmp_path / "self.log").read_text()
+
+
+def test_pinned_stop_quits_the_original_pane_and_refuses_a_replacement(tmux_server, tmp_path):
+    original = launch(tmp_path, "original", POLITE)
+    pane = StopPane.active("original")
+    assert pane is not None and pane.present()
+    assert original.stop(pane=pane, agent_alive=original.agent_running) == StopResult(True, True, False, True)
+    assert (tmp_path / "original.log").read_text().splitlines() == ["/exit"]
+    assert not Session.has("original") and pane.present() is False
+
+    launch(tmp_path, "original", POLITE)
+    renamed = StopPane.active("original")
+    assert renamed is not None and renamed != pane
+    assert tmux.run("rename-session", "-t", "=original", "renamed").returncode == 0
+    assert renamed.present()
+    launch(tmp_path, "original", POLITE)
+    for action in (pane.interrupt, pane.exit, pane.kill):
+        with pytest.raises(PasteError):
+            action()
+    for action in (renamed.interrupt, renamed.exit, renamed.kill):
+        with pytest.raises(PasteError):
+            action()
+    assert Session.has("original") and Session.has("renamed")
+    assert (tmp_path / "original.log").read_text().splitlines() == ["/exit"]

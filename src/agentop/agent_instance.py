@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import subprocess
 import threading
 import time
+from contextlib import nullcontext
 
 import psutil
 
 from agentop.actor import Actor
 from agentop.agentclis.base import AgentCli
 from agentop.results import StopResult
-from agentop.tmux import Session
+from agentop.tmux import Session, StopPane
 
 # Ctrl-C clears what's typed in the agent's input (and interrupts a running
 # turn), so /exit lands on an empty line instead of joining someone's draft.
@@ -35,30 +37,44 @@ class AgentInstance:
         """Send a raw operational command to the agent process (e.g. /exit)."""
         Session.send_keys(self.session, text, "Enter")
 
-    def stop(self) -> StopResult:
+    def stop(self, *, pane: StopPane | None = None, agent_alive=None, guard=nullcontext) -> StopResult:
         """Ask the agent to quit, wait for it to exit, then kill the tmux session."""
+        alive = agent_alive or self.agent_running
         sent_exit = False
         exited = True
-        if Session.has(self.session) and self.agent_running():
-            Session.send_keys(self.session, "C-c")
-            exited = self._wait_for_exit(_CLEAR_SETTLE)
+        if Session.has(self.session) and alive():
+            if pane is None:
+                Session.send_keys(self.session, "C-c")
+            else:
+                with guard():
+                    if alive():
+                        pane.interrupt()
+            exited = _wait_until_exit(alive, _CLEAR_SETTLE)
             if not exited:
-                self.send_command("/exit")
-                sent_exit = True
-                exited = self._wait_for_exit(_EXIT_TIMEOUT)
+                if pane is None:
+                    self.send_command("/exit")
+                    sent_exit = True
+                else:
+                    with guard():
+                        if alive():
+                            pane.exit()
+                            sent_exit = True
+                exited = _wait_until_exit(alive, _EXIT_TIMEOUT)
 
         tmux_killed = False
         if Session.has(self.session):
-            Session.kill(self.session)
+            if pane is None:
+                Session.kill(self.session)
+            else:
+                with guard():
+                    exited = not alive()
+                    pane.kill()
             tmux_killed = True
 
         return StopResult(sent_exit=sent_exit, exited=exited, forced=not exited, tmux_killed=tmux_killed)
 
     def agent_running(self) -> bool:
         return agent_running(self.session)
-
-    def _wait_for_exit(self, timeout: float) -> bool:
-        return wait_for_exit(self.session, timeout)
 
     def attach(self, stop_event: threading.Event) -> AgentInstance:
         self.actor.attach(stop_event)
@@ -81,11 +97,24 @@ def agent_running(session: str) -> bool:
     return False
 
 
+def foreground(process: psutil.Process) -> bool:
+    if not process.is_running() or process.status() == psutil.STATUS_ZOMBIE:
+        return False
+    result = subprocess.run(['ps', '-o', 'pgid=', '-o', 'tpgid=', '-p', str(process.pid)],
+                            capture_output=True, text=True, timeout=3, check=False)
+    groups = result.stdout.split()
+    return result.returncode == 0 and len(groups) == 2 and groups[0].isdigit() and groups[0] == groups[1]
+
+
 def wait_for_exit(session: str, timeout: float) -> bool:
     """Whether the agent in `session` exited within `timeout` seconds."""
+    return _wait_until_exit(lambda: agent_running(session), timeout)
+
+
+def _wait_until_exit(alive, timeout: float) -> bool:
     deadline = time.monotonic() + timeout
     while True:
-        if not agent_running(session):
+        if not alive():
             return True
         if time.monotonic() >= deadline:
             return False

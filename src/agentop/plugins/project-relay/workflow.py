@@ -40,8 +40,8 @@ def request(project, data, here, request_id, operation, payload, commit):
     return result
 
 
-def task_commit(project, data, eid, signature, keep, mutate, *, origin=None):
-    data['pending_task'] = {'event_id': eid, 'signature': signature, 'keep': keep, 'origin': origin}
+def task_commit(project, data, eid, signature, mutate, *, origin=None):
+    data['pending_task'] = {'event_id': eid, 'signature': signature, 'origin': origin}
     relay.save(project, data)
     mutate()
     return recover_task(project, data)
@@ -73,14 +73,17 @@ def recover_task(project, data):
                        f'Worker report {rid} is available. Inspect it with `agentop project-relay task show {tid}`.',
                        task_id=tid, round=round_n)
         result.update(report_id=rid, delivery_id=rid)
-    elif not pending['keep']:
+    elif kind in ('accept', 'fail'):
         stop_id = f'{tid}:stop'
-        recovery.queue(data, stop_id, 'stop', session, task_id=tid)
+        launch = data['deliveries'].get(f'{tid}:brief:1', {})
+        recovery.queue(data, stop_id, 'stop', session, task_id=tid, round=round_n,
+                       decision_event=eid, identity=launch.get('worker_identity'), cleanup_outcome='pending')
         result['delivery_id'] = stop_id
     event(data, eid, f'task.{kind}', revision=task['dispatch']['revision'], action=task['action'],
           task_id=tid, round=round_n, artifact=task['artifact'], report_id=report_id(task),
           checked=task.get('checked'), note=task.get('note'),
-          artifact_sha256=task['rounds'][-1].get('artifact_sha256'))
+          artifact_sha256=task['rounds'][-1].get('artifact_sha256'),
+          cleanup_id=result.get('delivery_id') if kind in ('accept', 'fail') else None)
     if kind == 'accept' and pending.get('origin'):
         result['reset_id'] = boundary.record(project, data, data['events'][-1], pending['origin'], task=task)
     data['requests'][eid] = {'signature': pending['signature'], 'result': result}

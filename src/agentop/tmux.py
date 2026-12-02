@@ -101,6 +101,63 @@ class PromptPane:
         return CapturePane.screen(self.id, escapes, pinned=True)
 
 
+@dataclass(frozen=True)
+class StopPane:
+    session: str
+    session_id: str
+    id: str
+    server_pid: int
+    pane_pid: int
+    created: int
+    socket: str | None = None
+
+    @classmethod
+    def active(cls, session: str) -> StopPane | None:
+        fmt = "#{session_id} #{pane_id} #{pid} #{pane_pid} #{session_created} #{window_linked}"
+        try:
+            result = run("list-panes", "-s", "-t", session_target(session), "-F", fmt, text=True)
+            sid, pane, server, pid, created, linked = result.stdout.split()
+            if (result.returncode == 0 and sid.startswith("$") and sid[1:].isdigit()
+                    and pane.startswith("%") and pane[1:].isdigit() and linked == "0"):
+                return cls(session, sid, pane, int(server), int(pid), int(created), os.environ.get(SOCKET_ENV))
+        except (*_ERRORS, ValueError):
+            pass
+        return None
+
+    def _run(self, command: str) -> None:
+        if os.environ.get(SOCKET_ENV) != self.socket:
+            raise PasteError("Worker tmux socket changed")
+        # Resolve and guard the target in tmux's command queue, including after the agent exits.
+        fields = "#{session_name}:#{session_id}:#{pid}:#{pane_pid}:#{session_created}"
+        fields += ":#{session_windows}:#{window_panes}:#{window_linked}"
+        expected = f"{self.session}:{self.session_id}:{self.server_pid}:{self.pane_pid}:{self.created}:1:1:0"
+        result = run("if-shell", "-F", "-t", self.id, f"#{{==:{fields},{expected}}}",
+                     f"{command} ; display-message -p agentop-stopped-pane", text=True)
+        if result.returncode or result.stdout.strip() != "agentop-stopped-pane":
+            raise PasteError("Worker tmux session changed or refused stop")
+
+    def present(self) -> bool | None:
+        if os.environ.get(SOCKET_ENV) != self.socket:
+            return None
+        fmt = "#{session_id} #{pid} #{session_created}"
+        try:
+            result = run("list-sessions", "-F", fmt, timeout=3, text=True)
+        except _ERRORS:
+            return None
+        if result.returncode:
+            return False if "no server" in result.stderr or "No such file" in result.stderr else None
+        return f"{self.session_id} {self.server_pid} {self.created}" in result.stdout.splitlines()
+
+    def interrupt(self) -> None:
+        self._run(f"send-keys -t {self.id} C-c")
+
+    def exit(self) -> None:
+        self._run(f"send-keys -t {self.id} -l /exit ; send-keys -t {self.id} Enter")
+
+    def kill(self) -> None:
+        self._run(f"kill-session -t '{self.session_id}'")
+
+
 class CapturePane:
     """Static helpers for capturing tmux pane content."""
 

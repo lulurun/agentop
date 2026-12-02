@@ -17,9 +17,9 @@ import pytest
 from agentop import agentclis, cli, coordinator, ops, paths, projects, registry, signals
 from agentop.agentclis.base import AgentCli, QuotaWindow
 from agentop.plugins.projects import progress, pursuit, track
-from agentop.results import OpsError, StartResult
+from agentop.results import OpsError, StartResult, StopResult
 from agentop.status_feed import SessionStatus
-from agentop.tmux import PromptPane, Session
+from agentop.tmux import PromptPane, Session, StopPane
 from test_request_usage import claude_message, codex_count
 
 Launch = namedtuple("Launch", "tool role model name resumed")
@@ -171,12 +171,24 @@ def local(tmp_path, monkeypatch, capsys):
         signal(name, 'UserPromptSubmit', relay_restore=text.splitlines()[0].split()[-1][:-1])
 
     boundary = import_module('agentop.plugins.project-relay.boundary')
+    workers = boundary.workers
     wake = boundary.wake
     monkeypatch.setattr(boundary, 'psutil', SimpleNamespace(
         Process=lambda pid: SimpleNamespace(pid=pid, create_time=lambda: 1.0, parents=list),
         Error=RuntimeError))
     monkeypatch.setattr(boundary, '_foreground', lambda process: True)
     monkeypatch.setattr(PromptPane, 'active', lambda name, live, *, detached: Terminal(name, live))
+    monkeypatch.setattr(StopPane, 'active', lambda name: StopPane(name, '$1', '%1', 1, 1, 1) if name in live else None)
+    monkeypatch.setattr(StopPane, 'present', lambda pane: pane.session in live)
+
+    def worker_process(identity):
+        pid = identity['agent_pid']
+        if launches[pid - 1].name in live:
+            return SimpleNamespace(pid=pid, parents=lambda: [SimpleNamespace(pid=1)])
+        return None
+
+    monkeypatch.setattr(workers, '_process', worker_process)
+    monkeypatch.setattr(workers, 'foreground', lambda process: True)
     monkeypatch.setattr(wake, 'AFTER_STOP_SECONDS', 0)
 
     def record(name, text):
@@ -196,13 +208,20 @@ def local(tmp_path, monkeypatch, capsys):
         if not here.drop_wake:
             record(target, text)
 
-    def stop(name):
+    def stop(name, sessions=None, *, pane=None, agent_alive=None, guard=None):
         records = pursuit.load_tasks('pilot')
         role = registry.load()['sessions'][name]['display_name']
         if role not in ('Paxton', 'Fox'):
             assert any(t['status'] in ('accepted', 'failed') and t['dispatch']['session'] == name for t in records)
+            saved = next(row for row in snapshot_state()['deliveries'].values()
+                         if row['kind'] == 'stop' and row['target'] == name)
+            assert saved['delivery_state'] == 'sending'
+            assert saved['identity']['pane']['session'] == pane.session == name
+            with guard():
+                assert agent_alive()
         stops.append(name)
         del live[name]
+        return StopResult(True, True, False, True)
 
     monkeypatch.setattr(cli, 'deliver', send)
     monkeypatch.setattr(ops, 'stop', stop)
@@ -649,6 +668,8 @@ def test_missing_delivery_retries_and_correction_rounds(local):
     assert corrected['delivery_state'] == 'confirmed' and corrected['task_round'] == 2
     assert relay_command(local, *reject)['delivery_id'] == corrected['delivery_id']
     assert 'Produce a second sample' in local.wakes[-1][1] and '--round 2' in local.wakes[-1][1]
+    assert not local.stops and task['dispatch']['session'] in local.live
+    assert corrected['worker_cleanup'] is None
     local.here.session = task['dispatch']['session']
     relay_command(local, 'task', 'report', '--task', task['id'], '--round', '1', '--summary', 'Too late', code=3)
     _, result2 = report(local, p, task, 2)
@@ -660,6 +681,126 @@ def test_missing_delivery_retries_and_correction_rounds(local):
     (p.folder / task['artifact']).write_text('Evidence 2\n')
     assert relay_command(local, *accept)['status'] == 'accepted'
     assert local.stops == [task['dispatch']['session']]
+
+
+def test_accept_rejects_legacy_keep_before_committing(local):
+    p = pilot(local)
+    local.here.session = p.fox
+    task = dispatch(local, p)
+    _, submitted = report(local, p, task)
+    local.here.session = p.fox
+    args = ('task', 'accept', task['id'], '--report', submitted['report_id'], '--checked', 'Verified proof',
+            '--request-id', 'accept')
+    rejected = relay_command(local, *args, '--keep', code=3)
+    assert 'no longer supported' in rejected.err and 'yield' in rejected.err
+    assert not local.stops and pursuit.load_tasks('pilot')[0]['status'] == 'open'
+    result = relay_command(local, *args)
+    assert 'End the turn' in result['next_step']
+    assert result['worker_cleanup']['cleanup_outcome'] == 'stopped'
+    assert result['worker_cleanup']['process_exited'] and result['worker_cleanup']['tmux_absent']
+    assert relay_command(local, *args) == result
+    assert local.stops == [task['dispatch']['session']]
+
+
+def test_worker_cleanup_unknown_does_not_prevent_reset_and_can_retry(local, monkeypatch):
+    p = pilot(local)
+    local.here.session = p.fox
+    task = dispatch(local, p)
+    _, submitted = report(local, p, task)
+    local.here.session = p.fox
+    original_stop = ops.stop
+
+    def stop_without_exit(*args, **kwargs):
+        # The stop wrapper can claim tmux was killed while the original remains visible.
+        return StopResult(True, False, True, True)
+
+    monkeypatch.setattr(ops, 'stop', stop_without_exit)
+    result = relay_command(local, 'task', 'accept', task['id'], '--report', submitted['report_id'],
+                           '--checked', 'Verified proof', '--request-id', 'accept')
+    cleanup = result['worker_cleanup']
+    assert result['status'] == 'accepted' and cleanup['delivery_state'] == 'unknown'
+    assert cleanup['cleanup_outcome'] == 'failed' and not cleanup['process_exited'] and not cleanup['tmux_absent']
+    assert snapshot_state()['deliveries'][cleanup['event_id']]['attempt_count'] == 1
+    dispatch(local, p, 'M1A2', request='before-reset', code=3)
+    relay_command(local, 'yield', 'waiting', '--revision', 'P1R1', '--next', 'Check M1A2 after restoration',
+                  '--clear', '--request-id', 'checkpoint')
+    reset = finish_boundary(local, p.fox)
+    assert reset['restore_state'] == 'confirmed'
+    assert json.loads(local.restores[-1].splitlines()[-1])['worker_cleanup']['cleanup_outcome'] == 'failed'
+    assert snapshot_state()['deliveries'][cleanup['event_id']]['attempt_count'] == 1
+    monkeypatch.setattr(ops, 'stop', original_stop)
+    relay_command(local, 'reconcile', '--retry', cleanup['event_id'], '--reason', 'Original session still present')
+    after = relay_command(local, 'recovery')['recovery']
+    assert after['worker_cleanup']['cleanup_outcome'] == 'stopped'
+    assert after['next'] == 'Check M1A2 after restoration'
+    assert len(local.clears) == 1 and local.stops == [task['dispatch']['session']]
+    dispatch(local, p, 'M1A2', request='after-reset')
+
+
+@pytest.mark.parametrize('change', ['registry', 'pane', 'role', 'assignment', 'foreign', 'renamed'])
+def test_terminal_cleanup_never_targets_reassigned_workers(local, monkeypatch, change):
+    p = pilot(local)
+    local.here.session = p.fox
+    task = dispatch(local, p)
+    _, submitted = report(local, p, task)
+    local.here.session = p.fox
+    target = task['dispatch']['session']
+    inv = Session.list_all
+    monkeypatch.setattr(Session, 'list_all', lambda: None)
+    result = relay_command(local, 'task', 'accept', task['id'], '--report', submitted['report_id'],
+                           '--checked', 'Verified proof', '--request-id', 'accept')
+    assert result['worker_cleanup']['cleanup_outcome'] == 'offline'
+    monkeypatch.setattr(Session, 'list_all', inv)
+    if change == 'registry':
+        registry.upsert_session(target, {'agent_started': 10.0})
+    elif change == 'foreign':
+        projects.create('foreign', projects.RELAY)
+        registry.move_session(target, 'foreign')
+    elif change == 'pane':
+        monkeypatch.setattr(StopPane, 'active', lambda name: StopPane(name, '$2', '%2', 1, 1, 2))
+    elif change == 'role':
+        saved = snapshot_state()
+        saved['roles']['paxton']['session'] = target
+        import_module('agentop.plugins.project-relay.relay').save('pilot', saved)
+    elif change == 'renamed':
+        local.live['moved'] = local.live.pop(target)
+        monkeypatch.setattr(StopPane, 'present', lambda pane: True)
+    else:
+        opened = dispatch(local, p, 'M1A2', request='before-reset', code=3)
+        assert 'pending' in opened.err
+        load = pursuit.load_tasks
+
+        def reassigned(project, **kwargs):
+            return [*load(project, **kwargs), {**task, 'id': 'reassigned', 'status': 'open'}]
+
+        monkeypatch.setattr(pursuit, 'load_tasks', reassigned)
+    relay_command(local, 'reconcile', '--retry', result['delivery_id'], '--reason', 'Check the original launch')
+    cleanup = snapshot_state()['deliveries'][result['delivery_id']]
+    assert cleanup['cleanup_outcome'] == 'unknown' and not cleanup.get('attempt_count')
+    assert ('moved' if change == 'renamed' else target) in local.live and not local.stops
+
+
+def test_cleanup_replays_after_stop_with_a_lost_result(local, monkeypatch):
+    p = pilot(local)
+    local.here.session = p.fox
+    task = dispatch(local, p)
+    original_stop = ops.stop
+
+    def interrupted(*args, **kwargs):
+        original_stop(*args, **kwargs)
+        raise RuntimeError('Simulated service interruption after stopping')
+
+    monkeypatch.setattr(ops, 'stop', interrupted)
+    args = ('task', 'fail', task['id'], '--note', 'Closed terminal failure', '--request-id', 'fail')
+    with pytest.raises(RuntimeError, match='interruption'):
+        relay_command(local, *args)
+    saved = snapshot_state()['deliveries'][f"{task['id']}:stop"]
+    assert saved['delivery_state'] == 'sending' and saved['attempt_count'] == 1
+    monkeypatch.setattr(ops, 'stop', original_stop)
+    result = relay_command(local, *args)
+    assert result['status'] == 'failed'
+    assert result['worker_cleanup']['cleanup_outcome'] == 'stopped'
+    assert local.stops == [task['dispatch']['session']] and not local.clears
 
 
 def test_checkpoint_recovery_after_acceptance_and_before_passive_ping(local, monkeypatch):
@@ -685,6 +826,9 @@ def test_checkpoint_recovery_after_acceptance_and_before_passive_ping(local, mon
     monkeypatch.setattr(track, 'write_task_entry', interrupt_task)
     relay_command(local, *accept, code=1)
     assert pursuit.load_tasks('pilot')[0]['status'] == 'accepted' and not local.stops
+    saved = snapshot_state()
+    saved['pending_task']['keep'] = True
+    import_module('agentop.plugins.project-relay.relay').save('pilot', saved)
     assert relay_command(local, 'inbox', 'list', '--project', 'pilot', code=3).err
     monkeypatch.setattr(track, 'write_task_entry', project_write)
     relay_command(local, 'reconcile')
@@ -1120,7 +1264,7 @@ def test_twenty_compact_action_boundaries(local, monkeypatch, tool):
                 _, submitted = report(local, p, task, round_n=2)
                 local.here.session = p.fox
             args = ('task', 'accept', task['id'], '--report', submitted['report_id'],
-                    '--checked', rationale, '--request-id', f'accept-{i}', '--keep')
+                    '--checked', rationale, '--request-id', f'accept-{i}')
         local.signal(p.fox, 'UserPromptSubmit')
         if tool in models:
             usage.request(f'{i}-before', 1000 + 100 * i, 20 + i)
@@ -1147,6 +1291,7 @@ def test_twenty_compact_action_boundaries(local, monkeypatch, tool):
         assert head['completion'] == {'revision': 'P1R1', 'action': action, 'criteria_count': 1}
         assert head['checkpoint_id'] == result['checkpoint_id'] and head['reset_id'] == reset_id
         assert head['verified_outcome']['rationale'].startswith(f'verification-{i:02d} ')
+        assert (head['worker_cleanup'] or {}).get('cleanup_outcome') == ('stopped' if i % 2 == 0 else None)
         assert head['approved_revision'] == head['executing_revision'] == 'P1R1'
         assert head['concerns'] == f'Only concern for {action}'
         assert (head['next_action'] or {}).get('action') == (f'M1A{i + 1}' if i < count else None)

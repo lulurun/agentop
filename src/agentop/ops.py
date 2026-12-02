@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import time
+from contextlib import nullcontext
 
 from agentop import agentclis, projects, registry, scanner
 from agentop.agent_instance import AgentInstance
@@ -19,7 +20,7 @@ from agentop.results import (
     StartResult,
     StopResult,
 )
-from agentop.tmux import PasteError
+from agentop.tmux import PasteError, StopPane
 
 # Goes into a tmux session name, where "." and ":" separate target parts.
 LOG = logging.getLogger(__name__)
@@ -167,7 +168,8 @@ def start(
     return _record_start(tool, cwd, short_name, lambda: agent.start_session(cwd, short_name, params, name=name, on_progress=on_progress))
 
 
-def stop(name: str, sessions: list[dict] | None = None) -> StopResult:
+def stop(name: str, sessions: list[dict] | None = None, *, pane: StopPane | None = None,
+         agent_alive=None, guard=nullcontext) -> StopResult:
     """Gracefully stop a managed session. Raises OpsError."""
     if sessions is None:
         sessions = get_sessions()
@@ -178,7 +180,10 @@ def stop(name: str, sessions: list[dict] | None = None) -> StopResult:
         raise OpsError(f"{name} is not a managed session")
     agent = _agent(s["tool"])
     tmux_name = (s.get("tmux") or {}).get("session") or name
-    return AgentInstance(agent, tmux_name).stop()
+    if pane is not None and (pane.session != tmux_name or agent_alive is None):
+        raise OpsError("Pinned stop requires the original session and process")
+    instance = AgentInstance(agent, tmux_name)
+    return instance.stop() if pane is None else instance.stop(pane=pane, agent_alive=agent_alive, guard=guard)
 
 
 def stop_detached(name: str, sessions: list[dict] | None = None) -> None:
