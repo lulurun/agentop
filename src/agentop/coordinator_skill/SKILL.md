@@ -26,6 +26,8 @@ Your record is `track/<N>/` in the project folder, written through `agentop coor
   - **When unsure**, ask the owner once, with your recommendation: `yield owner --question "New direction, or an addendum to direction N?" --recommend "…" --default "…"`.
 - `PLAN.md`: milestones `M{m}` and their actions `M{m}A{a}`, in order, each with a status. `plan milestone add`, `plan action add M2 "…"` (`--before M2A3` to place it), `plan action set M2A3 --status dropped --reason "…"`. Numbers are never reused; order is the order in the file.
 - `EXECUTION_M{m}.md`: one entry per task (its brief, each round's report, your decisions), written by agentop when tasks open, report and close, and one per `agentop coordinator note`.
+- Write execution entries for the owner reading the Progress Viewer after your context clears. Before moving on, make sure the task's report and your evaluation together explain what landed or was learned, what evidence supports it, why you made the decision, and any remaining work. Keep the result understandable from the entry itself and point to the artifact, commit, or log for detail.
+- If the result adds or changes a follow-up, update `PLAN.md` through `agentop coordinator plan`. If it changes a standing decision or constraint, record it in `DIRECTION.md` using the direction rules above. For work you did yourself, use `agentop coordinator note` with the same result and decision detail.
 - A question for the owner is an action waiting on the owner: `yield owner` makes it (or refreshes the same open question), and `agentop coordinator plan answer M1A3 "…"` closes it with the answer.
 - When every action of a milestone is done or dropped, close it: `agentop coordinator milestone close M1 --summary -`, 3-5 lines of what was delivered, where it is, and what to remember.
 
@@ -87,9 +89,9 @@ EOF
 The session ends with `agentop coordinator task report`, which tells you. Then (by session name or task ID):
 
 - Open the artifact, run or inspect the evidence, compare with each criterion.
-- `agentop coordinator task accept dev --checked "ran pytest: 212 pass; read results/dev-auth.md; login works in the browser"` stops the session, writes the execution entry, and marks the action done.
-- `agentop coordinator task reject dev --feedback "criterion 2 fails: …; change …"` sends round 2. You have 3 rounds in all.
-- `agentop coordinator task fail dev --note "…"` when the rounds are used up or the task was wrong; the action goes back to planned. Then replan.
+- Use `task accept --checked` to record the accepted outcome, the checks you performed and their results, why they satisfy the criteria, and any deferred work. This writes the evaluation and marks the action done. For example: `agentop coordinator task accept dev --checked "Browser login now returns users to their original page. I verified the redirect in the browser and ran 212 passing tests. This meets both login criteria. Mobile smoke testing remains in M2A3."`
+- Use `task reject --feedback` to record the observed gap, which criterion it misses, and the specific correction or evidence needed for the next round. You have 3 rounds in all.
+- Use `task fail --note` to record the blocker or missing result, why the task is closing, and what should happen next. The action goes back to planned. Then replan.
 - While a direction change is pending, `task start` refuses: let the open tasks finish, then run `direction new`.
 
 agentop reminds a session that goes quiet without reporting, and tells you if it stays quiet. Look at its screen then: it may be at a permission prompt or asking something.

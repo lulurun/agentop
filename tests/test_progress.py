@@ -74,7 +74,8 @@ def test_rounds_blocked_reject_and_fail_without_a_report(alpha, capsys, sessions
     ag(capsys, "coordinator", "task", "reject", "dev", "--feedback", "criterion 1 fails\nsee line 3", "--project", "alpha")
     report(monkeypatch, capsys, "dev", "second try\nwith two lines")
     pursuit.report(alpha, "ops", "no access to the repo", blocked=True)
-    ag(capsys, "coordinator", "task", "fail", "api", "--note", "never started", "--project", "alpha")
+    failure = "The worker could not start because the checkout was missing.\nRestore the checkout before retrying."
+    ag(capsys, "coordinator", "task", "fail", "api", "--note", "-", "--project", "alpha", stdin=failure)
 
     kept = (folder() / ".project/tasks.json").read_text()
     for strip in (False, True):
@@ -88,14 +89,16 @@ def test_rounds_blocked_reject_and_fail_without_a_report(alpha, capsys, sessions
         ops = result["P1_M2A2-2"]
         assert (ops["state"], ops["blocked"]) == ("awaiting review", True)
         api = result["P1_M2A2-1"]
-        assert (api["state"], api["note"], api["rounds"][0].get("summary")) == ("failed", "never started", None)
+        assert (api["state"], api["note"], api["rounds"][0].get("summary")) == ("failed", failure, None)
         assert list(result) == ["P1_M2A2-2", "P1_M2A1-1", "P1_M2A2-1"]
 
     (folder() / ".project/tasks.json").write_text(kept)
-    ag(capsys, "coordinator", "task", "accept", "dev", "--checked", "ran it", "--project", "alpha")
+    checked = "The new layout renders at both requested widths.\nI checked both in the browser. Mobile verification is M2A2."
+    ag(capsys, "coordinator", "task", "accept", "dev", "--checked", "-", "--project", "alpha", stdin=checked)
+    without_snapshot()
     result = progress.read(alpha)
     assert [t["id"] for t in result["completed"]] == ["P1_M2A1-1", "P1_M2A2-1"]
-    assert result["completed"][0]["checked"] == "ran it"
+    assert result["completed"][0]["checked"] == checked
 
 
 def test_plan_status_and_notes_come_from_the_markdown(alpha, capsys, sessions, monkeypatch):

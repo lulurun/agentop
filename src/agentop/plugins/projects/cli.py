@@ -41,12 +41,13 @@ def _task_parsers(sub, common) -> None:
     start.add_argument("--prompt", help="More of the brief (context, constraints); '-' reads it from stdin")
 
     report = sub.add_parser("report", parents=[common], help="Report this session's result to the Coordinator (the task's session)")
-    report.add_argument("summary", nargs="?", help="What you did and the evidence; '-' or none reads stdin")
+    report.add_argument("summary", nargs="?", help="Outcome, evidence, and remaining work ('-' or none reads stdin)")
     report.add_argument("--blocked", action="store_true", help="You can't finish: say what stops you")
 
     accept = sub.add_parser("accept", parents=[common], help="Accept a reported result and stop its session (Coordinator)")
     accept.add_argument("name", help="The task's session, or its ID")
-    accept.add_argument("--checked", required=True, help="What you verified yourself, against which criteria")
+    accept.add_argument("--checked", required=True,
+                        help="Accepted outcome, verification, reason, and follow-up ('-' reads stdin)")
     accept.add_argument("--keep", action="store_true", help="Keep the session running")
 
     reject = sub.add_parser("reject", parents=[common], help="Send a result back with feedback, for another round (Coordinator)")
@@ -55,7 +56,7 @@ def _task_parsers(sub, common) -> None:
 
     fail = sub.add_parser("fail", parents=[common], help="Close a task as not done and stop its session (Coordinator)")
     fail.add_argument("name", help="The task's session, or its ID")
-    fail.add_argument("--note", required=True, help="What is missing, and what you will do instead")
+    fail.add_argument("--note", required=True, help="What is missing, why it closes, and next steps ('-' reads stdin)")
     fail.add_argument("--keep", action="store_true", help="Keep the session running")
 
     listing = sub.add_parser("list", parents=[common], help="The project's tasks (default: open ones)")
@@ -298,10 +299,11 @@ def brief(task: dict, project: str, extra: str) -> str:
         f"Artifact: write your result to {artifact}. For code, it says what you changed (commits), how you verified it, "
         "and what is left.\n\n"
         f"{_supporting(task)}"
-        "When you are done, run: agentop coordinator task report \"<one paragraph: what you did, and the evidence it meets "
-        "each criterion, pointing to the artifact for the detail>\". "
-        "It checks the artifact exists and tells the Coordinator. If you can't finish or need a decision, run "
-        "agentop coordinator task report --blocked \"<what stops you>\". Never stop without reporting."
+        "When you are done, run agentop coordinator task report \"<result and evidence>\". "
+        "The owner reads this in the Progress Viewer. Summarize what you delivered or found, the evidence for each "
+        "criterion, where to find the result, and any limitations or remaining work. If you can't finish or need a "
+        "decision, run agentop coordinator task report --blocked \"<what you found, what stops you, and what would "
+        "unblock it>\". Never stop without reporting."
     )
     return f"{text}\n\n{extra.strip()}" if extra and extra.strip() else text
 
@@ -366,8 +368,11 @@ def task_report(args, project: str) -> None:
     notice = (
         f"[task {task['id']}] {name} {state} round {rounds} of {pursuit.MAX_ROUNDS}: {current['summary']}\n"
         f"Artifact: {task['artifact']} ({'present' if current['artifact_present'] else 'missing'}). "
-        f"Check it yourself against: {criteria}. Then agentop coordinator task accept {name} --checked \"…\", "
-        f"agentop coordinator task reject {name} --feedback \"…\", or agentop coordinator task fail {name} --note \"…\"."
+        f"Check it yourself against: {criteria}.\n"
+        "Write the evaluation for the owner reading the Progress Viewer. "
+        f"agentop coordinator task accept {name} --checked \"<outcome, checks and results, reason, follow-up>\"\n"
+        f"agentop coordinator task reject {name} --feedback \"<gap, evidence, correction needed>\"\n"
+        f"agentop coordinator task fail {name} --note \"<blocker, why it closes, next step>\""
     )
     sent = _wake(project, notice, "task.blocked" if args.blocked else "task.report")
     print(f"Reported round {rounds} of {task['id']}." + (" The Coordinator has been told." if sent else ""))
@@ -376,7 +381,7 @@ def task_report(args, project: str) -> None:
 
 def task_accept(args, project: str) -> None:
     try:
-        task = pursuit.accept(project, args.name, args.checked)
+        task = pursuit.accept(project, args.name, _read(args.checked))
     except pursuit.PursuitError as exc:
         _fail(str(exc))
     print(f"Accepted {task['id']} after {len(task['rounds'])} round(s).")
@@ -407,7 +412,7 @@ def task_reject(args, project: str) -> None:
 
 def task_fail(args, project: str) -> None:
     try:
-        task = pursuit.fail(project, args.name, args.note)
+        task = pursuit.fail(project, args.name, _read(args.note))
     except pursuit.PursuitError as exc:
         _fail(str(exc))
     print(f"Closed {task['id']} as failed.")
