@@ -1,11 +1,16 @@
 """Discover and send through the source terminal's bound client."""
+import base64
+import hashlib
 import json
+import os
+import stat
 import sys
 
 from agentop import projects
 from agentop.prompt import MAX_BYTES, MAX_CHARS, UNSAFE_CONTROL
 
 from .client import submit
+from .protocol import MAX_FRAME, frame
 
 MESSAGES = {
     "ambiguous_connection": "Several saved connections have that name. Give them distinct aliases.",
@@ -21,6 +26,7 @@ MESSAGES = {
     "default_has_no_coordinator": "The default project has no Coordinator. Specify a session.",
     "project_not_found": "The destination project was not found.",
     "payload_too_large": "The serialized prompt exceeds the bridge's frame limit.",
+    "file_unavailable": "Cannot read the source file, or it is not a regular file.",
     "source_bridge_unavailable": "The local Remote bridge service is unavailable.",
     "stale_target": "The resolved destination changed or exited before submission.",
     "target_not_found": "No destination session matched the exact name or ID.",
@@ -42,8 +48,36 @@ def register_cli(cli) -> None:
     source = send.add_mutually_exclusive_group(required=True)
     source.add_argument("--text", help="Inline prompt text")
     source.add_argument("--stdin", action="store_true", help="Read UTF-8 prompt text from standard input")
+    source.add_argument("--file", help="Read a file on this host; binary files are sent as base64")
     for parser in (listing, send):
         parser.add_argument("--json", action="store_true", help="Show a structured result")
+
+
+class InputError(Exception):
+    pass
+
+
+def _file_text(path: str) -> str:
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as source:
+            if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                raise InputError("file_unavailable")
+            data = source.read(MAX_BYTES + 1)
+    except OSError:
+        raise InputError("file_unavailable") from None
+    if len(data) > MAX_BYTES:
+        raise InputError("payload_too_large")
+    try:
+        text = data.decode("utf-8")
+        if text.strip() and not UNSAFE_CONTROL.search(text):
+            return text
+    except UnicodeDecodeError:
+        pass
+    name = json.dumps(os.path.basename(path), ensure_ascii=True)
+    encoded = base64.b64encode(data).decode("ascii")
+    return (f"File content (encoding=base64)\nfilename={name}\n"
+            f"bytes={len(data)}\nsha256={hashlib.sha256(data).hexdigest()}\n\n{encoded}")
 
 
 def _payload(args) -> dict:
@@ -54,8 +88,11 @@ def _payload(args) -> dict:
         payload["connection"] = args.connection
     if args.operation == "list":
         return payload
-    text = sys.stdin.buffer.read(MAX_BYTES + 1).decode("utf-8") if args.stdin else args.text
-    if not text.strip() or len(text) > MAX_CHARS or UNSAFE_CONTROL.search(text):
+    text = (_file_text(args.file) if args.file is not None else
+            sys.stdin.buffer.read(MAX_BYTES + 1).decode("utf-8") if args.stdin else args.text)
+    if len(text) > MAX_CHARS:
+        raise InputError("payload_too_large" if args.file is not None else "invalid_payload")
+    if not text.strip() or UNSAFE_CONTROL.search(text):
         raise ValueError
     if args.session:
         project, session = projects.split_target(args.session)
@@ -64,7 +101,13 @@ def _payload(args) -> dict:
         payload["project"] = args.project
     else:
         raise ValueError
-    return {**payload, "text": text}
+    payload["text"] = text
+    # Destination metadata is unknown here; 4096 bytes covers its bounded JSON fields.
+    destination_text = json.dumps(text, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    if (len(destination_text) + 4096 > MAX_BYTES
+            or len(frame({"request_id": "x" * 43, "payload": payload})) > MAX_FRAME):
+        raise InputError("payload_too_large")
+    return payload
 
 
 def _print(result: dict) -> None:
@@ -104,6 +147,8 @@ def _print(result: dict) -> None:
 def run(args) -> None:
     try:
         payload = _payload(args)
+    except InputError as error:
+        result = {"status": "failed", "reason": str(error)}
     except (OSError, ValueError):
         result = {"status": "failed", "reason": "invalid_payload"}
     else:

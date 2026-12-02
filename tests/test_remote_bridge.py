@@ -306,3 +306,20 @@ def test_cli_rejects_invalid_stdin_before_ingress(service, stdin):
     read = start_cli(tmp_path, ["send", "--connection", "Desk", "--project", "work", "--stdin"], stdin)
     assert read() == {"status": "failed", "reason": "invalid_payload"}
     assert claim(http, lease) is None
+
+
+def test_cli_file_is_read_on_source_and_delivered_to_bridge(service):
+    http, _, tmp_path = service
+    enable(http)
+    lease = bind(http)
+    path = tmp_path / "file $(literal); quote'.txt"
+    text = "日本語 🧪\r\n$(literal)\n"
+    path.write_bytes(text.encode())
+    read = start_cli(tmp_path, ["send", "--connection", "Desk", "--project", "work", "--file", str(path)])
+    work = eventually(lambda: claim(http, lease))
+    assert work["payload"]["text"] == text
+    assert str(path) not in json.dumps(work["payload"])
+    target = {"connection": "Desk", "project": "work", "session": "build-1", "name": "build"}
+    assert finish_work(http, lease, work, "dispatch", target=target).status_code == 200
+    assert finish_work(http, lease, work, "receipt", status="submitted", reason="submitted").status_code == 200
+    assert read()["status"] == "submitted"
