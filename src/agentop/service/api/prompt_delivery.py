@@ -16,7 +16,7 @@ from agentop.prompt import MAX_BYTES, MAX_CHARS, UNSAFE_CONTROL
 from agentop.tmux import PasteError, PromptPane
 
 from .context import AUTHED, Ctx, Me
-from .transport import require_transport
+from .transport import read_bounded_body, require_transport
 
 router = APIRouter(dependencies=[*AUTHED, Depends(require_transport)], include_in_schema=False)
 
@@ -64,11 +64,7 @@ async def get_project_target(name: str, ctx: Ctx):
 
 
 async def read_submission(request: Request) -> Submission:
-    raw = bytearray()
-    async for chunk in request.stream():
-        if len(raw) + len(chunk) > MAX_BYTES:
-            raise HTTPException(413, "Prompt body exceeds the size limit")
-        raw.extend(chunk)
+    raw = await read_bounded_body(request, MAX_BYTES)
     try:
         body = Submission.model_validate_json(raw)
     except ValidationError:

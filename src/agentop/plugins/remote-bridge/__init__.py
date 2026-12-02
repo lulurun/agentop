@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from fastapi import Depends, HTTPException, Response
-from pydantic import BaseModel, Field, StringConstraints
+from fastapi import Depends, HTTPException, Request, Response
+from pydantic import BaseModel, Field, StringConstraints, ValidationError
 
 from agentop.service.api.context import Ctx, Me
-from agentop.service.api.transport import require_transport
+from agentop.service.api.transport import read_bounded_body, require_transport
 from agentop.service.auth import attachment_scope
 
 from .ingress import serve
@@ -36,6 +36,23 @@ class Receipt(Dispatch):
     matches: list[Label] = Field(default_factory=list, max_length=20)
 
 
+def bridge_body(model):
+    async def parse(request: Request):
+        raw = await read_bounded_body(request, MAX_FRAME)
+        try:
+            return model.model_validate_json(raw)
+        except ValidationError:
+            raise HTTPException(422, "Invalid bridge request") from None
+
+    return Depends(parse)
+
+
+AttachmentBody = Annotated[Attachment, bridge_body(Attachment)]
+AccessBody = Annotated[Access, bridge_body(Access)]
+DispatchBody = Annotated[Dispatch, bridge_body(Dispatch)]
+ReceiptBody = Annotated[Receipt, bridge_body(Receipt)]
+
+
 def register(api) -> None:
     api.offer_terminal_attachment()
     api.router.dependencies.append(Depends(require_transport))
@@ -47,7 +64,7 @@ def register(api) -> None:
     api.task(ingress)
 
     @api.router.post("/sessions/{session}/attach")
-    async def attach(session: str, body: Attachment, ctx: Ctx, me: Me, response: Response):
+    async def attach(session: str, ctx: Ctx, me: Me, response: Response, body: AttachmentBody):
         if ctx.tickets.consume(body.proof, attachment_scope(session), client_id=me.id) is None:
             raise HTTPException(403, "Invalid or expired terminal attachment proof")
         lease = bridge.attach(session, me.id, ctx.clients.is_active)
@@ -55,18 +72,18 @@ def register(api) -> None:
         return {"capability": lease.capability}
 
     @api.router.post("/sessions/{session}/claim")
-    async def claim(session: str, body: Access, me: Me, response: Response):
+    async def claim(session: str, me: Me, response: Response, body: AccessBody):
         lease = bridge.authorize(session, me.id, body.capability)
         response.headers["Cache-Control"] = "no-store"
         return bridge.claim(lease)
 
     @api.router.post("/sessions/{session}/heartbeat")
-    async def heartbeat(session: str, body: Access, me: Me):
+    async def heartbeat(session: str, me: Me, body: AccessBody):
         bridge.renew(bridge.authorize(session, me.id, body.capability))
         return {"renewed": True}
 
     @api.router.post("/sessions/{session}/requests/{request_id}/dispatch")
-    async def dispatch(session: str, request_id: str, body: Dispatch, me: Me):
+    async def dispatch(session: str, request_id: str, me: Me, body: DispatchBody):
         lease = bridge.authorize(session, me.id, body.capability)
         request = bridge.advance(lease, request_id, "claimed")
         if request.discovery:
@@ -76,7 +93,7 @@ def register(api) -> None:
         return {"granted": True}
 
     @api.router.post("/sessions/{session}/requests/{request_id}/receipt")
-    async def receipt(session: str, request_id: str, body: Receipt, me: Me):
+    async def receipt(session: str, request_id: str, me: Me, body: ReceiptBody):
         lease = bridge.authorize(session, me.id, body.capability)
         expected = {"listed": "listed", "submitted": "submitted", "dispatch_unconfirmed": "unknown"}
         if body.status != expected.get(body.reason, "failed") or (body.inventory is not None) != (body.status == "listed"):
@@ -99,7 +116,7 @@ def register(api) -> None:
         return {"recorded": True}
 
     @api.router.post("/sessions/{session}/release")
-    async def release(session: str, body: Access, me: Me):
+    async def release(session: str, me: Me, body: AccessBody):
         lease = bridge.authorize(session, me.id, body.capability)
         bridge.drop(lease, "client_disconnected")
         return {"released": True}

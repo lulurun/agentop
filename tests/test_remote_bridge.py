@@ -245,6 +245,58 @@ def test_silent_disconnect_and_fresh_service_reject_old_dispatch():
     asyncio.run(exercise())
 
 
+@pytest.mark.parametrize("phase", ["queued", "claimed", "dispatching"])
+def test_request_deadline_applies_even_while_client_heartbeats(phase):
+    state = importlib.import_module("agentop.plugins.remote-bridge.state")
+
+    async def exercise():
+        now = 0
+        bridge = state.Bridge(lambda _: "source", lambda _: "sid", clock=lambda: now)
+        bridge.running = True
+        lease = bridge.attach("sid", "owner", lambda _: True)
+        request = bridge.submit(lease, "pending", {"operation": "send"})
+        if phase != "queued":
+            assert bridge.claim(lease)["request_id"] == request.id
+        if phase == "dispatching":
+            bridge.advance(lease, request.id, "claimed").phase = phase
+        for now in (10, 20, 29):
+            bridge.sweep()
+            bridge.renew(lease)
+            assert not request.result.done()
+
+        now = 30
+        assert bridge.authorize("sid", "owner", lease.capability) is lease
+        assert request.result.result() == {
+            "request_id": "pending",
+            "status": "unknown" if phase == "dispatching" else "failed",
+            "reason": "request_timed_out",
+        }
+        assert bridge.claim(lease) is None
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("endpoint", ["attach", "claim", "heartbeat", "release", "requests/abc/dispatch", "requests/abc/receipt"])
+def test_bridge_http_bodies_are_bounded_and_validation_hides_secrets(service, endpoint):
+    http, _, _ = service
+    enable(http)
+    path = f"{BRIDGE}/{endpoint}"
+    limit = importlib.import_module("agentop.plugins.remote-bridge.protocol").MAX_FRAME
+
+    def chunks():
+        yield b'{"ignored":"'
+        yield b"x" * (limit // 2)
+        yield b"x" * (limit // 2)
+        yield b'"}'
+
+    response = http.post(path, headers=OWNER, content=chunks())
+    assert response.status_code == 413
+    assert http.post(path, content=chunks()).status_code == 401
+    response = http.post(path, headers=OWNER, json={"proof": "private", "capability": "private"})
+    assert response.status_code == 422
+    assert "private" not in response.text
+
+
 def start_cli(tmp_path, args, stdin=b""):
     source, output = tmp_path / "stdin.txt", tmp_path / "remote.json"
     source.write_bytes(stdin)

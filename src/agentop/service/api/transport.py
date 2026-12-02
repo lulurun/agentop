@@ -23,3 +23,12 @@ def encrypted_or_loopback(connection: HTTPConnection) -> bool:
 def require_transport(request: Request) -> None:
     if not encrypted_or_loopback(request):
         raise HTTPException(403, "Bridge requires encrypted transport outside loopback")
+
+
+async def read_bounded_body(request: Request, limit: int) -> bytearray:
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > limit:
+            raise HTTPException(413, "Request body exceeds the size limit")
+        body.extend(chunk)
+    return body
