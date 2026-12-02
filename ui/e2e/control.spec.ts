@@ -136,7 +136,7 @@ test("stop warns, shows a stopped state, and comes back when started again", asy
   await expect(page.locator(".sidebar")).toContainText("survivor");
 });
 
-test("update shows its steps and then the result", async ({ page }) => {
+test("update shows its steps and clears them when finished", async ({ page }) => {
   const s = new Service("devbox").managed();
   await open(page, s);
   await pretendBehind(page);
@@ -151,7 +151,8 @@ test("update shows its steps and then the result", async ({ page }) => {
   await expect(panel.getByRole("status")).toContainText("Building the app", { timeout: 6_000 });
   await expect(panel.getByRole("button", { name: "Restart", exact: true })).toBeDisabled();
   s.reportUpdate("done", { to_commit: "abc1234" });
-  await expect(panel.getByRole("status")).toContainText("Updated to abc1234", { timeout: 6_000 });
+  await expect(panel.getByRole("status")).toHaveCount(0, { timeout: 6_000 });
+  await expect(panel).not.toContainText("abc1234");
 });
 
 test("a failed update says it went back", async ({ page }) => {

@@ -62,10 +62,7 @@ function UpdateResult({ info }: { info: UpdateInfo }) {
     );
   }
   if (info.running) return <p className="service-progress" role="status">Updating…</p>;
-  if (run?.state === "done") {
-    return <p className="service-note" role="status">{run.message ?? `Updated to ${run.to_commit}.`}</p>;
-  }
-  if (run && run.state !== "running") return <p className="form-error" role="alert">{run.message}</p>;
+  if (run && run.state !== "running" && run.state !== "done") return <p className="form-error" role="alert">{run.message}</p>;
   return null;
 }
 
