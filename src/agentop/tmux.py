@@ -13,6 +13,8 @@ import logging
 import os
 import subprocess
 import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
 
 LOG = logging.getLogger(__name__)
 
@@ -42,6 +44,50 @@ _ERRORS = (subprocess.TimeoutExpired, subprocess.SubprocessError, FileNotFoundEr
 
 class PasteError(RuntimeError):
     """Text could not be pasted into a session, so nothing should be submitted."""
+
+
+@dataclass(frozen=True)
+class PromptPane:
+    id: str
+    server_pid: str
+    pane_pid: int
+    live: Callable[[], bool]
+
+    @classmethod
+    def active(cls, session: str, live: Callable[[], bool]) -> PromptPane | None:
+        fmt = "#{pane_id} #{pid} #{pane_pid} #{pane_dead} #{bracket_paste_flag}"
+        try:
+            result = run("display-message", "-p", "-t", pane_target(session), fmt, text=True)
+            pane, server, pid, dead, bracketed = result.stdout.split()
+            if (not result.returncode and pane.startswith("%") and pane[1:].isdigit() and server.isdigit()
+                    and dead == "0" and bracketed == "1"):
+                return cls(pane, server, int(pid), live)
+        except (*_ERRORS, ValueError):
+            pass
+        return None
+
+    def _run(self, command: str) -> None:
+        if not self.live():
+            raise PasteError("Agent process exited")
+        # Check the pane in tmux's command queue so a dead pane or plain paste cannot receive the prompt.
+        identity = "#{pid}:#{pane_pid}:#{pane_dead}:#{bracket_paste_flag}:#{pane_in_mode}"
+        condition = f"#{{==:{identity},{self.server_pid}:{self.pane_pid}:0:1:0}}"
+        result = run("if-shell", "-F", "-t", self.id, condition,
+                     f"{command} ; display-message -p agentop-submitted", timeout=30, text=True)
+        if result.returncode or result.stdout.strip() != "agentop-submitted":
+            raise PasteError("Prompt pane changed or did not accept input")
+
+    def leave_mode(self) -> None:
+        try:
+            run("send-keys", "-t", self.id, "-X", "cancel")
+        except _ERRORS:
+            pass
+
+    def paste(self, text: str) -> None:
+        Session._load_and_paste(self.id, text.encode(), bracketed=True, pane=self)
+
+    def enter(self) -> None:
+        self._run(f"send-keys -t {self.id} Enter")
 
 
 class CapturePane:
@@ -187,35 +233,26 @@ class Session:
             return None
 
     @staticmethod
-    def _load_and_paste(name: str, payload: bytes, bracketed: bool = False) -> None:
-        """Paste payload into the session through a buffer of its own. Raises PasteError.
-
-        The buffer is named and deleted after: tmux's unnamed buffer is shared, so
-        two sends at once (or a copy made in copy mode) could paste one session's
-        prompt into another.
-
-        paste-buffer writes the payload into the target pane's pty and can
-        block until the receiving process consumes it — slower TUIs (or any
-        load on the box) can make this take much longer than a quick local
-        tmux call. A short timeout here silently drops large pastes, so this
-        is generous.
-        """
+    def _load_and_paste(name: str, payload: bytes, bracketed: bool = False, *, pane: PromptPane | None = None) -> None:
+        """Paste from a private tmux buffer so concurrent sends cannot swap payloads."""
         buffer = f"agentop-{uuid.uuid4().hex}"
         try:
             r1 = run("load-buffer", "-b", buffer, "-", input=payload, timeout=15)
             if r1.returncode != 0:
                 raise PasteError(f"[{name}] tmux load-buffer failed: {r1.stderr.decode(errors='replace').strip()}")
-            r2 = run("paste-buffer", "-d", *(["-p"] if bracketed else []), "-b", buffer, "-t", pane_target(name), timeout=30)
-            if r2.returncode != 0:
-                raise PasteError(f"[{name}] tmux paste-buffer failed: {r2.stderr.decode(errors='replace').strip()}")
+            if pane is not None:
+                pane._run(f"paste-buffer -d -pr -b {buffer} -t {pane.id}")
+            else:
+                r2 = run("paste-buffer", "-d", *(["-p"] if bracketed else []), "-b", buffer, "-t", pane_target(name), timeout=30)
+                if r2.returncode != 0:
+                    raise PasteError(f"[{name}] tmux paste-buffer failed: {r2.stderr.decode(errors='replace').strip()}")
         except _ERRORS as exc:
             raise PasteError(f"[{name}] paste of {len(payload)} bytes failed: {exc}") from exc
-        except PasteError:
+        finally:
             try:
                 run("delete-buffer", "-b", buffer)
             except _ERRORS:
                 pass
-            raise
 
     @staticmethod
     def paste_text(name: str, text: str) -> None:

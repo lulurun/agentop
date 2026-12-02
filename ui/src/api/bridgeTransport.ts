@@ -23,17 +23,21 @@ export function supportsBridge(client: ServiceClient): boolean {
   }
 }
 
-export async function bridgePost<T>(
-  client: ServiceClient, path: string, body: unknown, signal?: AbortSignal, keepalive = false,
+type Options = { keepalive?: boolean; timeoutMs?: number };
+
+async function bridgeRequest<T>(
+  client: ServiceClient, method: "GET" | "POST", path: string, body: unknown, signal?: AbortSignal, { keepalive, timeoutMs = 5_000 }: Options = {},
 ): Promise<T> {
   const base = bridgeBase(client.baseUrl);
   const prefix = `${base.pathname.replace(/\/+$/, "")}/api/v2/`;
   const target = new URL(base.origin + prefix + path);
-  if (!target.pathname.startsWith(prefix)) throw new Error("Invalid bridge API path");
-  const timeout = AbortSignal.timeout(5_000);
+  if (target.pathname !== prefix + path || target.search || target.hash) throw new Error("Invalid bridge API path");
+  const token = client.token;
+  if (!token) throw new ApiError(401, "Bridge requires a signed-in client");
+  const timeout = AbortSignal.timeout(timeoutMs);
   const response = await fetch(target, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${client.token}`, "Content-Type": "application/json" },
+    method,
+    headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
     body: JSON.stringify(body),
     redirect: "error",
     credentials: "omit",
@@ -43,6 +47,16 @@ export async function bridgePost<T>(
   });
   if (!response.ok) throw new ApiError(response.status, "Bridge request rejected");
   return response.json() as Promise<T>;
+}
+
+export function bridgeGet<T>(client: ServiceClient, path: string, signal?: AbortSignal): Promise<T> {
+  return bridgeRequest<T>(client, "GET", path, undefined, signal);
+}
+
+export function bridgePost<T>(
+  client: ServiceClient, path: string, body: unknown, signal?: AbortSignal, options?: Options,
+): Promise<T> {
+  return bridgeRequest<T>(client, "POST", path, body, signal, options);
 }
 
 export async function bridgeTerminalUrl(client: ServiceClient, session: string, cols: number, rows: number): Promise<string> {

@@ -7,11 +7,12 @@ import os
 from pathlib import Path
 
 from agentop.paths import state_dir
+from agentop.prompt import MAX_BYTES
 
 LEASE_SECONDS = 15
 REQUEST_SECONDS = 30
 IO_SECONDS = 5
-MAX_FRAME = 512 * 1024
+MAX_FRAME = MAX_BYTES
 MAX_CLIENTS = 64
 
 

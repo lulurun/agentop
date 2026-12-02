@@ -4,7 +4,16 @@ from __future__ import annotations
 
 from typing import Annotated, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    model_validator,
+)
+
+from agentop.prompt import MAX_CHARS
 
 
 class Health(BaseModel):
@@ -347,7 +356,7 @@ class CreateSession(BaseModel):
 
 class SendPrompt(BaseModel):
     target: str = Field(min_length=1)
-    text: str = Field(min_length=1, max_length=100_000)
+    text: str = Field(min_length=1, max_length=MAX_CHARS)
     project: str | None = None
 
 

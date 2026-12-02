@@ -17,16 +17,15 @@ import shlex
 import shutil
 import string
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Optional
-
+from typing import Optional
 
 from agentop import launcher, oneshot
 from agentop.conversation import Reader
 from agentop.results import SavedSession, StartFailed, StartResult
-from agentop.tmux import Session
+from agentop.tmux import PromptPane, Session
 
 ProgressCallback = Callable[[str], None]
 
@@ -86,24 +85,27 @@ class AgentCli:
     # The flag that gives the agent another directory to work in (a project's folder), if it has one.
     add_dir_flag: str | None = None
 
-    def deliver(self, session: str, text: str) -> None:
-        """Submit a prompt: take the pane out of copy mode, where Enter wouldn't reach the tool, then send_text.
-
-        Every prompt goes through here, one at a time per session (typing). Raises PasteError, before Enter, if the paste failed.
-        """
+    def deliver(self, session: str, text: str, *, prepare: Callable[[], PromptPane] | None = None) -> None:
+        """Queue a bracketed paste and Enter, optionally pinning them to a revalidated pane."""
         with typing(session):
-            Session.leave_mode(session)
-            self.send_text(session, text)
+            if prepare is None:
+                Session.leave_mode(session)
+                self.send_text(session, text)
+            else:
+                pane = prepare()
+                pane.leave_mode()
+                pane.paste(text)
+                self.settle_paste(text)
+                pane.enter()
 
     def send_text(self, session: str, text: str) -> None:
-        """Paste text into the tool's input and submit it. Raises PasteError, and sends no Enter, if the paste failed.
-
-        Bracketed, so a line break stays in the prompt: a plain tmux paste turns each
-        one into Enter, which submits (Claude Code too, for a short paste). A program
-        that hasn't turned bracketed paste on gets a plain paste.
-        """
+        """Paste and submit, sending no Enter if the paste failed."""
         Session.paste_text_bracketed(session, text)
+        self.settle_paste(text)
         Session.send_keys(session, "Enter")
+
+    def settle_paste(self, text: str) -> None:
+        pass
 
     # ------------------------------------------------------------------ clearing its context
     # What starts the input line, and each earlier prompt the screen shows above it; None for a tool

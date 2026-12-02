@@ -243,3 +243,66 @@ def test_silent_disconnect_and_fresh_service_reject_old_dispatch():
                 replacement.advance(new, "old", "claimed")
 
     asyncio.run(exercise())
+
+
+def start_cli(tmp_path, args, stdin=b""):
+    source, output = tmp_path / "stdin.txt", tmp_path / "remote.json"
+    source.write_bytes(stdin)
+    command = ["env", f"PYTHONPATH={Path('src').resolve()}", sys.executable, "-m", "agentop.cli",
+               "remote", *args, "--json"]
+    result = tmux.run("new-window", "-d", "-t", "source:",
+                      f"{shlex.join(command)} <{shlex.quote(str(source))} >{shlex.quote(str(output))}", text=True)
+    assert result.returncode == 0, result.stderr
+    return lambda: json.loads(eventually(lambda: output.read_text() if output.is_file() else ""))
+
+
+@pytest.mark.parametrize("outcome", ["listed", "inline", "submitted", "stale", "unknown"])
+def test_cli_stdin_discovery_and_resolved_receipts(service, outcome):
+    http, _, tmp_path = service
+    enable(http)
+    lease = bind(http)
+    target = {"connection": "Desk", "project": "work", "session": "build-1", "name": "build"}
+    text = "私的な 🧪\r\n\t$(echo a); `echo b` | $HOME >file\n"
+    if outcome == "listed":
+        read = start_cli(tmp_path, ["list"])
+    else:
+        command = ["send", "--connection", "Desk", "--session", "work/build"]
+        if outcome == "inline":
+            read = start_cli(tmp_path, [*command, "--text", text])
+        else:
+            read = start_cli(tmp_path, [*command, "--stdin"], text.encode())
+    work = eventually(lambda: claim(http, lease))
+    if outcome == "listed":
+        assert work["payload"] == {"operation": "list"}
+        assert finish_work(http, lease, work, "dispatch").status_code == 409
+        result = {"status": "listed", "reason": "listed", "inventory": {"connections": ["Desk"]}}
+    else:
+        assert work["payload"] == {"operation": "send", "connection": "Desk", "session": "build", "scope": "work", "text": text}
+        assert finish_work(http, lease, work, "dispatch", target=target).json() == {"granted": True}
+        assert finish_work(http, lease, work, "dispatch").status_code == 409
+        if outcome == "unknown":
+            assert http.post(BRIDGE + "/release", headers=OWNER, json=lease).status_code == 200
+            assert read() == {"status": "unknown", "reason": "client_disconnected", "request_id": work["request_id"], "target": target}
+            return
+        result = {"status": "submitted", "reason": "submitted"} if outcome in ("inline", "submitted") else {
+            "status": "failed", "reason": "stale_target",
+        }
+    assert finish_work(http, lease, work, "receipt", **result).status_code == 200
+    received = read()
+    assert {key: received[key] for key in ("status", "reason")} == {key: result[key] for key in ("status", "reason")}
+    assert received["request_id"] == work["request_id"]
+    assert "text" not in received and "capability" not in received
+    if outcome == "listed":
+        assert received["inventory"]["connections"] == ["Desk"]
+    else:
+        assert received["target"] == target
+
+
+@pytest.mark.parametrize("stdin", [b"\xff", b"x" * 100_001, b"invalid\x1b[201~", b"  \n"])
+def test_cli_rejects_invalid_stdin_before_ingress(service, stdin):
+    http, _, tmp_path = service
+    enable(http)
+    lease = bind(http)
+    read = start_cli(tmp_path, ["send", "--connection", "Desk", "--project", "work", "--stdin"], stdin)
+    assert read() == {"status": "failed", "reason": "invalid_payload"}
+    assert claim(http, lease) is None

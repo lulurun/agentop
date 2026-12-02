@@ -2,7 +2,16 @@ import { ApiError, type ServiceClient } from "../../api/client";
 import { bridgePost } from "../../api/bridgeTransport";
 
 type Work = { request_id: string; payload: Record<string, unknown> };
-export type Prepare = (payload: Work["payload"], signal: AbortSignal) => Promise<(signal: AbortSignal) => Promise<void>>;
+export type Target = { connection: string; project?: string; session?: string; name?: string };
+export type Inventory = { connections?: string[]; projects?: string[]; sessions?: Omit<Required<Target>, "connection">[] };
+export type Receipt =
+  | { status: "listed"; reason: "listed"; inventory: Inventory; target?: Target }
+  | { status: "failed"; reason: string; target?: Target; matches?: string[] }
+  | { status: "submitted"; reason: "submitted" }
+  | { status: "unknown"; reason: "dispatch_unconfirmed" };
+
+type Delivery = { target: Required<Target>; submit: (signal: AbortSignal) => Promise<Receipt> };
+export type Prepare = (payload: Work["payload"], signal: AbortSignal) => Promise<Receipt | Delivery>;
 
 const PLUGIN = "remote-bridge";
 const POLL_MS = 2_000;
@@ -11,27 +20,20 @@ async function process(
   post: <T>(path: string, body?: object) => Promise<T>, work: Work, signal: AbortSignal, prepare?: Prepare,
 ) {
   const request = `requests/${encodeURIComponent(work.request_id)}`;
-  let deliver: Awaited<ReturnType<Prepare>> | undefined;
-  try {
-    deliver = await prepare?.(work.payload, signal);
-  } catch {
-    await post(`${request}/receipt`, { status: "failed", reason: "preparation_failed" });
+  const prepared = await prepare?.(work.payload, signal).catch((): Receipt => ({
+    status: "failed", reason: "preparation_failed",
+  })) ?? { status: "failed", reason: "operation_unavailable" };
+  if (!("submit" in prepared)) {
+    await post(`${request}/receipt`, prepared);
     return;
   }
-  if (!deliver) {
-    await post(`${request}/receipt`, { status: "failed", reason: "operation_unavailable" });
-    return;
-  }
-  const { granted } = await post<{ granted: boolean }>(`${request}/dispatch`);
+  const { granted } = await post<{ granted: boolean }>(`${request}/dispatch`, { target: prepared.target });
   if (!granted) return;
   signal.throwIfAborted();
-  try {
-    await deliver(signal);
-  } catch {
-    await post(`${request}/receipt`, { status: "unknown", reason: "dispatch_unconfirmed" });
-    return;
-  }
-  await post(`${request}/receipt`, { status: "submitted", reason: "submitted" });
+  const result = await prepared.submit(signal).catch((): Receipt => ({
+    status: "unknown", reason: "dispatch_unconfirmed",
+  }));
+  await post(`${request}/receipt`, result);
 }
 
 export class BridgeBackground {
@@ -49,7 +51,7 @@ export class BridgeBackground {
     const stop = () => {
       controller.abort();
       if (capability && client.token) {
-        void bridgePost(client, `${base}/release`, { capability }, undefined, true).catch(() => {});
+        void bridgePost(client, `${base}/release`, { capability }, undefined, { keepalive: true }).catch(() => {});
       }
     };
 
@@ -99,6 +101,3 @@ export class BridgeBackground {
     for (const stop of this.workers.values()) stop();
   }
 }
-
-export const remoteBridge = new BridgeBackground();
-if (typeof window !== "undefined") window.addEventListener("pagehide", () => remoteBridge.close());

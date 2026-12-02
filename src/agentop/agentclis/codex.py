@@ -13,10 +13,16 @@ from typing import Optional
 import psutil
 
 from agentop import tmux
-from agentop.agentclis.base import AgentCli, Model, QuotaWindow, files_under, tail_records
+from agentop.agentclis.base import (
+    AgentCli,
+    Model,
+    QuotaWindow,
+    files_under,
+    tail_records,
+)
 from agentop.conversation import TRANSCRIPT, Message, Reader, epoch, json_lines, texts
 from agentop.results import SavedSession, StartResult, saved_session
-from agentop.tmux import CapturePane, Session
+from agentop.tmux import CapturePane
 
 LOG = logging.getLogger(__name__)
 
@@ -170,11 +176,8 @@ class CodexAgentCli(AgentCli):
     def skills_dir(self) -> Path:
         return self.dir / "skills"
 
-    def send_text(self, session: str, text: str) -> None:
-        """Bracketed paste, since codex submits on a bare newline, then a pause for it to take the paste in."""
-        Session.paste_text_bracketed(session, text)
+    def settle_paste(self, text: str) -> None:
         time.sleep(_BASE_SETTLE_SECONDS + _SETTLE_SECONDS_PER_KB * (len(text) / 1024))
-        Session.send_keys(session, "Enter")
 
     def start_session(self, cwd: str, short_name: str = "", params: dict | None = None, **kwargs) -> StartResult:
         """Pre-trust cwd before launching, otherwise codex's first-run 'Do you

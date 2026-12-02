@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from agentop.agentclis import get_agent
 from agentop.agentclis.base import typing
 from agentop.ops import accepts_prompts
+from agentop.prompt import MAX_CHARS
 from agentop.tmux import CapturePane, PasteError, Session
 
 from . import reception
@@ -30,7 +31,6 @@ KEYS = {
     "shift-tab": "BTab",
     **{str(n): str(n) for n in range(10)},
 }
-MAX_TEXT = 100_000
 # After /clear, the next prompt waits for the screen to settle, so the tool has its new conversation open.
 SETTLE_SECONDS = 1.2
 CLEAR_TIMEOUT = 10.0
@@ -40,7 +40,7 @@ WARN_ABOVE = (3, 5)
 
 class Prompt(BaseModel):
     # Empty presses Enter alone.
-    text: str = Field("", max_length=MAX_TEXT)
+    text: str = Field("", max_length=MAX_CHARS)
     # Clear the session's context first: the owner's answer to reception's suggestion.
     clear: bool = False
     # The reception check this prompt followed, to log the owner's choice against it.
@@ -48,7 +48,7 @@ class Prompt(BaseModel):
 
 
 class Check(BaseModel):
-    text: str = Field(min_length=1, max_length=MAX_TEXT)
+    text: str = Field(min_length=1, max_length=MAX_CHARS)
 
 
 class Switch(BaseModel):

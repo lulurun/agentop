@@ -18,7 +18,9 @@ class Request:
     payload: dict
     expires: float
     result: asyncio.Future
+    discovery: bool = False
     phase: str = "queued"
+    target: dict | None = None
 
 
 @dataclass
@@ -81,7 +83,8 @@ class Bridge:
             raise HTTPException(410, "client_disconnected")
         if lease.request:
             raise HTTPException(409, "source_session_busy")
-        request = Request(request_id, payload, self.clock() + REQUEST_SECONDS, asyncio.get_running_loop().create_future())
+        request = Request(request_id, payload, self.clock() + REQUEST_SECONDS, asyncio.get_running_loop().create_future(),
+                          discovery=payload.get("operation") == "list")
         lease.request = request
         return request
 
@@ -103,13 +106,15 @@ class Bridge:
             raise HTTPException(409, "Bridge request is no longer in the required state")
         return request
 
-    def finish(self, lease: Lease, reason: str, status: str | None = None) -> None:
+    def finish(self, lease: Lease, reason: str, status: str | None = None, details: dict | None = None) -> None:
         request = lease.request
         if request is None:
             return
         lease.request = None
         request.payload = {}
         request.result.set_result({
+            **({"target": request.target} if request.target else {}),
+            **(details or {}),
             "request_id": request.id,
             "status": status or ("unknown" if request.phase == "dispatching" else "failed"),
             "reason": reason,

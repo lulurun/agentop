@@ -4,12 +4,16 @@ import { supportsBridge } from "../api/bridgeTransport";
 import { connectionName, failureMessage, tokenFromInput, type ConnectFailure } from "../connections";
 import { platform } from "../platform";
 import { LoginMethods, useLoginMethods } from "../plugins/Login";
-import { remoteBridge } from "../plugins/remote-bridge/background";
+import { BridgeBackground } from "../plugins/remote-bridge/background";
+import { prepareRemote } from "../plugins/remote-bridge/delivery";
 import { PluginPanel, TerminalInputs } from "../plugins/Slot";
 import { activeConnection, currentFeature, ownerOf, selectedId, useActiveClient, useApp, type AppState } from "../store";
 import { TerminalView } from "../terminal/TerminalView";
 import { pluginOf } from "../features";
 import { Workbench, type SessionPaneProps } from "./Workbench";
+
+const remoteBridge = new BridgeBackground(prepareRemote(() => useApp.getState().connections));
+if (typeof window !== "undefined") window.addEventListener("pagehide", () => remoteBridge.close());
 
 type Selection = Pick<AppState, "sessions" | "selected" | "activeId" | "features" | "plugins" | "pluginsLoaded" | "scopes">;
 

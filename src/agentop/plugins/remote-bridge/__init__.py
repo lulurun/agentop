@@ -2,14 +2,16 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from fastapi import Depends, HTTPException, Request, Response
-from pydantic import BaseModel, StringConstraints
+from fastapi import Depends, HTTPException, Response
+from pydantic import BaseModel, Field, StringConstraints
 
 from agentop.service.api.context import Ctx, Me
-from agentop.service.api.transport import encrypted_or_loopback
+from agentop.service.api.transport import require_transport
 from agentop.service.auth import attachment_scope
 
 from .ingress import serve
+from .protocol import MAX_FRAME, frame
+from .result import Inventory, Label, Reason, Target
 from .state import Bridge
 
 Secret = Annotated[str, StringConstraints(min_length=43, max_length=43)]
@@ -23,14 +25,15 @@ class Access(BaseModel):
     capability: Secret
 
 
-class Receipt(Access):
-    status: Literal["submitted", "failed", "unknown"]
-    reason: Literal["submitted", "operation_unavailable", "preparation_failed", "dispatch_unconfirmed"]
+class Dispatch(Access):
+    target: Target | None = None
 
 
-async def require_transport(request: Request) -> None:
-    if not encrypted_or_loopback(request):
-        raise HTTPException(403, "Bridge requires encrypted transport outside loopback")
+class Receipt(Dispatch):
+    status: Literal["listed", "submitted", "failed", "unknown"]
+    reason: Reason
+    inventory: Inventory | None = None
+    matches: list[Label] = Field(default_factory=list, max_length=20)
 
 
 def register(api) -> None:
@@ -63,23 +66,36 @@ def register(api) -> None:
         return {"renewed": True}
 
     @api.router.post("/sessions/{session}/requests/{request_id}/dispatch")
-    async def dispatch(session: str, request_id: str, body: Access, me: Me):
+    async def dispatch(session: str, request_id: str, body: Dispatch, me: Me):
         lease = bridge.authorize(session, me.id, body.capability)
-        bridge.advance(lease, request_id, "claimed").phase = "dispatching"
+        request = bridge.advance(lease, request_id, "claimed")
+        if request.discovery:
+            raise HTTPException(409, "Discovery does not dispatch a prompt")
+        request.target = body.target.model_dump(exclude_none=True) if body.target else None
+        request.phase = "dispatching"
         return {"granted": True}
 
     @api.router.post("/sessions/{session}/requests/{request_id}/receipt")
     async def receipt(session: str, request_id: str, body: Receipt, me: Me):
         lease = bridge.authorize(session, me.id, body.capability)
-        if body.status != {
-            "submitted": "submitted",
-            "operation_unavailable": "failed",
-            "preparation_failed": "failed",
-            "dispatch_unconfirmed": "unknown",
-        }[body.reason]:
+        expected = {"listed": "listed", "submitted": "submitted", "dispatch_unconfirmed": "unknown"}
+        if body.status != expected.get(body.reason, "failed") or (body.inventory is not None) != (body.status == "listed"):
             raise HTTPException(400, "Invalid bridge receipt")
-        bridge.advance(lease, request_id, "claimed" if body.status == "failed" else "dispatching")
-        bridge.finish(lease, body.reason, body.status)
+        phase = "dispatching" if body.status in ("submitted", "unknown") else "claimed"
+        if body.status == "failed" and body.reason in ("stale_target", "destination_signed_out"):
+            phase = lease.request.phase if lease.request else phase
+        request = bridge.advance(lease, request_id, phase)
+        if body.status == "listed" and not request.discovery:
+            raise HTTPException(409, "This request is not discovery")
+        details = body.model_dump(exclude={"capability", "status", "reason"}, exclude_none=True)
+        if not body.matches:
+            details.pop("matches")
+        if request.target:
+            details["target"] = request.target
+        if len(frame(details)) > MAX_FRAME - 1024:
+            bridge.finish(lease, "result_too_large", "failed")
+        else:
+            bridge.finish(lease, body.reason, body.status, details)
         return {"recorded": True}
 
     @api.router.post("/sessions/{session}/release")

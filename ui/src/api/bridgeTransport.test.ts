@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { ServiceClient } from "./client";
-import { bridgeBase, bridgePost, bridgeTerminalUrl } from "./bridgeTransport";
+import { bridgeBase, bridgeGet, bridgePost, bridgeTerminalUrl } from "./bridgeTransport";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -45,6 +45,6 @@ it("requests redirect rejection for HTTPS, including downgrade responses", async
   });
   vi.stubGlobal("fetch", fetch);
   const client = new ServiceClient("https://remote.example", "source-token");
-  await expect(bridgePost(client, "plugins/remote-bridge/private", { capability: "private" })).rejects.toThrow();
+  await expect(bridgeGet(client, "sessions")).rejects.toThrow();
   expect(fetch).toHaveBeenCalledTimes(1);
 });
