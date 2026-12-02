@@ -11,10 +11,10 @@ from typing import Optional
 
 import psutil
 
+from agentop.agentclis import usage
 from agentop.agentclis.base import AgentCli, Model, files_under, tail_records
 from agentop.conversation import TRANSCRIPT, Message, Reader, epoch, json_lines, texts
 from agentop.results import SavedSession, saved_session
-
 
 # ---------------------------------------------------------------- transcripts as conversations
 
@@ -274,6 +274,38 @@ class ClaudeAgentCli(AgentCli):
             return _sum_usage(json_lines(path))
         except OSError:
             return None
+
+    def request_usage(self, path: Path) -> list[dict]:
+        samples = {}
+        for record in json_lines(path):
+            if record.get("type") != "assistant" or record.get("isSidechain"):
+                continue
+            msg = record.get("message")
+            if not isinstance(msg, dict) or msg.get("model") == "<synthetic>":
+                continue
+            msg_id = msg.get("id")
+            if not isinstance(msg_id, str) or not msg_id:
+                at = epoch(record.get("timestamp"))
+                missing = usage.sample(("claude_missing_id", at), at, msg.get("model"), kind="unavailable")
+                samples[missing["id"]] = missing
+                continue
+            counts = msg.get("usage")
+            if not isinstance(counts, dict):
+                counts = {}
+            previous = samples.get(msg_id, {})
+            fields = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens")
+            measured = [usage.count(counts.get(field)) for field in fields]
+            uncached, read, write, output = (value if value is not None else previous.get(field)
+                                             for value, field in zip(measured, usage.FIELDS))
+            at = previous.get("at")
+            inputs = (uncached, read, write)
+            samples[msg_id] = usage.sample(
+                ("claude", msg_id), at if at is not None else epoch(record.get("timestamp")),
+                msg.get("model") or previous.get("model"),
+                uncached_input_tokens=uncached, cache_read_input_tokens=read, cache_write_input_tokens=write,
+                output_tokens=output,
+                total_input_tokens=sum(inputs) if None not in inputs else None)
+        return list(samples.values())
 
     def conversation_id(self, pid: int | None) -> str | None:
         """~/.claude/sessions/<pid>.json names the new session as soon as /clear runs.

@@ -10,13 +10,13 @@ from dataclasses import dataclass
 
 import psutil
 
-from agentop import agentclis, registry
+from agentop import agentclis, projects, registry
 from agentop.agentclis.base import typing
 from agentop.plugins.projects import pursuit, track, wake
 from agentop.prompt import UNSAFE_CONTROL
 from agentop.tmux import PasteError, PromptPane
 
-from . import plans, relay
+from . import metrics, plans, relay
 
 LIMIT = 6
 SIGNALS_IGNORED = {('Notification', 'idle_prompt')}
@@ -73,6 +73,7 @@ def anchor(project, data):
     pane = wake.Pane(agent, session, identity['agent_pid'], session) if agent else None
     hooks = _hooks(pane) if pane else []
     return {'session': session, 'identity': identity, 'at': time.time(),
+            'configured_model': relay.selected(projects.get(project), 'fox').get('model'),
             'conversation': _conversation(pane, hooks) if pane else None}
 
 
@@ -101,6 +102,7 @@ def record(project, data, event, origin, *, task=None):
                         'execution_record': str(track.execution_path(project, generation, milestone))}}
     item['head'] = head(project, data, item)
     data['deliveries'][eid] = item
+    metrics.action(data, item, origin['at'], 'action_completed')
     return eid
 
 
@@ -242,6 +244,9 @@ def _clear(project, data, item, current):
     item.update(pre_conversation=conversation, pre_screen=_digest(screen), stop_at=stop,
                 clear_at=time.time(), clear_state='sending', delivery_state='sending', error=None,
                 pane_identity=_terminal_identity(current))
+    turn_start = next((row['at'] for row in reversed(hooks) if row['at'] < stop
+                       and row['event'] == 'UserPromptSubmit' and row.get('conversation') == conversation), None)
+    metrics.action(data, item, item['clear_at'], 'pre_clear', turn_start=turn_start)
     relay.save(project, data)
     if not relay.enabled() or current.hooks() != hooks or _prepare(current) or current.terminal.screen() != screen:
         item.update(clear_state='pending', delivery_state='queued', error='Fox changed before clear submission')
@@ -358,6 +363,7 @@ def _retire_unsubmitted(data, reason):
 def reconcile(project, data, live, *, receipt_only=False):
     if not relay.enabled():
         return
+    reconcile_metrics(project, data, live)
     state = data['run_state']
     if state in ('closing', 'closed') and not receipt_only:
         _retire_unsubmitted(data, 'Owner closed the run')
@@ -401,6 +407,27 @@ def reconcile(project, data, live, *, receipt_only=False):
                 item[phase] = 'unknown'
         item.update(delivery_state='unknown', error=str(exc))
     relay.save(project, data)
+
+
+def reconcile_metrics(project, data, live):
+    changed = False
+    for item in data['deliveries'].values():
+        if not metrics.awaiting(data, item):
+            continue
+        origin = item['origin']
+        identity = origin.get('identity') or {}
+        session = origin['session']
+        agent = agentclis.get_agent(identity.get('tool'))
+        hooks = _hooks(wake.Pane(agent, session, identity.get('agent_pid'), session)) if agent else []
+        live_identity = _identity(project, session)
+        if live_identity and live_identity != identity:
+            hooks = [row for row in hooks if row['at'] < live_identity['agent_started']]
+        pinned = (session in live and data['roles'].get('fox', {}).get('session') == session
+                  and live_identity == identity)
+        if metrics.recovery(data, item, hooks, current=pinned, now=time.time()):
+            changed = True
+    if changed:
+        relay.save(project, data)
 
 
 def holds_fox(data, *, open_tasks):

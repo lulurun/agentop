@@ -377,6 +377,10 @@ class AgentCli:
         """
         return None
 
+    def request_usage(self, path: Path) -> list[dict] | None:
+        """Timestamped, deduplicable request observations with nullable token fields."""
+        return None
+
     def searchable(self, relative: Path) -> bool:
         """Whether a transcript's messages go in the Memory search table. `relative` is to the transcripts root."""
         return True

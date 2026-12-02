@@ -15,8 +15,11 @@ from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 
+from zstandard import ZstdError
+
 from agentop import conversation
 from agentop.agentclis import get_agent
+from agentop.agentclis.base import AgentCli
 
 MAX_FILES = 500
 
@@ -80,6 +83,30 @@ def memory_folder(tool: str | None, session_id: str | None, cwd: str | None) -> 
 
 
 TOKEN_FIELDS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+
+
+@lru_cache(maxsize=32)
+def _request_usage(tool: str, path: Path, _size: int, _mtime_ns: int) -> list[dict] | None:
+    return get_agent(tool).request_usage(path)
+
+
+def request_usage(tool: str | None, session_id: str | None) -> tuple[str, list[dict]]:
+    agent = get_agent(tool) if tool else None
+    if agent is None or type(agent).request_usage is AgentCli.request_usage:
+        return "unsupported_tool", []
+    if not session_id:
+        return "missing_conversation", []
+    try:
+        _, found, _ = _files(tool, session_id)
+        main = [path for path in found[:MAX_FILES] if not agent.side_conversation(path) and agent.conversation_reader(path)]
+        if len(main) != 1:
+            return ("ambiguous_transcript" if main else "missing_transcript"), []
+        path = main[0]
+        stat = path.stat()
+        rows = _request_usage(tool, path, stat.st_size, stat.st_mtime_ns)
+    except (OSError, ValueError, ZstdError):
+        return "unreadable_transcript", []
+    return ("unsupported_tool", []) if rows is None else ("observed", rows)
 
 
 @lru_cache(maxsize=256)

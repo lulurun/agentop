@@ -4,6 +4,7 @@ import sys
 import time
 from collections import namedtuple
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from importlib import import_module
 from pathlib import Path
 from threading import Event
@@ -93,8 +94,14 @@ def local(tmp_path, monkeypatch, capsys):
             return [QuotaWindow("5h", 95 if self.name == "codex" else 15)]
 
     agents = []
+    usage_readers = {name: agentclis.get_agent(name) for name in ('codex', 'claude')}
+
+    class UsageCli(FakeCli):
+        def request_usage(self, path):
+            return usage_readers[self.name].request_usage(path)
+
     for name in ("codex", "claude", "antigravity"):
-        fake = FakeCli()
+        fake = UsageCli() if name in usage_readers else FakeCli()
         fake.name = name
         fake.models = agentclis.get_agent(name).models if name != "antigravity" else ()
         agents.append(fake)
@@ -213,7 +220,8 @@ def local(tmp_path, monkeypatch, capsys):
     return SimpleNamespace(run=run, here=here, live=live, launches=launches, prompts=prompts,
                            wakes=wakes, stops=stops, set_flags=set_flags, root=tmp_path, drafts=drafts, status=status,
                            messages=messages, record=record, cleared=cleared, signal=signal, clears=clears,
-                           restores=restores, acknowledge=acknowledge, confirm_clear=confirm_clear, boundary=boundary)
+                           restores=restores, acknowledge=acknowledge, confirm_clear=confirm_clear, boundary=boundary,
+                           conversations=conversations)
 
 
 PAIR_ARGS = ("--paxton-tool", "codex", "--paxton-model", "GPT-6.2-Sol",
@@ -1107,6 +1115,101 @@ def test_reset_defers_for_busy_input_draft_and_attached_client(local):
     relay_command(local, 'yield', 'waiting', '--revision', 'P1R1', '--next', 'Start the next approved action.',
                   '--request-id', 'new-safe-turn')
     assert finish_boundary(local, p.fox)['restore_state'] == 'confirmed'
+
+
+@pytest.mark.parametrize('replace_fox', [False, True])
+def test_fox_metrics_survive_clear_and_receipt_replay_with_recovery_attribution(local, monkeypatch, replace_fox):
+    p = pilot(local)
+    local.here.session = p.fox
+    local.here.restore_receipt = False
+    metrics = import_module('agentop.plugins.project-relay.metrics')
+    monkeypatch.setattr(metrics, 'RECOVERY_SETTLE', 0)
+    (p.folder / 'proof.md').write_text('evidence')
+
+    def sample(key, total, output):
+        path = local.root / f'{local.conversations[p.fox]}.jsonl'
+        message = {'id': key, 'model': 'claude-test', 'content': 'private fixture prompt content',
+                   'usage': {'input_tokens': total - 10, 'cache_read_input_tokens': 10,
+                             'cache_creation_input_tokens': 0, 'output_tokens': output}}
+        with path.open('a') as stream:
+            stream.write(json.dumps({'type': 'assistant', 'timestamp': datetime.now(UTC).isoformat(),
+                                     'message': message}) + '\n')
+        return path
+
+    def complete(action):
+        return relay_command(local, 'note', action, '--revision', 'P1R1', '--text', 'Verified',
+                             '--evidence', 'proof.md', '--done', '--request-id', f'complete-{action}')
+
+    old = local.conversations[p.fox]
+    transcript = sample('pre', 100, 5)
+    complete('M1A1')
+    completed = relay_command(local, 'metrics')['cycles'][0]
+    assert completed['action_usage']['tokens']['total_input_tokens'] == 100
+    assert completed['pre_clear_context'] is None
+    sample('pre-final', 120, 8)
+    reset = finish_boundary(local, p.fox)
+    assert reset['restore_state'] == 'unknown'
+    assert len(local.restores) == 1
+    transcript.unlink()
+    local.acknowledge(p.fox, local.restores[0])
+    sample('recover-1', 20, 3)
+    relay_command(local, 'reconcile')
+    relay_command(local, 'reconcile')
+    ongoing = relay_command(local, 'metrics')['cycles'][0]
+    assert ongoing['first_post_restore_context']['input_tokens'] == 20
+    assert ongoing['potential_no_clear_estimate'] is None
+    sample('recover-2', 30, 7)
+    sample('recover-2', 30, 9)
+    local.signal(p.fox, 'Stop')
+    local.signal(p.fox, 'UserPromptSubmit')
+    sample('ordinary', 80, 12)
+    relay_command(local, 'reconcile')
+    summary = relay_command(local, 'metrics')
+    first, = summary['cycles']
+    assert first['old_conversation_id'] == old and first['new_conversation_id'] == local.conversations[p.fox]
+    assert first['recovery_usage']['tokens']['output_tokens'] == 12
+    assert first['observed_request_input_reduction'] == 100
+    assert first['potential_no_clear_estimate'] == {
+        'method': 'one_request_retained_history', 'hypothetical_requests': 1, 'measured_recovery_requests': 2,
+        'hypothetical_no_clear_input_tokens': 120, 'measured_recovery_input_tokens': 50,
+        'potential_input_token_reduction': 70,
+    }
+    assert summary['context_coverage'] == {'pre_clear_samples': 1, 'post_restore_samples': 1, 'paired_samples': 1}
+    assert summary['measured_usage']['tokens']['total_input_tokens'] == 270
+    assert summary['resets']['clear_success'] == summary['resets']['restoration_success'] == 1
+    complete('M1A2')
+    all_cycles = relay_command(local, 'metrics')
+    assert all_cycles['measured_usage']['tokens']['total_input_tokens'] == 350
+    filtered = relay_command(local, 'metrics', '--revision', 'P1R1', '--action', 'M1A2')
+    assert filtered['measured_usage']['tokens']['total_input_tokens'] == 80
+    assert filtered['recovery_usage']['tokens']['total_input_tokens'] is None
+    assert filtered['potential_no_clear_estimate']['potential_input_token_reduction'] is None
+    for _ in range(3):
+        relay_command(local, 'reconcile')
+    assert relay_command(local, 'metrics') == all_cycles
+    assert 'Potential no-clear input-token reduction (estimate): 70' in local.run('project-relay', 'metrics').out
+    assert '"fox_metrics":' not in local.restores[0]
+    saved = (projects.meta_dir('pilot') / 'relay.json').read_text()
+    assert 'private fixture prompt content' not in saved
+    local.here.restore_receipt = True
+    assert finish_boundary(local, p.fox)['restore_state'] == 'confirmed'
+    sample('second-restore-start', 100, 9)
+    relay_command(local, 'reconcile')
+    if replace_fox:
+        registry.upsert_session(p.fox, {'agent_pid': 999, 'agent_started': time.time()})
+    sample('second-restore-late', 40, 4)
+    local.signal(p.fox, 'Stop')
+    relay_command(local, 'reconcile')
+    filtered = relay_command(local, 'metrics', '--action', 'M1A2')
+    second, = filtered['cycles']
+    if replace_fox:
+        assert second['recovery_window']['phase'] == 'interrupted'
+        assert second['recovery_usage']['tokens']['total_input_tokens'] == 100
+        assert second['estimate_unavailable_reason'] == 'incomplete_recovery_input'
+    else:
+        assert second['recovery_usage']['tokens']['total_input_tokens'] == 140
+        assert second['observed_request_input_reduction'] == -20
+        assert filtered['potential_no_clear_estimate']['potential_input_token_reduction'] == -60
 
 
 def test_unknown_attempts_are_observed_without_repeating(local):

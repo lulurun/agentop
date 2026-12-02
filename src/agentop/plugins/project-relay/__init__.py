@@ -2,8 +2,9 @@ def register(api) -> None:
     import asyncio
 
     from agentop import projects
+    from agentop.tmux import Session
 
-    from . import recovery, relay, workflow
+    from . import boundary, metrics, recovery, relay, workflow
     from .http import register_routes
 
     register_routes(api)
@@ -21,6 +22,8 @@ def register(api) -> None:
                         any(d['delivery_state'] not in ('confirmed', 'superseded') for d in data['deliveries'].values())):
                         workflow.recover_task(name, data)
                         recovery.reconcile(name, data)
+                    elif metrics.needs_recovery(data) and (live := Session.list_all()) is not None:
+                        boundary.reconcile_metrics(name, data, live)
             except BlockingIOError:
                 continue
             except (OSError, ValueError) as exc:

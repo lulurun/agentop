@@ -13,6 +13,7 @@ from typing import Optional
 import psutil
 
 from agentop import tmux
+from agentop.agentclis import usage
 from agentop.agentclis.base import (
     AgentCli,
     Model,
@@ -23,6 +24,21 @@ from agentop.agentclis.base import (
 from agentop.conversation import TRANSCRIPT, Message, Reader, epoch, json_lines, texts
 from agentop.results import SavedSession, StartResult, saved_session
 from agentop.tmux import CapturePane
+
+
+def _usage_delta(total, previous, last):
+    if previous is None:
+        # A resumed or forked rollout can start with inherited totals.
+        return {key: value for key, value in total.items() if value is not None and last.get(key) == value} or None
+    delta = {key: value - previous[key] for key, value in total.items()
+             if value is not None and previous.get(key) is not None}
+    if delta and not any(delta.values()):
+        return {}
+    if any(value < 0 for value in delta.values()):
+        return None
+    # With last-request counters, detect gaps instead of treating several requests as one.
+    return {key: value for key, value in delta.items()
+            if last.get(key) in (None, value)} or None
 
 LOG = logging.getLogger(__name__)
 
@@ -412,6 +428,46 @@ class CodexAgentCli(AgentCli):
     def cleared(self, screen: str) -> bool:
         """Also, the footer names no thread: a new one has none until its first prompt."""
         return super().cleared(screen) and not self._FOOTER_RE.search(screen)
+
+    def request_usage(self, path: Path) -> list[dict]:
+        fields = ("input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens")
+        samples, seen = [], set()
+        previous = previous_at = None
+        model = None
+        for record in json_lines(path):
+            payload = record.get("payload")
+            if not isinstance(payload, dict):
+                continue
+            if record.get("type") == "turn_context":
+                model = payload.get("model")
+            if record.get("type") != "event_msg" or payload.get("type") != "token_count":
+                continue
+            info = payload.get("info")
+            if not isinstance(info, dict):
+                continue
+            total, last = ({key: usage.count(row.get(key)) for key in fields} if isinstance(row, dict) else {}
+                           for row in (info.get("total_token_usage"), info.get("last_token_usage")))
+            at = epoch(record.get("timestamp"))
+            sample = usage.sample(("codex", record.get("timestamp"), total), at, model)
+            if sample["id"] in seen:
+                continue
+            seen.add(sample["id"])
+            delta = _usage_delta(total, previous, last)
+            if delta == {}:
+                continue
+            input_tokens, read, write, output = ((delta or {}).get(key) for key in fields)
+            uncached = input_tokens - read - write if None not in (input_tokens, read, write) else None
+            kind = ("unavailable" if delta is None else "request" if input_tokens is not None
+                    and input_tokens == last.get("input_tokens") else "cumulative_interval")
+            sample.update(kind=kind, total_input_tokens=input_tokens, cache_read_input_tokens=read,
+                          cache_write_input_tokens=write, output_tokens=output,
+                          uncached_input_tokens=usage.count(uncached))
+            if kind == "cumulative_interval":
+                sample["interval_started_at"] = previous_at
+            samples.append(sample)
+            if total:
+                previous, previous_at = total, at
+        return samples
 
     def context_tokens(self, path: Path) -> tuple[int, int] | None:
         """The last turn's input (it includes the cache) and output, against the window codex records."""

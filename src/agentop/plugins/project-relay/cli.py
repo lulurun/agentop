@@ -16,7 +16,7 @@ from agentop.plugins.projects import pursuit, review, track
 from agentop.results import OpsError
 from agentop.tmux import Session
 
-from . import boundary, plans, recovery, relay, workflow
+from . import boundary, metrics, plans, recovery, relay, workflow
 
 
 def register_cli(cli) -> None:
@@ -40,6 +40,9 @@ def register_cli(cli) -> None:
         create_parser.add_argument(f"--{role}-tool", required=True)
         create_parser.add_argument(f"--{role}-model")
     command(commands, "status", status, "Show the approved plan, role selections and Worker tasks")
+    usage = command(commands, "metrics", fox_metrics, "Show observed Fox usage and potential context reduction")
+    usage.add_argument("--revision")
+    usage.add_argument("--action")
     head = command(commands, "recovery", recovery_head, "Read Fox's compact recovery checkpoint")
     head.add_argument("--reset")
     head.add_argument("--events", action="store_true")
@@ -185,6 +188,8 @@ def run(args: argparse.Namespace) -> None:
         raise SystemExit(1) from None
     if args.json:
         print(json.dumps(found, indent=2, ensure_ascii=False))
+    elif args.handle == fox_metrics:
+        print(metrics.format_text(found))
     elif isinstance(found, list):
         for row in found:
             models = ", ".join(f"{model['id'] or 'default'} ({model['label']}, {model['tier'] or 'default tier'})"
@@ -466,6 +471,13 @@ def status(args):
     return project_status(project)
 
 
+def fox_metrics(args):
+    project, _ = _project(args)
+    name = project['name']
+    with relay.locked(name):
+        return metrics.report(name, relay.state(name), revision=args.revision, action=args.action)
+
+
 def recovery_head(args):
     project, _ = _project(args)
     name = project['name']
@@ -507,6 +519,7 @@ def project_status(project: dict) -> dict:
                                       'inbox_unread': sum(not row['read'] for row in data['inbox'].values()),
                                       'plan': data['plans'].get(data['executing_revision'] or data['approved_revision']),
                                       'checkpoint': data.get('checkpoint'), 'deliveries': deliveries,
+                                      'fox_metrics': metrics.COMMAND,
                                       'record_paths': {'plan': str(track.plan_path(name)) if track.exists(name) else None,
                                                        'next': str(pursuit.next_path(name)),
                                                        'track': str(track.root(name))},
