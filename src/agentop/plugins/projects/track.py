@@ -626,7 +626,8 @@ def _execution_head(n: int, m: int) -> str:
     return f"# Execution of M{m} (Plan {n})\n\nWritten by agentop: one entry per task, and notes of work done without one.\n"
 
 
-_ENTRY_ID = r"P\d{1,9}_M\d{1,9}A\d{1,9}(?:-\d{1,9}| note \d{1,9})"
+NOTE_ID = r"(?:\d{1,9}|relay-[0-9a-f]{24})"
+_ENTRY_ID = rf"P\d{{1,9}}_M\d{{1,9}}A\d{{1,9}}(?:-\d{{1,9}}| note {NOTE_ID})"
 ENTRY_HEAD = re.compile(rf"^## ({_ENTRY_ID})\s")
 # Written before each entry, it counts the entry's lines and each free-text field's, so a report may hold any line.
 RECORD = re.compile(rf"^<!-- agentop entry ({_ENTRY_ID}) lines (\d{{1,9}})(?: fields (\d{{1,9}}b?(?:,\d{{1,9}}b?)*))? -->$")
@@ -709,12 +710,15 @@ def _replace_entry(path: Path, heading_id: str, entry: str, n: int, m: int) -> N
     """Replace the entry's whole span, older versions' leftovers included, or add it at the end."""
     lines = (path.read_text() if path.exists() else _execution_head(n, m)).split("\n")
     new = entry.rstrip("\n").split("\n")
-    target = next((e for e in split_entries(lines) if e["id"] == heading_id), None)
-    if target is None:
+    matches = [entry for entry in split_entries(lines) if entry["id"] == heading_id]
+    if not matches:
         while lines and lines[-1] == "":
             lines.pop()
         lines += ["", *new]
     else:
+        target, *duplicates = matches
+        for duplicate in reversed(duplicates):
+            del lines[duplicate["start"]:duplicate["end"]]
         after = lines[target["end"]:]
         lines = lines[:target["start"]] + new + ([""] if after and after[0] != "" else []) + after
     _sole_write(path, "\n".join(lines).rstrip("\n") + "\n")

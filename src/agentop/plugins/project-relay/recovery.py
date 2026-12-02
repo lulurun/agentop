@@ -65,9 +65,16 @@ def _deliver(project, data, item, target, live):
     marker = f'[Project Relay delivery {eid}]'
     state = item['delivery_state']
     prior = item.get('attempted_session')
-    role_signal = item['kind'] in ('report', 'decision', 'instruction', 'resume')
+    fox_start = item['kind'] == 'start'
+    role_signal = item['kind'] in ('report', 'decision', 'start', 'instruction', 'resume')
+    fox = data['roles'].get('fox', {})
+    if fox_start and not fox.get('ready'):
+        item['error'] = 'Fox startup is pending or uncertain'
+        return
     if target in live and prompt_seen(target, marker):
         item.update(delivery_state='confirmed', error=None)
+        if fox_start:
+            fox['oriented'] = True
         return
     if prior and prior != target and role_signal:
         state = 'queued'
@@ -76,8 +83,9 @@ def _deliver(project, data, item, target, live):
         item['delivery_state'] = 'unknown'
         item.setdefault('error', 'Prompt submission is unverified; inspect the session before retrying')
         return
-    first = item['kind'] == 'brief' and item['round'] == 1
-    if first and not item.get('launched'):
+    first_brief = item['kind'] == 'brief' and item['round'] == 1
+    first_fox = fox_start and not fox.get('oriented')
+    if first_brief and not item.get('launched'):
         if target not in live:
             if item.get('launch_started'):
                 item.update(delivery_state='unknown', error='Worker launch was interrupted; inspect it before retrying')
@@ -98,7 +106,7 @@ def _deliver(project, data, item, target, live):
     elif target not in live:
         item['error'] = 'Fox is offline' if role_signal else 'Worker is offline'
         return
-    else:
+    elif not first_fox or item.get('retried'):
         reason = safe_to_type(target)
         if reason:
             item['error'] = reason
@@ -108,10 +116,12 @@ def _deliver(project, data, item, target, live):
     item.update(delivery_state='sending', attempted_session=target, error=None)
     relay.save(project, data)
     prompt = f"{marker}\n{item['text']}"
-    if first and not item.get('retried'):
+    if (first_brief or first_fox) and not item.get('retried'):
         ops.first_prompt(target, prompt, project)
     else:
         deliver(target, prompt, project)
+    if fox_start:
+        fox['oriented'] = True
     confirmed = prompt_seen(target, marker)
     item.update(delivery_state='confirmed' if confirmed else 'unknown',
                 error=None if confirmed else 'Prompt submission is unverified; inspect the session before retrying')

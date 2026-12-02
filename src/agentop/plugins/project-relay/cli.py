@@ -375,6 +375,12 @@ def run_control(args):
                 allowed = ('idle', 'complete') if kind == 'start' else ('paused', 'blocked')
                 if state not in allowed and not (kind == 'start' and state == 'running' and args.request_id is None):
                     raise relay.Conflict(f'Cannot {kind} a {state} run; retry the original start ID to recover Fox')
+                if kind == 'start' and state == 'running':
+                    previous = next((item for item in data['deliveries'].values()
+                                     if item['kind'] == 'start' and item['revision'] == latest), None)
+                    if previous:
+                        iid = previous['event_id']
+                        return {'instruction_id': iid, 'instruction': kind, 'delivery_id': iid}
                 if kind == 'start' and state == 'complete':
                     active = plans.actions(data['plans'][latest])
                     rows = track.load_plan(name)['milestones']
@@ -395,21 +401,27 @@ def run_control(args):
             iid = f'I-{eid}'
             result = {'instruction_id': iid, 'instruction': kind}
             workflow.event(data, iid, f'run.{kind}', revision=args.revision, reason=reason)
-            if kind != 'start':
+            if kind != 'start' or state != 'running':
                 for item in data['deliveries'].values():
-                    if item['kind'] == 'instruction' and item['delivery_state'] != 'confirmed':
+                    if item['kind'] in ('start', 'instruction') and item['delivery_state'] != 'confirmed':
                         item.update(delivery_state='superseded', error=None)
-                recovery.queue(data, iid, 'instruction', 'fox',
-                               f'Paxton recorded {kind}. Read `agentop project-relay status` and inspect the instruction {iid}.')
+                if kind == 'start':
+                    recovery.queue(data, iid, 'start', 'fox',
+                                   f'Paxton started revision {args.revision} with instruction {iid}.\n\n'
+                                   f'{relay.orientation(project, "fox")}', revision=args.revision)
+                else:
+                    recovery.queue(data, iid, 'instruction', 'fox',
+                                   f'Paxton recorded {kind}. Read `agentop project-relay status` and inspect the instruction {iid}.')
                 result['delivery_id'] = iid
             return result
 
         result = workflow.request(name, data, here, args.request_id, f'run.{kind}', [args.revision, reason], commit)
         fox = data['roles'].get('fox', {})
-        if kind in ('start', 'resume', 'close') and data['run_state'] in ('running', 'closing'):
-            fox = relay.ensure_role(project, data, 'fox')
-        recovery.reconcile(name, data)
         delivery = data['deliveries'].get(result.get('delivery_id'), {})
+        if kind in ('start', 'resume', 'close') and data['run_state'] in ('running', 'closing'):
+            deferred = kind == 'start' and delivery.get('delivery_state') in ('queued', 'sending', 'unknown')
+            fox = relay.ensure_role(project, data, 'fox', defer_prompt=deferred)
+        recovery.reconcile(name, data)
         return _overview(name, data, {**result, 'run_state': data['run_state'], 'fox_session': fox.get('session'),
                                       'delivery_state': delivery.get('delivery_state', 'confirmed' if fox.get('ready') else 'queued')})
 

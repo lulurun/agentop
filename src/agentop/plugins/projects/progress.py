@@ -35,7 +35,7 @@ _TASK_HEAD = re.compile(rf"^(P{_N}_M{_N}A{_N}-{_N})  session `([^`]*)`  (\S+)(?:
 _TASK_ID = re.compile(rf"^P({_N})_(M{_N}A{_N})-{_N}$")
 _LOOSE_ID = re.compile(rf"^t{_N}$")
 _ACTION = re.compile(rf"^M{_N}A{_N}$")
-_NOTE_HEAD = re.compile(rf"^(P({_N})_(M({_N})A{_N}) note ({_N}))  by: (\S+)\s*$")
+_NOTE_HEAD = re.compile(rf"^(P({_N})_(M({_N})A{_N}) note ({track.NOTE_ID}))  by: (\S+)\s*$")
 _TIMES = re.compile(rf"^Opened (.+?)(?: · closed (.+?))? · rounds ({_N}) · (\S+)\s*$")
 _OUT = re.compile(rf"^- round ({_N}): (BLOCKED: )?(.*)$")
 _EVAL = re.compile(rf"^- round ({_N}) (rejected|accepted|failed): (.*)$")
@@ -507,7 +507,7 @@ def _parse_note(heading: str, lines: list[str], generation: int) -> dict | None:
     lines = lines[1:]
     date = lines[0].strip() if lines else ""
     return {"id": head[1], "generation": int(head[2]), "action": head[3], "milestone": int(head[4]),
-            "number": int(head[5]), "by": head[6], "recorded": date, "recorded_at": _minute(date),
+            "number": int(head[5]) if head[5].isdecimal() else 0, "by": head[6], "recorded": date, "recorded_at": _minute(date),
             "body": "\n".join(lines[1:]).strip()}
 
 

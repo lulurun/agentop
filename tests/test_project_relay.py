@@ -12,7 +12,7 @@ import pytest
 
 from agentop import agentclis, cli, coordinator, ops, paths, projects, registry
 from agentop.agentclis.base import AgentCli, QuotaWindow
-from agentop.plugins.projects import pursuit, track, wake
+from agentop.plugins.projects import progress, pursuit, track, wake
 from agentop.results import OpsError, StartResult
 from agentop.status_feed import SessionStatus
 from agentop.tmux import Session
@@ -40,7 +40,7 @@ def local(tmp_path, monkeypatch, capsys):
         prompt_mark = ">"
 
         def draft(self, screen):
-            return screen
+            return "" if screen == "fresh" else screen
 
         def cleared(self, screen):
             return screen == "fresh"
@@ -439,7 +439,12 @@ def pilot(local, *, count=2):
     draft, args, initial = publish(local, document, 'none', 'initial')
     assert relay_command(local, *args)['published_revision'] == initial['published_revision'] == 'P1R1'
     start = ('run', 'start', '--revision', 'P1R1', '--request-id', 'start')
-    fox = relay_command(local, *start)['fox_session']
+    started = relay_command(local, *start)
+    fox = started['fox_session']
+    assert started['delivery_state'] == 'confirmed'
+    assert relay_command(local, *start)['instruction_id'] == started['instruction_id']
+    assert len(local.messages[fox]) == 1
+    assert f"[Project Relay delivery {started['instruction_id']}]" in local.messages[fox][0]
     return SimpleNamespace(folder=Path(created['folder']), paxton=created['paxton_session'], fox=fox,
                            draft=draft, start=start)
 
@@ -815,3 +820,88 @@ def test_legacy_cli_dispatch_report_and_accept_alongside_relay(local, monkeypatc
     assert track.find_action(track.load_plan('legacy'), 1, 1)['status'] == 'done'
     assert not pursuit.open_tasks('pilot') and p.paxton in local.live and p.fox in local.live
     assert not local.wakes
+
+
+@pytest.mark.parametrize('interrupted', [False, True])
+def test_direct_note_completes_action_and_replays_once(local, monkeypatch, interrupted):
+    p = pilot(local, count=1)
+    (p.folder / 'proof.md').write_text('Proof\n')
+    local.here.session = p.fox
+    args = ('note', 'M1A1', '--revision', 'P1R1', '--text', 'Verified the proof', '--evidence', 'proof.md',
+            '--done', '--request-id', 'note-1')
+    path = track.execution_path('pilot', 1, 1)
+    if interrupted:
+        def interrupt(*args):
+            raise OSError('interrupted after recording the note')
+
+        with monkeypatch.context() as patch:
+            patch.setattr(track, 'set_action', interrupt)
+            assert 'interrupted after recording the note' in relay_command(local, *args, code=1).err
+        original = path.read_text()
+        # The earlier parser appended another copy on every retry of an outstanding note.
+        path.write_text(original + '\n' + original[original.index('<!-- agentop entry'):])
+        assert track.find_action(track.load_plan('pilot'), 1, 1)['status'] == 'planned'
+
+    result = relay_command(local, *args)
+    assert relay_command(local, *args)['event_id'] == result['event_id']
+    assert track.find_action(track.load_plan('pilot'), 1, 1)['status'] == 'done'
+    assert track.has_entry('pilot', 'M1A1')
+    assert path.read_text().count('Verified the proof') == 1
+    notes = progress.read('pilot')['notes']
+    assert [note['id'] for note in notes] == [f"P1_M1A1 note relay-{result['event_id']}"]
+    assert 'proof.md' in notes[0]['body']
+    relay_command(local, 'milestone', 'close', 'M1', '--revision', 'P1R1', '--summary', 'Checked the proof',
+                  '--request-id', 'milestone')
+
+
+@pytest.mark.parametrize(('clear', 'defer_delivery'), [(False, False), (True, False), (True, True)])
+def test_next_run_wakes_existing_fox_once(local, monkeypatch, clear, defer_delivery):
+    p = pilot(local, count=1)
+    local.here.session = p.fox
+    task = dispatch(local, p)
+    _, submitted = report(local, p, task)
+    local.here.session = p.fox
+    relay_command(local, 'task', 'accept', task['id'], '--report', submitted['report_id'],
+                  '--checked', 'Verified the evidence', '--request-id', 'accept-1')
+    relay_command(local, 'milestone', 'close', 'M1', '--revision', 'P1R1', '--summary', 'Verified',
+                  '--request-id', 'milestone-1')
+    relay_command(local, 'review', '--revision', 'P1R1', '--reflection', 'Verified the proof', '--request-id', 'review-1')
+    done = relay_command(local, 'yield', 'done', '--revision', 'P1R1', '--evidence', task['artifact'], '--next',
+                         'Wait for another approved plan', '--request-id', 'done-1', *(('--clear',) if clear else ()))
+    if clear:
+        def clear_fox(pane):
+            assert pane.sid == p.fox
+            local.cleared[pane.sid] = 'fresh'
+            return 'cleared screen'
+
+        monkeypatch.setattr(wake, 'clear', clear_fox)
+        monkeypatch.setattr(wake, 'AFTER_STOP_SECONDS', 0)
+        local.status[p.fox] = SessionStatus(p.fox, 'done', time.time(), 'hook')
+        deliveries = relay_command(local, 'reconcile')['deliveries']
+        assert next(d for d in deliveries if d['event_id'] == f"{done['checkpoint_id']}:clear")['delivery_state'] == 'confirmed'
+
+    local.here.session = p.paxton
+    doc = relay_command(local, 'plan', 'show', '--revision', 'P1R1')['document']
+    doc['milestones'][0]['actions'].append({'title': 'Check again', 'goal': 'Verify new work', 'acceptance': ['Evidence']})
+    publish(local, doc, 'P1R1', 'append', replace=p.draft['draft_id'])
+    before = len(local.messages[p.fox])
+    args = ('run', 'start', '--revision', 'P1R2', '--request-id', 'start-2')
+    if defer_delivery:
+        local.drafts[p.fox] = 'Fox has an unsent prompt'
+    result = relay_command(local, *args)
+    assert result['fox_session'] == p.fox and result['executing_revision'] == 'P1R2'
+    if defer_delivery:
+        assert result['delivery_state'] == 'queued' and len(local.messages[p.fox]) == before
+        local.drafts.pop(p.fox)
+        local.here.session = None
+        relay_command(local, 'reconcile', '--project', 'pilot')
+        local.here.session = p.paxton
+    else:
+        assert result['delivery_state'] == 'confirmed'
+    retried = relay_command(local, *args)
+    assert retried['instruction_id'] == result['instruction_id'] and retried['delivery_state'] == 'confirmed'
+    assert len(local.messages[p.fox]) == before + 1
+    assert f"[Project Relay delivery {result['instruction_id']}]" in local.messages[p.fox][-1]
+    assert 'Paxton started revision P1R2' in local.messages[p.fox][-1]
+    assert 'agentop project-relay status' in local.messages[p.fox][-1]
+    assert [launch.name for launch in local.launches if launch.role == 'Fox'] == [p.fox]

@@ -87,7 +87,7 @@ def start_params(selection: dict) -> dict:
     return {"model": selection["model"]} if selection["model"] is not None else {}
 
 
-def _orientation(project: dict, role: str) -> str:
+def orientation(project: dict, role: str) -> str:
     name, folder = project["name"], project["folder"]
     if role == "paxton":
         instructions = (
@@ -107,7 +107,7 @@ def _orientation(project: dict, role: str) -> str:
     return f"You are {ROLE_NAMES[role]} for the Project Relay project {name}. The project folder is {folder}.\n\n{instructions}"
 
 
-def ensure_role(project: dict, data: dict, role: str) -> dict:
+def ensure_role(project: dict, data: dict, role: str, *, defer_prompt: bool = False) -> dict:
     name = project["name"]
     previous = data["roles"].get(role, {})
     old_session = previous.get("session")
@@ -131,7 +131,7 @@ def ensure_role(project: dict, data: dict, role: str) -> dict:
     resume = resume or previous.get("resume_from")
     can_resume = bool(resume and agent.get_resume_cmd(resume))
     entry = {"session": session, "ready": False, "resume_from": resume,
-             "oriented": can_resume and previous.get("oriented", False)}
+             "oriented": not defer_prompt and can_resume and previous.get("oriented", False)}
     data["roles"][role] = entry
     save(name, data)
 
@@ -141,13 +141,13 @@ def ensure_role(project: dict, data: dict, role: str) -> dict:
             ops.resume_session(tool, resume, project["folder"], label, name=session, project=name, params=params)
         else:
             ops.start(tool, project["folder"], label, params, name=session, project=name)
-        if role == "fox" or not entry["oriented"]:
-            ops.first_prompt(session, _orientation(project, role), name, label)
+        if not defer_prompt and (role == "fox" or not entry["oriented"]):
+            ops.first_prompt(session, orientation(project, role), name, label)
     except (OpsError, OSError) as exc:
         entry["startup_error"] = str(exc)
         save(name, data)
         raise
-    entry.update(ready=True, oriented=True)
+    entry.update(ready=True, oriented=not defer_prompt)
     save(name, data)
     return entry
 
