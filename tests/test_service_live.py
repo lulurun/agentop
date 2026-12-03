@@ -481,7 +481,7 @@ def test_restart_during_a_start_is_reported(fake_agents):
 
 def _resources():
     me = psutil.Process()
-    return len(os.listdir("/proc/self/fd")), len(me.children())
+    return me.num_fds(), len(me.children())
 
 
 def test_connect_cycles_leak_nothing(service):
