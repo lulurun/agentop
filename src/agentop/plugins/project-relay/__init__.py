@@ -9,6 +9,13 @@ def register(api) -> None:
 
     register_routes(api)
 
+    for project in projects.list_projects(projects.RELAY):
+        try:
+            with relay.locked(project['name'], wait=False):
+                relay.sync_input_policies(project['name'], relay.state(project['name']))
+        except (BlockingIOError, OSError, ValueError) as exc:
+            api.log.warning('Cannot protect Project Relay input for %s: %s', project['name'], exc)
+
     def tick():
         for project in projects.list_projects(projects.RELAY):
             if not relay.enabled():
@@ -17,6 +24,7 @@ def register(api) -> None:
             try:
                 with relay.locked(name, wait=False):
                     data = relay.state(name)
+                    relay.sync_input_policies(name, data)
                     if (data.get('pending_task') or data.get('pending_record') or data.get('queued_revision') or
                         not data.get('checkpoint', {}).get('projected', True) or data['run_state'] == 'closed' or
                         any(d['delivery_state'] not in ('confirmed', 'superseded') for d in data['deliveries'].values())):

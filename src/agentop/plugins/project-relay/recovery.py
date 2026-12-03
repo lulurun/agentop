@@ -96,6 +96,7 @@ def _deliver(project, data, item, target, live):
                 return
             item['launch_started'] = True
             relay.save(project, data)
+            relay.protect_input(project, target, 'locked')
             started = ops.start(task['tool'], task['cwd'], task['session'], params, name=target, project=project)
             item['worker_identity'] = workers.pin_launch(project, task, started)
             relay.save(project, data)

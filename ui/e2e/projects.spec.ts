@@ -212,8 +212,8 @@ test("the Progress Viewer groups each action's tasks and results under Execution
     rounds: [{ sent_at: 1_700_000_000, reported_at: 1_700_000_050, summary: "done" }], checked: "read it",
   }] }));
 
-  // The Progress Viewer button shows the project's one Progress tab, adding none.
-  await page.getByRole("complementary", { name: "Right panel" }).getByRole("button", { name: "Progress Viewer" }).click();
+  await expect(page.getByRole("complementary", { name: "Right panel" }).getByRole("button", { name: "Progress Viewer" })).toHaveCount(0);
+  await areaTabs(page, "Right").getByText("Progress: results", { exact: true }).click();
   await expect(areaTabs(page, "Right")).toHaveText(["Progress: results"]);
   await page.getByRole("button", { name: "Refresh" }).click();
   const viewer = page.locator(".progress-viewer");
@@ -315,7 +315,7 @@ test("every project keeps a Coordinator tab on the left and a Progress tab on th
   await expect(areaTabs(page, "Right")).toHaveText(["Progress: alpha"]);
   await expect(page.locator(".progress-viewer")).toBeVisible();
   // The Coordinator tab selects its session for Details.
-  await expect(page.getByRole("complementary", { name: "Right panel" }).getByRole("button", { name: "Progress Viewer" })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Right panel" }).getByRole("button", { name: "Progress Viewer" })).toHaveCount(0);
   await shot(page, info, "desktop-permanent-tabs");
 
   // No close button, middle click, menu or close key takes either away.

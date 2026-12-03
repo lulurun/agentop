@@ -8,7 +8,7 @@ import { Workbench } from "../../components/Workbench";
 import { useApp, layoutOf } from "../../store";
 import { plugin as projectsPlugin } from "./index";
 import { ProgressViewer } from "./ProgressViewer";
-import { actionCompletion, when, byAction, byLatestClosure, canOpen, chosenAfter, isProjectCoordinator, latestOnly, pick, progressPath, resultMeta, type Progress, type ResultFile, type TaskRow } from "./progress";
+import { actionCompletion, when, byAction, byLatestClosure, canOpen, chosenAfter, latestOnly, pick, progressPath, resultMeta, type Progress, type ResultFile, type TaskRow } from "./progress";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -40,18 +40,6 @@ describe("helpers", () => {
   it("encodes the project and asks for a direction only when one is picked", () => {
     expect(progressPath("a b/c", null)).toBe("/projects/a%20b%2Fc/progress");
     expect(progressPath("alpha", 10)).toBe("/projects/alpha/progress?generation=10");
-  });
-
-  it("offers the viewer only for the chosen, listed project's managed Coordinator outside History", () => {
-    const listed = [{ name: "alpha" }];
-    expect(isProjectCoordinator(session(), "alpha", listed, undefined)).toBe(true);
-    expect(isProjectCoordinator(session({ display_name: "dev" }), "alpha", listed, undefined)).toBe(false);
-    expect(isProjectCoordinator(session({ project: "beta" }), "alpha", listed, undefined)).toBe(false);
-    expect(isProjectCoordinator(session({ managed: false }), "alpha", listed, undefined)).toBe(false);
-    expect(isProjectCoordinator(session(), "alpha", listed, "past-1")).toBe(false);
-    expect(isProjectCoordinator(session(), "alpha", [{ name: "beta" }], undefined)).toBe(false);
-    expect(isProjectCoordinator(session(), undefined, listed, undefined)).toBe(false);
-    expect(isProjectCoordinator(undefined, "alpha", listed, undefined)).toBe(false);
   });
 
   it("follows a new current direction, keeps a picked one, and follows again when it is gone", () => {
@@ -125,6 +113,7 @@ describe("Projects workbench", () => {
     const Left = projectsPlugin.feature!.left!;
     const pane = (side: string) => container.querySelector<HTMLElement>(`[data-test-panel="${side}"]`)!;
     // Picking a project reads its layout.json first; this one has none.
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
     vi.stubGlobal("fetch", async (url: string) => new Response(null, { status: String(url).endsWith("/projects/alpha/layout") ? 204 : 404 }));
     try {
       act(() => useApp.setState({
@@ -148,8 +137,7 @@ describe("Projects workbench", () => {
       expect([...rightArea.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(["Progress: alpha"]);
       // The Coordinator tab shows its session's terminal, and selects it for Details.
       expect(leftArea.textContent).toContain("Terminal");
-      click(byText("button", "Progress Viewer"));
-      click(byText("button", "Progress Viewer"));
+      expect(byText("button", "Progress Viewer")).toBeUndefined();
       expect(layoutOf(useApp.getState()).right?.tabs).toHaveLength(1);
       expect(container.querySelectorAll(".tab-close")).toHaveLength(0);
       expect(pane("right").textContent).toContain("Coordinator");

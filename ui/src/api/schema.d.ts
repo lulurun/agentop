@@ -1235,6 +1235,17 @@ export interface components {
             display_name: string;
             /** Error */
             error: string | null;
+            /**
+             * Human Input
+             * @default normal
+             * @enum {string}
+             */
+            human_input: "normal" | "guarded" | "locked";
+            /**
+             * Human Input Notice
+             * @default
+             */
+            human_input_notice: string;
             /** Id */
             id: string;
             /** Managed */

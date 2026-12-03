@@ -228,6 +228,8 @@ class SessionModel(BaseModel):
     project: str | None = None
     # Set by the plugin that started it: a dialogue's agents are watched only, and don't count towards the limit.
     readonly: bool = False
+    human_input: Literal["normal", "guarded", "locked"] = "normal"
+    human_input_notice: str = ""
     counted: bool = True
     attachable: bool
     cwd: str

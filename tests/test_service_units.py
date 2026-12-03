@@ -33,6 +33,13 @@ def test_tmux_alive_without_process_is_exited():
     assert rows["a-1"]["status"] == "exited" and rows["a-1"]["attachable"]
 
 
+def test_human_input_policy_is_metadata_without_blocking_agent_delivery():
+    record = {"managed": True, "human_input": "guarded", "human_input_notice": "Talk to Paxton"}
+    row = merge_sessions([scan_row("fox", {"session": "fox"})], {"fox": 0}, {"fox": record}, {}, {}, NOW)["fox"]
+    assert row["human_input"] == "guarded" and row["human_input_notice"] == "Talk to Paxton"
+    assert not row["readonly"]
+
+
 def test_tmux_gone_without_process_is_removed():
     assert merge_sessions([], {}, {"a-1": {"managed": True, "status": "running"}}, {}, {}, NOW) == {}
 

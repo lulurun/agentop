@@ -7,9 +7,9 @@ export function searchKey(event: KeyboardEvent): boolean {
 export function searchTarget(target: EventTarget | null): HTMLElement | null {
   const element = target instanceof Element ? target : null;
   const direct = element?.closest<HTMLElement>("[data-search-scope]");
-  if (direct) return direct;
+  if (direct && !direct.closest("[hidden], [aria-hidden='true']")) return direct;
   const area = element?.closest(".tab-group") ?? document.querySelector('.tab-group[data-focused="true"]');
-  return Array.from(area?.querySelectorAll<HTMLElement>("[data-search-scope]") ?? []).find((pane) => pane.getClientRects().length > 0) ?? null;
+  return Array.from(area?.querySelectorAll<HTMLElement>("[data-search-scope]") ?? []).find((pane) => !pane.closest("[hidden], [aria-hidden='true']") && pane.getClientRects().length > 0) ?? null;
 }
 
 export function usePaneSearch(enabled: boolean, restore?: () => void) {

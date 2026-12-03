@@ -10,7 +10,8 @@ import { pluginOf, featuresFor } from "../features";
 import { DetailsPanel } from "./DetailsPanel";
 import { AddServiceDialog } from "./ServiceDialogs";
 import { AppOutdated, ServiceSwitcher, UpdateBadge } from "./ServiceSwitcher";
-import { MainArea } from "./MainArea";
+import { MainArea, selectedSession } from "./MainArea";
+import { inputLocked } from "../inputLock";
 import { SettingsDialog } from "./SettingsDialog";
 import { Sidebar } from "./Sidebar";
 import { GearIcon, ToolbarIcon } from "./icons";
@@ -56,6 +57,7 @@ function runLayoutKey(event: KeyboardEvent) {
   if (!linked) return;
   switch (action.do) {
     case "toggle-input":
+      if (inputLocked(app.activeId, selectedSession(app))) break;
       modeStore.set(modeStore.snapshot() === "bar" ? "terminal" : "bar");
       break;
     case "toggle-left":

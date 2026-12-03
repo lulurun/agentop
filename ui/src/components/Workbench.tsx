@@ -1,8 +1,8 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ServiceClient, Session } from "../api/client";
 import { UI_PLUGINS } from "../plugins/registry";
 import { FileTab, PluginTab } from "../plugins/Slot";
-import { activeConnection, layoutOf, layoutReady, sessionTitle, splitOf, tabSession, useApp } from "../store";
+import { activeConnection, layoutOf, layoutReady, ownerOf, sessionTitle, splitOf, tabSession, useApp } from "../store";
 import { DEFAULT_SPLIT, MAX_SPLIT, MIN_SPLIT, splitAt } from "../sizes";
 import { Splitter } from "./Splitter";
 import { shownAreas, type Area, type Group, type Tab } from "../tabs";
@@ -129,9 +129,27 @@ function TabButton({ feature, tab, area, active }: { feature: FeatureId; tab: Ta
 }
 
 function TabBar({ feature, group, area }: { feature: FeatureId; group: Group; area: Area }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const list = ref.current;
+    if (!list) return;
+    const reveal = () => {
+      const active = list.querySelector<HTMLElement>(".tab[data-active]");
+      if (!active || !list.clientWidth) return;
+      const bounds = list.getBoundingClientRect();
+      const tab = active.getBoundingClientRect();
+      if (tab.left < bounds.left) list.scrollLeft += tab.left - bounds.left;
+      else if (tab.right > bounds.right) list.scrollLeft += tab.right - bounds.right;
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [group.active, group.tabs]);
+
   return (
     <div className="tab-bar">
-      <div className="tab-list" role="tablist" aria-label={area === "left" ? "Left area tabs" : "Right area tabs"}>
+      <div ref={ref} className="tab-list" role="tablist" aria-label={area === "left" ? "Left area tabs" : "Right area tabs"}>
         {group.tabs.map((tab) => (
           <TabButton key={tab.id} feature={feature} tab={tab} area={area} active={tab.id === group.active} />
         ))}
@@ -165,6 +183,27 @@ export interface SessionPaneProps {
  * Each kept terminal holds a WebGL context and a socket, and a browser allows about 16 contexts.
  */
 export const KEEP_SESSIONS = 3;
+
+export const KEEP_FILES = 10;
+
+function FilePanes({ group }: { group: Group }) {
+  const [recent, setRecent] = useState<string[]>([]);
+  const files = group.tabs.filter((tab) => tab.content.kind === "file");
+  const active = files.find((tab) => tab.id === group.active);
+  const alive = recent.filter((id) => files.some((tab) => tab.id === id));
+  const kept = active ? [active.id, ...alive.filter((id) => id !== active.id)].slice(0, KEEP_FILES) : alive;
+  if (kept.length !== recent.length || kept.some((id, index) => id !== recent[index])) setRecent(kept);
+  return kept.map((id) => {
+    const tab = files.find((file) => file.id === id)!;
+    if (tab.content.kind !== "file") return null;
+    const visible = tab.id === active?.id;
+    return (
+      <div key={tab.id} className="tab-pane" data-file-buffer hidden={!visible || undefined} aria-hidden={!visible || undefined}>
+        <FileTab file={tab.content.file} />
+      </div>
+    );
+  });
+}
 
 /** A session kept on the page, and the tab that showed it last. */
 interface Kept {
@@ -204,6 +243,7 @@ function GroupView({
 }) {
   const focusArea = useApp((s) => s.focusArea);
   const closeTab = useApp((s) => s.closeTab);
+  const fileScope = useApp((s) => JSON.stringify(ownerOf(s, feature)));
   const tab = group.tabs.find((t) => t.id === group.active);
   // A plugin tab that stands for a session, as a project's Coordinator, shows that session's terminal while it has one.
   const standsFor = useApp((s) => (tab?.content.kind === "plugin" ? tabSession(s.sessions, tab.content) : undefined));
@@ -255,9 +295,10 @@ function GroupView({
             </div>
           );
         })}
+        <FilePanes key={fileScope} group={group} />
         {tab?.content.kind === "session" || shown
           ? null
-          : tab?.content.kind === "file" ? <FileTab key={tab.id} file={tab.content.file} />
+          : tab?.content.kind === "file" ? null
           : tab?.content.kind === "status" ? <StatusView key={tab.id} onClose={() => closeTab(feature, area, tab.id)} />
           : tab?.content.kind === "start" ? <StartView key={tab.id} />
           : tab?.content.kind === "past" ? <PastSessionView key={tab.id} historyId={tab.content.historyId} onClose={() => closeTab(feature, area, tab.id)} />

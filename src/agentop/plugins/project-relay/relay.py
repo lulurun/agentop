@@ -129,6 +129,8 @@ def ensure_role(project: dict, data: dict, role: str, *, defer_prompt: bool = Fa
     if old_session in live:
         if previous.get("startup_error") or record.get("status") != "running" or not previous.get("ready"):
             raise Conflict(f"Inspect {old_session}; startup is uncertain. Close its tmux session before retrying")
+        if role == "fox":
+            protect_input(name, old_session, "guarded")
         return previous
 
     selection = selected(project, role)
@@ -146,6 +148,8 @@ def ensure_role(project: dict, data: dict, role: str, *, defer_prompt: bool = Fa
     save(name, data)
 
     params = start_params(selection)
+    if role == "fox":
+        protect_input(name, session, "guarded")
     try:
         if can_resume:
             ops.resume_session(tool, resume, project["folder"], label, name=session, project=name, params=params)
@@ -160,6 +164,25 @@ def ensure_role(project: dict, data: dict, role: str, *, defer_prompt: bool = Fa
     entry.update(ready=True, oriented=not defer_prompt)
     save(name, data)
     return entry
+
+
+def protect_input(project: str, session: str, policy: str) -> None:
+    registry.upsert_session(session, {
+        "project": project, "human_input": policy,
+        "human_input_notice": "For new requests, please talk to Paxton.",
+    })
+
+
+def sync_input_policies(project: str, data: dict) -> None:
+    records = registry.load()["sessions"]
+    targets = {item["target"]: "locked" for item in data["deliveries"].values()
+               if item.get("kind") == "brief" and item.get("target") not in ROLE_NAMES}
+    if fox := data["roles"].get("fox", {}).get("session"):
+        targets[fox] = "guarded"
+    for session, policy in targets.items():
+        record = records.get(session, {})
+        if record.get("project") == project and record.get("managed") and record.get("human_input") != policy:
+            protect_input(project, session, policy)
 
 
 def text(value, field: str) -> str:

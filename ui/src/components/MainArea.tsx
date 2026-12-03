@@ -9,6 +9,8 @@ import { activeConnection, currentFeature, ownerOf, selectedId, useActiveClient,
 import { TerminalView } from "../terminal/TerminalView";
 import { pluginOf } from "../features";
 import { Workbench, type SessionPaneProps } from "./Workbench";
+import { useInputLock } from "../inputLock";
+import { InputLock } from "./InputLock";
 
 type Selection = Pick<AppState, "sessions" | "selected" | "activeId" | "features" | "plugins" | "pluginsLoaded" | "scopes">;
 
@@ -225,6 +227,7 @@ function SessionBanner({ session }: { session: Session }) {
 
 /** A session in a tab: its terminal, or why there isn't one. */
 function SessionPane({ session, focused, visible, client, onClose }: SessionPaneProps) {
+  const inputGuard = useInputLock(session);
   const activeId = useApp((s) => s.activeId);
   const settings = useApp((s) => s.settings);
   const loaded = useApp((s) => Object.keys(s.sessions).length > 0);
@@ -276,7 +279,7 @@ function SessionPane({ session, focused, visible, client, onClose }: SessionPane
           focusRequest={focusRequest}
           searchable={focused}
           locked={session.status === "exited"}
-          typing={takers.length === 0}
+          typing={!inputGuard.locked && takers.length === 0}
           onWatchedClick={focusTaker}
           keyboard={keyboard}
           overlay={<ExitedCurtain session={session} />}
@@ -289,7 +292,8 @@ function SessionPane({ session, focused, visible, client, onClose }: SessionPane
           <p>This agent was started outside tmux, so its terminal can't be opened here. Its details are on the right.</p>
         </div>
       ) : null}
-      {showTerminal && <TerminalInputs session={session} onTakeInput={onTakeInput} keyboard={keyboard} />}
+      {showTerminal && session.status === "running" && (inputGuard.locked || inputGuard.unlockable) && <InputLock session={session} guard={inputGuard} />}
+      {showTerminal && !inputGuard.locked && <TerminalInputs session={session} onTakeInput={onTakeInput} keyboard={keyboard} />}
     </>
   );
 }

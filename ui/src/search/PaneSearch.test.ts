@@ -18,6 +18,13 @@ describe("pane search routing", () => {
     expect(searchTarget(document.querySelector("textarea"))).toBe(panes[0]);
     expect(searchTarget(document.body)).toBe(panes[0]);
   });
+  it("skips retained file panes even though they still have layout rectangles", () => {
+    document.body.innerHTML = '<section class="tab-group" data-focused="true"><button>Tab</button><div hidden aria-hidden="true"><div data-search-scope><input></div></div><div data-search-scope></div></section>';
+    const panes = document.querySelectorAll<HTMLElement>("[data-search-scope]");
+    for (const pane of panes) pane.getClientRects = () => [{ width: 20 }] as unknown as DOMRectList;
+    expect(searchTarget(document.querySelector("button"))).toBe(panes[1]);
+    expect(searchTarget(panes[0].querySelector("input"))).toBe(panes[1]);
+  });
 });
 
 describe("visible text matching", () => {

@@ -406,6 +406,9 @@ def test_matching_role_pairs_launch_separate_sessions(local, model_args, model):
     ]
     sessions = registry.load()["sessions"]
     assert sessions[paxton]["managed"] and sessions[fox]["managed"]
+    assert sessions[paxton].get("human_input", "normal") == "normal"
+    assert sessions[fox]["human_input"] == "guarded"
+    assert "Paxton" in sessions[fox]["human_input_notice"]
     assert sessions[paxton]["agent_session_id"] != sessions[fox]["agent_session_id"]
 
 
@@ -456,6 +459,16 @@ def test_relay_worker_lifecycle_with_role_recovery_and_two_selections(local):
     assert task["dispatch"]["revision"] == "P1R1"
     assert local.launches[-1][:3] == ("codex", "proof", "gpt-6-luna")
     worker_session = local.launches[-1].name
+    assert registry.load()["sessions"][worker_session]["human_input"] == "locked"
+    relay_module = import_module('agentop.plugins.project-relay.relay')
+    for target in (original_fox, worker_session):
+        registry.upsert_session(target, {"human_input": None})
+    registry.upsert_session('unrelated-fox', {'project': 'pilot', 'managed': True, 'display_name': 'Fox'})
+    relay_module.sync_input_policies('pilot', relay_module.state('pilot'))
+    guarded = registry.load()['sessions']
+    assert guarded[original_fox]['human_input'] == 'guarded'
+    assert guarded[worker_session]['human_input'] == 'locked'
+    assert 'human_input' not in guarded['unrelated-fox']
     assert task["dispatch"]["selection_reason"] in local.prompts[worker_session]
     assert task["artifact"] in local.prompts[worker_session]
     run(*worker, "--tool", "codex", "--model", "GPT-6-Luna", code=3)

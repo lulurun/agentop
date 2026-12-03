@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useSyncExternalStore, type ComponentType } from "react";
 import { DetailsPanel } from "../../components/DetailsPanel";
-import { selectedSession } from "../../components/MainArea";
 import { Section } from "../../components/Section";
 import { SessionSections } from "../../components/Sidebar";
-import { focusedPastId, useApp } from "../../store";
+import { useApp } from "../../store";
 import type { PluginContext, UiPlugin } from "../types";
 import { NewProject } from "./NewProject";
 import { ProgressViewer } from "./ProgressViewer";
@@ -123,17 +122,9 @@ export function projectFeature(
   }
 
   function Right({ plugin }: { plugin: PluginContext }) {
-    const { projects, chosen } = useProjects(plugin);
+    const { chosen } = useProjects(plugin);
     const service = useApp((s) => s.activeId);
-    const session = useApp(selectedSession);
-    const pastId = useApp(focusedPastId);
-    const openTab = useApp((s) => s.openTab);
-    const entry = chosen && session?.managed && !pastId && session.project === chosen && session.display_name === roleName && projects?.some((p) => p.name === chosen) && (
-      <button type="button" onClick={() => openTab({ kind: "plugin", plugin: plugin.id, view: "progress", key: chosen }, "right", "tab")}>
-        Progress Viewer
-      </button>
-    );
-    return <><DetailsPanel actions={entry} />{Status && chosen && <Status key={`${service}/${chosen}`} plugin={plugin} />}</>;
+    return <><DetailsPanel />{Status && chosen && <Status key={`${service}/${chosen}`} plugin={plugin} />}</>;
   }
 
   return {

@@ -59,3 +59,7 @@ git diff --check
 The focused run passed 135 tests. The backend regression run passed 835 tests with the generated schema check excluded. The schema check independently failed on an untouched archive of `fe4a554` because the checked-in OpenAPI version is `2.15.0` and the generator reports `2.17.0`.
 
 The twenty-action harness uses simulated lifecycle hooks and a synthetic terminal. The raw tmux submission test runs on a private tmux server. A real-model lifecycle pilot remains unverified. No live service was restarted or deployed and no live session was cleared manually. Unknown outcomes can require owner inspection if neither clear evidence nor a restoration receipt appears. Automated continuation requires the original verifiable Fox process and an unattached terminal for writes. The reset records contain lifecycle IDs and timestamps for M4A2.
+
+## Human input
+
+Talk to Paxton for new requests. Fox starts with its input bar locked; use its explicit unlock switch only when direct input is needed, and relock it afterwards. Workers always remain locked. These UI guards do not interrupt Relay task delivery, reports, or recovery. Existing role and Worker records receive the policy when the service starts or reconciles Relay.

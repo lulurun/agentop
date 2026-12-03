@@ -1,5 +1,3 @@
-import type { Session } from "../../api/client";
-
 export interface Round {
   round: number;
   sent_at?: number | null;
@@ -118,19 +116,6 @@ export function formatBytes(bytes: number): string {
 export function progressPath(project: string, generation: number | null): string {
   const path = `/projects/${encodeURIComponent(project)}/progress`;
   return generation ? `${path}?generation=${generation}` : path;
-}
-
-/** The selected session is the chosen project's own Coordinator, and no History tab is focused. */
-export function isProjectCoordinator(
-  session: Session | undefined,
-  chosen: string | undefined,
-  projects: { name: string }[] | null,
-  pastId: string | undefined,
-): session is Session {
-  return Boolean(
-    session && chosen && !pastId && session.managed && session.display_name === "Coordinator"
-      && session.project === chosen && projects?.some((p) => p.name === chosen),
-  );
 }
 
 /** Which direction the viewer shows: the current one while following it, else the one picked. */

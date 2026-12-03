@@ -134,6 +134,7 @@ function InputBar({ session, plugin, terminal }: { session: Session; plugin: Plu
   const [phase, setPhase] = useState<Phase>({ name: "idle" });
   // Bumped when a check is skipped or dropped, so its late answer is ignored.
   const checkRun = useRef(0);
+  useEffect(() => () => { checkRun.current++; }, []);
   const primary = useRef<HTMLButtonElement>(null);
   // ^B pressed: the next text or key goes to tmux after its prefix, through the terminal.
   const [prefix, setPrefix] = useState(false);

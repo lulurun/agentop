@@ -65,6 +65,8 @@ def _base_row(session_id: str, record: dict, tmux_sessions: dict[str, int]) -> d
         "managed": bool(record.get("managed") or record.get("status")),
         "project": record.get("project"),
         "readonly": bool(record.get("readonly")),
+        "human_input": record.get("human_input", "normal"),
+        "human_input_notice": record.get("human_input_notice", ""),
         "counted": record.get("counted", True) is not False,
         "attachable": attached is not None,
         "cwd": record.get("cwd") or "",

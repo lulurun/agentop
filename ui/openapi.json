@@ -1516,6 +1516,21 @@
             ],
             "title": "Error"
           },
+          "human_input": {
+            "default": "normal",
+            "enum": [
+              "normal",
+              "guarded",
+              "locked"
+            ],
+            "title": "Human Input",
+            "type": "string"
+          },
+          "human_input_notice": {
+            "default": "",
+            "title": "Human Input Notice",
+            "type": "string"
+          },
           "id": {
             "title": "Id",
             "type": "string"

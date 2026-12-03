@@ -6,6 +6,7 @@ import { useActiveClient, useApp } from "../store";
 import { ReloadIcon } from "./icons";
 import { Section } from "./Section";
 import type { FileRef } from "../tabs";
+import { useFileTree } from "../fileTree";
 
 /**
  * A file in a list. With a file viewer enabled it opens in a tab in the right
@@ -36,7 +37,10 @@ export function FileRow({ file, absolute, children }: { file: FileRef | null; ab
 type Tree = "workdir" | "memory";
 
 function Node({ sessionId, tree, entry, root, version }: { sessionId: string; tree: Tree; entry: FileEntry; root: string; version: number }) {
-  const [open, setOpen] = useState(false);
+  const connection = useApp((s) => s.activeId);
+  const key = JSON.stringify([connection, sessionId, tree, root, entry.path]);
+  const open = useFileTree((s) => s.open.has(key));
+  const toggle = useFileTree((s) => s.toggle);
 
   if (!entry.is_dir) {
     return (
@@ -50,7 +54,7 @@ function Node({ sessionId, tree, entry, root, version }: { sessionId: string; tr
   }
   return (
     <li>
-      <button type="button" className="file-row" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button type="button" className="file-row" aria-expanded={open} onClick={() => toggle(key)}>
         <span className="file-glyph" aria-hidden="true">{open ? "−" : "+"}</span>
         <span>{entry.name}</span>
       </button>
