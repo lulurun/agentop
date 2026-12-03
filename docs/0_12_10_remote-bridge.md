@@ -1,5 +1,7 @@
 # Remote bridge
 
+This page describes the v2.18 server-bridge implementation. Its proposed replacement, including a core frontend library and lazily loaded Remote Send and Projects extensions, is in [Frontend library design](0_03_01_frontend-sdk.md).
+
 Remote bridge is an opt-in source-service plugin for `agentop remote`: a managed source session can ask its current browser or desktop client to discover and send a prompt to another saved connection. Enable `remote-bridge` in the source service's Status plugins. The shipped `remote-send` skill teaches agents this workflow; `agentop serve` installs shipped skills as described in [skills](../src/agentop/skills/README.md). Local `agentop send` and the `handoff` skill still work independently.
 
 ## Availability and routing

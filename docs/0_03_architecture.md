@@ -1,5 +1,7 @@
 # Architecture
 
+The proposed core frontend library and client-owned Remote Send replacement are specified in [Frontend library design](0_03_01_frontend-sdk.md). That proposal is under review; the sections below describe the shipped implementation.
+
 ## 1 Overview
 
 agentop has two parts: the core, which detects and manages agent sessions and serves the app and its API, and plugins, which add features on top (Projects, Dialogues, Waiting for input, the File viewer, Memory, Email code, the Input bar). Why it is built this way is in [0_00_design.md](0_00_design.md).
