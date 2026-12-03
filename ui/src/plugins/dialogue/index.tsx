@@ -13,6 +13,7 @@ import {
   openFile,
   openWizard,
   refreshDialogues,
+  registerSessions,
   selectDialogue,
   splitKey,
   useCurrentDialogue,
@@ -543,6 +544,7 @@ function fileLabel(viewKey: string): string {
 }
 
 export const plugin: UiPlugin = {
+  registerSessions,
   feature: {
     label: "Dialogues",
     projects: true,

@@ -137,6 +137,7 @@ export function projectFeature(
   }
 
   return {
+    registerSessions: state.registerSessions,
     feature: {
       label,
       views: {

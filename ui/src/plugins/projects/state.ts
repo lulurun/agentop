@@ -1,7 +1,7 @@
 /** The Projects feature's shared state: its listing, opening a project, and the Project creation buffer. */
 import { create } from "zustand";
 import type { Session } from "../../api/client";
-import { layoutIn, useApp, type ViewOwner } from "../../store";
+import { layoutIn, refreshSessionRegistry, useApp, type ViewOwner } from "../../store";
 import type { TabContent } from "../../tabs";
 import type { PluginContext } from "../types";
 
@@ -40,11 +40,20 @@ export function projectState(PLUGIN_ID: string, roleName: string) {
           applied.set(service, request);
           byService.set(service, projects);
           listeners.forEach((l) => l());
+          refreshSessionRegistry();
         }
         return projects;
       },
     };
   })();
+
+  function registerSessions(hostId: string, sessions: Record<string, Session>) {
+    const projects = new Set(listing.snapshot(hostId)?.map((project) => project.name));
+    return Object.values(sessions)
+      .filter((session) => session.managed && session.attachable && !!session.project && projects.has(session.project))
+      .map((session) => ({ hostId, sessionId: session.id, name: session.display_name,
+        where: PLUGIN_ID === "projects" ? "Projects" : "Project Relay", project: session.project! }));
+  }
 
   const coordinatorTab = (project: string): TabContent => ({ kind: "plugin", plugin: PLUGIN_ID, view: "coordinator", key: project });
 
@@ -115,7 +124,7 @@ export function projectState(PLUGIN_ID: string, roleName: string) {
     return ["codex", "claude"].find((t) => installed.includes(t)) ?? installed[0] ?? "";
   }
 
-  return { FEATURE, PLUGIN_ID, CREATOR, isCreator, NAME_PATTERN, listing, coordinatorTab, coordinatorOf, openProject, EMPTY_DRAFT, useDrafts, updateDraft, openCreator, preferredTool };
+  return { registerSessions, FEATURE, PLUGIN_ID, CREATOR, isCreator, NAME_PATTERN, listing, coordinatorTab, coordinatorOf, openProject, EMPTY_DRAFT, useDrafts, updateDraft, openCreator, preferredTool };
 }
 
-export const { FEATURE, PLUGIN_ID, CREATOR, isCreator, NAME_PATTERN, listing, coordinatorTab, coordinatorOf, openProject, EMPTY_DRAFT, useDrafts, updateDraft, openCreator, preferredTool } = projectState("projects", "Coordinator");
+export const { registerSessions, FEATURE, PLUGIN_ID, CREATOR, isCreator, NAME_PATTERN, listing, coordinatorTab, coordinatorOf, openProject, EMPTY_DRAFT, useDrafts, updateDraft, openCreator, preferredTool } = projectState("projects", "Coordinator");

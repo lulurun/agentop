@@ -20,6 +20,7 @@ import { UI_PLUGINS } from "./plugins/registry";
 import { FIXED_PROJECT, isKnownFeature, isProjectFeature, isStaleTab, pluginOf, featuresFor, type FeatureId } from "./features";
 import { defaultView, fromFile, LayoutSync, sameView, toFile, withoutSizes, type ProjectView } from "./layoutfile";
 import { createAgentop, type SessionRef, type SessionView, type Snapshot, type SnapshotState } from "./sdk";
+import { TmuxSessionRegistry } from "./sessionRegistry";
 import { clampSide, clampSplit, readSide, readSplit } from "./sizes";
 
 const DEFAULT_PROJECT = "default";
@@ -1646,6 +1647,8 @@ export const useApp = create<AppState>((set, get) => {
   };
 });
 
+const tmuxSessions = new TmuxSessionRegistry();
+
 export const agentop = createAgentop(
   () => {
     const { connections, connectionViews } = useApp.getState();
@@ -1658,7 +1661,7 @@ export const agentop = createAgentop(
   },
   (id): Snapshot<SessionView> => {
     const view = useApp.getState().connectionViews.get(id) ?? EMPTY_VIEW;
-    const items = sortedSessions(view.sessions).filter((session) => session.managed).map((session): SessionView => {
+    const items = sortedSessions(view.sessions).filter((session) => session.managed && session.attachable).map((session): SessionView => {
       const running = session.status === "running";
       return Object.freeze({
         hostId: id,
@@ -1672,4 +1675,51 @@ export const agentop = createAgentop(
     });
     return Object.freeze({ state: view.sessionState, updatedAt: view.updatedAt, items: Object.freeze(items) });
   },
+  tmuxSessions,
 );
+
+const registeredViews = new Map<string, { view: ConnectionView; dispose: (() => void)[] }>();
+
+export function refreshSessionRegistry(force = true): void {
+  const { connectionViews } = useApp.getState();
+  for (const [hostId, previous] of registeredViews) {
+    if (!connectionViews.has(hostId)) {
+      previous.dispose.forEach((dispose) => dispose());
+      registeredViews.delete(hostId);
+      tmuxSessions.reconcile(hostId, { state: "disconnected", items: [], updatedAt: null });
+    }
+  }
+  for (const [hostId, view] of connectionViews) {
+    const previous = registeredViews.get(hostId);
+    if (!force && previous?.view === view) continue;
+    previous?.dispose.forEach((dispose) => dispose());
+    const dispose: (() => void)[] = [];
+    const snapshot = agentop.getSessions(hostId);
+    tmuxSessions.reconcile(hostId, snapshot, new Map(Object.values(view.sessions).map((session) => [session.id, session.created_at])));
+    if (snapshot.state !== "disconnected") {
+      for (const session of Object.values(view.sessions)) {
+        if (session.managed && session.attachable && (session.project ?? DEFAULT_PROJECT) === DEFAULT_PROJECT) {
+          dispose.push(tmuxSessions.register({ hostId, sessionId: session.id, name: session.display_name, where: "Sessions" }));
+        }
+      }
+      for (const info of view.plugins) {
+        if (info.state !== "enabled") continue;
+        const pluginEntries: (() => void)[] = [];
+        try {
+          const registrations = UI_PLUGINS[info.id]?.registerSessions?.(hostId, view.sessions) ?? [];
+          for (const entry of registrations) {
+            if (entry.hostId === hostId && view.sessions[entry.sessionId]?.attachable) pluginEntries.push(tmuxSessions.register(entry));
+          }
+          dispose.push(...pluginEntries);
+        } catch {
+          pluginEntries.forEach((unregister) => unregister());
+        }
+      }
+    }
+    registeredViews.set(hostId, { view, dispose });
+  }
+}
+
+useApp.subscribe((state, previous) => {
+  if (state.connectionViews !== previous.connectionViews) refreshSessionRegistry(false);
+});

@@ -1,6 +1,11 @@
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import type { Session } from "../../api/client";
+import { useApp } from "../../store";
+import type { PluginClient } from "../types";
 import { describe, expect, it } from "vitest";
 import { moveToOther, pinnedLayout, type Layout } from "../../tabs";
-import { agentTab, dialogueOf, fileTab, showAgents, splitKey } from "./state";
+import { agentTab, dialogueOf, fileTab, registerSessions, showAgents, splitKey, useDialogueList } from "./state";
 import { fieldLabel } from "./NewDialogue";
 
 const home = () => pinnedLayout({ kind: "plugin", plugin: "dialogue", view: "dialogues" });
@@ -53,4 +58,28 @@ describe("the wizard's field labels", () => {
     expect(fieldLabel("acceptance_criteria")).toBe("Acceptance criteria");
     expect(fieldLabel("title")).toBe("Title");
   });
+});
+
+it("registers the dialogue's known agents under its own prefix using normal UI loading", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const previous = useApp.getState().activeId;
+  useApp.setState({ activeId: "dialogue-host" });
+  const client = { get: async () => [{ id: "debate", name_a: "Alice", name_b: "Bob", session_a: "a", session_b: "b" }] } as unknown as PluginClient;
+  function List() { useDialogueList(client); return null; }
+  const element = document.createElement("div");
+  const root = createRoot(element);
+  try {
+    await act(async () => root.render(createElement(List)));
+    const sessions = { a: { id: "a", managed: true, attachable: true, readonly: true }, b: { id: "b", managed: true, attachable: true, readonly: true }, c: { id: "c", managed: true, project: "debate", display_name: "Coordinator", attachable: true } } as unknown as Record<string, Session>;
+    expect(registerSessions("dialogue-host", sessions)).toEqual([
+      { hostId: "dialogue-host", sessionId: "a", name: "Alice", where: "Dialogue", project: "debate" },
+      { hostId: "dialogue-host", sessionId: "b", name: "Bob", where: "Dialogue", project: "debate" },
+      { hostId: "dialogue-host", sessionId: "c", name: "Coordinator", where: "Dialogue", project: "debate" },
+    ]);
+    expect(registerSessions("another-host", sessions)).toEqual([]);
+    expect(registerSessions("dialogue-host", {})).toEqual([]);
+  } finally {
+    act(() => root.unmount());
+    useApp.setState({ activeId: previous });
+  }
 });

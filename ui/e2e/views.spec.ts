@@ -125,6 +125,14 @@ test("history is under the active sessions: filtered, opened, deleted, and resum
   await expect(features(page).getByRole("button", { name: "History" })).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Active sessions" })).toContainText("0/20");
   await expect(pastRows(page)).toHaveText(["docs", "fix-login", "scratch"]);
+  await expect.poll(() => page.evaluate(() => {
+    const host = window.agentop.getHosts().find((host) => host.connected)!;
+    return window.agentop.getSessions(host.id).state;
+  })).toBe("ready");
+  expect(await page.evaluate(() => {
+    const host = window.agentop.getHosts().find((host) => host.connected)!;
+    return ["docs", "fix-login", "scratch"].map((name) => window.agentop.getSession(host.id, name));
+  })).toEqual([undefined, undefined, undefined]);
   const history = page.getByRole("region", { name: "History" });
   await history.getByLabel("CLI").selectOption("codex");
   await expect(pastRows(page)).toHaveText(["docs"]);
@@ -308,6 +316,11 @@ test("the New dialogue wizard asks for every field, then starts two agents watch
   // Both agents run, but the session list leaves them out. (It may list agents running elsewhere on this machine.)
   const agents = s.tmux("list-sessions", "-F", "#{session_name}").split("\n").filter((name) => /^dia[0-9a-f]{4}[ab]/.test(name));
   expect(agents).toHaveLength(2);
+  const agentNames = await page.locator(".dialogue-agent .viewer-bar strong").allTextContents();
+  await expect.poll(() => page.evaluate(({ folder, names }) => {
+    const host = window.agentop.getHosts().find((host) => host.connected)!;
+    return names.map((name) => window.agentop.getSession(host.id, name, { where: "Dialogue", project: folder })?.writable);
+  }, { folder, names: agentNames })).toEqual([false, false]);
   await features(page).getByRole("button", { name: "Sessions" }).click();
   await expect(page.getByRole("navigation", { name: "Sessions", exact: true })).toBeVisible();
   await expect(page.locator(".session-row", { hasText: /dia[0-9a-f]{4}[ab]/ })).toHaveCount(0);

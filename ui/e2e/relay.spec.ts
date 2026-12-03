@@ -53,6 +53,10 @@ test("Relay gating, independent creation, Paxton-first browsing, progress and ex
   await expect(page.getByTestId("terminal")).toContainText("got: You are Paxton", { timeout: 45_000 });
   expect(Object.values(sessions(s)).map((r) => r.display_name)).toEqual(["Paxton"]);
   const paxton = Object.keys(sessions(s))[0];
+  await expect.poll(() => page.evaluate(() => {
+    const host = window.agentop.getHosts().find((host) => host.connected)!;
+    return window.agentop.getSession(host.id, "Paxton", { where: "Project Relay", project: "pilot" })?.sessionId;
+  })).toBe(paxton);
   await expect(left(page).getByRole("navigation", { name: "Sessions", exact: true })).toContainText("Paxton");
   await expect(page.getByRole("complementary", { name: "Right panel" })).toContainText("gpt-6.2-sol");
   await expect(page.getByText("No track yet.", { exact: true })).toBeVisible();
@@ -90,6 +94,10 @@ test("Relay gating, independent creation, Paxton-first browsing, progress and ex
   expect(disabled.ok()).toBeTruthy();
   await expect(page.getByRole("navigation", { name: "Features" }).getByRole("button", { name: "Project Relay", exact: true })).toHaveCount(0);
   expect((await page.request.get(`${s.url}/api/v2/plugins/project-relay/projects`, { headers })).status()).toBe(404);
+  await expect.poll(() => page.evaluate(() => {
+    const host = window.agentop.getHosts().find((host) => host.connected)!;
+    return window.agentop.getSession(host.id, "Paxton", { where: "Project Relay", project: "pilot" });
+  })).toBeUndefined();
 });
 
 test("Relay narrow-screen creation submits from selects and keeps independent role defaults", async ({ page }, info) => {

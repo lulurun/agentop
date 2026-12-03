@@ -56,3 +56,24 @@ it("publishes a creation refresh while a subsequent refresh is still pending", a
   pending[1]([{ name: "pilot" } as Project]);
   await next;
 });
+
+it("registers only each owner's loaded tmux sessions with its scope and project", async () => {
+  const projects = projectState("projects", "Coordinator");
+  const relay = projectState("project-relay", "Paxton");
+  const context = (name: string) => ({ client: { get: async () => [{ name }] } }) as unknown as PluginContext;
+  const rows = {
+    c: { id: "c", project: "xyz", display_name: "Coordinator", managed: true, attachable: true },
+    p: { id: "p", project: "pilot", display_name: "Paxton", managed: true, attachable: true },
+    h: { id: "h", project: "xyz", display_name: "Gone", managed: true, attachable: false },
+  } as unknown as Record<string, Session>;
+  expect(projects.registerSessions("host", rows)).toEqual([]);
+  await projects.listing.load(context("xyz"), "host");
+  await relay.listing.load(context("pilot"), "host");
+  expect(projects.registerSessions("host", rows)).toEqual([
+    { hostId: "host", sessionId: "c", name: "Coordinator", where: "Projects", project: "xyz" },
+  ]);
+  expect(relay.registerSessions("host", rows)).toEqual([
+    { hostId: "host", sessionId: "p", name: "Paxton", where: "Project Relay", project: "pilot" },
+  ]);
+  expect(projects.registerSessions("other-host", rows)).toEqual([]);
+});

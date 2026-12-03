@@ -31,7 +31,7 @@ from agentop import launcher, oneshot
 from agentop.conversation import Reader
 from agentop.paths import state_dir
 from agentop.results import SavedSession, StartFailed, StartResult
-from agentop.tmux import PromptPane, Session
+from agentop.tmux import Session
 
 ProgressCallback = Callable[[str], None]
 
@@ -122,18 +122,11 @@ class AgentCli:
     # The flag that gives the agent another directory to work in (a project's folder), if it has one.
     add_dir_flag: str | None = None
 
-    def deliver(self, session: str, text: str, *, prepare: Callable[[], PromptPane] | None = None) -> None:
-        """Queue a bracketed paste and Enter, optionally pinning them to a revalidated pane."""
+    def deliver(self, session: str, text: str) -> None:
+        """Queue a bracketed paste and Enter."""
         with typing(session):
-            if prepare is None:
-                Session.leave_mode(session)
-                self.send_text(session, text)
-            else:
-                pane = prepare()
-                pane.leave_mode()
-                pane.paste(text)
-                self.settle_paste(text)
-                pane.enter()
+            Session.leave_mode(session)
+            self.send_text(session, text)
 
     def send_text(self, session: str, text: str) -> None:
         """Paste and submit, sending no Enter if the paste failed."""

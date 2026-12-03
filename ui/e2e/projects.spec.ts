@@ -307,6 +307,11 @@ test("every project keeps a Coordinator tab on the left and a Progress tab on th
   await make("alpha");
   await expect(page.locator('[data-testid="terminal"]:visible')).toContainText("fake agent ready", { timeout: 45_000 });
   await expect(areaTabs(page, "Left")).toHaveText(["Coordinator: alpha"]);
+  await expect.poll(() => page.evaluate(() => {
+    const host = window.agentop.getHosts().find((host) => host.connected)!;
+    const registered = window.agentop.getSession(host.id, "Coordinator", { where: "Projects", project: "alpha" });
+    return { scoped: registered?.name, default: window.agentop.getSession(host.id, "Coordinator")?.sessionId };
+  })).toEqual({ scoped: "Coordinator", default: undefined });
   await expect(areaTabs(page, "Right")).toHaveText(["Progress: alpha"]);
   await expect(page.locator(".progress-viewer")).toBeVisible();
   // The Coordinator tab selects its session for Details.

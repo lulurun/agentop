@@ -1,3 +1,6 @@
+import { TmuxSessionRegistry, type RegisteredSession, type SessionRegistration, type SessionScope } from "./sessionRegistry";
+export type { RegisteredSession, SessionRegistration, SessionScope } from "./sessionRegistry";
+
 export type SnapshotState = "ready" | "not_loaded" | "stale" | "disconnected";
 
 export interface Snapshot<T> {
@@ -30,6 +33,8 @@ export interface AgentopClient {
   readonly apiVersion: 1;
   getHosts(): readonly HostView[];
   getSessions(host: string): Snapshot<SessionView>;
+  getSession(host: string, name: string, scope?: SessionScope): RegisteredSession | undefined;
+  register(entry: SessionRegistration): () => void;
 }
 
 export class HostLookupError extends Error {
@@ -53,10 +58,23 @@ export function resolveHost(hosts: readonly HostView[], selector: string): HostV
 export function createAgentop(
   readHosts: () => readonly HostView[],
   readSessions: (id: string) => Snapshot<SessionView>,
+  registry = new TmuxSessionRegistry(),
 ): AgentopClient {
   return Object.freeze({
     apiVersion: 1,
     getHosts: readHosts,
+    register(entry: SessionRegistration) {
+      const id = resolveHost(readHosts(), entry.hostId).id;
+      const snapshot = readSessions(id);
+      if (snapshot.state !== "ready" || !snapshot.items.some((item) => item.sessionId === entry.sessionId)) {
+        throw new Error(`Session ${id}/${entry.sessionId} is unavailable`);
+      }
+      return registry.register({ ...entry, hostId: id });
+    },
+    getSession(host: string, name: string, scope: SessionScope = {}) {
+      const id = resolveHost(readHosts(), host).id;
+      return registry.getSession(id, name, scope, readSessions(id));
+    },
     getSessions: (host: string) => readSessions(resolveHost(readHosts(), host).id),
   });
 }

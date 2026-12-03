@@ -5,7 +5,7 @@
  */
 import { useEffect } from "react";
 import { create } from "zustand";
-import { activeClient, isShown, layoutIn, layoutOf, ownerOf, useApp, type ViewOwner } from "../../store";
+import { activeClient, isShown, layoutIn, layoutOf, ownerOf, refreshSessionRegistry, useApp, type ViewOwner } from "../../store";
 import type { Session } from "../../api/client";
 import { areasOf, focusArea, focusedTab, open, type Layout, type TabContent } from "../../tabs";
 import type { PluginClient } from "../types";
@@ -103,14 +103,30 @@ interface DialogueState {
 
 export const useDialogues = create<DialogueState>(() => ({ items: null, selected: null }));
 
+const registeredDialogues = new Map<string, DialogueSummary[]>();
+
+export function registerSessions(hostId: string, sessions: Record<string, Session>) {
+  return (registeredDialogues.get(hostId) ?? []).flatMap((dialogue) => Object.values(sessions)
+    .filter((session) => session.managed && session.attachable
+      && (session.project === dialogue.id || session.id === dialogue.session_a || session.id === dialogue.session_b))
+    .map((session) => ({ hostId, sessionId: session.id, where: "Dialogue", project: dialogue.id,
+      name: session.id === dialogue.session_a ? dialogue.name_a
+        : session.id === dialogue.session_b ? dialogue.name_b : session.display_name })));
+}
+
 let watchers = 0;
 let timer: ReturnType<typeof setInterval> | undefined;
 let polled: PluginClient | null = null;
 
 export async function refreshDialogues(client: PluginClient): Promise<void> {
+  const hostId = useApp.getState().activeId;
   const items = await client.get<DialogueSummary[]>("/dialogues").catch(() => null);
   // A reply for a service the app has since left is dropped.
-  if (items && client === polled) useDialogues.setState({ items });
+  if (items && client === polled && hostId === useApp.getState().activeId) {
+    useDialogues.setState({ items });
+    registeredDialogues.set(hostId, items);
+    refreshSessionRegistry();
+  }
 }
 
 /** The dialogues on the service, kept fresh while a component using this is mounted. */

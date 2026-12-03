@@ -1,6 +1,6 @@
 # Architecture
 
-The proposed core frontend library and client-owned Remote Send replacement are specified in [Frontend library design](0_03_01_frontend-sdk.md). That proposal is under review; the sections below describe the shipped implementation.
+The core frontend library and shared tmux-session registry are described in [Frontend SDK](0_03_01_frontend-sdk.md). The server Remote Bridge has been removed; its client-owned replacement is pending.
 
 ## 1 Overview
 

@@ -1,4 +1,5 @@
 import type { ComponentType } from "react";
+import type { SessionRegistration } from "../sdk";
 import type { ClientToken, PluginInfo, Session } from "../api/client";
 import type { FileRef } from "../tabs";
 
@@ -94,6 +95,7 @@ export interface PluginFeature {
  * manifest names that slot.
  */
 export interface UiPlugin {
+  registerSessions?(hostId: string, sessions: Record<string, Session>): readonly SessionRegistration[];
   sessionBadge?: ComponentType<{ session: Session; plugin: PluginContext }>;
   feature?: PluginFeature;
   /**

@@ -271,8 +271,16 @@ test("an agent exit curtains the terminal and offers to close the session", asyn
   await page.waitForTimeout(500);
   await expect(terminalText(page)).not.toContainText("leaked-through");
 
+  await expect.poll(() => page.evaluate(() => {
+    const host = window.agentop.getHosts().find((host) => host.connected)!;
+    return window.agentop.getSession(host.id, "demo")?.running;
+  })).toBe(false);
   await page.getByRole("button", { name: "Close session" }).click();
   await expect(row(page, "demo")).toBeHidden();
+  await expect.poll(() => page.evaluate(() => {
+    const host = window.agentop.getHosts().find((host) => host.connected)!;
+    return window.agentop.getSession(host.id, "demo");
+  })).toBeUndefined();
 });
 
 test("stop ends the session and leaves the rest of the app working", async ({ page }) => {

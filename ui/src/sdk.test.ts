@@ -112,6 +112,7 @@ describe("UI-backed agentop v1", () => {
     socket("a").snapshot(
       session("Builder"),
       session("Watcher", { id: "watched", readonly: true, project: "another-project" }),
+      session("No terminal", { id: "notmux", attachable: false }),
       session("Unmanaged", { id: "outside", managed: false, ai_title: "Private external conversation" }),
     );
     await flushEvents();
@@ -124,7 +125,7 @@ describe("UI-backed agentop v1", () => {
     const unsubscribe = useApp.subscribe(listener);
     try {
       expect(agentop.apiVersion).toBe(1);
-      expect(Object.keys(agentop).sort()).toEqual(["apiVersion", "getHosts", "getSessions"]);
+      expect(Object.keys(agentop).sort()).toEqual(["apiVersion", "getHosts", "getSession", "getSessions", "register"]);
       expect(currentFeature(app())).toBe("sessions");
       expect(app().plugins).toEqual([]);
       expect(app().pluginsLoaded).toBe(true);
@@ -156,6 +157,43 @@ describe("UI-backed agentop v1", () => {
     } finally {
       unsubscribe();
     }
+  });
+
+  it("looks up registered names by scope and removes closed, renamed and replaced sessions", async () => {
+    await start(connection("a", { alias: "Desk" }));
+    socket("a").onopen?.();
+    socket("a").snapshot(session("Builder"), session("Builder", { id: "project-worker", project: "xyz" }));
+    await flushEvents();
+    expect(agentop.getSession("Desk", "Builder")).toMatchObject({ sessionId: "same", where: "Sessions", project: null });
+    expect(agentop.getSession("Desk", "Builder", { where: "Sessions" })).toEqual(agentop.getSession("Desk", "Builder"));
+    expect(agentop.getSession("Desk", "Builder", { where: "Projects", project: "xyz" })).toBeUndefined();
+    const unregister = agentop.register({ hostId: "a", sessionId: "project-worker", name: "Builder", where: "Projects", project: "xyz" });
+    expect(agentop.getSession("a", "Builder", { where: "Projects", project: "xyz" })).toMatchObject({ sessionId: "project-worker" });
+    const counts = [request.mock.calls.length, openSocket.mock.calls.length];
+    agentop.getSession("Desk", "Builder");
+    agentop.getSession("Desk", "Builder", { where: "Projects", project: "xyz" });
+    expect([request.mock.calls.length, openSocket.mock.calls.length]).toEqual(counts);
+
+    socket("a").message({ type: "session.removed", id: "project-worker" });
+    await flushEvents();
+    expect(agentop.getSession("a", "Builder", { where: "Projects", project: "xyz" })).toBeUndefined();
+    socket("a").message({ type: "session.upserted", session: session("Replacement", { id: "project-worker", project: "xyz", created_at: 99 }) });
+    await flushEvents();
+    expect(agentop.getSession("a", "Builder", { where: "Projects", project: "xyz" })).toBeUndefined();
+    unregister();
+
+    socket("a").message({ type: "session.upserted", session: session("Renamed") });
+    await flushEvents();
+    expect(agentop.getSession("a", "Builder")).toBeUndefined();
+    expect(agentop.getSession("a", "Renamed")).toMatchObject({ sessionId: "same" });
+    agentop.register({ hostId: "a", sessionId: "same", name: "Old role", where: "Custom" });
+    socket("a").snapshot(session("Reused ID", { created_at: 100 }));
+    await flushEvents();
+    expect(agentop.getSession("a", "Old role", { where: "Custom" })).toBeUndefined();
+    socket("a").close();
+    expect(() => agentop.getSession("a", "Reused ID")).toThrow("stale");
+    await app().signOut();
+    expect(() => agentop.getSession("a", "Reused ID")).toThrow("disconnected");
   });
 
   it("lets a slow host finish in the background and keeps duplicate IDs scoped through switching and rename", async () => {
