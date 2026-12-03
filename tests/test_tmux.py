@@ -1,9 +1,14 @@
+import asyncio
+import os
+import pty
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
 from agentop import agentclis, tmux
-from agentop.tmux import CapturePane, PasteError, Session
+from agentop.agentclis.base import recent_owner_input, typing
+from agentop.service import terminal
+from agentop.tmux import CapturePane, PasteError, PromptDeferred, Session
 
 
 def _new(name):
@@ -197,3 +202,82 @@ def test_pinned_clear_submits_literal_slash_and_enter_only_to_ready_pane(tmux_se
             break
         tmux.subprocess.run(["sleep", "0.05"])
     assert out.read_bytes() == b"/clear\rdone"
+
+
+def test_relay_terminal_writes_with_viewers_and_serializes_browser_keys(tmux_server, tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTOP_HOME", str(tmp_path / "agentop"))
+    script, out = tmp_path / "raw.py", tmp_path / "raw.out"
+    script.write_text(READ_RAW)
+    _new("fox")
+    Session.send_keys("fox", f"python3 {script} {out}", "Enter")
+
+    async def eventually(check):
+        async with asyncio.timeout(5):
+            while not (result := check()):
+                await asyncio.sleep(0.02)
+            return result
+
+    class Socket:
+        def __init__(self):
+            self.input = asyncio.Queue()
+            self.received_keys = asyncio.Event()
+
+        async def receive(self):
+            frame = await self.input.get()
+            if "bytes" in frame:
+                self.received_keys.set()
+            return frame
+
+        async def send_bytes(self, data):
+            pass
+
+        async def send_text(self, data):
+            pass
+
+    async def scenario():
+        browser, viewer = Socket(), Socket()
+        pane = await eventually(lambda: tmux.PromptPane.active("fox", lambda: True))
+        bridges = [asyncio.create_task(terminal.bridge(browser, "fox", 80, 24)),
+                   asyncio.create_task(terminal.bridge(viewer, "fox", 80, 24, read_only=True))]
+        try:
+            await eventually(lambda: Session.list_all()["fox"] == 2)
+            with typing("fox"):
+                guarded = pane.for_relay("fox")
+                assert guarded.browser_attached
+                master, slave = pty.openpty()
+                try:
+                    native = await asyncio.create_subprocess_exec(
+                        *tmux.argv("attach-session", "-t", "=fox"), stdin=slave, stdout=slave, stderr=slave,
+                        env={**os.environ, "TERM": "xterm-256color"}, start_new_session=True,
+                    )
+                    try:
+                        await eventually(lambda: Session.list_all()["fox"] == 3)
+                        with pytest.raises(PromptDeferred, match="attachments changed"):
+                            guarded.clear_context()
+                        with pytest.raises(PromptDeferred, match="outside Agentop"):
+                            pane.for_relay("fox")
+                    finally:
+                        native.terminate()
+                        await native.wait()
+                finally:
+                    os.close(slave)
+                    os.close(master)
+                await eventually(lambda: Session.list_all()["fox"] == 2)
+
+                browser.input.put_nowait({"type": "websocket.receive", "bytes": b"done"})
+                await asyncio.wait_for(browser.received_keys.wait(), 5)
+                assert not recent_owner_input("fox", 5)
+                assert not out.exists()
+                guarded = pane.for_relay("fox")
+                guarded.clear_context()
+                guarded.paste("recover\nnext")
+                guarded.enter()
+            await eventually(out.exists)
+            assert recent_owner_input("fox", 5)
+            assert out.read_bytes() == b"/clear\r\x1b[200~recover\nnext\x1b[201~\rdone"
+        finally:
+            for socket in (browser, viewer):
+                socket.input.put_nowait({"type": "websocket.disconnect"})
+            await asyncio.gather(*bridges)
+
+    asyncio.run(scenario())

@@ -11,10 +11,15 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import subprocess
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+
+import psutil
+
+from agentop.paths import state_dir
 
 LOG = logging.getLogger(__name__)
 
@@ -46,6 +51,23 @@ class PasteError(RuntimeError):
     """Text could not be pasted into a session, so nothing should be submitted."""
 
 
+class PromptDeferred(PasteError):
+    """The terminal guard refused a write before sending any bytes."""
+
+
+def browser_client_registration(pid: int):
+    return state_dir() / "typing" / f"browser-{pid}"
+
+
+def _browser_controls(pid: str, session: str) -> bool:
+    if not pid.isdigit():
+        return False
+    try:
+        return browser_client_registration(int(pid)).read_text() == f"{psutil.Process(int(pid)).create_time()}\n{session}"
+    except (OSError, psutil.Error):
+        return False
+
+
 @dataclass(frozen=True)
 class PromptPane:
     id: str
@@ -53,6 +75,8 @@ class PromptPane:
     pane_pid: int
     live: Callable[[], bool]
     detached: bool = False
+    relay_clients: str | None = None
+    browser_attached: bool = False
 
     @classmethod
     def active(cls, session: str, live: Callable[[], bool], *, detached: bool = False) -> PromptPane | None:
@@ -67,18 +91,55 @@ class PromptPane:
             pass
         return None
 
-    def _run(self, command: str) -> None:
-        if not self.live():
-            raise PasteError("Agent process exited")
-        # Check the pane in tmux's command queue so a dead pane or plain paste cannot receive the prompt.
+    def _condition(self) -> str:
         identity = "#{pid}:#{pane_pid}:#{pane_dead}:#{bracket_paste_flag}:#{pane_in_mode}"
         expected = f"{self.server_pid}:{self.pane_pid}:0:1:0"
         if self.detached:
             identity += ":#{session_attached}"
             expected += ":0"
-        condition = f"#{{==:{identity},{expected}}}"
-        result = run("if-shell", "-F", "-t", self.id, condition,
-                     f"{command} ; display-message -p agentop-submitted", timeout=30, text=True)
+        if self.relay_clients is not None:
+            identity += ":#{pane_input_off}:#{session_grouped}:#{window_linked}:#{session_attached_list}"
+            expected += f":0:0:0:{self.relay_clients.replace(',', '#,')}"
+        return f"#{{==:{identity},{expected}}}"
+
+    def for_relay(self, session: str) -> PromptPane:
+        fields = "#{session_name}|#{session_attached}|#{session_attached_list}"
+        result = run("display-message", "-p", "-t", self.id, fields, text=True)
+        name, _, rest = result.stdout.strip().partition("|")
+        count, _, names = rest.partition("|")
+        clients = names.split(",") if names else []
+        if (result.returncode or session != name or count != str(len(clients))
+                or any(not re.fullmatch(r"[\w./-]+", client, re.ASCII) for client in clients)):
+            raise PromptDeferred("Fox tmux clients cannot be verified")
+        browser = False
+        if clients:
+            listed = run("list-clients", "-t", session_target(session), "-F",
+                         "#{client_name}|#{client_readonly}|#{client_pid}", text=True)
+            entries = [line.split("|") for line in listed.stdout.splitlines()]
+            if (listed.returncode or any(len(row) != 3 for row in entries)
+                    or sorted(row[0] for row in entries) != sorted(clients)):
+                raise PromptDeferred("Fox tmux attachments changed during inspection")
+            for client, readonly, pid in entries:
+                if readonly == "1":
+                    continue
+                if readonly != "0" or not _browser_controls(pid, session):
+                    raise PromptDeferred("Fox has a writable tmux client outside Agentop input coordination")
+                browser = True
+        pane = replace(self, relay_clients=names, browser_attached=browser)
+        ready = run("display-message", "-p", "-t", self.id, pane._condition(), text=True)
+        if ready.returncode or ready.stdout.strip() != "1":
+            raise PromptDeferred("Fox pane changed, is in copy mode, or cannot safely receive input")
+        return pane
+
+    def _run(self, command: str) -> None:
+        if not self.live():
+            raise PromptDeferred("Agent process exited")
+        # Guard the final write in tmux's queue against a client attaching after inspection.
+        result = run("if-shell", "-F", "-t", self.id, self._condition(),
+                     f"{command} ; display-message -p agentop-submitted",
+                     "display-message -p agentop-deferred", timeout=30, text=True)
+        if not result.returncode and result.stdout.strip() == "agentop-deferred":
+            raise PromptDeferred("Prompt pane or its attachments changed before input")
         if result.returncode or result.stdout.strip() != "agentop-submitted":
             raise PasteError("Prompt pane changed or did not accept input")
 
@@ -92,10 +153,14 @@ class PromptPane:
         Session._load_and_paste(self.id, text.encode(), bracketed=True, pane=self)
 
     def enter(self) -> None:
-        self._run(f"send-keys -t {self.id} Enter")
+        if self.relay_clients is None:
+            self._run(f"send-keys -t {self.id} Enter")
+        else:
+            Session._load_and_paste(self.id, b"\n", pane=self)
 
     def clear_context(self) -> None:
-        self._run(f"send-keys -t {self.id} -l /clear ; send-keys -t {self.id} Enter")
+        # Some tmux versions resolve send-keys through a read-only viewer.
+        Session._load_and_paste(self.id, b"/clear\n", pane=self)
 
     def screen(self, escapes: bool = False) -> str:
         return CapturePane.screen(self.id, escapes, pinned=True)
@@ -310,7 +375,8 @@ class Session:
             if r1.returncode != 0:
                 raise PasteError(f"[{name}] tmux load-buffer failed: {r1.stderr.decode(errors='replace').strip()}")
             if pane is not None:
-                pane._run(f"paste-buffer -d -pr -b {buffer} -t {pane.id}")
+                flags = "-dpr" if bracketed else "-d"
+                pane._run(f"paste-buffer {flags} -b {buffer} -t {pane.id}")
             else:
                 r2 = run("paste-buffer", "-d", *(["-p"] if bracketed else []), "-b", buffer, "-t", pane_target(name), timeout=30)
                 if r2.returncode != 0:

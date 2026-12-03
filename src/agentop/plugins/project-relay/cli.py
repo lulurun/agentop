@@ -392,6 +392,7 @@ def run_control(args):
                         iid = previous['event_id']
                         return {'instruction_id': iid, 'instruction': kind, 'delivery_id': iid}
                 if kind == 'start' and state == 'complete':
+                    boundary.require_restored(data)
                     active = plans.actions(data['plans'][latest])
                     rows = track.load_plan(name)['milestones']
                     if not any(track.action_ref(a) in active and a['status'] == 'planned'
@@ -441,7 +442,8 @@ def run_control(args):
         result = workflow.request(name, data, here, args.request_id, f'run.{kind}', [args.revision, reason], commit)
         fox = data['roles'].get('fox', {})
         delivery = data['deliveries'].get(result.get('delivery_id'), {})
-        if kind in ('start', 'resume', 'close') and data['run_state'] in ('running', 'closing') and not boundary.pending(data):
+        if (kind in ('start', 'resume', 'close') and data['run_state'] in ('running', 'closing')
+                and not (boundary.pending(data) or boundary.legacy_uncertain(data))):
             deferred = kind == 'start' and delivery.get('delivery_state') in ('queued', 'sending', 'unknown')
             fox = relay.ensure_role(project, data, 'fox', defer_prompt=deferred)
         recovery.reconcile(name, data)
@@ -648,6 +650,7 @@ def task_decide(args):
         if task['status'] != 'open' or (args.kind != 'fail' and workflow.report_id(task) != rid):
             raise relay.Conflict(f'{rid or args.task} is not an open task or pending report')
         if args.kind == 'accept':
+            boundary.require_restored(data)
             with _require_artifact(name, task).open('rb') as artifact:
                 digest = task['rounds'][-1].get('artifact_sha256')
                 if digest and hashlib.file_digest(artifact, 'sha256').hexdigest() != digest:

@@ -17,9 +17,11 @@ import signal
 import struct
 import termios
 
+import psutil
 from fastapi import WebSocket, WebSocketDisconnect
 
 from agentop import tmux
+from agentop.agentclis.base import TypingBusy, typing
 from agentop.tmux import Session
 
 LOG = logging.getLogger(__name__)
@@ -78,7 +80,8 @@ async def _pty_to_socket(ws: WebSocket, fd: int) -> None:
         loop.remove_reader(fd)
 
 
-async def _socket_to_pty(ws: WebSocket, fd: int, proc: asyncio.subprocess.Process, read_only: bool) -> None:
+async def _socket_to_pty(ws: WebSocket, fd: int, proc: asyncio.subprocess.Process,
+                         read_only: bool, session: str) -> None:
     while True:
         message = await ws.receive()
         if message["type"] == "websocket.disconnect":
@@ -86,7 +89,13 @@ async def _socket_to_pty(ws: WebSocket, fd: int, proc: asyncio.subprocess.Proces
         if read_only:
             continue  # keys and sizes alike: a watcher changes nothing
         if message.get("bytes") is not None:
-            await _write_all(fd, message["bytes"])
+            while True:
+                try:
+                    with typing(session, wait=False, owner_input=True):
+                        await _write_all(fd, message["bytes"])
+                    break
+                except TypingBusy:
+                    await asyncio.sleep(0.02)
         elif message.get("text") is not None:
             try:
                 payload = json.loads(message["text"])
@@ -141,20 +150,28 @@ async def bridge(ws: WebSocket, tmux_session: str, cols: int, rows: int, read_on
     finally:
         os.close(slave)
 
-    if window:
-        await ws.send_text(json.dumps({"type": "size", "cols": cols, "rows": rows}))
-    tasks = [
-        asyncio.ensure_future(_pty_to_socket(ws, master)),
-        asyncio.ensure_future(_socket_to_pty(ws, master, proc, read_only)),
-    ]
-    output_task = tasks[0]
+    registration = None
+    tasks = []
     try:
+        if not read_only:
+            registration = tmux.browser_client_registration(proc.pid)
+            registration.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            registration.write_text(f"{psutil.Process(proc.pid).create_time()}\n{tmux_session}")
+        if window:
+            await ws.send_text(json.dumps({"type": "size", "cols": cols, "rows": rows}))
+        tasks = [
+            asyncio.ensure_future(_pty_to_socket(ws, master)),
+            asyncio.ensure_future(_socket_to_pty(ws, master, proc, read_only, tmux_session)),
+        ]
+        output_task = tasks[0]
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         client_left = output_task not in done
     finally:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        if registration is not None:
+            registration.unlink(missing_ok=True)
         await _end_process(proc)
         os.close(master)
 

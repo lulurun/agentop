@@ -194,7 +194,6 @@ def reconcile(project, data):
     if live is None:
         return
     boundary.reconcile(project, data, live)
-    open_tasks = any(task['status'] == 'open' for task in tasks.values())
     uncertain_legacy = boundary.legacy_uncertain(data)
     for item in data['deliveries'].values():
         if not relay.enabled():
@@ -221,7 +220,7 @@ def reconcile(project, data):
             elif kind == 'resume':
                 item.update(delivery_state='superseded', error='Legacy restoration requires inspection')
             elif kind not in ('boundary', 'clear') and data['run_state'] != 'closed' and not _brief_held(data, item, task):
-                if item['target'] != 'fox' or not (uncertain_legacy or boundary.holds_fox(data, open_tasks=open_tasks)):
+                if item['target'] != 'fox' or not (uncertain_legacy or boundary.holds_fox(data)):
                     _deliver(project, data, item, target, live)
         except (OSError, OpsError, PasteError) as exc:
             item.update(delivery_state='unknown', error=str(exc))
@@ -245,7 +244,8 @@ def _brief_held(data, item, task):
         return False
     queued = data['plans'].get(data.get('queued_revision'), {})
     held = (data['run_state'] == 'closing' or
-            (item['round'] == 1 and not item.get('launch_started') and data['run_state'] != 'running') or
+            (item['round'] == 1 and not item.get('launch_started') and
+             (data['run_state'] != 'running' or boundary.pending(data) or boundary.legacy_uncertain(data))) or
             (task['action'] in queued.get('affected_actions', ()) and
              (queued.get('stop_affected') or not item.get('launch_started'))))
     if held and item['delivery_state'] == 'queued':

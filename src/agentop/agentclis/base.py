@@ -13,12 +13,14 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import json
+import os
 import random
 import re
 import shlex
 import shutil
 import string
 import threading
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -53,17 +55,41 @@ _typing: dict[str, threading.Lock] = {}
 _typing_guard = threading.Lock()
 
 
+class TypingBusy(BlockingIOError):
+    pass
+
+
 @contextmanager
-def typing(session: str) -> Iterator[None]:
+def typing(session: str, *, wait: bool = True, owner_input: bool = False) -> Iterator[None]:
     """Serialize terminal submissions from the service and CLI."""
     with _typing_guard:
         lock = _typing.setdefault(session, threading.Lock())
     folder = state_dir() / "typing"
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = folder / hashlib.sha256(session.encode()).hexdigest()
+    if not lock.acquire(blocking=wait):
+        raise TypingBusy
+    try:
+        with path.open("a") as stream:
+            try:
+                fcntl.flock(stream, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+            except BlockingIOError:
+                raise TypingBusy from None
+            try:
+                yield
+            finally:
+                if owner_input:
+                    path.with_suffix(".input").touch()
+    finally:
+        lock.release()
+
+
+def recent_owner_input(session: str, seconds: float) -> bool:
     key = hashlib.sha256(session.encode()).hexdigest()
-    with lock, (folder / key).open("a") as stream:
-        fcntl.flock(stream, fcntl.LOCK_EX)
-        yield
+    try:
+        return time.time() - os.stat(state_dir() / "typing" / (key + ".input")).st_mtime < seconds
+    except FileNotFoundError:
+        return False
 
 
 def files_under(base: Path) -> Iterator[Path]:

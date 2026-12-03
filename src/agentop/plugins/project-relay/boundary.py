@@ -12,15 +12,17 @@ import psutil
 
 from agentop import agentclis, projects
 from agentop.agent_instance import foreground as _foreground
-from agentop.agentclis.base import typing
+from agentop.agentclis.base import TypingBusy, recent_owner_input, typing
 from agentop.plugins.projects import pursuit, track, wake
 from agentop.prompt import UNSAFE_CONTROL
-from agentop.tmux import PasteError, PromptPane
+from agentop.tmux import PasteError, PromptDeferred, PromptPane
 
 from . import metrics, plans, relay, workers
 
 LIMIT = 6
 SIGNALS_IGNORED = {('Notification', 'idle_prompt')}
+BROWSER_INPUT_SETTLE = 1.0
+BROWSER_CLEAR_WAIT = 3.0
 
 
 def _short(text, limit=480):
@@ -97,6 +99,7 @@ def record(project, data, event, origin, *, task=None):
     item['head'] = head(project, data, item)
     data['deliveries'][eid] = item
     metrics.action(data, item, origin['at'], 'action_completed')
+    item['checkpoint_saved_at'] = time.time()
     return eid
 
 
@@ -119,7 +122,7 @@ def head(project, data, item):
     track_actions = {track.action_ref(a): a for m in track.load_plan(project)['milestones'] for a in m['actions']}
     ready = [aid for aid, a in active.items() if track_actions.get(aid, {}).get('status') == 'planned'
              and all(track_actions.get(dep, {}).get('status') == 'done' for dep in a.get('depends_on', ()))]
-    checkpoint = data.get('checkpoint', {})
+    checkpoint = data.get('checkpoints', {}).get(item.get('fox_checkpoint_id'), data.get('checkpoint', {}))
     use_yield = checkpoint.get('at', 0) >= item['created_at']
     tasks = pursuit.open_tasks(project)
     questions = [q['question_id'] for q in data['decisions'].values() if not (q.get('answer') or q.get('superseded'))]
@@ -133,6 +136,9 @@ def head(project, data, item):
     else:
         next_step = 'Check milestone closure, record the run review and yield done if the run is complete.'
     cleanup = data['deliveries'].get(item['outcome'].get('cleanup_id'))
+    cleanup_head = workers.summary(cleanup) if cleanup else None
+    if cleanup_head and cleanup_head.get('error'):
+        cleanup_head['error'] = _short(cleanup_head['error'])
     return {**workflow.revisions(project, data), 'run_state': data['run_state'], 'checkpoint_id': item['checkpoint_id'],
             'reset_id': item['event_id'], 'completion': _action_ref(data, item['revision'], item['action']),
             'next_action': _action_ref(data, revision, candidate) if candidate else None, 'verified_outcome': item['outcome'],
@@ -141,7 +147,7 @@ def head(project, data, item):
             'open_tasks': _listed([task['id'] for task in tasks]),
             'pending_reports': _listed([rid for task in tasks if (rid := workflow.report_id(task))]),
             'open_decisions': _listed(questions), 'pending_events': _listed([d['event_id'] for d in _fox_events(data)]),
-            'worker_cleanup': workers.summary(cleanup) if cleanup else None,
+            'worker_cleanup': cleanup_head,
             'next': _short(checkpoint['next']) if use_yield else next_step}
 
 
@@ -153,6 +159,8 @@ def rearm(project, data, checkpoint):
     if (current['session'] == origin['session'] and current['identity'] == origin['identity']
             and current['conversation'] and origin['conversation'] in (None, current['conversation'])):
         item['origin'] = {**current, 'at': checkpoint['at']}
+        item['fox_checkpoint_id'] = checkpoint['checkpoint_id']
+        item['head'] = head(project, data, item)
 
 
 @dataclass
@@ -180,7 +188,7 @@ def target(project, data, item):
         process = psutil.Process(identity['agent_pid'])
         if process.create_time() != identity['agent_started']:
             return None
-        terminal = PromptPane.active(session, lambda: _foreground(process), detached=True)
+        terminal = PromptPane.active(session, lambda: _foreground(process), detached=False)
         if terminal is None or terminal.pane_pid not in {process.pid, *(parent.pid for parent in process.parents())}:
             return None
         if not terminal.live():
@@ -191,6 +199,9 @@ def target(project, data, item):
 
 
 def _prepare(target):
+    status = wake.known(target.pane.status())
+    if status and status.state in ('working', 'input'):
+        return 'Fox is generating or waiting for input'
     screen = target.terminal.screen(escapes=True)
     if target.pane.agent.draft(screen) is not False:
         return 'Fox has a draft or its empty prompt cannot be verified'
@@ -205,18 +216,26 @@ def _stop(item, hooks, conversation):
     origin = item['origin']
     if not origin['conversation'] or conversation != origin['conversation']:
         return None
-    recent = [row for row in hooks if row['at'] > origin['at']]
+    checkpoint_at = max(origin['at'], item.get('checkpoint_saved_at', item['created_at']))
+    recent = [row for row in hooks if row['at'] > checkpoint_at]
     if not recent or any(row['event'] in wake.NEWER for row in recent):
         return None
     last = recent[-1]
-    if last['event'] == 'Stop' and time.time() - last['at'] >= wake.AFTER_STOP_SECONDS:
+    if (last['event'] == 'Stop' and last.get('conversation') in (None, conversation)
+            and time.time() - last['at'] >= wake.AFTER_STOP_SECONDS):
         return last['at']
     return None
 
 
+def _writable(current):
+    if recent_owner_input(current.pane.sid, BROWSER_INPUT_SETTLE):
+        raise PromptDeferred('Recent owner terminal input is still settling')
+    return current.terminal.for_relay(current.pane.tmux)
+
+
 def _clear(project, data, item, current):
     hooks = current.hooks()
-    conversation = current.conversation(hooks)
+    conversation = current.pane.conversation() or current.conversation(hooks)
     if not (stop := _stop(item, hooks, conversation)):
         item['error'] = 'Awaiting a verified Stop after the Fox checkpoint on the same conversation'
         return
@@ -227,6 +246,7 @@ def _clear(project, data, item, current):
     if not screen or current.pane.agent.cleared(screen):
         item['error'] = 'Fox does not show a verifiable pre-clear conversation'
         return
+    terminal = _writable(current)
     item['head'] = head(project, data, item)
     item.update(pre_conversation=conversation, pre_screen=_digest(screen), stop_at=stop,
                 clear_at=time.time(), clear_state='sending', delivery_state='sending', error=None,
@@ -238,24 +258,39 @@ def _clear(project, data, item, current):
     if not relay.enabled() or current.hooks() != hooks or _prepare(current) or current.terminal.screen() != screen:
         item.update(clear_state='pending', delivery_state='queued', error='Fox changed before clear submission')
         return
-    current.terminal.clear_context()
+    try:
+        terminal.clear_context()
+    except PromptDeferred as exc:
+        item.update(clear_state='pending', delivery_state='queued', error=str(exc))
+        return
+    if terminal.browser_attached:
+        # Browser input waits on the typing lock while the tool consumes /clear.
+        deadline = time.monotonic() + BROWSER_CLEAR_WAIT
+        while time.monotonic() < deadline:
+            _observe_clear(item, current)
+            if item['clear_state'] == 'confirmed':
+                break
+            time.sleep(wake.POLL_SECONDS)
 
 
 def _observe_clear(item, current):
     hooks = current.hooks()
     later = [row for row in hooks if row['at'] >= item['clear_at']]
     screen = current.terminal.screen()
-    conversation = current.conversation(hooks)
+    conversation = current.pane.conversation() or current.conversation(hooks)
     fresh = bool(screen and _digest(screen) != item['pre_screen'] and current.pane.agent.cleared(screen))
-    if not fresh or not _clear_hooks(later):
+    rollover = bool(conversation and conversation != item['pre_conversation'])
+    hook_clear = bool(later and later[-1].get('source') == 'clear')
+    screen_proof = fresh and (hook_clear or current.pane.agent.name == 'codex')
+    if not _clear_hooks(later) or not (rollover or screen_proof):
         item.update(clear_state='unknown', delivery_state='unknown', error='Fox clear is unverified; submission will not be repeated')
         return
     item.update(clear_state='confirmed', delivery_state='queued', error=None, clear_verified_at=time.time(),
                 post_conversation=conversation if conversation != item['pre_conversation'] else None,
                 post_screen=_digest(screen), post_session_start=later[-1]['at'] if later else None,
-                clear_proof='SessionStart(clear) and fresh prompt screen' if later and later[-1].get('source') == 'clear'
-                else 'fresh prompt screen and conversation rollover' if conversation and conversation != item['pre_conversation']
-                else 'fresh prompt screen on the pinned Fox process')
+                clear_proof='conversation rollover on the pinned Fox process' if rollover
+                else 'SessionStart(clear) and fresh prompt screen' if hook_clear
+                else 'fresh Codex banner, no prior prompts and no thread footer')
 
 
 def _clear_hooks(later):
@@ -278,7 +313,7 @@ def _restoration_text(item):
 def _restore(project, data, item, current):
     hooks = current.hooks()
     later = [row for row in hooks if row['at'] >= item['clear_at']]
-    conversation = current.conversation(hooks)
+    conversation = current.pane.conversation() or current.conversation(hooks)
     screen = current.terminal.screen()
     if not screen:
         item['error'] = 'The fresh Fox prompt is unavailable'
@@ -287,24 +322,30 @@ def _restore(project, data, item, current):
         item['error'] = reason
         return
     if (not _clear_hooks(later)
-            or (item['post_conversation'] and conversation != item['post_conversation'])
-            or (not item['post_conversation'] and _digest(screen) != item['post_screen'])
-            or not current.pane.agent.cleared(screen)):
-        item.update(delivery_state='unknown', restore_state='blocked',
+            or (item['post_conversation'] and conversation != item['post_conversation'])):
+        item.update(delivery_state='unknown', restore_state='unknown', restore_at=None,
                     error='Fox changed after the clear and before restoration')
         return
+    if not current.pane.agent.cleared(screen):
+        item['error'] = 'Awaiting a verifiable fresh Fox prompt after the clear'
+        return
+    terminal = _writable(current)
     item['restore_head'] = head(project, data, item)
     item['restore_events'] = [{key: row[key] for key in ('event_id', 'kind', 'task_id', 'round') if key in row}
                               for row in _fox_events(data)]
     item.update(restore_state='sending', delivery_state='sending', restore_at=time.time(), error=None)
     relay.save(project, data)
-    if not relay.enabled() or current.hooks() != hooks or _prepare(current):
+    if not relay.enabled() or current.hooks() != hooks or _prepare(current) or current.terminal.screen() != screen:
         item.update(restore_state='pending', delivery_state='queued', error='Fox changed before restoration submission')
         return
     text = _restoration_text(item)
-    current.terminal.paste(text)
+    try:
+        terminal.paste(text)
+    except PromptDeferred as exc:
+        item.update(restore_state='pending', delivery_state='queued', error=str(exc))
+        return
     current.pane.agent.settle_paste(text)
-    current.terminal.enter()
+    terminal.enter()
 
 
 def _receipt(data, item, current):
@@ -352,42 +393,47 @@ def reconcile(project, data, live, *, receipt_only=False):
         return
     reconcile_metrics(project, data, live)
     state = data['run_state']
-    if state in ('closing', 'closed') and not receipt_only:
+    if state == 'closed' and data.get('closed_by') == 'Paxton' and not receipt_only:
         _retire_unsubmitted(data, 'Owner closed the run')
     item = pending(data)
     if item is None or legacy_uncertain(data):
         return
-    verifying_restore = item['restore_state'] in ('sending', 'unknown')
+    verifying_restore = item['restore_state'] in ('sending', 'unknown') and item.get('restore_at')
     verifying_clear = item['clear_state'] in ('sending', 'unknown')
     if receipt_only and not verifying_restore:
         return
-    if item['restore_state'] == 'blocked':
+    if item['restore_state'] in ('unknown', 'blocked') and not verifying_restore:
         return
     session = item['origin']['session']
     try:
-        with typing(session):
+        with typing(session, wait=False):
             current = target(project, data, item) if session in live else None
             if current is None or (item.get('pane_identity') and _terminal_identity(current) != item['pane_identity']):
-                if verifying_clear or verifying_restore:
+                if verifying_clear:
+                    item['clear_state'] = 'unknown'
+                    item['delivery_state'] = 'unknown'
+                if verifying_restore:
+                    item['restore_state'] = 'unknown'
                     item['delivery_state'] = 'unknown'
                 item['error'] = 'The checkpoint Fox process is offline, replaced, or unverifiable'
             elif verifying_restore:
                 _receipt(data, item, current)
             elif verifying_clear:
                 _observe_clear(item, current)
-            elif item['clear_state'] == 'confirmed' and state == 'complete':
+            elif item['clear_state'] == 'confirmed' and state in ('complete', 'closed'):
                 item.update(delivery_state='confirmed', restore_state='skipped', error=None)
-                _retire_unsubmitted(data, 'Run completed with no continuation')
-            elif state not in ('running', 'complete'):
+            elif state not in ('running', 'closing', 'complete', 'closed'):
                 item['error'] = f'Fox reset is deferred while the run is {state}'
-            elif live[session]:
-                item['error'] = 'Fox reset is deferred while a tmux client is attached'
             elif item['clear_state'] == 'confirmed':
                 _restore(project, data, item, current)
-            elif pursuit.open_tasks(project):
-                item['error'] = 'Resolve open Worker work before clearing its review context'
             else:
                 _clear(project, data, item, current)
+    except TypingBusy:
+        item['error'] = 'Fox terminal input is in progress'
+    except PromptDeferred as exc:
+        if item['restore_state'] == 'sending':
+            item.update(restore_state='unknown', delivery_state='unknown')
+        item['error'] = str(exc)
     except (OSError, PasteError, psutil.Error, subprocess.SubprocessError) as exc:
         for phase in ('clear_state', 'restore_state'):
             if item[phase] == 'sending':
@@ -417,13 +463,8 @@ def reconcile_metrics(project, data, live):
         relay.save(project, data)
 
 
-def holds_fox(data, *, open_tasks):
-    item = pending(data)
-    if item is None:
-        return False
-    if item['clear_state'] in ('sending', 'unknown', 'confirmed'):
-        return True
-    return data['run_state'] in ('running', 'complete') and not open_tasks
+def holds_fox(data):
+    return data['run_state'] == 'complete' or pending(data) is not None
 
 
 def holds_stop(project, data, session):

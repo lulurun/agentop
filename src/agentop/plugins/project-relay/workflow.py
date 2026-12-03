@@ -126,12 +126,19 @@ def validate_active(data, revision):
 
 
 def checkpoint(project, data, eid, kind, revision, fields):
-    validate_active(data, revision)
     state = data['run_state']
+    reset = boundary.pending(data)
+    final_retry = state == 'complete' and reset and reset['clear_state'] == 'pending' and kind == 'done'
+    if final_retry:
+        finished = data.get('checkpoint', {}).get('revision', reset['revision'])
+        if revision != finished:
+            raise relay.Conflict(f'The final checkpoint belongs to {finished}')
+    else:
+        validate_active(data, revision)
     tasks = pursuit.open_tasks(project)
     pending = [report_id(t) for t in tasks if report_id(t)]
     decisions = data['decisions']
-    if kind in ('done', 'waiting') and pending:
+    if pending and (kind == 'done' or (kind == 'waiting' and not reset)):
         raise relay.Conflict(f"Resolve the pending reports first: {', '.join(pending)}")
     close = kind == 'done' and state == 'closing'
     if kind == 'waiting' and not (boundary.pending(data) or tasks or data.get('queued_revision') or
@@ -141,7 +148,7 @@ def checkpoint(project, data, eid, kind, revision, fields):
     if kind == 'done':
         if tasks:
             raise relay.Conflict('Drain open tasks before yielding done')
-        if not close:
+        if not close and not final_retry:
             if data.get('queued_revision') or any(not q.get('answer') and not q.get('superseded') for q in decisions.values()):
                 raise relay.Conflict('Resolve pending transitions and owner decisions before yielding done')
             plan = track.load_plan(project)
@@ -161,6 +168,8 @@ def checkpoint(project, data, eid, kind, revision, fields):
           'actions': sorted({t['action'] for t in tasks} | ({ref} if ref else set())),
           'tasks': [t['id'] for t in tasks], 'pending_reports': pending,
           'events': [row['event_id'] for row in data['events'][data.get('checkpoint_cursor', 0):]], **fields}
+    if final_retry:
+        cp['ping'] = False
     if kind == 'owner':
         current = next((q for q in decisions.values() if not (q.get('answer') or q.get('superseded')) and
                         (q['revision'], q['action'], q['question']) == (revision, ref, fields['question'])), None)
