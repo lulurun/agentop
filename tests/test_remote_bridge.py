@@ -6,7 +6,6 @@ import importlib
 import json
 import os
 import shlex
-import socket
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -25,8 +24,6 @@ from agentop.service.identity import Identity
 from agentop.service.plugins import DEFAULT_ROOT, PluginHost
 from tests.conftest import signed_in
 from tests.test_plugins import QuietStore
-
-pytestmark = pytest.mark.skipif(not hasattr(socket, "SO_PEERCRED"), reason="Linux peer credentials")
 
 ROOT = "/api/v2"
 BRIDGE = ROOT + "/plugins/remote-bridge/sessions/sid"
@@ -73,6 +70,13 @@ def proof(http, headers=OWNER):
     with http.websocket_connect(url) as terminal:
         offer = terminal.receive_json()
         assert offer["type"] == "attachment"
+        terminal.receive_bytes()
+        # Let the terminal handler finish before TestClient cancels its WebSocket task.
+        assert tmux.run("detach-client", "-s", "source").returncode == 0
+        while (message := terminal.receive()).get("bytes") is not None:
+            pass
+        assert json.loads(message["text"]) == {"type": "closed", "reason": "detached"}
+        assert terminal.receive()["type"] == "websocket.close"
         return {"proof": offer["proof"]}
 
 
@@ -83,7 +87,7 @@ def bind(http):
     return response.json()
 
 
-def start_source(tmp_path, *, replay=None):
+def start_source(tmp_path, *, terminal="source", claimed_pane=None, replay=None):
     output = tmp_path / f"result-{time.monotonic_ns()}.json"
     call = r"""
 import importlib, json, socket, sys
@@ -103,9 +107,11 @@ else:
     outcome = importlib.import_module(package + 'client').submit(payload)
 Path(sys.argv[1]).write_text(json.dumps(outcome))
 """
-    argv = ["env", f"PYTHONPATH={Path('src').resolve()}", f"AGENTOP_HOME={os.environ['AGENTOP_HOME']}",
-            sys.executable, "-c", call, str(output), replay or ""]
-    result = tmux.run("new-window", "-d", "-t", "source:", shlex.join(argv), text=True)
+    argv = ["env", f"PYTHONPATH={Path('src').resolve()}", f"AGENTOP_HOME={os.environ['AGENTOP_HOME']}"]
+    if claimed_pane:
+        argv.append(f"TMUX_PANE={claimed_pane}")
+    argv.extend([sys.executable, "-c", call, str(output), replay or ""])
+    result = tmux.run("new-window", "-d", "-t", f"{terminal}:", shlex.join(argv), text=True)
     assert result.returncode == 0, result.stderr
     return lambda: json.loads(eventually(lambda: output.read_text() if output.is_file() else ""))
 
@@ -145,6 +151,7 @@ def test_verified_ingress_and_exclusive_private_attachment(service, monkeypatch)
     assert next(item for item in plugins if item["id"] == "remote-bridge")["state"] == "disabled"
     assert http.post(BRIDGE + "/claim", headers=OWNER, json={}).status_code == 404
     enable(http)
+    assert start_source(tmp_path)()["reason"] == "no_bound_client"
     offer = proof(http)
     assert http.post(BRIDGE + "/attach", headers=other, json=offer).status_code == 403
     lease = http.post(BRIDGE + "/attach", headers=OWNER, json=offer).json()
@@ -153,6 +160,8 @@ def test_verified_ingress_and_exclusive_private_attachment(service, monkeypatch)
     assert http.post(BRIDGE + "/attach", headers=OWNER, json=proof(http)).status_code == 409
 
     pane = tmux.Session.list_panes("source", "#{pane_id}")[0]
+    assert tmux.Session.new("unmanaged", str(tmp_path))
+    assert start_source(tmp_path, terminal="unmanaged", claimed_pane=pane)()["reason"] == "unverified_source_session"
     monkeypatch.setenv("TMUX_PANE", pane)
     submit = importlib.import_module("agentop.plugins.remote-bridge.client").submit
     assert submit({"text": "spoofed"}) == {"status": "failed", "reason": "unverified_source_session"}

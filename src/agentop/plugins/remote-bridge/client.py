@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import socket
 
-from agentop.service.local_peer import credentials
+from agentop.service.local_peer import PeerCredentialsUnavailable, credentials, require_peer_credentials
 
 from .protocol import (
     IO_SECONDS,
@@ -19,6 +19,7 @@ def submit(payload: dict) -> dict:
     """Submit once from a verified source pane and return the bridge outcome."""
     submitted = False
     try:
+        require_peer_credentials()
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
             conn.settimeout(IO_SECONDS + 1)
             conn.connect(str(socket_path()))
@@ -37,6 +38,8 @@ def submit(payload: dict) -> dict:
                 conn.sendall(message)
                 conn.settimeout(REQUEST_SECONDS + IO_SECONDS + 2)
                 return read_frame(incoming.readline(MAX_FRAME + 1))
+    except PeerCredentialsUnavailable:
+        return {"status": "failed", "reason": "source_peer_credentials_unavailable"}
     except (OSError, TypeError, ValueError, KeyError, RecursionError):
         if submitted:
             return {"status": "unknown", "reason": "source_transport_lost"}

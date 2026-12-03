@@ -5,20 +5,21 @@ import asyncio
 import fcntl
 import os
 import secrets
-import socket
 import stat
 from contextlib import suppress
 
 from fastapi import HTTPException
 
-from agentop.service.local_peer import source_terminal
+from agentop.service.local_peer import check_peer_credentials, source_terminal
 
 from .protocol import IO_SECONDS, MAX_CLIENTS, MAX_FRAME, frame, read_frame, socket_path
 
 
 async def serve(bridge):
-    if not hasattr(socket, "SO_PEERCRED"):
-        raise RuntimeError("Remote bridge requires Linux Unix peer credentials")
+    try:
+        check_peer_credentials()
+    except OSError as exc:
+        raise RuntimeError(f"Remote bridge cannot verify local Unix socket peers: {exc}") from exc
 
     path = socket_path()
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)

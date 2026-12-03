@@ -28,6 +28,7 @@ MESSAGES = {
     "payload_too_large": "The serialized prompt exceeds the bridge's frame limit.",
     "file_unavailable": "Cannot read the source file, or it is not a regular file.",
     "source_bridge_unavailable": "The local Remote bridge service is unavailable.",
+    "source_peer_credentials_unavailable": "Remote bridge requires Linux SO_PEERCRED or macOS LOCAL_PEERPID and LOCAL_PEERCRED.",
     "stale_target": "The resolved destination changed or exited before submission.",
     "target_not_found": "No destination session matched the exact name or ID.",
     "target_not_writable": "The destination session must be running, managed and writable.",
