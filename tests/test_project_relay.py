@@ -412,6 +412,39 @@ def test_matching_role_pairs_launch_separate_sessions(local, model_args, model):
     assert sessions[paxton]["agent_session_id"] != sessions[fox]["agent_session_id"]
 
 
+def served_after_startup(names):
+    """The sessions the real service serves first after starting with Relay, its background task held back."""
+    from fastapi.testclient import TestClient
+
+    from agentop.plugin_manifest import DEFAULT_ROOT
+    from agentop.service import plugins as plugin_mod
+    from agentop.service import store as store_mod
+    from agentop.service.app import create_app
+    from agentop.service.config import Settings
+    from agentop.service.identity import Identity
+    from tests.conftest import signed_in
+
+    # No process scan: a scan would write agent fields into the records and change the Workers' pinned identity.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(store_mod.SessionStore, '_collect', staticmethod(
+            lambda with_meta: (dict.fromkeys(names, 0), registry.load()['sessions'], [])))
+        patch.setattr(plugin_mod.PluginAPI, 'task', lambda self, factory: None)
+        store = store_mod.SessionStore(tick_seconds=3600)
+        host = plugin_mod.PluginHost(store, roots=[DEFAULT_ROOT], data_dir=paths.data_dir())
+        patch.setattr(host, '_folders', lambda: [DEFAULT_ROOT / 'project-relay'])
+        app = create_app(Settings(), Identity('service-token', 'iid', 'test'), store, host, clients=signed_in('test-token'))
+        # The loader imports Relay afresh; the rest of the test keeps the modules this fixture patched.
+        modules = {name: module for name, module in sys.modules.items() if name.startswith('agentop.plugins.project-relay')}
+        try:
+            with TestClient(app) as client:
+                rows = client.get('/api/v2/sessions', headers={'Authorization': 'Bearer test-token'}).json()
+        finally:
+            for name in [name for name in sys.modules if name.startswith('agentop.plugins.project-relay')]:
+                del sys.modules[name]
+            sys.modules.update(modules)
+    return {row['id']: row for row in rows}
+
+
 def test_relay_worker_lifecycle_with_role_recovery_and_two_selections(local):
     local.set_flags(**{"project-relay": True, "projects": False})
     run = local.run
@@ -460,11 +493,13 @@ def test_relay_worker_lifecycle_with_role_recovery_and_two_selections(local):
     assert local.launches[-1][:3] == ("codex", "proof", "gpt-6-luna")
     worker_session = local.launches[-1].name
     assert registry.load()["sessions"][worker_session]["human_input"] == "locked"
-    relay_module = import_module('agentop.plugins.project-relay.relay')
     for target in (original_fox, worker_session):
-        registry.upsert_session(target, {"human_input": None})
+        registry.upsert_session(target, {"human_input": None, "human_input_notice": None})
     registry.upsert_session('unrelated-fox', {'project': 'pilot', 'managed': True, 'display_name': 'Fox'})
-    relay_module.sync_input_policies('pilot', relay_module.state('pilot'))
+    served = served_after_startup([original_fox, worker_session, 'unrelated-fox', paxton])
+    assert served[original_fox]['human_input'] == 'guarded' and 'Paxton' in served[original_fox]['human_input_notice']
+    assert served[worker_session]['human_input'] == 'locked'
+    assert served['unrelated-fox']['human_input'] == 'normal' and served[paxton]['human_input'] == 'normal'
     guarded = registry.load()['sessions']
     assert guarded[original_fox]['human_input'] == 'guarded'
     assert guarded[worker_session]['human_input'] == 'locked'

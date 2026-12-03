@@ -14,7 +14,7 @@ import { SearchBar, usePaneSearch } from "../search/PaneSearch";
 import { platform } from "../platform";
 import { loadSettings } from "../settings";
 import { terminalClipboard } from "./clipboard";
-import { isMouseReport } from "./mouse";
+import { isMouseReport, isWheelReport } from "./mouse";
 import { touchScroll } from "./touchScroll";
 
 type Status = "connecting" | "live" | "reconnecting" | "detached" | "ended";
@@ -104,15 +104,20 @@ interface Props {
   keyboard?: MutableRefObject<((data: string) => boolean) | null>;
   /** A mouse click on the terminal while `typing` is off, so the input below can take the keyboard. */
   onWatchedClick?: () => void;
+  /** Its owner has locked human input: on top of `typing` off, only wheel scrolling reaches tmux, and the keyboard types nothing. */
+  protectedInput?: boolean;
 }
 
 /** The only code that touches xterm, so the terminal library can be replaced in one place. */
-export function TerminalView({ client, sessionId, focusRequest, locked = false, overlay, searchable = true, readOnly = false, typing = true, keyboard, onWatchedClick }: Props) {
+export function TerminalView({ client, sessionId, focusRequest, locked = false, overlay, searchable = true, readOnly = false, typing = true, keyboard, onWatchedClick, protectedInput = false }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const lockedRef = useRef(locked || readOnly);
   const searchableRef = useRef(searchable);
   searchableRef.current = searchable;
   const typingRef = useRef(typing);
+  // Set while drawing, so a lock holds from the first event after it.
+  const protectedRef = useRef(protectedInput);
+  protectedRef.current = protectedInput;
   const term = useRef<Terminal | null>(null);
   const search = useRef<SearchAddon | null>(null);
   const reattach = useRef<() => void>(() => {});
@@ -193,12 +198,13 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
 
     const send = (data: string | Uint8Array<ArrayBuffer>) => {
       if (lockedRef.current) return;
-      if (!typingRef.current && !isMouseReport(typeof data === "string" ? data : String.fromCharCode(...data))) return;
+      const text = typeof data === "string" ? data : String.fromCharCode(...data);
+      if (protectedRef.current ? !isWheelReport(text) : !typingRef.current && !isMouseReport(text)) return;
       if (ws?.readyState === WebSocket.OPEN) ws.send(typeof data === "string" ? new TextEncoder().encode(data) : data);
     };
     if (keyboard) {
       keyboard.current = (data) => {
-        if (lockedRef.current || readOnly || ws?.readyState !== WebSocket.OPEN) return false;
+        if (lockedRef.current || protectedRef.current || readOnly || ws?.readyState !== WebSocket.OPEN) return false;
         return ws.send(new TextEncoder().encode(data));
       };
     }

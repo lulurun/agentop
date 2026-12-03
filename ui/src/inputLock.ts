@@ -8,6 +8,11 @@ function key(host: string, session: Session): string {
   return JSON.stringify([host, session.id, session.created_at]);
 }
 
+/** Its owner guards human input, so a human must not replace it with an unguarded copy (Resume, Try again). */
+export function inputProtected(session: Session | undefined): boolean {
+  return session?.human_input === "guarded" || session?.human_input === "locked";
+}
+
 export function inputLocked(host: string, session: Session | undefined): boolean {
   return !!session && (session.human_input === "locked" ||
     session.human_input === "guarded" && !unlocked.getState().sessions.has(key(host, session)));

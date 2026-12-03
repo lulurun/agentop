@@ -252,6 +252,22 @@ test("both tab bars reveal the displayed buffer after selection and resizing", a
   await page.setViewportSize({ width: 1100, height: 820 });
   await revealed(left);
   await revealed(right);
+
+  // Tabs before the active one widen later, as late titles or fonts do, while the strip keeps its size.
+  const strip = right.locator(".tab-list");
+  const stripWidth = await strip.evaluate((list) => list.clientWidth);
+  await page.addStyleTag({ content: '.tab-group[data-area="right"] .tab:not([data-active]) .tab-label { padding-right: 160px; }' });
+  expect(await strip.evaluate((list) => list.clientWidth)).toBe(stripWidth);
+  await revealed(right);
+
+  // A manual scroll stays put until a buffer is chosen again, even the one already shown.
+  await strip.evaluate((list) => { list.scrollLeft = 0; });
+  await page.waitForTimeout(300);
+  expect(await strip.evaluate((list) => list.scrollLeft)).toBe(0);
+  const leftScroll = await left.locator(".tab-list").evaluate((list) => list.scrollLeft);
+  await files.getByRole("button", { name: names[7], exact: true }).click();
+  await revealed(right);
+  expect(await left.locator(".tab-list").evaluate((list) => list.scrollLeft)).toBe(leftScroll);
 });
 
 test("folder expansion survives session switches, parent collapse, panel changes and reload", async ({ page }) => {

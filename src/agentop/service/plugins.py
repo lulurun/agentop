@@ -1,19 +1,6 @@
-"""The plugin loader. See docs/0_12_00_plugins.md.
+"""The plugin loader: a plugin can fail, be removed or be disabled, and only its feature disappears.
 
-A plugin is a folder under `agentop/plugins/` with a `plugin.toml` manifest and
-an `__init__.py` that defines `register(api)`. The loader finds them at service
-start, loads each one in isolation, and keeps a list with their states.
-
-The rule everything here follows: a plugin can fail, be removed, or be disabled,
-and the only visible effect is that its feature disappears. So nothing a plugin
-does can raise into the core, block the event loop for long, or stop another
-plugin from loading.
-
-`register(api)` does not act directly. It declares routes, event handlers, and
-tasks on the `PluginAPI` it is given, and the loader switches them on only once
-`register` has returned in time. A plugin that fails part way through leaves
-nothing behind.
-"""
+`register(api)`'s contract, with its one exception for tightening a plugin's own session records: docs/0_12_00_plugins.md."""
 
 from __future__ import annotations
 
@@ -363,6 +350,12 @@ class PluginHost:
                 await self._load(plugin)
                 if plugin.loaded:
                     self._open(plugin)
+            if plugin.state == ENABLED:
+                # register() may have changed session records; clients see them before the next tick.
+                try:
+                    await self.store.refresh()
+                except Exception:
+                    LOG.exception("Session refresh after enabling %s failed", plugin_id)
         self._publish_list()
         return plugin.info()
 

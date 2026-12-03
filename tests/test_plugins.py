@@ -511,3 +511,47 @@ def test_flags_that_cannot_be_read_are_not_written(tmp_path, monkeypatch):
         host._write_flag("viewer", True)
     monkeypatch.undo()
     assert json.loads(host.flags_path.read_text()) == {"memory": {"enabled": False}}
+
+
+POLICY = """
+from agentop import registry
+
+def register(api):
+    registry.upsert_session("guarded-1", {"human_input": "locked", "human_input_notice": "Ask the planner"})
+"""
+
+
+def test_records_a_plugin_changes_while_registering_are_served_first(env, tmp_path, monkeypatch):
+    from agentop import registry
+    from agentop.service import store as store_mod
+
+    monkeypatch.setenv("AGENTOP_HOME", str(tmp_path / "agentop-home"))
+    registry.upsert_session("guarded-1", {"project": "default", "managed": True, "status": "running", "display_name": "w"})
+    scan = [{"name": "guarded-1", "tool": "claude", "pid": 1, "cwd": "/w", "managed": True, "tmux": {"session": "guarded-1"}}]
+    monkeypatch.setattr(store_mod.SessionStore, "_collect", staticmethod(lambda with_meta: ({"guarded-1": 0}, registry.load()["sessions"], scan)))
+    write_plugin(env.root, "policy", POLICY)
+
+    def served(client):
+        return {row["id"]: row for row in client.get("/api/v2/sessions", headers=AUTH).json()}["guarded-1"]
+
+    def app():
+        # No tick runs during the test: only the startup and enable paths may publish.
+        store = SessionStore(tick_seconds=3600)
+        host = PluginHost(store, roots=env.roots, data_dir=env.data)
+        client = TestClient(create_app(Settings(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN)))
+        client.store = store
+        return client
+
+    with app() as client:
+        row = served(client)
+        assert row["human_input"] == "locked" and row["human_input_notice"] == "Ask the planner"
+        # What a new events socket is sent first.
+        first = client.store.snapshot_event()
+        assert {s["id"]: s for s in first["sessions"]}["guarded-1"]["human_input"] == "locked"
+        assert client.patch("/api/v2/plugins/policy", json={"enabled": False}, headers=AUTH).status_code == 200
+
+    registry.upsert_session("guarded-1", {"human_input": None, "human_input_notice": None})
+    with app() as client:
+        assert served(client)["human_input"] == "normal"
+        assert client.patch("/api/v2/plugins/policy", json={"enabled": True}, headers=AUTH).status_code == 200
+        assert served(client)["human_input"] == "locked"

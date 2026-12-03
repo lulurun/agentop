@@ -73,6 +73,8 @@ def create_app(
         await store.startup()
         # After the first scan, so plugins don't hear every existing session as new.
         await plugins.startup()
+        # A plugin's register() may change session records, such as Relay's input policy; publish them before serving.
+        await store.refresh()
         yield
         await plugins.shutdown()
         await store.shutdown()

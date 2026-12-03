@@ -142,10 +142,13 @@ function TabBar({ feature, group, area }: { feature: FeatureId; group: Group; ar
       else if (tab.right > bounds.right) list.scrollLeft += tab.right - bounds.right;
     };
     reveal();
+    // Tabs widen without the strip resizing, as when session titles or fonts load after the layout.
     const observer = new ResizeObserver(reveal);
     observer.observe(list);
+    for (const tab of list.children) observer.observe(tab);
     return () => observer.disconnect();
-  }, [group.active, group.tabs]);
+    // The group changes on every activation, so choosing an already active buffer from a list reveals its tab again.
+  }, [group]);
 
   return (
     <div className="tab-bar">

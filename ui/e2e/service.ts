@@ -193,6 +193,12 @@ export class Service {
     });
   }
 
+  /** Change a session's registry record, as a plugin does: the service lists it at its next tick. */
+  upsertRecord(session: string, fields: Record<string, unknown>) {
+    execFileSync(PYTHON, ["-c", "import json, sys; from agentop import registry; registry.upsert_session(sys.argv[1], json.loads(sys.argv[2]))",
+      session, JSON.stringify(fields)], { env: { ...this.env(), TMUX: "" } });
+  }
+
   recordingAgents() {
     for (const tool of ["claude", "codex"]) {
       writeFileSync(join(this.root, "bin", tool), RECORDING_AGENT);

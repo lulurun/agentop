@@ -6,7 +6,7 @@ import { useActiveClient, useApp } from "../store";
 import { ReloadIcon } from "./icons";
 import { Section } from "./Section";
 import type { FileRef } from "../tabs";
-import { useFileTree } from "../fileTree";
+import { folderKey, useFileTree } from "../fileTree";
 
 /**
  * A file in a list. With a file viewer enabled it opens in a tab in the right
@@ -38,7 +38,7 @@ type Tree = "workdir" | "memory";
 
 function Node({ sessionId, tree, entry, root, version }: { sessionId: string; tree: Tree; entry: FileEntry; root: string; version: number }) {
   const connection = useApp((s) => s.activeId);
-  const key = JSON.stringify([connection, sessionId, tree, root, entry.path]);
+  const key = folderKey(connection, sessionId, tree, root, entry.path);
   const open = useFileTree((s) => s.open.has(key));
   const toggle = useFileTree((s) => s.toggle);
 
@@ -65,26 +65,26 @@ function Node({ sessionId, tree, entry, root, version }: { sessionId: string; tr
 
 function Directory({ sessionId, tree, path, version }: { sessionId: string; tree: Tree; path: string; version: number }) {
   const client = useActiveClient();
-  const [listing, setListing] = useState<FileListing | null>(null);
-  const [failed, setFailed] = useState(false);
+  const connection = useApp((s) => s.activeId);
+  // A listing shows only for the folder it was read from: a pending read for another session or connection shows nothing yet.
+  const target = JSON.stringify([connection, sessionId, tree, path]);
+  const [read, setRead] = useState<{ target: string; listing: FileListing | null; failed: boolean } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     const list = tree === "memory" ? client.memoryFiles : client.files;
     list(sessionId, path).then(
-      (result) => {
-        if (!cancelled) {
-          setListing(result);
-          setFailed(false);
-        }
-      },
-      () => !cancelled && setFailed(true),
+      (listing) => !cancelled && setRead({ target, listing, failed: false }),
+      () => !cancelled && setRead({ target, listing: null, failed: true }),
     );
     return () => {
       cancelled = true;
     };
-  }, [client, sessionId, tree, path, version]);
+  }, [client, target, sessionId, tree, path, version]);
 
+  const current = read?.target === target ? read : null;
+  const listing = current?.listing ?? null;
+  const failed = current?.failed ?? false;
   if (failed) return <p className="file-note">Could not read this folder.</p>;
   if (!listing) return null;
   return (

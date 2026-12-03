@@ -148,6 +148,41 @@ def test_resume_from_history_keeps_its_name_and_takes_it_out_of_history(fake_age
         assert service.http.post("/history/nope/resume").status_code == 404
 
 
+def test_resuming_a_protected_conversation_keeps_its_input_policy_from_the_first_row(fake_agents, used, monkeypatch):
+    published = []
+    publish = SessionStore._publish
+    monkeypatch.setattr(SessionStore, "_publish", lambda self, event: (published.append(event), publish(self, event))[1])
+    ended = time.time() - 3000
+    notice = {"human_input_notice": "For new requests, please talk to Paxton."}
+    for agent_id in ("W", "F", "P", "O"):
+        used[agent_id] = time.time() - 3600
+    registry.upsert_session("worker-1", record(agent_session_id="W", display_name="worker", ended_at=ended, human_input="locked", **notice))
+    registry.upsert_session("fox-1", record(agent_session_id="F", display_name="fox", ended_at=ended, human_input="guarded", **notice))
+    registry.upsert_session("plain-1", record(agent_session_id="P", display_name="plain", ended_at=ended))
+    # A conversation that was a Worker's, later reopened without the lock: History lists the newer record, the lock still holds.
+    registry.upsert_session("old-1", record(agent_session_id="O", display_name="old", ended_at=ended - 60, human_input="locked", **notice))
+    registry.upsert_session("old-2", record(agent_session_id="O", display_name="old", ended_at=ended, created_at=NOW))
+    expected = {"worker-1": "locked", "fox-1": "guarded", "plain-1": "normal", "old-2": "locked"}
+    with run_service() as service:
+        assert sorted(i["id"] for i in service.http.get("/history").json()["items"]) == sorted(expected)
+        for history_id, policy in expected.items():
+            response = service.http.post(f"/history/{history_id}/resume")
+            assert response.status_code == 202, response.text
+            session = response.json()
+            assert session["human_input"] == policy
+            service.wait_for(session["id"], "running")
+            running = service.http.get(f"/sessions/{session['id']}").json()
+            assert running["human_input"] == policy
+            assert ("Paxton" in running["human_input_notice"]) == (policy != "normal")
+            rows = [e["session"] for e in published if e["type"] == "session.upserted" and e["session"]["id"] == session["id"]]
+            assert rows and {row["human_input"] for row in rows} == {policy}
+        # Resuming through the sessions API, as a finished tab's Resume does, keeps it too.
+        registry.upsert_session("worker-2", record(agent_session_id="W2", display_name="w2", ended_at=ended, human_input="locked", **notice))
+        direct = service.http.post("/sessions", json={"tool": "fakeagent", "cwd": "/tmp", "name": "again", "resume": {"session_id": "W2"}})
+        assert direct.status_code == 202, direct.text
+        assert direct.json()["human_input"] == "locked"
+
+
 # ---------------------------------------------------------------------- telling agentop's sessions apart
 
 

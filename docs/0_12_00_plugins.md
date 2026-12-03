@@ -58,10 +58,11 @@ The loader (`service/plugins.py`, `PluginHost`) is part of the core. At service 
 4. Reads the saved enabled flag, falling back to `default_enabled`.
 5. For each enabled plugin, imports it and calls `register(api)`, each inside its own `try`, with a time limit (5s). An exception or timeout gives `failed`, and the error is logged and kept for the API.
 6. Builds the **plugin list**: every plugin found, with its state.
+7. Reads the sessions again before the service answers, so session records a plugin changed while registering (as Project Relay's input policy) are in the first list and events snapshot. Enabling a plugin later does the same before the request returns.
 
 States: `enabled`, `disabled`, `failed`, `incompatible`. A plugin that fails never stops the loader, the remaining plugins, or the service from starting. With no `plugins` folder at all, the service runs exactly as the core alone.
 
-`register(api)` only declares routes, handlers, and tasks. The loader switches them on after `register` returns in time, so a plugin that fails part way through leaves nothing behind. A plugin's own modules import as `agentop.plugins.{id}.…`, so relative imports work. Repeated handler errors (5 in a minute) move the plugin to `failed`, so a broken plugin stops being called.
+`register(api)` only declares routes, handlers, and tasks. The loader switches them on after `register` returns in time, so a plugin that fails part way through leaves none of them behind. One narrow exception: `register` may make quick, idempotent corrections to its own sessions' records that only tighten them, as Project Relay locking its Fox and Workers' human input. Those writes are not rolled back if the plugin then fails or times out, which leaves the sessions more locked, never less; step 7 publishes them. A plugin's own modules import as `agentop.plugins.{id}.…`, so relative imports work. Repeated handler errors (5 in a minute) move the plugin to `failed`, so a broken plugin stops being called.
 
 ### What `register(api)` gets
 

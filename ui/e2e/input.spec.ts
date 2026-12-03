@@ -62,6 +62,63 @@ test("scrolling still reaches tmux, and a prompt sent while scrolled back still 
   expect(inMode()).toMatch(/ 0$/);
 });
 
+test("a human-locked terminal sends tmux only wheel scrolling: no middle-click paste or right-click menu", async ({ page }) => {
+  await withInputBar(page);
+  const session = s.tmux("list-sessions", "-F", "#{session_name}").split("\n").find((name) => name.startsWith("phone"))!;
+  const pane = () => s.tmux("capture-pane", "-p", "-t", `=${session}:`);
+  const inMode = () => s.tmux("display-message", "-p", "-t", `=${session}:`, "#{pane_in_mode}").trim();
+  const terminal = page.getByTestId("terminal");
+  const middle = async () => {
+    const box = (await terminal.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down({ button: "middle" });
+    await page.mouse.up({ button: "middle" });
+  };
+
+  // Watched under the Input bar, the terminal still takes clicks: a middle click pastes tmux's buffer, as before.
+  s.tmux("set-buffer", "watched paste\n");
+  await middle();
+  await expect(screen(page)).toContainText("got: watched paste");
+
+  s.upsertRecord(session, { human_input: "locked", human_input_notice: "For new requests, please talk to Paxton." });
+  await expect(page.getByRole("textbox", { name: "Prompt for phone" })).toBeDisabled({ timeout: 10_000 });
+  const frames: string[] = [];
+  page.on("websocket", (socket) => {
+    // Keys and mouse reports go as binary frames; control messages, such as resize, as text.
+    if (socket.url().includes("/terminal")) socket.on("framesent", ({ payload }) => { if (typeof payload !== "string") frames.push(Buffer.from(payload).toString("latin1")); });
+  });
+  // The page's terminal socket is already open: reattach so its frames are seen here.
+  await page.reload();
+  await expect(screen(page)).toContainText("got: watched paste", { timeout: 15_000 });
+  await expect(page.getByRole("textbox", { name: "Prompt for phone" })).toBeDisabled();
+
+  s.tmux("set-buffer", "LOCKED PASTE\n");
+  await middle();
+  await terminal.click({ button: "right" });
+  // Where tmux's menu would offer Paste and Type, were it open.
+  await terminal.click({ position: { x: 40, y: 40 } });
+  await page.keyboard.press("p");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(800);
+  expect(pane()).not.toContain("LOCKED PASTE");
+  expect(pane()).not.toMatch(/got: p\b/);
+  expect(frames.filter((frame) => frame.startsWith("\x1b["))).toEqual([]);
+
+  // Wheel scrolling still reaches tmux.
+  await terminal.hover();
+  await page.mouse.wheel(0, -300);
+  await expect.poll(inMode).toBe("1");
+  await expect.poll(() => frames.length).toBeGreaterThan(0);
+  expect(frames.every((frame) => /^(?:\x1b\[<6[4-7];\d+;\d+M)+$/.test(frame))).toBe(true);
+  s.tmux("send-keys", "-t", `=${session}:`, "-X", "cancel");
+
+  // Automated delivery is not a human's input: the service's send, which agentop send uses, still reaches it.
+  const headers = await page.evaluate(() => ({ Authorization: `Bearer ${JSON.parse(localStorage.getItem("agentop.connections") ?? "[]")[0].token}` }));
+  const sent = await page.request.post(`${s.url}/api/v2/send`, { headers, data: { target: "phone", text: "automated while locked" } });
+  expect(sent.ok(), await sent.text()).toBeTruthy();
+  await expect.poll(pane).toContain("got: automated while locked");
+});
+
 test("the keyboard button switches back to typing in the terminal, and is remembered", async ({ page }) => {
   await withInputBar(page);
   await page.getByRole("button", { name: "Type in the terminal" }).click();

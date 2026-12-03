@@ -9,7 +9,7 @@ import { activeConnection, currentFeature, ownerOf, selectedId, useActiveClient,
 import { TerminalView } from "../terminal/TerminalView";
 import { pluginOf } from "../features";
 import { Workbench, type SessionPaneProps } from "./Workbench";
-import { useInputLock } from "../inputLock";
+import { inputProtected, useInputLock } from "../inputLock";
 import { InputLock } from "./InputLock";
 
 type Selection = Pick<AppState, "sessions" | "selected" | "activeId" | "features" | "plugins" | "pluginsLoaded" | "scopes">;
@@ -176,7 +176,7 @@ function useReplace(session: Session) {
 }
 
 /** Lies over the terminal of a session whose agent has quit: the screen shows through, but can't be typed into. */
-function ExitedCurtain({ session }: { session: Session }) {
+export function ExitedCurtain({ session }: { session: Session }) {
   const act = useApp((s) => s.act);
   const replaceWith = useReplace(session);
   // The curtain, not Close, takes focus: a key meant for something else, such as the Enter that started the session, must not close it.
@@ -189,7 +189,7 @@ function ExitedCurtain({ session }: { session: Session }) {
         <p className="curtain-title">{session.display_name} has exited</p>
         <p className="curtain-text">The agent is no longer running. Close the session to remove its terminal.</p>
         <div className="curtain-actions">
-          {session.tool && session.session_id && (
+          {session.tool && session.session_id && !inputProtected(session) && (
             <button type="button" onClick={() => void replaceWith(true)}>
               Resume
             </button>
@@ -203,7 +203,7 @@ function ExitedCurtain({ session }: { session: Session }) {
   );
 }
 
-function SessionBanner({ session }: { session: Session }) {
+export function SessionBanner({ session }: { session: Session }) {
   const act = useApp((s) => s.act);
   const replaceWith = useReplace(session);
 
@@ -211,7 +211,7 @@ function SessionBanner({ session }: { session: Session }) {
     return (
       <div className="banner banner-failed">
         <span>{session.error ?? "The session failed to start."}</span>
-        {session.tool && (
+        {session.tool && !inputProtected(session) && (
           <button type="button" onClick={() => void replaceWith(false)}>
             Try again
           </button>
@@ -246,9 +246,9 @@ function SessionPane({ session, focused, visible, client, onClose }: SessionPane
   const wasVisible = useRef(visible);
   // Before the screen is drawn, so keys typed right after the switch reach it.
   useLayoutEffect(() => {
-    if (visible && !wasVisible.current && focused && takers.length === 0) setFocusRequest((n) => n + 1);
+    if (visible && !wasVisible.current && focused && takers.length === 0 && !inputGuard.locked) setFocusRequest((n) => n + 1);
     wasVisible.current = visible;
-  }, [visible, focused, takers.length]);
+  }, [visible, focused, takers.length, inputGuard.locked]);
 
   useEffect(() => session ? terminalGuard(client, session.id, () => takers.length ? "Terminal input is owned by a UI plugin" : undefined) : undefined,
     [client, session?.id, takers.length]);
@@ -280,6 +280,7 @@ function SessionPane({ session, focused, visible, client, onClose }: SessionPane
           searchable={focused}
           locked={session.status === "exited"}
           typing={!inputGuard.locked && takers.length === 0}
+          protectedInput={inputGuard.locked}
           onWatchedClick={focusTaker}
           keyboard={keyboard}
           overlay={<ExitedCurtain session={session} />}

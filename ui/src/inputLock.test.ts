@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { Session } from "./api/client";
 import { InputLock } from "./components/InputLock";
+import { ExitedCurtain, SessionBanner } from "./components/MainArea";
 import { inputLocked, useInputLock } from "./inputLock";
 import { modeStore } from "./plugins/input/state";
 import { useApp } from "./store";
@@ -68,4 +69,20 @@ it("scopes Fox's unlock to its connection and session creation identity", () => 
   expect(inputLocked("host-a", { ...fox, created_at: 2 })).toBe(true);
   act(() => useApp.setState({ activeId: "host-b" }));
   expect(host.querySelector("textarea")?.disabled).toBe(true);
+});
+
+it("offers no unguarded Resume or Try again for a Relay-protected session, only for ordinary ones", () => {
+  const ended = (id: string, human_input: Session["human_input"], status: Session["status"]) =>
+    ({ ...session(id, human_input), tool: "claude", session_id: `agent-${id}`, cwd: "/w", status, error: "failed" }) as Session;
+  const buttons = () => [...host.querySelectorAll("button")].map((button) => button.textContent);
+  for (const policy of ["locked", "guarded"] as const) {
+    act(() => root.render(createElement(ExitedCurtain, { session: ended("w", policy, "exited") })));
+    expect(buttons()).toEqual(["Close session"]);
+    act(() => root.render(createElement(SessionBanner, { session: ended("w", policy, "failed") })));
+    expect(buttons()).toEqual(["Dismiss"]);
+  }
+  act(() => root.render(createElement(ExitedCurtain, { session: ended("p", "normal", "exited") })));
+  expect(buttons()).toEqual(["Resume", "Close session"]);
+  act(() => root.render(createElement(SessionBanner, { session: ended("p", "normal", "failed") })));
+  expect(buttons()).toEqual(["Try again", "Dismiss"]);
 });
