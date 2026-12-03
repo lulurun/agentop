@@ -532,6 +532,7 @@ Plugins can fail, be removed, or be disabled without stopping sessions, terminal
 | 07 | Email code (`email-code`) | Sign in with a code sent by email | [0_12_00_plugins.md](0_12_00_plugins.md#email-code-email-code) |
 | 08 | Changes (`changes`) | The repositories in a session's directory, and two folders down, with uncommitted changes, each file opening as its diff | [0_12_00_plugins.md](0_12_00_plugins.md#changes-changes) |
 | 09 | Project Relay (`project-relay`) | Opt-in projects planned with Paxton and executed by Fox; independent role tools/models | [0_12_00_plugins.md](0_12_00_plugins.md#project-relay-project-relay) |
+| 10 | Remote Send (`remote-send`) | Client-owned scoped lookup and normal terminal input | [0_12_10_remote-send.md](0_12_10_remote-send.md) |
 
 Handoff is not a plugin: `agentop send` and the `handoff` skill are enough ([4.6](#46-sending-between-sessions)).
 

@@ -4,7 +4,7 @@ import { addClient, ApiError, fetchHealth, NetworkError, ServiceClient, type Cli
  * The /api/v2 revision this app was built for. A service only ever adds to /api/v2, so the app
  * works with any revision; a higher one means this app is out of date. See docs/0_00_design.md, section 3.2.
  */
-export const API_VERSION = 1;
+export const API_VERSION = 2;
 
 export function appIsOutdated(service: ServiceInfo): boolean {
   return service.api_version > API_VERSION;

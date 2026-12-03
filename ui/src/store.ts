@@ -1,3 +1,6 @@
+import { ClientRuntime } from "./clientCalls";
+import { createTerminalInput } from "./terminal/input";
+import { InputError, reconcileTerminals } from "./terminal/transport";
 import { useMemo } from "react";
 import { create } from "zustand";
 import { ApiError, ServiceClient, type ClientToken, type HistoryItem, type PluginInfo, type Session, type ServiceInfo } from "./api/client";
@@ -1648,6 +1651,7 @@ export const useApp = create<AppState>((set, get) => {
 });
 
 const tmuxSessions = new TmuxSessionRegistry();
+const pluginExports = {};
 
 export const agentop = createAgentop(
   () => {
@@ -1676,7 +1680,35 @@ export const agentop = createAgentop(
     return Object.freeze({ state: view.sessionState, updatedAt: view.updatedAt, items: Object.freeze(items) });
   },
   tmuxSessions,
+  createTerminalInput((target) => {
+    const state = useApp.getState();
+    const client = clients.get(target.hostId);
+    const view = state.connectionViews.get(target.hostId);
+    const session = view?.sessions[target.sessionId];
+    if (!client || !client.token || view?.sessionState !== "ready" || !session?.managed || !session.attachable
+      || session.readonly || session.status !== "running") throw new InputError("rejected", "Target session is unavailable or read-only");
+    const pinned = state.pinRequest(target, target, client);
+    return { client, tool: session.tool, assertCurrent: () => {
+      pinned.assertCurrent();
+      const current = useApp.getState().connectionViews.get(target.hostId);
+      const row = current?.sessions[target.sessionId];
+      if (!client.token || !row?.attachable || row.readonly || row.status !== "running") throw new InputError("rejected", "Target session is unavailable or read-only");
+      for (const info of current?.plugins ?? []) {
+        if (info.state !== "enabled") continue;
+        const reason = UI_PLUGINS[info.id]?.terminalGuard?.(row);
+        if (reason) throw new InputError("rejected", reason);
+      }
+    } };
+  }),
+  pluginExports,
 );
+
+const clientRuntime = new ClientRuntime(agentop, () => {
+  const state = useApp.getState();
+  const sessionId = selectedId(state);
+  if (!sessionId) throw new Error("Select a source session first");
+  return { source: { hostId: state.activeId, sessionId }, client: activeClient(state) };
+}, (context, destination) => useApp.getState().pinRequest(context.source, destination, context.client).assertCurrent, pluginExports);
 
 const registeredViews = new Map<string, { view: ConnectionView; dispose: (() => void)[] }>();
 
@@ -1686,6 +1718,7 @@ export function refreshSessionRegistry(force = true): void {
     if (!connectionViews.has(hostId)) {
       previous.dispose.forEach((dispose) => dispose());
       registeredViews.delete(hostId);
+      clientRuntime.forget(hostId);
       tmuxSessions.reconcile(hostId, { state: "disconnected", items: [], updatedAt: null });
     }
   }
@@ -1695,6 +1728,11 @@ export function refreshSessionRegistry(force = true): void {
     previous?.dispose.forEach((dispose) => dispose());
     const dispose: (() => void)[] = [];
     const snapshot = agentop.getSessions(hostId);
+    const client = clients.get(hostId);
+    if (client) {
+      clientRuntime.sync(hostId, client, view.plugins, snapshot.state === "ready");
+      if (snapshot.state === "ready" || snapshot.state === "disconnected") reconcileTerminals(client, new Set(Object.values(view.sessions).filter((session) => session.attachable).map((session) => session.id)), new Map(Object.values(view.sessions).map((session) => [session.id, session.created_at])));
+    } else clientRuntime.forget(hostId);
     tmuxSessions.reconcile(hostId, snapshot, new Map(Object.values(view.sessions).map((session) => [session.id, session.created_at])));
     if (snapshot.state !== "disconnected") {
       for (const session of Object.values(view.sessions)) {

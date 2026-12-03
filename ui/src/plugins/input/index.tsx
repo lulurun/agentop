@@ -454,5 +454,6 @@ function InputBar({ session, plugin, terminal }: { session: Session; plugin: Plu
 }
 
 export const plugin: UiPlugin = {
+  terminalGuard: (session) => loadDraft(session.id) ? "Input bar has a saved draft" : undefined,
   terminalInput: InputBar,
 };

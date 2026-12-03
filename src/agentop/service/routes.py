@@ -1,9 +1,4 @@
-"""The /api/v2 application. Mounted by app.py, and reachable from any origin.
-
-Access is decided by a client's token alone, because a client may be loaded
-from anywhere. The service token only adds a client (auth.py). That is safe because nothing here relies on an ambient credential:
-without cookies, a foreign page has nothing to ride on. See docs/0_00_design.md, section 6.
-"""
+"""The /api/v2 app, authenticated with client tokens and one-use WebSocket tickets."""
 
 from __future__ import annotations
 
@@ -14,6 +9,7 @@ from fastapi.responses import JSONResponse
 from .api import (
     admin,
     clients,
+    client_calls,
     history,
     projects,
     sessions,
@@ -46,6 +42,6 @@ def create_v2_app(ctx: Context) -> FastAPI:
     if ctx.plugins is not None:
         # Plugin routes go under /plugins/{id}/, behind the same token.
         ctx.plugins.attach(v2, AUTHED, clients.sign_in_for(ctx))
-    for area in (admin, sessions, history, projects, sockets, start):
+    for area in (admin, sessions, history, projects, sockets, start, client_calls):
         v2.include_router(area.router)
     return v2

@@ -1,0 +1,7 @@
+id = "remote-send"
+name = "Remote Send"
+version = "0.1.0"
+description = "Lets the attached client resolve registered sessions and type through its terminal connections."
+plugin_api = 1
+default_enabled = false
+cli = ["remote"]

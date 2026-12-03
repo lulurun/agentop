@@ -12,6 +12,7 @@ from fastapi import Depends, Header, HTTPException
 from starlette.requests import HTTPConnection
 
 from .. import auth
+from ..client_calls import ClientCalls
 from ..config import Settings
 from ..identity import Identity
 from ..plugins import PluginHost
@@ -25,6 +26,7 @@ class Context:
     settings: Settings
     identity: Identity
     store: SessionStore
+    client_calls: ClientCalls = field(default_factory=ClientCalls)
     tickets: auth.TicketStore = field(default_factory=auth.TicketStore)
     clients: auth.ClientStore = field(default_factory=auth.ClientStore)
     started_at: float = field(default_factory=time.time)

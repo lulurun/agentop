@@ -1,6 +1,6 @@
 # Frontend library and tmux-session registry
 
-The frontend owns host connections and a shared registry of tmux sessions shown by its UI. Server-owned Remote Bridge has been removed; client-owned Remote Send is future work.
+The frontend owns host connections and a shared registry of tmux sessions shown by its UI. Server-owned Remote Bridge has been removed. [Remote Send](0_12_10_remote-send.md) composes this registry with core terminal input and generic client calls.
 
 ## Core interface
 
@@ -53,6 +53,6 @@ The live session snapshot is authoritative. When a session is closed and the UI 
 
 The old plugin, Unix ingress, queue, receipts, attachment capabilities, destination prompt-target and submit-prompt endpoints, CLI, bundled skill and frontend delivery implementation are removed. Old clients must reload and cannot use their v2.18 Remote Bridge path against this service. See [Remote Bridge retired](0_12_10_remote-bridge.md).
 
-The replacement Remote Send will resolve a destination with this core registry and write through ordinary authenticated terminal WebSocket keyboard input. It must preserve read-only and draft guards, pin the exact host/session/client, avoid retries after uncertain input and report terminal acknowledgement separately from agent completion. Its source request channel, input primitives, file serialization and receipts are not implemented by this change.
+The replacement Remote Send resolves a destination through this core registry and writes through ordinary authenticated terminal WebSocket keyboard input. Core exposes `terminal.paste`, `pressKey` and `sendText`, shared with visible terminals. The opt-in client module is loaded lazily and registers `plugin.remote_send`; the generic source request relay only forwards named method/JSON envelopes to the exact attached client. Destination lookup, input guards, tool timing and sending remain in the frontend. See [Remote Send](0_12_10_remote-send.md) for the CLI, JS interface, acknowledgements, limits and migration.
 
 Local `agentop send`, ordinary terminals, Input, Dialogues, Projects and Project Relay retain their existing execution paths. No release or live deployment is part of this change.

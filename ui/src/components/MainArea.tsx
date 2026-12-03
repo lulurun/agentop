@@ -1,3 +1,4 @@
+import { terminalGuard } from "../terminal/transport";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Session } from "../api/client";
 import { connectionName, failureMessage, tokenFromInput, type ConnectFailure } from "../connections";
@@ -245,6 +246,9 @@ function SessionPane({ session, focused, visible, client, onClose }: SessionPane
     if (visible && !wasVisible.current && focused && takers.length === 0) setFocusRequest((n) => n + 1);
     wasVisible.current = visible;
   }, [visible, focused, takers.length]);
+
+  useEffect(() => session ? terminalGuard(client, session.id, () => takers.length ? "Terminal input is owned by a UI plugin" : undefined) : undefined,
+    [client, session?.id, takers.length]);
 
   if (!session) {
     if (!loaded) return null;

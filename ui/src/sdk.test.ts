@@ -125,7 +125,7 @@ describe("UI-backed agentop v1", () => {
     const unsubscribe = useApp.subscribe(listener);
     try {
       expect(agentop.apiVersion).toBe(1);
-      expect(Object.keys(agentop).sort()).toEqual(["apiVersion", "getHosts", "getSession", "getSessions", "register"]);
+      expect(Object.keys(agentop).sort()).toEqual(["apiVersion", "getHosts", "getSession", "getSessions", "plugin", "register", "terminal"]);
       expect(currentFeature(app())).toBe("sessions");
       expect(app().plugins).toEqual([]);
       expect(app().pluginsLoaded).toBe(true);

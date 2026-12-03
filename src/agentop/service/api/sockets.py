@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
+import ipaddress
+
+from anyio import CancelScope
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
@@ -42,7 +46,8 @@ async def _while_signed_in(ctx: Context, ws: WebSocket, client_id: str, work) ->
     finally:
         for task in tasks:
             task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        with CancelScope(shield=True):
+            await asyncio.gather(*tasks, return_exceptions=True)
     if signed_out:
         try:
             await ws.close(WS_SIGNED_OUT)
@@ -91,6 +96,7 @@ async def session_terminal(
     cols: int = 80,
     rows: int = 24,
     readonly: bool = False,
+    instance: str | None = None,
 ):
     client_id = ctx.tickets.consume(ticket, auth.terminal_scope(session_id))
     if client_id is None:
@@ -106,9 +112,24 @@ async def session_terminal(
     read_only = readonly or bool((ctx.store.get(session_id) or {}).get("readonly"))
 
     async def bridge():
+        route = None
+        row = ctx.store.get(session_id) or {}
         try:
-            await terminal.bridge(ws, tmux_session, cols, rows, read_only)
+            loopback = ws.client and ipaddress.ip_address(ws.client.host).is_loopback
+        except ValueError:
+            loopback = False
+        if (instance and re.fullmatch(r"[A-Za-z0-9_-]{16,64}", instance) and not read_only
+                and row.get("managed") and (ws.url.scheme == "wss" or loopback)):
+            route = ctx.client_calls.attach(session_id, client_id, instance, ws, (row.get("pid"), row.get("created_at")))
+        async def control(frame):
+            if route and frame.get("type") == "client-result" and ctx.clients.is_active(client_id):
+                ctx.client_calls.complete(route, frame)
+        try:
+            await terminal.bridge(ws, tmux_session, cols, rows, read_only, control=control)
         except WebSocketDisconnect:
             pass
+        finally:
+            if route:
+                ctx.client_calls.detach(route)
 
     await _while_signed_in(ctx, ws, client_id, bridge())

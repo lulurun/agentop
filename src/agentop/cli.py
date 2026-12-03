@@ -767,6 +767,12 @@ def main():
     p_connect.add_argument("--host", help="Address other machines use to reach this service")
     p_connect.add_argument("--url", help="Full address when behind a proxy, e.g. http://203.0.113.9:7700/agentop")
 
+    p_call = sub.add_parser("client-call", help="Call a registered method in the exact attached client")
+    p_call.add_argument("method")
+    p_call.add_argument("--arguments", default="[]", help="JSON argument array")
+    p_call.add_argument("--service", help="Own source service loopback URL")
+    p_call.add_argument("--json", action="store_true")
+
     # Last, so a plugin can't take a core command's name.
     from agentop import plugin_cli
 
@@ -806,6 +812,11 @@ def main():
             "clients": cmd_service_clients,
             "connect-info": cmd_service_connect_info,
         }[args.service_command](args)
+        return
+
+    if args.command == "client-call":
+        from agentop.client_call import command
+        command(args)
         return
 
     {

@@ -1,3 +1,4 @@
+import type { TerminalInputApi } from "./terminal/input";
 import { TmuxSessionRegistry, type RegisteredSession, type SessionRegistration, type SessionScope } from "./sessionRegistry";
 export type { RegisteredSession, SessionRegistration, SessionScope } from "./sessionRegistry";
 
@@ -29,7 +30,11 @@ export interface SessionView extends SessionRef {
   readonly project: string | null;
 }
 
+export interface PluginExports {}
+
 export interface AgentopClient {
+  readonly terminal: TerminalInputApi;
+  readonly plugin: PluginExports;
   readonly apiVersion: 1;
   getHosts(): readonly HostView[];
   getSessions(host: string): Snapshot<SessionView>;
@@ -59,9 +64,17 @@ export function createAgentop(
   readHosts: () => readonly HostView[],
   readSessions: (id: string) => Snapshot<SessionView>,
   registry = new TmuxSessionRegistry(),
+  terminal: TerminalInputApi = {
+    paste: async () => { throw new Error("Terminal input unavailable"); },
+    pressKey: async () => { throw new Error("Terminal input unavailable"); },
+    sendText: async () => { throw new Error("Terminal input unavailable"); },
+  },
+  plugin: PluginExports = {},
 ): AgentopClient {
   return Object.freeze({
     apiVersion: 1,
+    terminal,
+    plugin,
     getHosts: readHosts,
     register(entry: SessionRegistration) {
       const id = resolveHost(readHosts(), entry.hostId).id;

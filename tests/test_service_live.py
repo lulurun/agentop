@@ -114,7 +114,7 @@ def test_health_is_open_and_says_only_that_it_is_up(service):
 
 def test_service_says_what_it_is_to_a_client(service):
     body = service.http.get("/service").json()
-    assert body["api_version"] == 1 and body["name"] == service.ident.name and body["version"]
+    assert body["api_version"] == 2 and body["name"] == service.ident.name and body["version"]
     assert "instance_id" not in body and "token" not in json.dumps(body)
 
 

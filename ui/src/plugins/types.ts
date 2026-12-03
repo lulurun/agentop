@@ -95,6 +95,7 @@ export interface PluginFeature {
  * manifest names that slot.
  */
 export interface UiPlugin {
+  terminalGuard?(session: Session): string | undefined;
   registerSessions?(hostId: string, sessions: Record<string, Session>): readonly SessionRegistration[];
   sessionBadge?: ComponentType<{ session: Session; plugin: PluginContext }>;
   feature?: PluginFeature;

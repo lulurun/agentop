@@ -81,7 +81,7 @@ export class ServiceClient {
     return typeof this.tokenOf === "function" ? this.tokenOf() : this.tokenOf;
   }
 
-  async request<T>(method: string, path: string, body?: unknown, keepalive = false): Promise<T> {
+  async request<T>(method: string, path: string, body?: unknown, keepalive = false, signal?: AbortSignal): Promise<T> {
     let response: Response;
     const token = this.token;
     try {
@@ -94,6 +94,7 @@ export class ServiceClient {
         body: body === undefined ? undefined : JSON.stringify(body),
         // So a save made as the page goes away still arrives.
         keepalive,
+        signal,
       });
     } catch {
       throw new NetworkError(`Could not reach ${this.baseUrl}`);
@@ -174,17 +175,17 @@ export class ServiceClient {
     };
   }
 
-  async socketUrl(path: string, purpose: "events" | "terminal", sessionId?: string, params = ""): Promise<string> {
+  async socketUrl(path: string, purpose: "events" | "terminal", sessionId?: string, params = "", signal?: AbortSignal): Promise<string> {
     const { ticket } = await this.request<{ ticket: string }>("POST", "/tickets", {
       purpose,
       session_id: sessionId ?? null,
-    });
+    }, false, signal);
     const base = this.baseUrl.replace(/^http/, "ws");
     return `${base}/api/v2${path}?ticket=${encodeURIComponent(ticket)}${params}`;
   }
 
   eventsUrl = () => this.socketUrl("/ws/events", "events");
   /** `readOnly` watches without typing or resizing. The service makes a plugin's own session read-only anyway. */
-  terminalUrl = (id: string, cols: number, rows: number, readOnly = false) =>
-    this.socketUrl(`/ws/sessions/${encodeURIComponent(id)}/terminal`, "terminal", id, `&cols=${cols}&rows=${rows}${readOnly ? "&readonly=true" : ""}`);
+  terminalUrl = (id: string, cols: number, rows: number, readOnly = false, signal?: AbortSignal) =>
+    this.socketUrl(`/ws/sessions/${encodeURIComponent(id)}/terminal`, "terminal", id, `&cols=${cols}&rows=${rows}${readOnly ? "&readonly=true" : ""}`, signal);
 }

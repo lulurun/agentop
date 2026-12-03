@@ -1,3 +1,4 @@
+import { connectTerminal, terminalGuard, type TerminalLease } from "./transport";
 import { ClipboardAddon } from "@xterm/addon-clipboard";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
@@ -134,7 +135,7 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
 
   useEffect(() => {
     let disposed = false;
-    let ws: WebSocket | null = null;
+    let ws: TerminalLease | null = null;
     let retryDelay = RETRY_MS.first;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -151,6 +152,7 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
       macOptionClickForcesSelection: true,
     });
     term.current = terminal;
+    const releaseSelection = terminalGuard(client, sessionId, () => terminal.hasSelection() ? "Terminal selection owns input" : undefined);
     const fit = new FitAddon();
     // A read-only terminal shows the window at the size tmux keeps it (sent in a "size" frame),
     // with its font scaled to fit, instead of fitting its columns to the space.
@@ -197,8 +199,7 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
     if (keyboard) {
       keyboard.current = (data) => {
         if (lockedRef.current || readOnly || ws?.readyState !== WebSocket.OPEN) return false;
-        ws.send(new TextEncoder().encode(data));
-        return true;
+        return ws.send(new TextEncoder().encode(data));
       };
     }
     const inputs = [
@@ -218,19 +219,17 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
 
     async function attach() {
       if (disposed) return;
-      let url: string;
+      let socket: TerminalLease;
       try {
-        url = await client.terminalUrl(sessionId, terminal.cols, terminal.rows, readOnly);
+        const connection = await connectTerminal(client, sessionId, terminal.cols, terminal.rows, readOnly);
+        if (disposed) { if (!connection.listeners.size) connection.dispose(); return; }
+        socket = connection.attach();
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) return;
         scheduleRetry();
         return;
       }
-      if (disposed) return;
-
-      const socket = new WebSocket(url);
       ws = socket;
-      socket.binaryType = "arraybuffer";
       let closing: Status | null = null;
 
       socket.onopen = () => {
@@ -283,6 +282,7 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
 
     return () => {
       disposed = true;
+      releaseSelection();
       if (keyboard) keyboard.current = null;
       clearTimeout(retryTimer);
       cancelAnimationFrame(fitFrame);

@@ -115,6 +115,8 @@ test("reception holds a prompt that looks like new work, and clears first when a
   await withInputBar(page);
   const SHOTS = process.env.RECEPTION_SHOTS;
   const reception = page.getByRole("button", { name: "Reception" });
+  await expect(reception).toHaveAttribute("aria-pressed", "true");
+  await reception.click();
   await expect(reception).toHaveAttribute("aria-pressed", "false");
   await reception.click();
   await expect(reception).toHaveAttribute("aria-pressed", "true");

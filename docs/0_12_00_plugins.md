@@ -12,6 +12,7 @@ Optional features built on the agentop core. Where the line between core and plu
 | 06 | File viewer (`viewer`) | Opens files, diffs, Markdown, images and transcripts from the right panel in a tab | Yes | [below](#file-viewer-viewer) |
 | 07 | Email code (`email-code`) | Sign in with a one-time code sent by email | No | [below](#email-code-email-code) |
 | 08 | Changes (`changes`) | Lists the git repositories in a session's directory and two folders down that have uncommitted changes, each file opening as its diff | Yes | [below](#changes-changes) |
+| 10 | Remote Send (`remote-send`) | Client-owned scoped lookup and normal terminal input | No | [0_12_10_remote-send.md](0_12_10_remote-send.md) |
 
 Handoff is not a plugin: `agentop send` and the `handoff` skill pass a side task to another session ([design 4.6](0_00_design.md#46-sending-between-sessions)). Plugins not built yet are in [9_backlog.md](9_backlog.md).
 
