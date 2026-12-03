@@ -22,6 +22,13 @@ class FakeAgent(AgentCli):
     def launch_cmd(self):
         return "fakeagent"
 
+    def matches(self, proc_name, cmdline):
+        # macOS reports a shebang script under its interpreter's process name.
+        tokens = cmdline.split()
+        script = (len(tokens) >= 2 and Path(tokens[0]).name in {"sh", "dash", "bash"}
+                  and Path(tokens[1]).name == self.name)
+        return super().matches(proc_name, cmdline) or script
+
     def get_resume_cmd(self, session_id):
         return f"fakeagent --resume {session_id}"
 

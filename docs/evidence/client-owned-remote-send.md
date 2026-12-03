@@ -26,7 +26,7 @@ Linux, Python 3.13.9, Node 22.21.0, tmux 3.7c, locked UI dependencies and matchi
 
 ## Native CI
 
-`.github/workflows/client-send.yml` runs native Linux/macOS source CLI, core/control transport, file and live PTY cases, plus Linux frontend/build/browser checks. The actual run URL and results are recorded after pushing the review candidate. Mac support is not inferred from platform mocks or skipped peer-credential tests.
+`.github/workflows/client-send.yml` runs native Linux/macOS source CLI, core/control transport, file and live PTY cases, plus Linux frontend/build/browser checks. The first run on `e3624bd` is [47046995938](https://github.com/lulurun/agentop/actions/runs/47046995938): Linux native passed; macOS exposed a shell-script process-name assumption in the fake-agent fixture, and the Linux browser job exposed a redraw defect on a retained terminal. The fixture now recognizes the actual interpreter/script argv without mocking a platform; native CI uses two workers to avoid overloading the macOS runner. Newly mounted views request a redraw on the same tmux client instead of replaying old terminal capability queries. Follow-up native/browser results are recorded below after the corrected candidate runs. Mac support is not inferred from platform mocks or skipped peer-credential tests.
 
 ## Usage and activation
 

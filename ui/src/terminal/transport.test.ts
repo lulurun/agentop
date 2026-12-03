@@ -111,3 +111,10 @@ it("preserves known UI copy mode instead of typing a prompt into tmux's scrollba
   await transport.input("after owner exits", true, 0, () => {});
   expect(socket.frames).toHaveLength(2);
 });
+
+it("keeps terminal capability replies out of draft tracking", async () => {
+  const { transport, socket } = await connection();
+  transport.manual(new TextEncoder().encode("\x1b[?1;2c"));
+  await transport.input("no draft", true, 0, () => {});
+  expect(socket.frames).toHaveLength(2);
+});

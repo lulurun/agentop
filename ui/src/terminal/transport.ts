@@ -76,8 +76,6 @@ export class SharedTerminal {
   busy = false;
   keepAfterInput = false;
   private ended = false;
-  private replay: ArrayBuffer[] = [];
-  private replayBytes = 0;
 
   constructor(readonly client: ServiceClient, readonly session: string, readonly readonly: boolean, url: string) {
     this.socket = new WebSocket(url);
@@ -115,10 +113,6 @@ export class SharedTerminal {
           });
           return;
         }
-      } else {
-        this.replay.push(event.data);
-        this.replayBytes += event.data.byteLength;
-        while (this.replayBytes > 2_000_000 && this.replay.length > 1) this.replayBytes -= this.replay.shift()!.byteLength;
       }
       for (const listener of this.listeners) listener.onmessage?.(event);
     };
@@ -129,16 +123,21 @@ export class SharedTerminal {
     if (this.socket.readyState === WebSocket.OPEN) queueMicrotask(() => {
       if (!this.listeners.has(lease)) return;
       lease.onopen?.();
-      for (const data of this.replay) lease.onmessage?.(new MessageEvent("message", { data }));
+      if (lease.onmessage) this.socket.send(JSON.stringify({ type: "refresh" }));
     });
     return lease;
   }
 
   manual(data: string | Uint8Array<ArrayBuffer>): boolean {
-    if (this.socket.readyState !== WebSocket.OPEN || this.busy) return false;
+    if (this.socket.readyState !== WebSocket.OPEN || (this.busy && typeof data !== "string")) return false;
     if (typeof data !== "string") {
       const text = new TextDecoder().decode(data);
+      const reply = /^(?:\x1b\[[?>]?[0-9;]*[cRn]|\x1b\][0-9]+;[^\x07]*(?:\x07|\x1b\\))$/.test(text);
       const copy = draftSet(copyModes, this.client);
+      if (reply) {
+        this.socket.send(data);
+        return true;
+      }
       if (isMouseReport(text)) {
         const buttons = [...text.matchAll(/\x1b\[<?(\d+);\d+;\d+[mM]/g)].map((match) => Number(match[1]));
         buttons.push(...[...text.matchAll(/\x1b\[M([\s\S])/g)].map((match) => match[1].charCodeAt(0) - 32));

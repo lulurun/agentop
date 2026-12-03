@@ -235,6 +235,7 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
       socket.onopen = () => {
         retryDelay = RETRY_MS.first;
         terminal.reset(); // tmux repaints the whole screen on attach
+        if (!readOnly) socket.send(JSON.stringify({ type: "resize", cols: terminal.cols, rows: terminal.rows }));
         setStatus("live");
       };
       socket.onmessage = (message) => {
