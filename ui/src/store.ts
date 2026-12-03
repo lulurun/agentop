@@ -1274,6 +1274,8 @@ export const useApp = create<AppState>((set, get) => {
       }
       return;
     }
+    // At app start and sign-in, not per reconnect: the client is new only when the sign-in is.
+    void clientFor(id).refreshCatalogueOnce();
     void openEvents(id, run, result.service);
     // Layouts also load when the metadata socket is blocked.
     if (get().activeId === id) loadVisible();

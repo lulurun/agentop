@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 import sys
+import time
 
 from agentop import agentclis
 
@@ -403,6 +404,41 @@ def cmd_project_show(args):
 # ---------------------------------------------------------------------------
 
 
+def cmd_cli_models(args):
+    from agentop import cli_models
+
+    if args.cli_models_command == "refresh":
+        data = cli_models.refresh(timeout=args.timeout)
+    else:
+        data = cli_models.load()
+    if args.json:
+        print(json.dumps(data, indent=2))
+        return
+    tools = data.get("tools") or {}
+    if not tools:
+        print("No catalogue yet: run agentop cli-models refresh")
+        return
+    print(f"{cli_models.path()}, refreshed {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(data.get('refreshed_at') or 0))}")
+    for name, found in tools.items():
+        head = f"{name}: {found.get('status')}"
+        if found.get("version"):
+            head += f", {found['version']}"
+        if found.get("source"):
+            head += f", from {found['source']}"
+        if found.get("stale"):
+            head += ", kept from the last good refresh"
+        print(head)
+        if found.get("error"):
+            print(f"  error: {found['error']}")
+        if found.get("default_model"):
+            print(f"  default: {found['default_model']}")
+        for model in found.get("models") or []:
+            aliases = f" (also {', '.join(model['aliases'])})" if model.get("aliases") else ""
+            print(f"  {model['id']:32} {model['tier']:9} {model['label']}{aliases}")
+    if args.cli_models_command == "refresh" and any(f.get("status") == cli_models.ERROR for f in tools.values()):
+        sys.exit(1)
+
+
 def cmd_serve(args):
     from agentop.service import app, config
 
@@ -734,6 +770,15 @@ def main():
     p_pclose.add_argument("name")
     p_pclose.add_argument("--note", help="One line for the mark, e.g. what it ended with")
 
+    # cli-models
+    p_cli_models = sub.add_parser("cli-models", help="The installed agent CLIs and the models each one lists")
+    cli_models_sub = p_cli_models.add_subparsers(dest="cli_models_command", metavar="<subcommand>")
+    p_cm_refresh = cli_models_sub.add_parser("refresh", help="Ask each installed CLI for its models now, and save them")
+    p_cm_refresh.add_argument("--timeout", type=float, default=25.0, help="Seconds to wait for each CLI (default: 25)")
+    p_cm_refresh.add_argument("--json", action="store_true")
+    p_cm_list = cli_models_sub.add_parser("list", help="Show the saved catalogue, without asking the CLIs")
+    p_cm_list.add_argument("--json", action="store_true")
+
     # serve
     p_serve = sub.add_parser("serve", help="Run the service in the foreground")
     p_serve.add_argument("--host", help="Address to listen on (default: 127.0.0.1)")
@@ -812,6 +857,13 @@ def main():
             "clients": cmd_service_clients,
             "connect-info": cmd_service_connect_info,
         }[args.service_command](args)
+        return
+
+    if args.command == "cli-models":
+        if not args.cli_models_command:
+            p_cli_models.print_help()
+            sys.exit(0)
+        cmd_cli_models(args)
         return
 
     if args.command == "client-call":

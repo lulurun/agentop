@@ -229,7 +229,7 @@ def recommend(args) -> dict:
     installed = [agent.name for agent in agentclis.installed()]
     if not installed:
         raise relay.Conflict("No agent CLI is installed")
-    return starting.choose(args.tier, installed, starting.quotas(installed), starting.settings()["tool_order"])
+    return starting.choose(args.tier, installed, starting.quotas(installed))
 
 
 def create(args) -> dict:

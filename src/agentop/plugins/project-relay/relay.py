@@ -7,7 +7,7 @@ import json
 from contextlib import contextmanager
 from dataclasses import asdict
 
-from agentop import agentclis, jsonfile, ops, paths, projects, registry, starting
+from agentop import agentclis, cli_models, jsonfile, ops, paths, projects, registry, starting
 from agentop.plugin_manifest import read_flags
 from agentop.results import OpsError
 from agentop.tmux import Session
@@ -27,11 +27,12 @@ def enabled() -> bool:
 def catalog(include_absent: bool) -> list[dict]:
     installed = [agent.name for agent in agentclis.installed()]
     quota = starting.quotas(installed)
+    cli_models.ready()
     return [
         {"tool": agent.name, "installed": agent.name in installed,
-         "models": [asdict(model) for model in agent.models] or
+         "models": [asdict(model) for model in agent.listed_models()] or
                    [{"id": None, "label": "Configured default", "tier": None}],
-         "quota": quota.get(agent.name)}
+         "quota": quota.get(agent.name), "discovery": cli_models.describe(agent)}
         for agent in agentclis.AGENTS if include_absent or agent.name in installed
     ]
 
@@ -42,7 +43,7 @@ def pair(tool: str, model: str | None) -> dict:
         raise ValueError(f"Unknown agent CLI {tool!r}")
     if not agentclis.installed([agent]):
         raise ValueError(f"{tool} is not installed")
-    return {"tool": tool, "model": agent.model_id(model) if model is not None else None}
+    return {"tool": tool, "model": agent.model_id(model, agent.listed_models()) if model is not None else None}
 
 
 @contextmanager

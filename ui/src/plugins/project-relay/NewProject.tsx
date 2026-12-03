@@ -1,15 +1,23 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { create } from "zustand";
-import { isShown, useApp, type ViewOwner } from "../../store";
+import { isShown, useActiveClient, useApp, type ViewOwner } from "../../store";
 import type { PluginContext } from "../types";
 import { state } from "./state";
 
 const { EMPTY_DRAFT, FEATURE, isCreator, listing, NAME_PATTERN, openProject, preferredTool, updateDraft, useDrafts } = state;
 type Selection = { tool: string; model: string };
 type Roles = Record<"paxton" | "fox", Selection>;
-type Agent = { tool: string; installed: boolean; models: { id: string | null; label: string }[] };
+export type Agent = { tool: string; installed: boolean; models: { id: string | null; label: string }[] };
 const emptyRoles: Roles = { paxton: { tool: "", model: "" }, fox: { tool: "", model: "" } };
 const useRoles = create<{ drafts: Record<string, Roles> }>(() => ({ drafts: {} }));
+
+/** A role's pick against the installed catalogue: a tool no longer listed, or a model its tool doesn't offer, falls back. */
+export function resolveSelection(stored: Selection, agents: Agent[] | undefined): Selection {
+  if (!agents) return stored;
+  const tool = agents.some((a) => a.tool === stored.tool) ? stored.tool : preferredTool(agents.map((a) => a.tool));
+  const offered = tool === stored.tool && !!stored.model && !!agents.find((a) => a.tool === tool)?.models.some((m) => m.id === stored.model);
+  return { tool, model: offered ? stored.model : "" };
+}
 
 export function NewProject({ plugin }: { plugin: PluginContext }) {
   const service = useApp((s) => s.activeId);
@@ -18,25 +26,21 @@ export function NewProject({ plugin }: { plugin: PluginContext }) {
   const focus = useDrafts((s) => s.focusAsked);
   const [catalog, setCatalog] = useState<{ service: string; agents?: Agent[]; error?: string } | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
+  const core = useActiveClient();
   useEffect(() => {
     let live = true;
     setCatalog(null);
-    void plugin.client.get<Agent[]>("/agents").then(
+    // The service's first model refresh since sign-in may still be running; its list is the one to show.
+    void core.catalogueReady().then(() => plugin.client.get<Agent[]>("/agents")).then(
       (agents) => live && setCatalog({ service, agents: agents.filter((a) => a.installed) }),
       (error: unknown) => live && setCatalog({ service, error: error instanceof Error ? error.message : String(error) }),
     );
     return () => { live = false; };
-  }, [plugin, service]);
+  }, [core, plugin, service]);
   useEffect(() => { nameRef.current?.focus(); }, [focus, service]);
   const agents = catalog?.service === service ? catalog.agents : undefined;
-  const selection = (role: keyof Roles): Selection => ({
-    tool: roles[role].tool || preferredTool(agents?.map((a) => a.tool) ?? []),
-    model: roles[role].model,
-  });
-  const valid = (role: keyof Roles) => {
-    const pair = selection(role);
-    return agents?.some((a) => a.tool === pair.tool && (!pair.model || a.models.some((m) => m.id === pair.model)));
-  };
+  const selection = (role: keyof Roles): Selection => resolveSelection(roles[role], agents);
+  const valid = (role: keyof Roles) => !!agents?.some((a) => a.tool === selection(role).tool);
   function change(role: keyof Roles, pair: Selection) {
     useRoles.setState((s) => ({ drafts: { ...s.drafts, [service]: { ...(s.drafts[service] ?? emptyRoles), [role]: pair } } }));
   }

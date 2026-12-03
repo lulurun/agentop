@@ -578,6 +578,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/start/models/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Refresh Models */
+        post: operations["refresh_models_start_models_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/start/probe": {
         parameters: {
             query?: never;
@@ -689,6 +706,30 @@ export interface components {
             path: string;
             /** Status */
             status: string;
+        };
+        /**
+         * CliDiscovery
+         * @description Where a tool's models come from: `source` is "builtin" when the tool's own list isn't known.
+         */
+        CliDiscovery: {
+            /** Default Model */
+            default_model: string | null;
+            /** Error */
+            error: string | null;
+            /** Installed */
+            installed: boolean | null;
+            /** Ok At */
+            ok_at: number | null;
+            /** Queried At */
+            queried_at: number | null;
+            /** Source */
+            source: string | null;
+            /** Stale */
+            stale: boolean;
+            /** Status */
+            status: string | null;
+            /** Version */
+            version: string | null;
         };
         /** ClientInfo */
         ClientInfo: {
@@ -1269,6 +1310,11 @@ export interface components {
             title: string;
             /** Tool */
             tool: string | null;
+            /**
+             * Tool Named
+             * @default false
+             */
+            tool_named: boolean;
             /** Why */
             why: string;
         };
@@ -1302,6 +1348,16 @@ export interface components {
         };
         /** StartModel */
         StartModel: {
+            /**
+             * Aliases
+             * @default []
+             */
+            aliases: string[];
+            /**
+             * Description
+             * @default
+             */
+            description: string;
             /** Id */
             id: string;
             /** Label */
@@ -1333,25 +1389,29 @@ export interface components {
         };
         /** StartSettings */
         StartSettings: {
+            /** Default Models */
+            default_models: {
+                [key: string]: string | null;
+            };
             /** Idle Hours */
             idle_hours: number;
             /** Probe Model */
             probe_model: string | null;
             /** Probe Tool */
             probe_tool: string;
-            /** Tool Order */
-            tool_order: string[];
         };
         /** StartSettingsPatch */
         StartSettingsPatch: {
+            /** Default Models */
+            default_models?: {
+                [key: string]: string | null;
+            } | null;
             /** Idle Hours */
             idle_hours?: number | null;
             /** Probe Model */
             probe_model?: string | null;
             /** Probe Tool */
             probe_tool?: string | null;
-            /** Tool Order */
-            tool_order?: string[] | null;
         };
         /** StartTool */
         StartTool: {
@@ -1359,6 +1419,7 @@ export interface components {
             ask_model: string | null;
             /** Can Probe */
             can_probe: boolean;
+            discovery?: components["schemas"]["CliDiscovery"] | null;
             /** Installed */
             installed: boolean;
             /** Models */
@@ -2739,6 +2800,37 @@ export interface operations {
         };
     };
     models_start_models_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StartTool"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refresh_models_start_models_refresh_post: {
         parameters: {
             query?: never;
             header?: {

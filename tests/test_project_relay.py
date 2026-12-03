@@ -364,6 +364,7 @@ def test_catalog_and_invalid_role_pairs_write_nothing(local):
     assert {m["id"] for row in rows if row["tool"] == "codex" for m in row["models"]} >= {"gpt-6-luna", "gpt-6.2-sol"}
     rows = local.run("project-relay", "agents", "--all", "--json")
     absent = next(row for row in rows if row["tool"] == "antigravity")
+    assert absent.pop("discovery")["source"] is None
     assert absent == {"tool": "antigravity", "installed": False, "quota": None,
                       "models": [{"id": None, "label": "Configured default", "tier": None}]}
     before = snapshot(paths.data_dir())
@@ -774,12 +775,14 @@ def test_terminal_cleanup_never_targets_reassigned_workers(local, monkeypatch, c
     else:
         opened = dispatch(local, p, 'M1A2', request='before-reset', code=3)
         assert 'pending' in opened.err
-        load = pursuit.load_tasks
+        # Plugin loading can replace the Projects module between tests.
+        task_store = import_module('agentop.plugins.project-relay.recovery').pursuit
+        load = task_store.load_tasks
 
         def reassigned(project, **kwargs):
             return [*load(project, **kwargs), {**task, 'id': 'reassigned', 'status': 'open'}]
 
-        monkeypatch.setattr(pursuit, 'load_tasks', reassigned)
+        monkeypatch.setattr(task_store, 'load_tasks', reassigned)
     relay_command(local, 'reconcile', '--retry', result['delivery_id'], '--reason', 'Check the original launch')
     cleanup = snapshot_state()['deliveries'][result['delivery_id']]
     assert cleanup['cleanup_outcome'] == 'unknown' and not cleanup.get('attempt_count')

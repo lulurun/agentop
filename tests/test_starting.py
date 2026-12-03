@@ -15,6 +15,16 @@ INSTALLED = ["claude", "codex", "antigravity"]
 ORDER = ["codex", "claude", "antigravity"]
 
 
+@pytest.fixture(autouse=True)
+def listed(private_cli_catalogue):
+    """Each tool lists what its builtin roster holds: Sessions offers only listed models."""
+    tools = {agent.name: {"status": "ok", "models": [{"id": m.id, "label": m.label, "tier": m.tier}
+                                                     for m in agent.builtin_models]}
+             for agent in (ClaudeAgentCli(), CodexAgentCli(), AntigravityAgentCli())}
+    private_cli_catalogue.write_text(json.dumps({"version": 1, "tools": tools}))
+    return private_cli_catalogue
+
+
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path / "agentop"))
@@ -43,8 +53,10 @@ def test_a_named_tool_or_model_is_kept_only_when_real():
     assert starting.parse(answer(tool="agy"), [], INSTALLED)["tool"] == "antigravity"
     got = starting.parse(answer(model="Opus 5.5"), [], INSTALLED)
     assert (got["tool"], got["model"]) == ("claude", "claude-opus-5-5")
+    # A model the given tool doesn't list goes to the tool that does.
     got = starting.parse(answer(tool="codex", model="Opus 5.5"), [], INSTALLED)
-    assert (got["tool"], got["model"]) == ("codex", None)
+    assert (got["tool"], got["model"]) == ("claude", "claude-opus-5-5")
+    assert starting.parse(answer(tool="codex", model="Opus 99"), [], INSTALLED)["model"] is None
     assert starting.parse(answer(tool="cursor"), [], INSTALLED)["tool"] is None
     assert starting.parse(answer(tool="codex"), [], ["claude"])["tool"] is None
 
@@ -93,7 +105,8 @@ def test_a_probe_that_fails_still_gives_a_start(home, monkeypatch):
 
     got = starting.probe("please look at why the deploy script hangs on step three", INSTALLED, ask=broken)
     assert got["error"] == "agy took over 40s" and got["cwd"] is None and got["tier"] == "standard"
-    assert got["title"].startswith("please look at why") and got["tool"] == "codex"
+    # Nothing named and no probe: the default tool, on its own default model.
+    assert got["title"].startswith("please look at why") and (got["tool"], got["model"]) == ("claude", None)
     assert got["task"] == "please look at why the deploy script hangs on step three"
     events = [json.loads(line) for line in (home / "agentop/projects/default/.project/starts.jsonl").read_text().splitlines()]
     assert events[-1]["event"] == "probe" and events[-1]["error"] == "agy took over 40s"
@@ -137,12 +150,142 @@ def test_room_is_made_from_the_session_idle_longest_if_idle_long_enough():
 
 
 def test_settings_are_checked_and_kept(home):
-    assert starting.settings()["probe_tool"] == "antigravity"
-    saved = starting.save_settings({"probe_tool": "claude", "probe_model": "haiku 5.5", "tool_order": ["claude"], "idle_hours": 12})
-    assert saved["probe_model"] == "claude-haiku-5-5" and saved["tool_order"][0] == "claude" and len(saved["tool_order"]) == 3
-    assert starting.settings()["idle_hours"] == 12
+    assert starting.settings() == {"probe_tool": "antigravity", "probe_model": None, "default_models": {}, "idle_hours": 24}
+    saved = starting.save_settings({"probe_tool": "claude", "probe_model": "haiku 5.5", "tool_order": ["claude"], "idle_hours": 12}, INSTALLED)
+    assert saved["probe_model"] == "claude-haiku-5-5" and "tool_order" not in saved
+    assert starting.settings()["idle_hours"] == 12 and "tool_order" not in starting.settings()
     with pytest.raises(ValueError):
-        starting.save_settings({"idle_hours": -1})
+        starting.save_settings({"idle_hours": -1}, INSTALLED)
+
+
+def test_the_probe_runs_on_an_installed_light_model(home):
+    with pytest.raises(ValueError, match="not installed"):
+        starting.save_settings({"probe_tool": "codex"}, ["claude"])
+    with pytest.raises(ValueError, match="light model"):
+        starting.save_settings({"probe_tool": "claude", "probe_model": "Opus 5.5"}, INSTALLED)
+    with pytest.raises(ValueError, match="doesn't offer"):
+        starting.save_settings({"probe_tool": "claude", "probe_model": "gpt-6-luna"}, INSTALLED)
+    with pytest.raises(ValueError, match="Unknown tool"):
+        starting.save_settings({"probe_tool": "cursor"}, INSTALLED)
+    assert starting.save_settings({"probe_tool": "codex", "probe_model": None}, INSTALLED)["probe_tool"] == "codex"
+    # A saved setting doesn't stop another being changed after the catalogue moves on.
+    assert starting.save_settings({"idle_hours": 3}, [])["idle_hours"] == 3
+
+
+def test_default_models_are_per_tool_and_null_is_the_tools_own(home):
+    saved = starting.save_settings({"default_models": {"codex": "GPT-6.2-Sol", "claude": None}}, INSTALLED)
+    assert saved["default_models"] == {"codex": "gpt-6.2-sol", "claude": None}
+    saved = starting.save_settings({"default_models": {"claude": "sonnet 5.5"}}, INSTALLED)
+    assert saved["default_models"] == {"codex": "gpt-6.2-sol", "claude": "claude-sonnet-5-5"}
+    for bad in ({"codex": "Opus 5.5"}, {"cursor": None}):
+        with pytest.raises(ValueError):
+            starting.save_settings({"default_models": bad}, INSTALLED)
+    assert starting.settings()["default_models"]["codex"] == "gpt-6.2-sol"
+
+
+def test_a_tool_left_to_the_owner_runs_their_default_model_whatever_the_tier_or_quota(home, monkeypatch):
+    monkeypatch.setattr(starting, "quotas", lambda installed: {"codex": quota(99.0), "claude": quota(1.0)})
+    starting.save_settings({"default_models": {"codex": "gpt-6.1-terra"}}, INSTALLED)
+    for tier in ("light", "complex"):
+        got = starting.probe("refactor the billing module", INSTALLED,
+                             ask=lambda text, system, tier=tier: answer(tier=tier, tool="codex", tool_named=False))
+        assert (got["tool"], got["model"]) == ("codex", "gpt-6.1-terra") and "chosen by the probe" in got["why"]
+    got = starting.probe("summarize this", INSTALLED, ask=lambda text, system: answer(tool="claude"))
+    assert (got["tool"], got["model"]) == ("claude", None) and "own default" in got["why"]
+
+
+def test_a_model_the_prompt_names_wins_and_matches_loosely(home, monkeypatch):
+    monkeypatch.setattr(starting, "quotas", lambda installed: {})
+    starting.save_settings({"default_models": {"claude": "sonnet 5.5"}}, INSTALLED)
+    got = starting.probe("with opus 5.5 fix it", INSTALLED, ask=lambda text, system: answer(tool="codex", model="opus 5.5"))
+    assert (got["tool"], got["model"]) == ("claude", "claude-opus-5-5")
+    got = starting.probe("with opus fix it", INSTALLED, ask=lambda text, system: answer(model="opus 5.5"))
+    assert (got["tool"], got["model"], got["tool_named"]) == ("claude", "claude-opus-5-5", True)
+    assert "named in the prompt" in got["why"]
+
+
+def test_what_the_prompt_names_wins_over_the_probes_choice(home, monkeypatch):
+    monkeypatch.setattr(starting, "quotas", lambda installed: {})
+    starting.save_settings({"default_models": {"claude": "sonnet 5.5"}}, INSTALLED)
+
+    def wrong(text, system):
+        return answer(tool="claude", tool_named=False)
+
+    got = starting.probe("use GPT-6.2-Sol to tidy the parser", INSTALLED, ask=wrong)
+    assert (got["tool"], got["model"], got["tool_named"]) == ("codex", "gpt-6.2-sol", True)
+    got = starting.probe("open a codex session to tidy the parser", INSTALLED, ask=wrong)
+    assert (got["tool"], got["model"]) == ("codex", None)
+    # The probe's own model on the tool the prompt names stays.
+    got = starting.probe("ask claude to tidy the parser", INSTALLED, ask=lambda text, system: answer(tool="claude", model="Opus 5.5"))
+    assert (got["tool"], got["model"]) == ("claude", "claude-opus-5-5")
+
+
+def test_what_the_prompt_names_survives_a_failed_probe(home, monkeypatch):
+    monkeypatch.setattr(starting, "quotas", lambda installed: {})
+
+    def broken(text, system):
+        raise RuntimeError("down")
+
+    got = starting.probe("use codex on GPT-6.2-Sol to fix the flaky test", INSTALLED, ask=broken)
+    assert (got["tool"], got["model"]) == ("codex", "gpt-6.2-sol")
+    got = starting.probe("ask agy for a summary", INSTALLED, ask=broken)
+    assert (got["tool"], got["model"]) == ("antigravity", None)
+    # A bare alias in prose isn't taken as a model.
+    got = starting.probe("write a haiku about the release", INSTALLED, ask=broken)
+    assert (got["tool"], got["model"]) == ("claude", None)
+
+
+def test_a_cli_mentioned_as_the_task_subject_does_not_override_the_probe(home, monkeypatch):
+    monkeypatch.setattr(starting, "quotas", lambda installed: {})
+    for prompt in ("debug the Claude integration", "use codex to debug the Claude integration"):
+        got = starting.probe(prompt, INSTALLED, ask=lambda text, system: answer(tool="codex", tool_named=False))
+        assert (got["tool"], got["model"]) == ("codex", None)
+
+
+def _relist(catalogue, name, models):
+    data = json.loads(catalogue.read_text())
+    data["tools"][name]["models"] = models
+    catalogue.write_text(json.dumps(data))
+
+
+def test_the_probe_uses_a_light_model_the_tool_still_lists(home, listed):
+    _relist(listed, "antigravity", [{"id": "gemini-9-high", "label": "Gemini 9 (High)", "tier": "standard"},
+                                    {"id": "gemini-9-low", "label": "Gemini 9 (Low)", "tier": "light"}])
+    agent, model = starting.probe_agent(INSTALLED)
+    assert (agent.name, model) == ("antigravity", "gemini-9-low")
+    assert starting.light_model(ClaudeAgentCli()) == "claude-haiku-5-5"
+
+
+def test_a_tool_listing_no_light_model_cant_probe(home, listed):
+    starting.save_settings({"probe_tool": "antigravity", "probe_model": "Gemini 3.8 Flash (Low)"}, INSTALLED)
+    _relist(listed, "antigravity", [{"id": "gemini-9-high", "label": "Gemini 9 (High)", "tier": "standard"}])
+    agy = agentclis.get_agent("antigravity")
+    assert starting.light_model(agy) is None and not starting.can_probe(agy)
+    # The saved model is gone, and agy has no light one: the probe moves to a tool that does.
+    agent, model = starting.probe_agent(INSTALLED)
+    assert (agent.name, model) == ("claude", "claude-haiku-5-5")
+    with pytest.raises(ValueError, match="no light model"):
+        starting.save_settings({"probe_tool": "antigravity", "probe_model": None}, INSTALLED)
+
+
+def test_a_saved_probe_model_no_longer_light_gives_way(home, listed):
+    starting.save_settings({"probe_tool": "codex", "probe_model": "gpt-6-luna"}, INSTALLED)
+    _relist(listed, "codex", [{"id": "gpt-6-luna", "label": "GPT-6-Luna", "tier": "standard"},
+                              {"id": "gpt-7-nano", "label": "GPT-7-Nano", "tier": "light"}])
+    assert starting.probe_agent(INSTALLED)[1] == "gpt-7-nano"
+
+
+def test_sessions_offer_only_listed_models(home, listed):
+    _relist(listed, "codex", [{"id": "gpt-7-nova", "label": "GPT-7-Nova", "tier": "complex"}])
+    codex = agentclis.get_agent("codex")
+    assert starting.save_settings({"default_models": {"codex": "gpt 7 nova"}}, INSTALLED)["default_models"]["codex"] == "gpt-7-nova"
+    with pytest.raises(ValueError):
+        starting.save_settings({"default_models": {"codex": "gpt-6.2-sol"}}, INSTALLED)
+    # The legacy roster is still what Projects validates against when a tool lists nothing.
+    data = json.loads(listed.read_text())
+    del data["tools"]["codex"]
+    listed.write_text(json.dumps(data))
+    assert codex.listed_models() == () and codex.model_id("gpt-6.2-sol") == "gpt-6.2-sol"
 
 
 def test_recent_lists_launches_with_why_they_closed(home):

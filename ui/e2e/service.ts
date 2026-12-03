@@ -4,8 +4,41 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { PREFIX, wipe } from "./leftovers";
 
+// What the service's model discovery (cli_models) reads: Codex's `debug models` and Claude's initialize response.
+const CODEX_MODELS = JSON.stringify({
+  models: [
+    { slug: "gpt-6-luna", display_name: "GPT-6-Luna", description: "Fastest and cheapest", priority: 3 },
+    { slug: "gpt-6.1-terra", display_name: "GPT-6.1-Terra", description: "Everyday work", priority: 2 },
+    { slug: "gpt-6.2-sol", display_name: "GPT-6.2-Sol", description: "Most capable, for complex work", priority: 1 },
+    { slug: "gpt-fake-discovered", display_name: "GPT Fake Discovered", description: "Only in discovery", priority: 4 },
+    { slug: "gpt-hidden", display_name: "GPT Hidden", visibility: "hide" },
+  ],
+});
+const CLAUDE_MODELS = JSON.stringify({
+  type: "control_response",
+  response: {
+    subtype: "success",
+    request_id: "agentop-models",
+    response: {
+      models: [
+        { value: "default", resolvedModel: "claude-sonnet-5-5", displayName: "Default" },
+        { value: "haiku", resolvedModel: "claude-haiku-5-5", displayName: "Haiku 5.5", description: "Fastest for quick answers" },
+        { value: "sonnet", resolvedModel: "claude-sonnet-5-5", displayName: "Sonnet 5.5", description: "Everyday tasks" },
+        { value: "opus", resolvedModel: "claude-opus-5-5", displayName: "Opus 5.5", description: "Most capable, for complex work" },
+        { value: "claude-fake-discovered", displayName: "Claude Fake Discovered", description: "Only in discovery" },
+      ],
+    },
+  },
+});
+
 // Like Claude Code, it records its session ID by PID, so its transcript can be found.
+// Discovery's calls answer and exit before that: they are no session.
 const AGENT = `#!/bin/sh
+case " $* " in
+  " --version ") echo "fake-agent 1.0.0"; exit 0 ;;
+  " debug models ") echo '${CODEX_MODELS}'; exit 0 ;;
+  *" --input-format stream-json "*) read request; echo '${CLAUDE_MODELS}'; exit 0 ;;
+esac
 mkdir -p "$HOME/.claude/sessions" && echo "{\\"sessionId\\": \\"fake-$$\\"}" > "$HOME/.claude/sessions/$$.json"
 echo "fake agent ready"
 echo "shift+tab to cycle"

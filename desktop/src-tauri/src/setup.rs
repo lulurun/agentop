@@ -201,6 +201,8 @@ impl Setup {
         if let Err(message) = pip {
             return self.fail("install", message, None);
         }
+        // Best effort: a CLI that can't list its models mustn't fail the install.
+        let _ = env.run(Command::new(venv.join("bin/agentop")).args(["cli-models", "refresh"]));
         self.row("install", State::Ok, format!("In {}", venv.display()), None);
 
         self.row("ui", State::Running, "", None);

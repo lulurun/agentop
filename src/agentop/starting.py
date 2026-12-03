@@ -1,4 +1,4 @@
-"""Sessions' start from a prompt: the probe, the chooser, idle tidying, and their record (docs/0_04_start.md)."""
+"""Sessions' start from a prompt: the probe, routing to a tool and model, idle tidying, and their record (docs/0_04_start.md)."""
 
 from __future__ import annotations
 
@@ -12,11 +12,15 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from agentop import agentclis, jsonfile, paths, projects, registry, tmux
-from agentop.agentclis.base import TIERS, AgentCli
+from agentop.agentclis.base import TIERS, AgentCli, normalize
 
-DEFAULTS = {"probe_tool": "antigravity", "probe_model": None, "tool_order": ["codex", "claude", "antigravity"], "idle_hours": 24}
+DEFAULTS = {"probe_tool": "antigravity", "probe_model": None, "default_models": {}, "idle_hours": 24}
+# Project Relay's recommend breaks near quota ties in this order; Sessions doesn't rank tools.
+RELAY_ORDER = ("codex", "claude", "antigravity")
 KINDS = ("code", "writing", "research", "chat")
 ALIASES = {"agy": "antigravity", "gemini": "antigravity", "claude code": "claude", "anthropic": "claude", "openai": "codex", "gpt": "codex"}
+# Words in a prompt that name a tool when the probe can't say: aliases like "gpt" are too common in prose.
+TOOL_WORDS = {"claude": "claude", "claude code": "claude", "codex": "codex", "agy": "antigravity", "antigravity": "antigravity"}
 ROOTS = ("workspace", "code", "src", "projects", "repos")
 RECENT_DAYS = 30
 MAX_CANDIDATES = 40
@@ -45,21 +49,66 @@ def settings() -> dict:
         saved = json.loads(_settings_path().read_text())
     except (OSError, ValueError):
         saved = {}
-    return {**DEFAULTS, **{k: v for k, v in (saved if isinstance(saved, dict) else {}).items() if k in DEFAULTS}}
+    found = {**DEFAULTS, **{k: v for k, v in (saved if isinstance(saved, dict) else {}).items() if k in DEFAULTS}}
+    if not isinstance(found["default_models"], dict):
+        found["default_models"] = {}
+    return found
 
 
-def save_settings(changes: dict) -> dict:
-    """Merge and save. Raises ValueError for a tool, model or number that isn't one."""
-    merged = {**settings(), **{k: v for k, v in changes.items() if k in DEFAULTS}}
-    agent = agentclis.get_agent(merged["probe_tool"])
-    if agent is None or agent.ask_cmd("") is None:
-        raise ValueError(f"{merged['probe_tool']} can't answer a one-shot prompt")
-    if merged["probe_model"]:
-        merged["probe_model"] = agent.model_id(merged["probe_model"])
-    order = [t for t in merged["tool_order"] if agentclis.get_agent(t)]
-    merged["tool_order"] = order + [n for n in agentclis.names() if n not in order]
+def light_model(agent: AgentCli) -> Optional[str]:
+    """The preferred listed light model, or None when the CLI lists none."""
+    listed = agent.listed_models()
+    if not listed:
+        return None
+    found = agent.find_model(agent.ask_model, listed) if agent.ask_model else None
+    if found is not None and found.tier == "light":
+        return found.id
+    light = next((m for m in listed if m.tier == "light"), None)
+    return light.id if light else None
+
+
+def can_probe(agent: AgentCli) -> bool:
+    return agent.ask_cmd("") is not None and light_model(agent) is not None
+
+
+def save_settings(changes: dict, installed: Optional[list[str]] = None) -> dict:
+    """Merge and save; what changed is checked against the catalogue. Raises ValueError for a tool, model or number that isn't one."""
+    changes = {k: v for k, v in changes.items() if k in DEFAULTS}
+    merged = {**settings(), **changes}
+    if installed is None:
+        installed = [a.name for a in agentclis.installed()]
+    if "probe_tool" in changes or "probe_model" in changes:
+        agent = agentclis.get_agent(merged["probe_tool"] or "")
+        if agent is None:
+            raise ValueError(f"Unknown tool: {merged['probe_tool']}")
+        if agent.name not in installed:
+            raise ValueError(f"{agent.name} is not installed")
+        if agent.ask_cmd("") is None:
+            raise ValueError(f"{agent.name} can't answer a one-shot prompt")
+        if not merged["probe_model"] and light_model(agent) is None:
+            raise ValueError(f"{agent.name} lists no light model to run the probe on")
+        if merged["probe_model"]:
+            listed = agent.listed_models()
+            model = agent.find_model(str(merged["probe_model"]), listed)
+            if model is None:
+                raise ValueError(f"{agent.name} doesn't offer {merged['probe_model']!r}")
+            if model.tier != "light":
+                lights = ", ".join(m.label for m in listed if m.tier == "light") or "none"
+                raise ValueError(f"The probe runs on a light model; {model.label} is {model.tier}. {agent.name}'s light models: {lights}")
+            merged["probe_model"] = model.id
+    if "default_models" in changes:
+        given = changes["default_models"] or {}
+        if not isinstance(given, dict):
+            raise ValueError("default_models maps a tool to a model, or to null for the tool's own default")
+        defaults = dict(settings()["default_models"])
+        for tool, model in given.items():
+            agent = agentclis.get_agent(tool)
+            if agent is None:
+                raise ValueError(f"Unknown tool: {tool}")
+            defaults[tool] = agent.model_id(str(model), agent.listed_models()) if model else None
+        merged["default_models"] = defaults
     hours = merged["idle_hours"]
-    if not isinstance(hours, (int, float)) or hours < 0:
+    if not isinstance(hours, (int, float)) or isinstance(hours, bool) or hours < 0:
         raise ValueError("idle_hours must be 0 (off) or more")
     jsonfile.write_json_atomic(_settings_path(), merged)
     return merged
@@ -157,8 +206,9 @@ Answer with one JSON object and nothing else:
  "name": "<1 to 3 lowercase words joined by -, for the session's name>",
  "kind": "code" | "writing" | "research" | "chat",
  "tier": "light" | "standard" | "complex",
- "tool": "<a tool name, only if the prompt names a tool to use, else null>",
- "model": "<a model, only if the prompt names a model to use, else null>",
+ "tool": "<the one of <tools> best suited to the task>",
+ "tool_named": true | false,
+ "model": "<a model, only if the prompt names or asks for one, else null>",
  "cwd": "<the folder to work in, or \\"none\\">",
  "cwd_sure": true | false,
  "reason": "<one sentence: why this tier and folder>",
@@ -168,6 +218,9 @@ start one, and saying which tool, model, folder or project it is for ("open a ne
 codex session in X to", "with Opus"). Never reword, shorten or add to what is left. "" when what is left asks
 the agent for nothing: "please open a new session for dev agentop" -> "". The prompt unchanged when it asks
 for no session.
+tool: the tool the prompt names, or the one whose models fit a model the prompt asks for; otherwise the tool
+whose models (their descriptions in <tools>) best suit this kind of task. tool_named is true only when the prompt
+names the tool or a model of it. model: only a model the prompt itself names or asks for, never one you pick.
 Tier: light for a quick question, a lookup, or a small mechanical edit; standard for ordinary work in one place;
 complex for design, debugging something unclear, a change across many files, or anything that needs deep reasoning.
 cwd: a folder the prompt names, or the one of <folders> the task is about (a repository named in the prompt, its
@@ -180,8 +233,10 @@ def _catalogue_text(installed: list[str]) -> str:
     lines = []
     for name in installed:
         agent = agentclis.get_agent(name)
-        if agent and agent.models:
-            lines.append(f"{name}: " + ", ".join(f"{m.label} ({m.tier})" for m in agent.models))
+        if agent is None:
+            continue
+        models = "; ".join(f"{m.label} [{m.id}]" + (f": {m.description}" if m.description else "") for m in agent.listed_models())
+        lines.append(f"{name}: {models or 'its own default model only'}")
     return "\n".join(lines)
 
 
@@ -205,26 +260,65 @@ def fallback(prompt: str) -> dict:
     words = prompt.split()
     title = " ".join(words[:6]) + (" …" if len(words) > 6 else "")
     return {"title": title[:80], "name": slug(" ".join(words[:3])) or "session", "kind": "code", "tier": "standard",
-            "tool": None, "model": None, "cwd": None, "cwd_sure": False, "reason": "", "task": prompt}
+            "tool": None, "tool_named": False, "model": None, "cwd": None, "cwd_sure": False, "reason": "", "task": prompt}
 
 
 def _named(agent_name, model_name, installed: list[str]) -> tuple[Optional[str], Optional[str]]:
-    """A tool and model the prompt named, if they are real: a model alone finds its tool."""
+    """A tool and model the probe gave, if they are real. A model finds its tool: the one given if it lists it, else whichever does."""
     tool = str(agent_name or "").strip().lower() or None
     tool = ALIASES.get(tool, tool) if tool else None
     if tool not in installed:
         tool = None
     model = None
     if model_name:
-        for name in [tool] if tool else installed:
+        for name in ([tool] if tool else []) + [n for n in installed if n != tool]:
             agent = agentclis.get_agent(name)
-            try:
-                model = agent.model_id(str(model_name))
+            found = agent.find_model(str(model_name), agent.listed_models()) if agent else None
+            if found is not None:
+                model, tool = found.id, name
+                break
+    return tool, model
+
+
+def _has(text: str, phrase: str) -> bool:
+    return bool(phrase) and f" {phrase} " in f" {text} "
+
+
+def _requested_tool(text: str, installed: list[str]) -> Optional[str]:
+    for word, name in sorted(TOOL_WORDS.items(), key=lambda item: -len(item[0])):
+        if name not in installed:
+            continue
+        prefix = r"\b(?:use|using|with|via|ask|open|start)\s+(?:(?:a|an|the|new)\s+)*"
+        if re.search(prefix + re.escape(word) + r"\b", text):
+            return name
+    return None
+
+
+def mentioned(prompt: str, installed: list[str]) -> tuple[Optional[str], Optional[str]]:
+    """A tool and model the prompt itself names, read without the probe.
+
+    Only a model's full label or ID counts ("Opus 5.5", "gpt-6.2-sol"), never a bare alias like "haiku",
+    which prose uses for other things. The longest name wins, the named tool's on a tie; a model only
+    another tool lists takes that tool.
+    """
+    text = normalize(prompt)
+    tool = _requested_tool(text, installed)
+    if tool is None:
+        for word, name in sorted(TOOL_WORDS.items(), key=lambda item: -len(item[0])):
+            if name in installed and _has(text, word):
                 tool = name
                 break
-            except ValueError:
-                continue
-    return tool, model
+    best: tuple[int, int, Optional[str], Optional[str]] = (0, 0, None, None)
+    for name in installed:
+        agent = agentclis.get_agent(name)
+        for model in agent.listed_models() if agent else ():
+            for phrase in (normalize(model.label), normalize(model.id)):
+                rank = (len(phrase), int(name == tool))
+                if any(c.isdigit() for c in phrase) and rank > best[:2] and _has(text, phrase):
+                    best = (*rank, name, model.id)
+    if best[2]:
+        return best[2], best[3]
+    return tool, None
 
 
 def _task(given, prompt: str) -> str:
@@ -246,6 +340,7 @@ def parse(answer: str, folders: list[str], installed: list[str], prompt: str = "
     tier = str(data.get("tier") or "").lower()
     kind = str(data.get("kind") or "").lower()
     tool, model = _named(data.get("tool"), data.get("model"), installed)
+    tool_named = (bool(data.get("tool_named")) and tool is not None) or model is not None
     cwd_given = str(data.get("cwd") or "").strip()
     cwd: Optional[str]
     if cwd_given.lower() in ("none", "null", ""):
@@ -260,6 +355,7 @@ def parse(answer: str, folders: list[str], installed: list[str], prompt: str = "
         "kind": kind if kind in KINDS else "code",
         "tier": tier if tier in TIERS else "standard",
         "tool": tool,
+        "tool_named": tool_named,
         "model": model,
         "cwd": cwd,
         "cwd_sure": bool(data.get("cwd_sure")) and cwd is not None,
@@ -269,17 +365,56 @@ def parse(answer: str, folders: list[str], installed: list[str], prompt: str = "
 
 
 def probe_agent(installed: list[str]) -> tuple[Optional[AgentCli], Optional[str]]:
-    """The settings' probe tool and model, or else the first installed tool with a one-shot command."""
+    """The settings' probe tool and model, or else the first installed tool with a one-shot command, on a light model."""
     wanted = settings()
     names = [wanted["probe_tool"]] + [n for n in installed if n != wanted["probe_tool"]]
     for name in names:
         agent = agentclis.get_agent(name)
         if agent and name in installed and agent.ask_cmd("") is not None:
-            return agent, (wanted["probe_model"] if name == wanted["probe_tool"] else None) or agent.ask_model
+            saved = agent.find_model(wanted["probe_model"], agent.listed_models()) if name == wanted["probe_tool"] and wanted["probe_model"] else None
+            if saved is not None and saved.tier == "light":
+                return agent, saved.id
+            # A saved model the tool no longer lists as light gives way to one it does, else to another tool.
+            model = light_model(agent)
+            if model is not None:
+                return agent, model
     return None, None
 
 
-# ------------------------------------------------------------------ the chooser
+# ------------------------------------------------------------------ routing
+
+
+def route(found: dict, prompt: str, installed: list[str], defaults: dict) -> dict:
+    """{tool, model, why} for Sessions: the prompt's tool and model, else the probe's tool on the owner's default model.
+
+    What the prompt itself names, read deterministically, wins over the probe. Neither the tier nor quota
+    decides: a tool left to the owner runs the model they set for it, or its own default.
+    """
+    tool, model, named = found.get("tool"), found.get("model"), bool(found.get("tool_named"))
+    said_tool, said_model = mentioned(prompt, installed)
+    if said_model:
+        tool, model, named = said_tool, said_model, True
+    elif said_tool and said_tool != tool and (tool is None or _requested_tool(normalize(prompt), installed)):
+        tool, model, named = said_tool, None, True
+    if tool is None:
+        tool = agentclis.DEFAULT if agentclis.DEFAULT in installed else (installed[0] if installed else None)
+        how = f"no tool chosen, so {tool}, the default tool"
+    else:
+        how = f"{tool} named in the prompt" if named else f"{tool} chosen by the probe"
+    if tool is None:
+        return {"tool": None, "tool_named": False, "model": None, "why": "no tool is installed"}
+    if model:
+        return {"tool": tool, "tool_named": named, "model": model, "why": f"{how}; model named in the prompt"}
+    agent = agentclis.get_agent(tool)
+    wanted = defaults.get(tool)
+    chosen = agent.find_model(str(wanted), agent.listed_models()) if agent and wanted else None
+    if chosen is not None:
+        return {"tool": tool, "tool_named": named, "model": chosen.id, "why": f"{how}; {chosen.label}, its default in settings"}
+    gone = f" ({wanted} is no longer offered)" if wanted else ""
+    return {"tool": tool, "tool_named": named, "model": None, "why": f"{how}; the tool's own default model{gone}"}
+
+
+# ------------------------------------------------------------------ Project Relay's recommend
 
 
 def quotas(installed: list[str]) -> dict[str, Optional[list[dict]]]:
@@ -298,15 +433,15 @@ def _used(windows: Optional[list[dict]]) -> Optional[float]:
     return max(w["used_percent"] for w in windows) if windows else None
 
 
-def choose(tier: str, installed: list[str], seen: dict[str, Optional[list[dict]]], order: list[str], named_tool=None, named_model=None) -> dict:
-    """{tool, model, why}: the tier's model on the tool with the most quota left, the owner's order breaking near ties."""
+def choose(tier: str, installed: list[str], seen: dict[str, Optional[list[dict]]], order=RELAY_ORDER, named_tool=None, named_model=None) -> dict:
+    """{tool, model, why}: the tier's model on the tool with the most quota left, `order` breaking near ties. Project Relay's recommend."""
     if named_tool and named_model:
         return {"tool": named_tool, "model": named_model, "why": "named in the prompt"}
     pool = [named_tool] if named_tool else [n for n in installed]
     options = []
     for name in pool:
         agent = agentclis.get_agent(name)
-        model = next((m for m in (agent.models if agent else ()) if m.tier == tier), None)
+        model = next((m for m in (agent.listed_models() if agent else ()) if m.tier == tier), None)
         if agent and (model or named_tool):
             options.append((name, model.id if model else None))
     if not options:
@@ -337,7 +472,7 @@ def choose(tier: str, installed: list[str], seen: dict[str, Optional[list[dict]]
 
 
 def probe(prompt: str, installed: list[str], ask: Optional[Callable[[str, str], str]] = None) -> dict:
-    """The whole decision for one prompt: the probe's answer, then the chooser's tool and model. Never raises."""
+    """The whole decision for one prompt: the probe's answer, then its tool and model (route). Never raises."""
     started = time.monotonic()
     folders = candidates()
     decision = {"id": uuid.uuid4().hex[:12], "by": None, "error": None}
@@ -363,11 +498,10 @@ def probe(prompt: str, installed: list[str], ask: Optional[Callable[[str, str], 
     if decision["cwd"] == "none":
         decision["cwd"], decision["cwd_sure"] = str(projects.folder(projects.DEFAULT)), True
     seen = quotas(installed)
-    picked = choose(decision["tier"], installed, seen, settings()["tool_order"], decision["tool"], decision["model"])
-    decision.update(picked)
+    decision.update(route(decision, prompt, installed, settings()["default_models"]))
     decision["candidates"] = folders[:6]
     record({"event": "probe", "id": decision["id"], "prompt": prompt[:PROMPT_CHARS], "answer": answer[:2000],
-            "decision": {k: decision[k] for k in ("title", "name", "kind", "tier", "tool", "model", "cwd", "cwd_sure", "reason", "task")},
+            "decision": {k: decision[k] for k in ("title", "name", "kind", "tier", "tool", "tool_named", "model", "cwd", "cwd_sure", "reason", "task")},
             "quota": seen, "why": decision["why"], "by": decision["by"], "error": decision["error"], "ms": decision["ms"],
             "candidates": folders})
     return decision

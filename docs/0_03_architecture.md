@@ -42,7 +42,8 @@ src/agentop/
   agent_instance.py      Wires AgentCli + Actor into one runtime object
   launcher.py            Starts an agent in its own tmux session, the same way for every tool
   oneshot.py             Runs a tool's one-shot command (ask), with no tmux
-  starting.py            Sessions' start from a prompt: the probe, the chooser, tidying, its record (docs/0_04_start.md)
+  starting.py            Sessions' start from a prompt: the probe, routing to a tool and model, tidying, its record (docs/0_04_start.md)
+  cli_models.py          Which agent CLIs are installed and the models each lists, in ~/.agentop/cli_models.json (docs/0_04_start.md 4.1)
   transcripts.py         A session's transcript files, from the tool or a plugin's archive, and History's stats
   files.py               A session folder's files and git changes
   scanner.py             Process detection and session building
@@ -102,7 +103,7 @@ The interface, with the default for each thing that differs:
 | Saved sessions | `get_saved_sessions()`, `delete_session()` |
 | What it's doing | `get_session_meta()`: session ID, AI title, token usage, bridge URL, from one read of the tool's files |
 | One-shot prompts | `ask_cmd(system)`, `ask(prompt, system, cwd, model)`, `ask_model`: one prompt in, one answer out, no tools and no session saved; the Memory plugin's summaries, reception, the start probe. Claude (`claude --print`), Codex (`codex exec`) and Antigravity (`agy -p`, its conversation deleted after) have it |
-| Models and quota | `models` (each a `Model`: label, ID, tier), what `--model` takes and the start chooser picks from; `quota()`, the tool's own record of its usage limits, or None (Codex's rollouts have one) |
+| Models and quota | `list_models(run)`, how the installed program says which models it supports without a prompt (Claude's `initialize` control request, `codex debug models`, `agy models`), and `configured_model()`; `listed_models()`, what it last listed (`cli_models`), the only models Sessions and Project Relay offer; `models`, that or else the `builtin_models` roster, what older callers' `--model` takes; `find_model()`/`model_id()` match a label, ID or alias ignoring case and punctuation; `quota()`, the tool's own record of its usage limits, or None (Codex's rollouts have one) |
 | Its transcripts | `transcripts_root()` (the tool's own folder), `archive_files(root)` (what the Memory archive copies), `transcript_files(session_id, root)` (one session's files), `conversation_reader(path)` (how to read one as prompts and replies), `side_conversation(path)` (a subagent's, left out of History's message counts), `token_usage(path)` (the tokens one file records), `searchable(relative)` (whether it goes in the Memory search table) |
 
 ### 2.2 The tools

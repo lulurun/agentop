@@ -6,7 +6,7 @@ import asyncio
 
 from fastapi import APIRouter, HTTPException
 
-from agentop import agentclis, projects, starting
+from agentop import agentclis, cli_models, projects, starting
 
 from ..models import SessionModel, StartDecision, StartLaunch, StartProbe, StartRecent, StartSettings, StartSettingsPatch, StartTool
 from .context import AUTHED, Ctx
@@ -15,9 +15,17 @@ from .projects import available_tools
 router = APIRouter(prefix="/start", dependencies=AUTHED)
 
 
+async def _available(ctx: Ctx) -> list[str]:
+    catalogue = await asyncio.to_thread(cli_models.ready)
+    entries = catalogue.get("tools", {})
+    if any("installed" in entry for entry in entries.values() if isinstance(entry, dict)):
+        return [agent.name for agent in agentclis.AGENTS if entries.get(agent.name, {}).get("installed")]
+    return await available_tools(ctx)
+
+
 @router.post("/probe", response_model=StartDecision)
 async def probe(body: StartProbe, ctx: Ctx):
-    installed = await available_tools(ctx)
+    installed = await _available(ctx)
     return await asyncio.to_thread(starting.probe, body.prompt, installed)
 
 
@@ -41,21 +49,35 @@ async def recent():
     return await asyncio.to_thread(starting.recent)
 
 
-@router.get("/models", response_model=list[StartTool])
-async def models(ctx: Ctx):
-    installed = await available_tools(ctx)
-    seen = await asyncio.to_thread(starting.quotas, installed)
+def _tools(installed: list[str], seen: dict) -> list[dict]:
+    """Each tool as Sessions offers it: only the models it listed (none: its configured default), never the builtin ones."""
+    cli_models.ready()
     return [
         {
             "name": agent.name,
             "installed": agent.name in installed,
-            "can_probe": agent.ask_cmd("") is not None,
-            "ask_model": agent.ask_model,
-            "models": [vars(m) for m in agent.models],
+            "can_probe": starting.can_probe(agent),
+            "ask_model": starting.light_model(agent),
+            "models": [vars(m) for m in agent.listed_models()],
             "quota": seen.get(agent.name),
+            "discovery": cli_models.describe(agent),
         }
         for agent in agentclis.AGENTS
     ]
+
+
+@router.get("/models", response_model=list[StartTool])
+async def models(ctx: Ctx):
+    installed = await _available(ctx)
+    seen = await asyncio.to_thread(starting.quotas, installed)
+    return await asyncio.to_thread(_tools, installed, seen)
+
+
+@router.post("/models/refresh", response_model=list[StartTool])
+async def refresh_models(ctx: Ctx):
+    # Joins a refresh already running (the service's start, another client's bootstrap) instead of queueing one.
+    await asyncio.to_thread(cli_models.wait_shared, cli_models.FIRST_READ_WAIT)
+    return await models(ctx)
 
 
 @router.get("/settings", response_model=StartSettings)
@@ -64,8 +86,9 @@ async def get_settings():
 
 
 @router.put("/settings", response_model=StartSettings)
-async def put_settings(body: StartSettingsPatch):
+async def put_settings(body: StartSettingsPatch, ctx: Ctx):
+    installed = await _available(ctx)
     try:
-        return await asyncio.to_thread(starting.save_settings, body.model_dump(exclude_unset=True))
+        return await asyncio.to_thread(starting.save_settings, body.model_dump(exclude_unset=True), installed)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None

@@ -43,6 +43,45 @@ class Model:
     label: str
     id: str
     tier: str
+    # Other names the tool takes for it, such as Claude's "opus".
+    aliases: tuple[str, ...] = ()
+    description: str = ""
+
+
+@dataclass(frozen=True)
+class ModelList:
+    """What a tool said it supports, and how it was asked."""
+
+    models: tuple[Model, ...]
+    source: str
+    default: Optional[str] = None
+
+
+# Run the tool's program with these arguments and stdin; returns stdout, raises RuntimeError.
+CliRunner = Callable[[list[str], Optional[str]], str]
+
+_EFFORT = re.compile(r"\((minimal|low|medium|high|xhigh|max|thinking)\)", re.IGNORECASE)
+_LIGHT = re.compile(r"\b(fastest|quick|affordable|easier|cheap|cheapest|lightweight|lite|mini|nano)\b|\bfast\b.*\bsimpler\b", re.IGNORECASE)
+_COMPLEX = re.compile(r"\b(complex|hardest|toughest|most capable|longest-running|deep reasoning|thinking)\b", re.IGNORECASE)
+
+
+def infer_tier(label: str, description: str = "") -> str:
+    """A tier from the tool's own words for a model: its effort suffix, else its description."""
+    effort = _EFFORT.search(label)
+    if effort:
+        word = effort.group(1).lower()
+        return "light" if word in ("minimal", "low") else "complex" if word in ("xhigh", "max", "thinking") else "standard"
+    text = f"{label} {description}"
+    if _COMPLEX.search(text):
+        return "complex"
+    if _LIGHT.search(text):
+        return "light"
+    return "standard"
+
+
+def normalize(name: str) -> str:
+    """A model name as compared: lower case, punctuation as spaces ("GPT-6.2-Sol" is "gpt 6 2 sol")."""
+    return " ".join(re.findall(r"[a-z0-9]+", name.lower()))
 
 
 @dataclass(frozen=True)
@@ -220,17 +259,53 @@ class AgentCli:
         """Where the tool looks for the user's skills, or None when agentop installs none for it."""
         return None
 
-    # The models a session can be started with, and Sessions' start picks from by tier.
-    # Empty: the tool's default only.
-    models: tuple[Model, ...] = ()
+    # Used only until the tool's own list is in the catalogue (cli_models), or when it can't be asked.
+    builtin_models: tuple[Model, ...] = ()
+    _models: Optional[tuple[Model, ...]] = None
 
-    def model_id(self, name: str) -> str:
-        """The tool's ID for a model named by its name or ID, ignoring case. Raises ValueError."""
-        for model in self.models:
-            if name.strip().lower() in (model.label.lower(), model.id.lower()):
-                return model.id
-        offered = ", ".join(f'"{m.label}"' for m in self.models) or "none, only its default"
+    @property
+    def models(self) -> tuple[Model, ...]:
+        """The models a session can be started with: the discovered catalogue's, else the builtin ones."""
+        return self.listed_models() or self.builtin_models
+
+    def listed_models(self) -> tuple[Model, ...]:
+        """Only the models the tool itself listed (cli_models): what Sessions and Project Relay offer."""
+        if self._models is not None:
+            return self._models
+        from agentop import cli_models
+
+        return cli_models.models_for(self.name)
+
+    @models.setter
+    def models(self, value) -> None:
+        self._models = tuple(value)
+
+    def find_model(self, name: str, models: Optional[tuple[Model, ...]] = None) -> Optional[Model]:
+        """The model named by its label, ID or an alias, ignoring case and punctuation; among `models`, default self.models."""
+        wanted = normalize(name)
+        if not wanted:
+            return None
+        for model in self.models if models is None else models:
+            if wanted in (normalize(model.label), normalize(model.id), *(normalize(a) for a in model.aliases)):
+                return model
+        return None
+
+    def model_id(self, name: str, models: Optional[tuple[Model, ...]] = None) -> str:
+        """The tool's ID for a model named by its label, ID or an alias. Raises ValueError."""
+        models = self.models if models is None else models
+        model = self.find_model(name, models)
+        if model is not None:
+            return model.id
+        offered = ", ".join(f'"{m.label}"' for m in models) or "none, only its default"
         raise ValueError(f"{self.name} can't start with model {name!r}. Models: {offered}")
+
+    def list_models(self, run: CliRunner) -> Optional[ModelList]:
+        """Ask the installed program which models it supports, sending no prompt; None when it has no way to say."""
+        return None
+
+    def configured_model(self) -> Optional[str]:
+        """The model the tool's own config starts with, when it records one agentop can read."""
+        return None
 
     def quota(self) -> Optional[list[QuotaWindow]]:
         """The tool's usage limits as its own records last saw them, or None when it keeps none."""

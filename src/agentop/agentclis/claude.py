@@ -12,7 +12,7 @@ from typing import Optional
 import psutil
 
 from agentop.agentclis import usage
-from agentop.agentclis.base import AgentCli, Model, files_under, tail_records
+from agentop.agentclis.base import AgentCli, CliRunner, Model, ModelList, files_under, infer_tier, tail_records
 from agentop.conversation import TRANSCRIPT, Message, Reader, epoch, json_lines, texts
 from agentop.results import SavedSession, saved_session
 
@@ -75,15 +75,63 @@ def messages(record: dict, context: dict) -> Iterator[Message]:
         )
 
 
+def _initialize_models(stdout: str) -> tuple[tuple[Model, ...], Optional[str]]:
+    """(models, default model) from the initialize response, the "default" entry folded into the model it resolves to."""
+    for line in stdout.splitlines():
+        try:
+            message = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(message, dict) or message.get("type") != "control_response":
+            continue
+        response = message.get("response") or {}
+        if response.get("subtype") != "success":
+            raise RuntimeError(f"claude refused initialize: {str(response.get('error') or response)[:200]}")
+        found: dict[str, Model] = {}
+        default = None
+        for entry in (response.get("response") or {}).get("models") or []:
+            value = str(entry.get("value") or "").strip()
+            resolved = str(entry.get("resolvedModel") or value).strip()
+            if not resolved:
+                continue
+            if value == "default":
+                default = resolved
+                continue
+            label = str(entry.get("displayName") or resolved)
+            description = str(entry.get("description") or "")
+            aliases = tuple(a for a in (value,) if a and a != resolved)
+            if resolved in found:
+                old = found[resolved]
+                found[resolved] = Model(old.label, old.id, old.tier, old.aliases + aliases, old.description)
+            else:
+                found[resolved] = Model(label, resolved, infer_tier(label, description), aliases, description)
+        if not found:
+            raise RuntimeError("claude listed no models")
+        return tuple(found.values()), default
+    raise RuntimeError("claude gave no initialize response")
+
+
 class ClaudeAgentCli(AgentCli):
     name = "claude"
     add_dir_flag = "--add-dir"
 
-    models = (
+    builtin_models = (
         Model("Haiku 5.5", "claude-haiku-5-5", "light"),
         Model("Sonnet 5.5", "claude-sonnet-5-5", "standard"),
         Model("Opus 5.5", "claude-opus-5-5", "complex"),
     )
+
+    def list_models(self, run: CliRunner) -> ModelList:
+        # The SDK's initialize control request answers with the model picker's list
+        # and runs no turn: with stdin closed after it, nothing is sent to a model.
+        request = {"type": "control_request", "request_id": "agentop-models", "request": {"subtype": "initialize"}}
+        stdout = run(
+            ["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+             "--no-session-persistence", "--strict-mcp-config", "--tools", ""],
+            json.dumps(request) + "\n",
+        )
+        models, default = _initialize_models(stdout)
+        return ModelList(models, source="claude initialize control request", default=default)
 
     # Shown under the input box, and not on the trust prompt.
     READY_MARKER = "shift+tab to cycle"

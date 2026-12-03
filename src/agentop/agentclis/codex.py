@@ -16,9 +16,12 @@ from agentop import tmux
 from agentop.agentclis import usage
 from agentop.agentclis.base import (
     AgentCli,
+    CliRunner,
     Model,
+    ModelList,
     QuotaWindow,
     files_under,
+    infer_tier,
     tail_records,
 )
 from agentop.conversation import TRANSCRIPT, Message, Reader, epoch, json_lines, texts
@@ -129,11 +132,41 @@ class CodexAgentCli(AgentCli):
         after = words.index("codex") + 1 if "codex" in words else 1
         return words[after : after + 1] != ["exec"]
 
-    models = (
+    builtin_models = (
         Model("GPT-6-Luna", "gpt-6-luna", "light"),
         Model("GPT-6.1-Terra", "gpt-6.1-terra", "standard"),
         Model("GPT-6.2-Sol", "gpt-6.2-sol", "complex"),
     )
+
+    def list_models(self, run: CliRunner) -> ModelList:
+        """The catalogue `codex debug models` prints (its cached copy of the server's), less hidden models."""
+        stdout = run(["debug", "models"], None)
+        start = stdout.find("{")
+        try:
+            data = json.loads(stdout[start:]) if start >= 0 else None
+        except ValueError:
+            data = None
+        if not isinstance(data, dict) or not isinstance(data.get("models"), list):
+            raise RuntimeError(f"codex debug models printed no catalogue: {stdout.strip()[:120]!r}")
+        entries = [m for m in data["models"] if isinstance(m, dict) and m.get("slug") and m.get("visibility") != "hide"]
+        entries.sort(key=lambda m: m.get("priority") if isinstance(m.get("priority"), (int, float)) else 1e9)
+        models = tuple(
+            Model(str(m.get("display_name") or m["slug"]), str(m["slug"]),
+                  infer_tier(str(m.get("display_name") or ""), str(m.get("description") or "")),
+                  description=str(m.get("description") or ""))
+            for m in entries
+        )
+        if not models:
+            raise RuntimeError("codex listed no models")
+        return ModelList(models, source="codex debug models", default=self.configured_model())
+
+    def configured_model(self) -> Optional[str]:
+        try:
+            with (self.dir / "config.toml").open("rb") as f:
+                model = tomllib.load(f).get("model")
+        except (OSError, tomllib.TOMLDecodeError):
+            return None
+        return model if isinstance(model, str) and model else None
 
     def quota(self) -> Optional[list[QuotaWindow]]:
         """From the newest rollout that recorded Codex's limits; a window past its reset counts as unused."""

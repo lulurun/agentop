@@ -57,6 +57,116 @@
         "title": "ChangedFile",
         "type": "object"
       },
+      "CliDiscovery": {
+        "description": "Where a tool's models come from: `source` is \"builtin\" when the tool's own list isn't known.",
+        "properties": {
+          "default_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Model"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "installed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Installed"
+          },
+          "ok_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ok At"
+          },
+          "queried_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queried At"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "status",
+          "source",
+          "installed",
+          "version",
+          "queried_at",
+          "ok_at",
+          "stale",
+          "error",
+          "default_model"
+        ],
+        "title": "CliDiscovery",
+        "type": "object"
+      },
       "ClientInfo": {
         "properties": {
           "created_at": {
@@ -1675,6 +1785,11 @@
             ],
             "title": "Tool"
           },
+          "tool_named": {
+            "default": false,
+            "title": "Tool Named",
+            "type": "boolean"
+          },
           "why": {
             "title": "Why",
             "type": "string"
@@ -1767,6 +1882,19 @@
       },
       "StartModel": {
         "properties": {
+          "aliases": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Aliases",
+            "type": "array"
+          },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -1883,6 +2011,20 @@
       },
       "StartSettings": {
         "properties": {
+          "default_models": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Default Models",
+            "type": "object"
+          },
           "idle_hours": {
             "title": "Idle Hours",
             "type": "number"
@@ -1901,19 +2043,12 @@
           "probe_tool": {
             "title": "Probe Tool",
             "type": "string"
-          },
-          "tool_order": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Tool Order",
-            "type": "array"
           }
         },
         "required": [
           "probe_tool",
           "probe_model",
-          "tool_order",
+          "default_models",
           "idle_hours"
         ],
         "title": "StartSettings",
@@ -1921,6 +2056,27 @@
       },
       "StartSettingsPatch": {
         "properties": {
+          "default_models": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Models"
+          },
           "idle_hours": {
             "anyOf": [
               {
@@ -1953,20 +2109,6 @@
               }
             ],
             "title": "Probe Tool"
-          },
-          "tool_order": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tool Order"
           }
         },
         "title": "StartSettingsPatch",
@@ -1988,6 +2130,16 @@
           "can_probe": {
             "title": "Can Probe",
             "type": "boolean"
+          },
+          "discovery": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CliDiscovery"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "installed": {
             "title": "Installed",
@@ -4461,6 +4613,56 @@
           }
         },
         "summary": "Models"
+      }
+    },
+    "/start/models/refresh": {
+      "post": {
+        "operationId": "refresh_models_start_models_refresh_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/StartTool"
+                  },
+                  "title": "Response Refresh Models Start Models Refresh Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refresh Models"
       }
     },
     "/start/probe": {

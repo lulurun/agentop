@@ -3,6 +3,7 @@
 Everything agentop writes lives under one folder, ~/.agentop:
 
     config.toml        settings you edit
+    cli_models.json    the models each installed agent CLI lists (cli_models.py)
     service.json       this service's name and token (mode 0600)
     state/             what agentop rewrites as it runs: the sessions lock,
                        plugins.json, update-status.json, update.pid

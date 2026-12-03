@@ -22,6 +22,7 @@ PYTHON=${AGENTOP_PYTHON:-python3}
 HEALTH_URL=${AGENTOP_HEALTH_URL:-http://127.0.0.1:9775/api/v2/health}
 HEALTH_TIMEOUT=${AGENTOP_HEALTH_TIMEOUT:-30}
 INSTALL_CMD=${AGENTOP_INSTALL_CMD:-"$PYTHON" -m pip install --quiet -e .}
+REFRESH_CMD=${AGENTOP_REFRESH_CMD:-"$PYTHON" -m agentop.cli cli-models refresh}
 BUILD_CMD=${AGENTOP_BUILD_CMD:-build_ui}
 RESTART_CMD=${AGENTOP_RESTART_CMD:-systemctl --user daemon-reload && systemctl --user restart "$UNIT"}
 
@@ -66,6 +67,8 @@ build_ui() { # only when ui/ differs between the two commits, and its packages o
 
 deploy() { # the working tree, whichever commit it is on
     status running installing "" && (eval "$INSTALL_CMD") || return 1
+    # The tools may have been updated too. A failure here keeps the last catalogue and isn't the update's.
+    (eval "$REFRESH_CMD") || echo "Could not refresh the CLI model catalogue"
     status running building "" && (eval "$BUILD_CMD") || return 1
     status running restarting "" && (eval "$RESTART_CMD") || return 1
     status running verifying "" && healthy

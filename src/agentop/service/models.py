@@ -423,6 +423,8 @@ class StartDecision(BaseModel):
     kind: str
     tier: str
     tool: str | None
+    # Whether the prompt named the tool (or a model of it), rather than the probe picking it.
+    tool_named: bool = False
     model: str | None
     cwd: str | None
     cwd_sure: bool
@@ -453,6 +455,8 @@ class StartModel(BaseModel):
     label: str
     id: str
     tier: str
+    aliases: list[str] = []
+    description: str = ""
 
 
 class QuotaWindowModel(BaseModel):
@@ -461,26 +465,46 @@ class QuotaWindowModel(BaseModel):
     resets_at: float | None = None
 
 
+class CliDiscovery(BaseModel):
+    """Where a tool's models come from: `source` is "builtin" when the tool's own list isn't known."""
+
+    status: str | None
+    source: str | None
+    installed: bool | None
+    version: str | None
+    queried_at: float | None
+    ok_at: float | None
+    # A failed refresh kept the models the last good one found.
+    stale: bool
+    error: str | None
+    # The model the tool starts with when given none, when the tool says.
+    default_model: str | None
+
+
 class StartTool(BaseModel):
     name: str
     installed: bool
     can_probe: bool
     ask_model: str | None
     models: list[StartModel]
+    # Shown only: it doesn't pick the tool or model for Sessions.
     quota: list[QuotaWindowModel] | None
+    discovery: CliDiscovery | None = None
 
 
 class StartSettings(BaseModel):
     probe_tool: str
     probe_model: str | None
-    tool_order: list[str]
+    # A tool's model when the prompt names none; null or absent runs the tool's own default.
+    default_models: dict[str, str | None]
     idle_hours: float
 
 
 class StartSettingsPatch(BaseModel):
     probe_tool: str | None = None
     probe_model: str | None = None
-    tool_order: list[str] | None = None
+    # Merged per tool.
+    default_models: dict[str, str | None] | None = None
     idle_hours: float | None = None
 
 

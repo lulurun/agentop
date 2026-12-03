@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import type { StartRecent, StartSettings, StartTool } from "../api/client";
+import type { StartModel, StartSettings, StartSettingsPatch, StartTool } from "../api/client";
 import { useStart, type Pending } from "../start";
 import { activeCount, useActiveClient, useApp } from "../store";
 import { GearIcon } from "./icons";
 import { ToolBadge } from "./Sidebar";
-
 /** A touch screen types a new line on Enter, as the input bar does. */
 const touchScreen = () => {
   try {
@@ -47,18 +46,23 @@ export function StartView() {
   const { draft, pending, setDraft, send } = useStart();
   const [touch] = useState(touchScreen);
   const [tools, setTools] = useState<StartTool[]>([]);
-  const [recent, setRecent] = useState<StartRecent[]>([]);
+  const [settings, setSettings] = useState<StartSettings | null>(null);
+  const [settingsError, setSettingsError] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
+  const current = useRef(client);
+  current.current = client;
   const atLimit = useApp((s) => activeCount(s.sessions) >= s.history.maxActive);
-  const launched = pending.filter((p) => p.phase === "launched").length;
 
   useEffect(() => {
-    client.startModels().then(setTools, () => setTools([]));
-  }, [client, launched]);
-  useEffect(() => {
-    client.recentStarts().then(setRecent, () => setRecent([]));
-  }, [client, launched]);
+    let live = true;
+    setTools([]);
+    setSettings(null);
+    setSettingsError("");
+    client.startModels().then((rows) => live && setTools(rows), () => live && setTools([]));
+    client.startSettings().then((row) => live && setSettings(row), (e: Error) => live && setSettingsError(e.message));
+    return () => { live = false; };
+  }, [client]);
   useEffect(() => {
     if (!touch) box.current?.focus({ preventScroll: true });
   }, [touch]);
@@ -70,6 +74,16 @@ export function StartView() {
     send(client, prompt);
   }
 
+  async function saveSettings(patch: StartSettingsPatch) {
+    setSettingsError("");
+    try {
+      const saved = await client.saveStartSettings(patch);
+      if (current.current === client) setSettings(saved);
+    } catch (e) {
+      if (current.current === client) setSettingsError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.ctrlKey || event.metaKey || (!touch && !event.shiftKey && !event.altKey)) {
@@ -77,9 +91,6 @@ export function StartView() {
       submit();
     }
   }
-
-  const shown = new Set(pending.map((p) => p.sessionId).filter(Boolean));
-  const earlier = recent.filter((r) => !shown.has(r.session));
 
   return (
     <div className="start-view">
@@ -108,15 +119,14 @@ export function StartView() {
           </div>
         </div>
         {atLimit && <p className="start-note">All sessions are in use: starting one closes the Sessions session idle longest.</p>}
-        {settingsOpen && <StartSettingsPanel tools={tools} />}
-        <ol className="start-rows" aria-label="Started from here">
-          {pending.map((p) => (
-            <PendingRow key={p.key} pending={p} tools={tools} />
-          ))}
-          {earlier.map((r) => (
-            <RecentRow key={r.session} row={r} tools={tools} />
-          ))}
-        </ol>
+        {settingsOpen && <StartSettingsPanel tools={tools} settings={settings} error={settingsError} save={saveSettings} />}
+        {pending.length > 0 && (
+          <ol className="start-rows" aria-label="Starting">
+            {pending.map((p) => (
+              <PendingRow key={p.key} pending={p} tools={tools} defaults={settings?.default_models ?? {}} />
+            ))}
+          </ol>
+        )}
       </div>
     </div>
   );
@@ -125,17 +135,6 @@ export function StartView() {
 function modelLabel(tools: StartTool[], tool: string | null | undefined, model: string | null | undefined): string {
   if (!model) return "default model";
   return tools.find((t) => t.name === tool)?.models.find((m) => m.id === model)?.label ?? model;
-}
-
-function SessionLink({ sessionId, title }: { sessionId: string; title: string }) {
-  const select = useApp((s) => s.select);
-  const live = useApp((s) => !!s.sessions[sessionId]);
-  if (!live) return <strong>{title}</strong>;
-  return (
-    <button type="button" className="start-link" onClick={() => select(sessionId, "tab", "left")}>
-      {title}
-    </button>
-  );
 }
 
 function Chips({ tool, model, cwd, tools }: { tool: string | null | undefined; model: string | null | undefined; cwd: string | null | undefined; tools: StartTool[] }) {
@@ -148,25 +147,9 @@ function Chips({ tool, model, cwd, tools }: { tool: string | null | undefined; m
   );
 }
 
-function LiveStatus({ sessionId, closedWhy }: { sessionId: string; closedWhy?: string | null }) {
-  const status = useApp((s) => s.sessions[sessionId]?.status);
-  if (status) return <span className="start-state" data-status={status}>{status}</span>;
-  return <span className="start-state" data-status="ended">{closedWhy ? `closed: ${closedWhy}` : "ended"}</span>;
-}
+type Defaults = StartSettings["default_models"];
 
-function RecentRow({ row, tools }: { row: StartRecent; tools: StartTool[] }) {
-  return (
-    <li className="start-row">
-      <div className="start-line">
-        <SessionLink sessionId={row.session} title={row.title || row.session} />
-        <LiveStatus sessionId={row.session} closedWhy={row.closed_why} />
-      </div>
-      <Chips tool={row.tool} model={row.model} cwd={row.cwd} tools={tools} />
-    </li>
-  );
-}
-
-function PendingRow({ pending: p, tools }: { pending: Pending; tools: StartTool[] }) {
+function PendingRow({ pending: p, tools, defaults }: { pending: Pending; tools: StartTool[]; defaults: Defaults }) {
   const client = useActiveClient();
   const { edit, launch, dismiss } = useStart();
   const now = useNow(p.phase === "counting");
@@ -195,18 +178,6 @@ function PendingRow({ pending: p, tools }: { pending: Pending; tools: StartTool[
     );
   }
   const { choice, decision } = p;
-  if (p.phase === "launched" && p.sessionId) {
-    return (
-      <li className="start-row" data-phase="launched">
-        <div className="start-line">
-          <span>Launched</span>
-          <SessionLink sessionId={p.sessionId} title={title} />
-          <LiveStatus sessionId={p.sessionId} />
-        </div>
-        <Chips tool={choice.tool} model={choice.model} cwd={choice.cwd} tools={tools} />
-      </li>
-    );
-  }
   const seconds = p.deadline ? Math.max(0, Math.ceil((p.deadline - now) / 1000)) : 0;
   const editing = p.phase === "editing" || p.phase === "asking";
   return (
@@ -230,7 +201,7 @@ function PendingRow({ pending: p, tools }: { pending: Pending; tools: StartTool[
           {decision.error && <> · the probe failed ({decision.error}), so this is a guess</>}
         </p>
       )}
-      {editing && <ChoiceEditor pending={p} tools={tools} />}
+      {editing && <ChoiceEditor pending={p} tools={tools} defaults={defaults} />}
       {p.error && <p className="start-error" role="alert">{p.error}</p>}
       {p.phase !== "launching" && (
         <div className="start-actions">
@@ -254,11 +225,12 @@ function FirstPrompt({ prompt }: { prompt: string }) {
   );
 }
 
-function ChoiceEditor({ pending: p, tools }: { pending: Pending; tools: StartTool[] }) {
+function ChoiceEditor({ pending: p, tools, defaults }: { pending: Pending; tools: StartTool[]; defaults: Defaults }) {
   const change = useStart((s) => s.change);
   const choice = p.choice!;
   const installed = tools.filter((t) => t.installed);
   const models = installed.find((t) => t.name === choice.tool)?.models ?? [];
+  const unlisted = !!choice.model && !models.some((m) => m.id === choice.model);
   const candidates = p.decision?.candidates ?? [];
   const listId = `start-dirs-${p.key}`;
   return (
@@ -284,7 +256,7 @@ function ChoiceEditor({ pending: p, tools }: { pending: Pending; tools: StartToo
       <div className="start-editor-row">
         <label className="field">
           Agent
-          <select value={choice.tool} onChange={(e) => change(p.key, "tool", e.target.value)}>
+          <select value={choice.tool} onChange={(e) => change(p.key, "tool", e.target.value, defaultModel(tools, e.target.value, defaults))}>
             {!choice.tool && <option value="">Choose…</option>}
             {installed.map((t) => (
               <option key={t.name} value={t.name}>{t.name}</option>
@@ -294,7 +266,8 @@ function ChoiceEditor({ pending: p, tools }: { pending: Pending; tools: StartToo
         <label className="field">
           Model
           <select value={choice.model ?? ""} onChange={(e) => change(p.key, "model", e.target.value || null)}>
-            <option value="">Its default</option>
+            <option value="">CLI default</option>
+            {unlisted && <option value={choice.model!}>{choice.model} (unavailable)</option>}
             {models.map((m) => (
               <option key={m.id} value={m.id}>{m.label} ({m.tier})</option>
             ))}
@@ -313,38 +286,37 @@ function ChoiceEditor({ pending: p, tools }: { pending: Pending; tools: StartToo
   );
 }
 
-function StartSettingsPanel({ tools }: { tools: StartTool[] }) {
-  const client = useActiveClient();
-  const [settings, setSettings] = useState<StartSettings | null>(null);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    client.startSettings().then(setSettings, (e: Error) => setError(e.message));
-  }, [client]);
+/** The owner's default for `tool`, if the catalogue still offers it. */
+export function defaultModel(tools: StartTool[], tool: string, defaults: Defaults): string | null {
+  const id = defaults[tool];
+  return id && tools.find((t) => t.name === tool)?.models.some((m) => m.id === id) ? id : null;
+}
+
+function ModelOptions({ models, value }: { models: StartModel[]; value: string | null }) {
+  return (
+    <>
+      {value && !models.some((m) => m.id === value) && <option value={value}>{value} (unavailable)</option>}
+      {models.map((m) => (
+        <option key={m.id} value={m.id}>{m.label}</option>
+      ))}
+    </>
+  );
+}
+
+function StartSettingsPanel({ tools, settings, error, save }: { tools: StartTool[]; settings: StartSettings | null; error: string; save: (patch: StartSettingsPatch) => Promise<void> }) {
   const probeTools = useMemo(() => tools.filter((t) => t.installed && t.can_probe), [tools]);
-
-  async function save(patch: Partial<StartSettings>) {
-    setError("");
-    try {
-      setSettings(await client.saveStartSettings(patch));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  }
-
-  if (!settings) return error ? <p className="start-error">{error}</p> : null;
-  const probe = tools.find((t) => t.name === settings.probe_tool);
-  const move = (at: number, by: number) => {
-    const order = settings.tool_order.slice();
-    const [tool] = order.splice(at, 1);
-    order.splice(at + by, 0, tool);
-    void save({ tool_order: order });
-  };
+  const installed = useMemo(() => tools.filter((t) => t.installed), [tools]);
+  if (!settings) return error ? <p className="start-error" role="alert">{error}</p> : null;
+  const probe = probeTools.find((t) => t.name === settings.probe_tool);
+  const light = probe?.models.filter((m) => m.tier === "light") ?? [];
+  const askLabel = probe?.models.find((m) => m.id === probe.ask_model)?.label ?? probe?.ask_model;
   return (
     <section className="start-settings" aria-label="How agentop chooses">
       <div className="start-editor-row">
         <label className="field">
-          Probe agent
-          <select value={settings.probe_tool} onChange={(e) => void save({ probe_tool: e.target.value, probe_model: null })}>
+          Probe CLI
+          <select value={probe ? settings.probe_tool : ""} disabled={!probeTools.length} onChange={(e) => void save({ probe_tool: e.target.value, probe_model: null })}>
+            {!probe && <option value="">{probeTools.length ? "Choose…" : "No installed CLI can probe"}</option>}
             {probeTools.map((t) => (
               <option key={t.name} value={t.name}>{t.name}</option>
             ))}
@@ -352,33 +324,32 @@ function StartSettingsPanel({ tools }: { tools: StartTool[] }) {
         </label>
         <label className="field">
           Probe model
-          <select value={settings.probe_model ?? ""} onChange={(e) => void save({ probe_model: e.target.value || null })}>
-            <option value="">{probe?.models.find((m) => m.id === probe.ask_model)?.label ?? probe?.ask_model ?? "Its default"}</option>
-            {probe?.models.filter((m) => m.id !== probe.ask_model).map((m) => (
-              <option key={m.id} value={m.id}>{m.label}</option>
-            ))}
+          <select value={probe ? (settings.probe_model ?? "") : ""} disabled={!probe} onChange={(e) => void save({ probe_model: e.target.value || null })}>
+            <option value="">{askLabel ? `CLI default (${askLabel})` : "CLI default"}</option>
+            {probe && <ModelOptions models={light} value={settings.probe_model} />}
           </select>
         </label>
         <label className="field">
           Close after idle (hours, 0 = never)
-          <input type="number" min={0} step={1} defaultValue={settings.idle_hours} onBlur={(e) => void save({ idle_hours: Number(e.target.value) || 0 })} />
+          <input type="number" min={0} step={1} defaultValue={settings.idle_hours} onBlur={(e) => void save({ idle_hours: Math.max(0, Number(e.target.value) || 0) })} />
         </label>
       </div>
-      <div className="start-order">
-        <span className="start-order-title">Order, when quota doesn't decide</span>
-        <ol>
-          {settings.tool_order.map((name, at) => {
-            const tool = tools.find((t) => t.name === name);
-            return (
-              <li key={name} data-installed={tool?.installed || undefined}>
-                <ToolBadge tool={name} />
-                <span className="start-quota">{tool?.installed ? quotaText(tool) : "not installed"}</span>
-                <button type="button" disabled={at === 0} onClick={() => move(at, -1)} aria-label={`Move ${name} up`}>↑</button>
-                <button type="button" disabled={at === settings.tool_order.length - 1} onClick={() => move(at, 1)} aria-label={`Move ${name} down`}>↓</button>
-              </li>
-            );
-          })}
-        </ol>
+      <div className="start-defaults">
+        <span className="start-defaults-title">Default model, when the prompt names none</span>
+        {installed.length === 0 && <p className="start-note">No agent CLI is installed.</p>}
+        {installed.map((t) => {
+          const value = settings.default_models[t.name] ?? null;
+          return (
+            <label key={t.name} className="start-default">
+              <ToolBadge tool={t.name} />
+              <select aria-label={`${t.name} default model`} value={value ?? ""} onChange={(e) => void save({ default_models: { [t.name]: e.target.value || null } })}>
+                <option value="">CLI default</option>
+                <ModelOptions models={t.models} value={value} />
+              </select>
+              <span className="start-quota">{quotaText(t)}</span>
+            </label>
+          );
+        })}
       </div>
       {error && <p className="start-error" role="alert">{error}</p>}
     </section>

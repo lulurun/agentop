@@ -27,7 +27,7 @@ export type StartLaunch = components["schemas"]["StartLaunch"];
 export type StartTool = components["schemas"]["StartTool"];
 export type StartSettings = components["schemas"]["StartSettings"];
 export type StartSettingsPatch = components["schemas"]["StartSettingsPatch"];
-export type StartRecent = components["schemas"]["StartRecent"];
+export type StartModel = components["schemas"]["StartModel"];
 
 export class ApiError extends Error {
   constructor(
@@ -76,6 +76,19 @@ export class ServiceClient {
     readonly baseUrl: string,
     private readonly tokenOf: string | (() => string),
   ) {}
+
+  private catalogue: Promise<void> | null = null;
+
+  /** Asks the service to list its CLIs' models again, once per client; never rejects, so a failure keeps the saved catalogue. */
+  refreshCatalogueOnce(): Promise<void> {
+    this.catalogue ??= this.request("POST", "/start/models/refresh").then(() => undefined, () => undefined);
+    return this.catalogue;
+  }
+
+  /** Settles when this client's first refresh has, or at once when it never asked for one. */
+  catalogueReady(): Promise<void> {
+    return this.catalogue ?? Promise.resolve();
+  }
 
   get token(): string {
     return typeof this.tokenOf === "function" ? this.tokenOf() : this.tokenOf;
@@ -151,8 +164,10 @@ export class ServiceClient {
     this.request<Session>("PATCH", `/sessions/${encodeURIComponent(id)}`, body);
   probeStart = (prompt: string) => this.request<StartDecision>("POST", "/start/probe", { prompt });
   launchStart = (body: StartLaunch) => this.request<Session>("POST", "/start/launch", body);
-  recentStarts = () => this.get<StartRecent[]>("/start/recent");
-  startModels = () => this.get<StartTool[]>("/start/models");
+  startModels = async () => {
+    await this.catalogueReady();
+    return this.get<StartTool[]>("/start/models");
+  };
   startSettings = () => this.get<StartSettings>("/start/settings");
   saveStartSettings = (body: StartSettingsPatch) => this.request<StartSettings>("PUT", "/start/settings", body);
   plugins = () => this.get<PluginInfo[]>("/plugins");

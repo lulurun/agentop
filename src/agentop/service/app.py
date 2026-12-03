@@ -15,6 +15,8 @@ from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
+from agentop import cli_models
+
 from . import auth, config, host, identity, manager, update
 from .api import admin
 from .api.context import REPO_ROOT
@@ -113,6 +115,8 @@ def serve(settings: Settings | None = None) -> None:
     except host.NoAgentTools as e:
         LOG.error("%s", e)
         raise SystemExit(1) from None
+    # In the background: a slow tool mustn't hold the service's start up.
+    cli_models.refresh_in_background()
     server = uvicorn.Server(
         uvicorn.Config(
             create_app(settings, available=[t.name for t in tools]),

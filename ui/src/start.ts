@@ -24,14 +24,13 @@ export interface Choice {
 export interface Pending {
   key: string;
   prompt: string;
-  /** probing → counting (or asking, when the folder isn't known) → launching → launched; editing stops the count. */
-  phase: "probing" | "counting" | "asking" | "editing" | "launching" | "launched" | "failed";
+  /** probing → counting (or asking, when the folder isn't known) → launching, then the row goes; editing stops the count. */
+  phase: "probing" | "counting" | "asking" | "editing" | "launching" | "failed";
   decision?: StartDecision;
   choice?: Choice;
   changed: Field[];
   deadline?: number;
   error?: string;
-  sessionId?: string;
 }
 
 interface StartState {
@@ -39,7 +38,8 @@ interface StartState {
   pending: Pending[];
   setDraft(text: string): void;
   send(client: ServiceClient, prompt: string): void;
-  change(key: string, field: Field, value: string | null): void;
+  /** Changing the tool sets the model to `model`, that tool's default. */
+  change(key: string, field: Field, value: string | null, model?: string | null): void;
   edit(key: string): void;
   launch(client: ServiceClient, key: string): void;
   dismiss(key: string): void;
@@ -100,13 +100,13 @@ export const useStart = create<StartState>()((set, get) => {
       );
     },
 
-    change(key, field, value) {
+    change(key, field, value, model = null) {
       stopTimer(key);
       update(key, (p) => {
         if (!p.choice) return p;
         const choice = { ...p.choice, [field]: value ?? (field === "model" ? null : "") };
         // A model belongs to its tool.
-        if (field === "tool") choice.model = null;
+        if (field === "tool") choice.model = model;
         const changed = p.changed.includes(field) ? p.changed : [...p.changed, field];
         return { ...p, choice, changed, phase: p.phase === "asking" ? "asking" : "editing", deadline: undefined };
       });
@@ -120,7 +120,7 @@ export const useStart = create<StartState>()((set, get) => {
     launch(client, key) {
       stopTimer(key);
       const p = find(key);
-      if (!p?.choice || p.phase === "launching" || p.phase === "launched") return;
+      if (!p?.choice || p.phase === "launching") return;
       const { tool, model, cwd, name, title, prompt } = p.choice;
       if (!tool || !cwd) {
         update(key, (q) => ({ ...q, phase: "asking", deadline: undefined }));
@@ -132,10 +132,10 @@ export const useStart = create<StartState>()((set, get) => {
         .launchStart({ prompt, tool, model, cwd, name, title, probe: p.decision?.id ?? null, changed: p.changed })
         .then(
           (session) => {
-            update(key, (q) => ({ ...q, phase: "launched", sessionId: session.id }));
+            set((s) => ({ pending: s.pending.filter((q) => q.key !== key) }));
             const app = useApp.getState();
             if (!app.rememberSession(connection, client, session) || app.activeId !== connection) return;
-            // Someone typing the next prompt keeps the buffer; the row's link opens the session. Into Sessions' tabs, not whatever is shown by now.
+            // Someone typing the next prompt keeps the buffer; the session is in the sidebar. Into Sessions' tabs, not whatever is shown by now.
             if (!get().draft.trim()) useApp.getState().openTabIn({ connection, feature: "sessions", project: "default" }, { kind: "session", sessionId: session.id }, "left", "tab");
           },
           (error: unknown) =>

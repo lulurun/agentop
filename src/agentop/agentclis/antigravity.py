@@ -11,7 +11,7 @@ from typing import Optional
 import psutil
 
 from agentop import oneshot
-from agentop.agentclis.base import AgentCli, Model
+from agentop.agentclis.base import AgentCli, CliRunner, Model, ModelList, infer_tier
 from agentop.conversation import TRANSCRIPT, Message, Reader, epoch, json_lines
 from agentop.results import SavedSession, saved_session
 
@@ -66,11 +66,23 @@ class AntigravityAgentCli(AgentCli):
     name = "antigravity"
     idle_seconds = 15.0
 
-    models = (
+    builtin_models = (
         Model("Gemini 3.8 Flash (Low)", "gemini-3.8-flash-low", "light"),
         Model("Gemini 3.8 Flash (High)", "gemini-3.8-flash-high", "standard"),
         Model("Claude Opus 4.6 (Thinking)", "claude-opus-4-6-thinking", "complex"),
     )
+
+    def list_models(self, run: CliRunner) -> ModelList:
+        """`agy models`: one "<id>\\t<label>" line per model the account can use."""
+        models = []
+        for line in run(["models"], None).splitlines():
+            model_id, tab, label = line.strip().partition("\t")
+            if tab and re.fullmatch(r"[A-Za-z0-9._:/-]+", model_id):
+                label = label.strip() or model_id
+                models.append(Model(label, model_id, infer_tier(label)))
+        if not models:
+            raise RuntimeError("agy models listed no models")
+        return ModelList(tuple(models), source="agy models")
 
     ask_model = "gemini-3.8-flash-low"
 

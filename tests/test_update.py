@@ -80,6 +80,7 @@ class Install:
                 "AGENTOP_HEALTH_URL": f"http://127.0.0.1:{self.port}/health",
                 "AGENTOP_HEALTH_TIMEOUT": "2",
                 "AGENTOP_INSTALL_CMD": "true",
+                "AGENTOP_REFRESH_CMD": f"touch {self.data}/refreshed",
                 "AGENTOP_BUILD_CMD": "test ! -f BAD_BUILD",
                 "AGENTOP_RESTART_CMD": restart,
                 **env,
@@ -119,6 +120,13 @@ def test_applies_a_new_commit(install):
     assert install.status["state"] == "done"
     assert install.status["to_commit"] == install.head[:7]
     assert install.serving == "v2"
+    assert (install.data / "refreshed").exists()
+
+
+def test_a_failed_catalogue_refresh_does_not_fail_the_update(install):
+    install.publish("v2")
+    assert install.run(AGENTOP_REFRESH_CMD="false").returncode == 0
+    assert install.status["state"] == "done" and install.serving == "v2"
 
 
 def test_nothing_to_do(install):
@@ -201,6 +209,7 @@ def test_a_replaced_script_does_not_disturb_the_run(install):
             "AGENTOP_HEALTH_URL": f"http://127.0.0.1:{install.port}/health",
             "AGENTOP_HEALTH_TIMEOUT": "2",
             "AGENTOP_INSTALL_CMD": "true",
+            "AGENTOP_REFRESH_CMD": "true",
             "AGENTOP_BUILD_CMD": "true",
             "AGENTOP_RESTART_CMD": f"cp VERSION {install.www}/health",
         },

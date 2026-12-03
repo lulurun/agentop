@@ -64,6 +64,20 @@ def no_real_model(monkeypatch):
     monkeypatch.setattr(AgentCli, "ask", refuse)
 
 
+@pytest.fixture(autouse=True)
+def private_cli_catalogue(tmp_path_factory, monkeypatch):
+    """No test reads or writes the machine's own ~/.agentop/cli_models.json, or waits on asking real tools.
+
+    It starts saved and empty: tools list nothing, so the legacy `models` fall back to the builtin ones.
+    """
+    from agentop import cli_models
+
+    target = tmp_path_factory.mktemp("cli-models") / "cli_models.json"
+    target.write_text('{"version": 1, "tools": {}}')
+    monkeypatch.setattr(cli_models, "path", lambda: target)
+    return target
+
+
 @pytest.fixture
 def tmux_server(tmp_path, monkeypatch):
     """A private tmux server, with fakeagent on PATH, and agentop state in tmp_path."""
