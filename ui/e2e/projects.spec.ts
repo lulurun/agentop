@@ -218,7 +218,7 @@ test("the Progress Viewer groups each action's tasks and results under Execution
   await page.getByRole("button", { name: "Refresh" }).click();
   const viewer = page.locator(".progress-viewer");
   await expect(viewer.locator(".panel-section")).toHaveText([/^Direction 1/, /^Plan/, /^Executions/]);
-  expect(await viewer.locator(".progress-action").evaluateAll(els => els.map(el => el.getAttribute("aria-label"))))
+  await expect.poll(() => viewer.locator(".progress-action").evaluateAll(els => els.map(el => el.getAttribute("aria-label"))))
     .toEqual(["Action M2A1", "Action M1A1", "Action M1A10"]);
   await expect(viewer.getByRole("listitem", { name: "Action M2A1", exact: true })).toContainText("Completed about");
   const action = viewer.getByRole("listitem", { name: "Action M1A1", exact: true });

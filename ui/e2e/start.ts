@@ -15,7 +15,7 @@ export async function startFromPrompt(
   await page.getByRole("button", { name: "Start a session with this prompt" }).click();
   const row = page.locator(".start-row").first();
   await row.getByLabel("Folder").fill(cwd);
-  await row.getByLabel("Agent").selectOption(tool);
+  await row.getByRole("combobox", { name: "Agent", exact: true }).selectOption(tool);
   await row.getByLabel("Name").fill(name);
   await row.getByRole("button", { name: "Launch", exact: true }).click();
   if (!wait) return;

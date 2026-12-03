@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { fetchLoginMethods, publicPluginClient, type LoginMethod } from "../api/client";
 import { clientName } from "../connections";
-import { useApp } from "../store";
+import { useActiveClient, useApp } from "../store";
 import { UI_PLUGINS } from "./registry";
 import { PluginBoundary } from "./Slot";
 import type { LoginContext } from "./types";
@@ -40,9 +40,18 @@ export function LoginMethods({ url, methods }: { url: string; methods: LoginMeth
 
 function LoginPiece({ url, method }: { url: string; method: LoginMethod }) {
   const signIn = useApp((s) => s.signIn);
+  const connection = useApp((s) => s.activeId);
+  const service = useActiveClient();
   const login = useMemo<LoginContext>(
-    () => ({ id: method.id, name: method.name, url, clientName: clientName(), client: publicPluginClient(url, method.id), signIn }),
-    [url, method, signIn],
+    () => ({
+      id: method.id,
+      name: method.name,
+      url,
+      clientName: clientName(),
+      client: publicPluginClient(url, method.id),
+      signIn: (token) => signIn(token, service, connection),
+    }),
+    [url, method, signIn, service, connection],
   );
   const Component = UI_PLUGINS[method.id]?.login;
   return Component ? (

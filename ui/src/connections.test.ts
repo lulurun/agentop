@@ -132,6 +132,10 @@ describe("mergeCredentials", () => {
     const renewed = { ...signedIn, token: "new", issuedAt: 150, expiresAt: 300 };
     expect(mergeCredentials([signedIn], [renewed])[0]).toMatchObject({ token: "new", issuedAt: 150 });
   });
+  it("keeps a renewed token when an older stored token arrives late", () => {
+    const current = [{ ...signedIn, token: "new", issuedAt: 150 }];
+    expect(mergeCredentials(current, [signedIn])).toBe(current);
+  });
   it("never takes credentials saved for a different origin", () => {
     const current = [signedIn];
     expect(mergeCredentials(current, [{ ...signedIn, url: "https://different.example", token: "different" }])).toBe(current);

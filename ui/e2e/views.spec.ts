@@ -357,7 +357,7 @@ test("settings change the theme and terminal font, and persist", async ({ page }
   await page.getByLabel("Theme").selectOption("dark");
   expect(await background()).not.toBe(light);
   await page.getByLabel("Terminal font size").fill("16");
-  await page.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
 
   await page.reload();
   await expect(page.locator(".link-connected")).toBeVisible();

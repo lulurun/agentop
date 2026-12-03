@@ -6,6 +6,7 @@ import "@fontsource/jetbrains-mono/400.css";
 import "@fontsource/jetbrains-mono/700.css";
 import { createRoot } from "react-dom/client";
 import { App } from "./components/App";
+import { agentop } from "./store";
 import "./styles.css";
 
 applyTheme(loadSettings().theme);
@@ -23,5 +24,7 @@ window.addEventListener("vite:preloadError", (event) => {
   event.preventDefault();
   location.reload();
 });
+
+Object.defineProperty(window, "agentop", { value: agentop });
 
 createRoot(document.getElementById("root")!).render(<App />);

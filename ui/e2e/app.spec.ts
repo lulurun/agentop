@@ -325,6 +325,16 @@ test("add a second service and switch between them", async ({ page }) => {
   await page.keyboard.type("to beta\n");
   await expect(terminalText(page)).toContainText("got: to beta");
 
+  await expect.poll(() => page.evaluate(() => {
+    const sdk = window.agentop;
+    return {
+      version: sdk.apiVersion,
+      hosts: sdk.getHosts().filter((host) => host.connected).map((host) => host.name),
+      alpha: sdk.getSessions("alpha").items.map((item) => item.name),
+      beta: sdk.getSessions("beta").items.map((item) => item.name),
+    };
+  })).toEqual({ version: 1, hosts: ["alpha", "beta"], alpha: ["on-alpha"], beta: ["on-beta"] });
+
   // Back to the first: same session, still running, and no reload.
   await page.locator(".switcher-current").click();
   await page.getByRole("menuitemradio", { name: /^alpha/ }).click();

@@ -133,8 +133,8 @@ export const useStart = create<StartState>()((set, get) => {
         .then(
           (session) => {
             update(key, (q) => ({ ...q, phase: "launched", sessionId: session.id }));
-            if (useApp.getState().activeId !== connection) return;
-            useApp.setState((s) => ({ sessions: { ...s.sessions, [session.id]: session } }));
+            const app = useApp.getState();
+            if (!app.rememberSession(connection, client, session) || app.activeId !== connection) return;
             // Someone typing the next prompt keeps the buffer; the row's link opens the session. Into Sessions' tabs, not whatever is shown by now.
             if (!get().draft.trim()) useApp.getState().openTabIn({ connection, feature: "sessions", project: "default" }, { kind: "session", sessionId: session.id }, "left", "tab");
           },

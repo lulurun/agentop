@@ -88,6 +88,7 @@ export function mergeCredentials(current: Connection[], saved: Connection[]): Co
     const other = byId.get(c.id);
     if (!other || c.url !== other.url || CREDENTIALS.every((key) => c[key] === other[key])) return c;
     if (!other.token && c.token && (c.issuedAt ?? 0) >= (other.issuedAt ?? 0)) return c;
+    if (c.token && other.token !== c.token && (c.issuedAt ?? 0) > (other.issuedAt ?? 0)) return c;
     changed = true;
     return { ...c, ...Object.fromEntries(CREDENTIALS.map((key) => [key, other[key]])) };
   });

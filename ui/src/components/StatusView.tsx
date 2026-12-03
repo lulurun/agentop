@@ -138,8 +138,8 @@ export function StatusView({ onClose }: { onClose(): void }) {
     try {
       if (action === "stop") {
         await client.stopService();
-        onClose();
-        markStopped();
+        if (useApp.getState().activeId === connection.id) onClose();
+        markStopped(connection.id, client);
         return;
       }
       if (action === "restart") {

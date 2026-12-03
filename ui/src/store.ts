@@ -19,6 +19,7 @@ import type { Area, Layout, OpenMode, Tab, TabContent } from "./tabs";
 import { UI_PLUGINS } from "./plugins/registry";
 import { FIXED_PROJECT, isKnownFeature, isProjectFeature, isStaleTab, pluginOf, featuresFor, type FeatureId } from "./features";
 import { defaultView, fromFile, LayoutSync, sameView, toFile, withoutSizes, type ProjectView } from "./layoutfile";
+import { createAgentop, type SessionRef, type SessionView, type Snapshot, type SnapshotState } from "./sdk";
 import { clampSide, clampSplit, readSide, readSplit } from "./sizes";
 
 const DEFAULT_PROJECT = "default";
@@ -48,6 +49,44 @@ export interface HistoryState {
 
 const NO_HISTORY: HistoryState = { items: null, windowSeconds: null, maxActive: 20 };
 
+interface ConnectionView {
+  link: LinkState;
+  sessions: Record<string, Session>;
+  sessionState: SnapshotState;
+  updatedAt: number | null;
+  plugins: PluginInfo[];
+  pluginsLoaded: boolean;
+  history: HistoryState;
+}
+
+const EMPTY_VIEW: ConnectionView = {
+  link: { state: "connecting" },
+  sessions: {},
+  sessionState: "disconnected",
+  updatedAt: null,
+  plugins: [],
+  pluginsLoaded: false,
+  history: NO_HISTORY,
+};
+
+function activeFields(view: ConnectionView) {
+  const { link, sessions, sessionState, plugins, pluginsLoaded, history } = view;
+  return { link, sessions, sessionsLoaded: sessionState === "ready", plugins, pluginsLoaded, history };
+}
+
+function sessionsFor(state: AppState, connection: string) {
+  return connection === state.activeId ? state.sessions : state.connectionViews.get(connection)?.sessions ?? EMPTY_VIEW.sessions;
+}
+
+interface ConnectionRun {
+  socket?: WebSocket;
+  retry?: ReturnType<typeof setTimeout>;
+  expiry?: ReturnType<typeof setTimeout>;
+  batch?: ReturnType<typeof setTimeout>;
+  events: Event[];
+  pluginLoad?: object;
+}
+
 /** The sessions that count towards the limit: the ones agentop started, unless their plugin says otherwise. */
 /** Sessions counted against the service's limit, all of them or one project's. */
 export function activeCount(sessions: Record<string, Session>, project?: string): number {
@@ -59,6 +98,7 @@ export function activeCount(sessions: Record<string, Session>, project?: string)
 export interface AppState {
   connections: Connection[];
   activeId: string;
+  connectionViews: ReadonlyMap<string, ConnectionView>;
   /** The feature shown, per connection. */
   features: Record<string, FeatureId>;
   settings: Settings;
@@ -99,7 +139,7 @@ export interface AppState {
   /** Sign in with the service token. */
   setToken(token: string): void;
   /** Take a client token another way of signing in got (a login plugin), and connect with it. */
-  signIn(token: ClientToken): void;
+  signIn(token: ClientToken, client: ServiceClient, connection: string): void;
   /** Sign this app out of the active service, and revoke its client there. */
   signOut(): Promise<void>;
   setFeature(feature: FeatureId): void;
@@ -108,7 +148,7 @@ export interface AppState {
   setPluginEnabled(id: string, enabled: boolean): Promise<void>;
   updateSettings(changes: Partial<Settings>): void;
   /** The service was stopped on purpose, so don't keep trying to reach it. */
-  markStopped(): void;
+  markStopped(connection: string, client: ServiceClient): void;
   addConnection(connection: Connection): void;
   updateConnection(id: string, fields: Partial<Connection>): void;
   removeConnection(id: string): void;
@@ -151,6 +191,8 @@ export interface AppState {
   /** Open a service's Status tab in the feature shown, switching to that service first. */
   openStatus(id: string): void;
   setError(error: string | null): void;
+  rememberSession(connection: string, client: ServiceClient, session: Session): boolean;
+  pinRequest(source: SessionRef, destination: SessionRef, sourceClient: ServiceClient): RequestContext;
   /** Run an action against the service, showing any failure instead of throwing. */
   act<T>(action: (client: ServiceClient) => Promise<T>): Promise<T | undefined>;
 }
@@ -610,24 +652,32 @@ export function activeConnection(state: Pick<AppState, "connections" | "activeId
   return state.connections.find((c) => c.id === state.activeId)!;
 }
 
-export function activeClient(state: Pick<AppState, "connections" | "activeId">): ServiceClient {
-  const connection = activeConnection(state);
-  return new ServiceClient(connection.url, connection.token);
+const clients = new Map<string, ServiceClient>();
+
+function connectionClient(connection: Connection): ServiceClient {
+  const existing = clients.get(connection.id);
+  if (existing) return existing;
+  const client = new ServiceClient(connection.url, () => {
+    if (clients.get(connection.id) !== client) return "";
+    return useApp.getState().connections.find((c) => c.id === connection.id)?.token ?? "";
+  });
+  clients.set(connection.id, client);
+  return client;
 }
 
-/**
- * The active service's client, kept while its address and sign-in stay the same. It reads the
- * token on each request, so a renewed token, or any other change to the connections, reloads nothing.
- */
+export function activeClient(state: Pick<AppState, "connections" | "activeId">): ServiceClient {
+  return connectionClient(activeConnection(state));
+}
+
 export function useActiveClient(): ServiceClient {
-  const id = useApp((s) => s.activeId);
-  const url = useApp((s) => activeConnection(s)?.url ?? "");
-  const signedIn = useApp((s) => !!activeConnection(s)?.token);
-  return useMemo(
-    () => new ServiceClient(url, () => useApp.getState().connections.find((c) => c.id === id && c.url === url)?.token ?? ""),
-    // signedIn: signing in or out is a different client, so what it shows loads again.
-    [id, url, signedIn],
-  );
+  const connection = useApp(activeConnection);
+  return useMemo(() => connection ? connectionClient(connection) : new ServiceClient("", ""), [connection]);
+}
+
+export interface RequestContext {
+  readonly source: SessionRef;
+  readonly destination: SessionRef;
+  assertCurrent(): void;
 }
 
 const RETRY_MS = { first: 500, max: 10_000 };
@@ -637,27 +687,36 @@ const EVENT_BATCH_MS = 30;
 const BLOCKED_AFTER = 3;
 
 export const useApp = create<AppState>((set, get) => {
-  // Each connect attempt gets a number, and anything from an older attempt is
-  // ignored. Without this, a slow service could overwrite the one switched to.
-  let attempt = 0;
-  let socket: WebSocket | null = null;
+  const runs = new Map<string, ConnectionRun>();
 
-  // Each connection's own client, never the active one: a save that is late must reach the service it was made for.
-  function clientFor(connection: string): ServiceClient {
-    const found = get().connections.find((c) => c.id === connection);
-    if (!found) throw new Error(`No connection ${connection}`);
-    return new ServiceClient(found.url, () => get().connections.find((c) => c.id === connection)?.token ?? "");
+  function viewFor(id: string): ConnectionView {
+    return get().connectionViews.get(id) ?? EMPTY_VIEW;
+  }
+
+  function updateView(id: string, changes: Partial<ConnectionView>) {
+    const view = { ...viewFor(id), ...changes };
+    set((state) => ({
+      connectionViews: new Map(state.connectionViews).set(id, view),
+      ...(id === state.activeId ? activeFields(view) : {}),
+    }));
+  }
+
+  function clientFor(id: string): ServiceClient {
+    const found = get().connections.find((c) => c.id === id);
+    if (!found) throw new Error(`No connection ${id}`);
+    return connectionClient(found);
   }
 
   const sync = new LayoutSync({
     read: (connection, project) => clientFor(connection).projectLayout(project),
     write: async (connection, project, file, keepalive) => {
+      const client = clientFor(connection);
       try {
-        await clientFor(connection).saveProjectLayout(project, file, keepalive);
+        await client.saveProjectLayout(project, file, keepalive);
       } catch (error) {
         const plain = error instanceof ApiError && error.status === 422 ? withoutSizes(file) : null;
-        if (!plain) throw error;
-        await clientFor(connection).saveProjectLayout(project, plain, keepalive);
+        if (!plain || clients.get(connection) !== client) throw error;
+        await client.saveProjectLayout(project, plain, keepalive);
       }
     },
   });
@@ -672,8 +731,9 @@ export const useApp = create<AppState>((set, get) => {
   }
 
   /** The view less tabs that can't show: a plugin's view it no longer has or that is off, a session that has gone. */
-  function cleanView<V extends ProjectView>(view: V): V {
-    const state = get();
+  function cleanView<V extends ProjectView>(view: V, connection: string): V {
+    const app = get();
+    const state = connection === app.activeId ? app : activeFields(viewFor(connection));
     const on = new Set(state.plugins.filter((p) => p.state === "enabled").map((p) => p.id));
     const gone = (content: TabContent) =>
       isStaleTab(content) ||
@@ -702,11 +762,13 @@ export const useApp = create<AppState>((set, get) => {
   function loadProject(connection: string, project: string): Promise<void> {
     const key = `${connection}\n${project}`;
     const existing = get().projectViews[connection]?.[project];
+    const client = clientFor(connection);
     if (!existing) setView(connection, project, { ...defaultView(), ready: false }, false);
     const run = (async () => {
       // Edits made while the file couldn't be read were made on the defaults, not on it: the file wins.
       if (!everLoaded.has(key)) sync.discard(connection, project);
       const result = await sync.load(connection, project);
+      if (clients.get(connection) !== client) return;
       const now = get().projectViews[connection]?.[project] ?? { ...defaultView(), ready: false };
       if (result.kind === "failed") {
         // The service is away, or older and without the route: show what there is and save nothing.
@@ -728,13 +790,18 @@ export const useApp = create<AppState>((set, get) => {
       sync.allowWrites(connection, project);
       const legacy = !parsed && result.file === null && project === DEFAULT_PROJECT ? legacyView(connection) : null;
       const read = parsed ?? legacy ?? defaultView();
-      const view = connection === get().activeId ? cleanView(read) : read;
+      const view = cleanView(read, connection);
       const save = !!legacy || view !== read;
       if (now.ready && !save && sameView(now, view)) return;
       setView(connection, project, { ...view, ready: true }, save);
       if (legacy) dropLegacy(connection);
     })();
-    if (!existing) firstLoads.set(key, run);
+    if (!existing?.ready) {
+      firstLoads.set(key, run);
+      void run.finally(() => {
+        if (firstLoads.get(key) === run) firstLoads.delete(key);
+      });
+    }
     return run;
   }
 
@@ -742,8 +809,11 @@ export const useApp = create<AppState>((set, get) => {
   function updateProject(connection: string, project: string, change: (view: ProjectView) => ProjectView, after?: (view: ProjectView) => void) {
     const entry = get().projectViews[connection]?.[project];
     if (!entry?.ready) {
+      const client = clientFor(connection);
       const first = firstLoads.get(`${connection}\n${project}`) ?? loadProject(connection, project);
-      void first.then(() => updateProject(connection, project, change, after));
+      void first.then(() => {
+        if (clients.get(connection) === client) updateProject(connection, project, change, after);
+      });
       return;
     }
     const next = change(entry);
@@ -753,8 +823,7 @@ export const useApp = create<AppState>((set, get) => {
   }
 
   /** Apply a change to every project view of the active connection that is showing its file's tabs. */
-  function updateReadyViews(change: (layout: Layout) => Layout) {
-    const connection = get().activeId;
+  function updateReadyViews(connection: string, change: (layout: Layout) => Layout) {
     for (const [project, entry] of Object.entries(get().projectViews[connection] ?? {})) {
       if (entry.ready) updateProject(connection, project, (view) => {
         const layout = change(view.layout);
@@ -770,7 +839,7 @@ export const useApp = create<AppState>((set, get) => {
   function followFocus(owner: ViewOwner) {
     const key = selectionKey(owner.connection, owner.feature, owner.project);
     const focused = tabs.focusedTab(layoutIn(get(), owner));
-    const session = focused && tabSession(get().sessions, focused.content);
+    const session = focused && tabSession(sessionsFor(get(), owner.connection), focused.content);
     if (session && get().selected[key] !== session) saveSelected({ ...get().selected, [key]: session });
   }
 
@@ -795,7 +864,10 @@ export const useApp = create<AppState>((set, get) => {
     if (!shown || shown === DEFAULT_PROJECT) return;
     const first = !entered.has(`${owner.connection}\n${feature}\n${shown}`);
     // Entered once per page: a reconnect leaves the areas as they are.
-    void loadProject(state.activeId, shown).then(() => first && enter(owner));
+    const client = clientFor(state.activeId);
+    void loadProject(state.activeId, shown).then(() => {
+      if (first && clients.get(state.activeId) === client) enter(owner);
+    });
   }
 
   function saveScopes(scopes: AppState["scopes"]) {
@@ -824,26 +896,27 @@ export const useApp = create<AppState>((set, get) => {
     return feature;
   }
 
-  async function loadPlugins(mine: number) {
+  async function loadPlugins(id: string, run: ConnectionRun) {
+    const request = {};
+    run.pluginLoad = request;
     let plugins: PluginInfo[];
     try {
-      plugins = await activeClient(get()).plugins();
-    } catch {
-      // An older service has no plugins. Any other failure shows up elsewhere.
+      plugins = await clientFor(id).plugins();
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 404)) return;
       plugins = [];
     }
-    if (mine !== attempt) return;
-    set({ plugins, pluginsLoaded: true });
-    closePluginTabs(plugins);
+    if (runs.get(id) !== run || run.pluginLoad !== request) return;
+    updateView(id, { plugins, pluginsLoaded: true });
+    closePluginTabs(id, plugins);
   }
 
-  /** A plugin that is off takes its tabs with it, and its feature starts afresh when it is back. */
-  function closePluginTabs(plugins: PluginInfo[]) {
+  function closePluginTabs(id: string, plugins: PluginInfo[]) {
     const on = new Set(plugins.filter((p) => p.state === "enabled").map((p) => p.id));
     const state = get();
-    const mine = state.layouts[state.activeId] ?? {};
+    const mine = state.layouts[id] ?? {};
     const off = (content: TabContent) => content.kind === "plugin" && !on.has(content.plugin);
-    updateReadyViews((layout) => tabs.closeWhere(layout, off));
+    updateReadyViews(id, (layout) => tabs.closeWhere(layout, off));
     const next: Partial<Record<FeatureId, Layout>> = {};
     let changed = false;
     for (const [feature, layout] of Object.entries(mine) as [FeatureId, Layout][]) {
@@ -856,7 +929,7 @@ export const useApp = create<AppState>((set, get) => {
       if (closed !== layout) changed = true;
       next[feature] = closed;
     }
-    if (changed) saveLayouts({ ...state.layouts, [state.activeId]: next });
+    if (changed) saveLayouts({ ...state.layouts, [id]: next });
   }
 
   function saveLayouts(layouts: Layouts, selected = get().selected) {
@@ -894,95 +967,122 @@ export const useApp = create<AppState>((set, get) => {
     }
   }
 
-  // Session events wait here briefly and are applied together. The service sends one per
-  // changed session on each metadata tick, and one store change each re-rendered the app as often.
-  let pending: { mine: number; events: Event[] } | null = null;
-
-  function queueEvent(mine: number, event: Event) {
-    if (pending?.mine !== mine) pending = { mine, events: [] };
-    pending.events.push(event);
-    if (pending.events.length === 1) setTimeout(flushEvents, EVENT_BATCH_MS);
+  function queueEvent(id: string, run: ConnectionRun, event: Event) {
+    run.events.push(event);
+    run.batch ??= setTimeout(() => flushEvents(id, run), EVENT_BATCH_MS);
   }
 
-  function flushEvents() {
-    const batch = pending;
-    pending = null;
-    if (!batch || batch.mine !== attempt) return;
-    const snapshot = batch.events.some((e) => e.type === "snapshot");
-    set({ sessions: batch.events.reduce(applyEvent, get().sessions), ...(snapshot ? { sessionsLoaded: true } : {}) });
-    if (snapshot) {
-      const { sessions } = get();
-      updateReadyViews((layout) => tabs.closeWhere(layout, (c) => c.kind === "session" && !sessions[c.sessionId]));
+  function flushEvents(id: string, run: ConnectionRun) {
+    clearTimeout(run.batch);
+    run.batch = undefined;
+    const events = run.events.splice(0);
+    if (runs.get(id) !== run) return;
+    const view = viewFor(id);
+    const full = events.findIndex((event) => event.type === "snapshot");
+    if (full < 0 && view.sessionState !== "ready") return;
+    const applied = full < 0 ? events : events.slice(full);
+    const sessions = applied.reduce(applyEvent, view.sessions);
+    if (sessions === view.sessions) return;
+    updateView(id, { sessions, sessionState: "ready", updatedAt: Date.now() });
+    if (full >= 0) {
+      updateReadyViews(id, (layout) => tabs.closeWhere(layout, (c) => c.kind === "session" && !Object.hasOwn(sessions, c.sessionId)));
     }
-    // A session that the shown project's fixed tab now stands for, such as a new Coordinator, leaves no second tab.
-    const shown = ownerOf(get());
-    if (shown.project && fixedTabs(shown.feature, shown.project).length && get().projectViews[shown.connection]?.[shown.project]?.ready) {
-      updateLayoutIn(shown, (layout) => layout);
-      followFocus(shown);
+    if (get().activeId === id) {
+      const shown = ownerOf(get());
+      if (shown.project && fixedTabs(shown.feature, shown.project).length && get().projectViews[id]?.[shown.project]?.ready) {
+        updateLayoutIn(shown, (layout) => layout);
+        followFocus(shown);
+      }
     }
-    for (const event of batch.events) {
-      if (event.type !== "session.removed") continue;
-      updateReadyViews((layout) => tabs.closeSession(layout, event.id));
-      const features = Object.keys(get().layouts[get().activeId] ?? {}) as FeatureId[];
-      for (const feature of features) if (!projectOf(get(), feature)) updateLayout((layout) => tabs.closeSession(layout, event.id), feature);
+    for (const event of applied) {
+      if (event.type !== "session.removed" || Object.hasOwn(sessions, event.id)) continue;
+      updateReadyViews(id, (layout) => tabs.closeSession(layout, event.id));
+      const state = get();
+      for (const feature of Object.keys(state.layouts[id] ?? {}) as FeatureId[]) {
+        if (!projectOf({ ...state, activeId: id }, feature)) {
+          updateLayoutIn({ connection: id, feature }, (layout) => tabs.closeSession(layout, event.id));
+        }
+      }
     }
   }
 
-  function closeLink() {
-    attempt += 1;
-    socket?.close();
-    socket = null;
+  function closeLink(id: string) {
+    const run = runs.get(id);
+    runs.delete(id);
+    if (!run) return;
+    clearTimeout(run.retry);
+    clearTimeout(run.expiry);
+    clearTimeout(run.batch);
+    run.socket?.close();
   }
 
-  async function openEvents(mine: number, service: ServiceInfo, delay = RETRY_MS.first, socketFailures = 0) {
+  async function openEvents(id: string, run: ConnectionRun, service: ServiceInfo, delay = RETRY_MS.first, socketFailures = 0) {
     const retry = (failures: number) => {
-      if (mine !== attempt) return;
-      set({ link: { state: "reconnecting", service, socketBlocked: failures >= BLOCKED_AFTER } });
-      setTimeout(() => {
-        if (mine === attempt) void openEvents(mine, service, Math.min(delay * 2, RETRY_MS.max), failures);
+      if (runs.get(id) !== run) return;
+      clearTimeout(run.batch);
+      run.batch = undefined;
+      run.events.length = 0;
+      run.socket = undefined;
+      const { updatedAt } = viewFor(id);
+      updateView(id, {
+        link: { state: "reconnecting", service, socketBlocked: failures >= BLOCKED_AFTER },
+        sessionState: updatedAt === null ? "not_loaded" : "stale",
+      });
+      run.retry = setTimeout(() => {
+        if (runs.get(id) === run) void openEvents(id, run, service, Math.min(delay * 2, RETRY_MS.max), failures);
       }, delay);
     };
 
+    const client = clientFor(id);
+    const token = client.token;
     let url: string;
     try {
-      // The token as it is now: it may have been renewed since this connection was opened.
-      url = await activeClient(get()).eventsUrl();
+      url = await client.eventsUrl();
     } catch (error) {
-      if (error instanceof ApiError && error.status === 401) void connect(activeConnection(get()));
-      else retry(0); // the service itself is away, which says nothing about its socket
+      if (error instanceof ApiError && error.status === 401) await expire(id, client, token);
+      retry(0);
       return;
     }
-    if (mine !== attempt) return;
+    if (runs.get(id) !== run) return;
 
-    const ws = new WebSocket(url);
-    socket = ws;
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(url);
+    } catch {
+      retry(socketFailures + 1);
+      return;
+    }
+    run.socket = ws;
+    const isCurrent = () => runs.get(id) === run && run.socket === ws;
     ws.onopen = () => {
-      if (mine === attempt) {
-        delay = RETRY_MS.first;
-        socketFailures = 0;
-        set({ link: { state: "connected", service } });
-        // On every open, so a reconnect also catches changes made while away.
-        void loadPlugins(mine);
-        loadVisible();
-        // A restart, as after an update, may bring another version and app.
-        void activeClient(get())
-          .service()
-          .then((fresh) => {
-            if (mine !== attempt || get().link.state !== "connected") return;
-            service = fresh;
-            set({ link: { state: "connected", service: fresh } });
-          })
-          .catch(() => undefined);
-      }
+      if (!isCurrent()) return;
+      delay = RETRY_MS.first;
+      socketFailures = 0;
+      updateView(id, { link: { state: "connected", service } });
+      void loadPlugins(id, run);
+      if (get().activeId === id) loadVisible();
+      void client.service().then((fresh) => {
+        if (!isCurrent()) return;
+        service = fresh;
+        updateView(id, { link: { state: "connected", service: fresh } });
+        const connection = get().connections.find((row) => row.id === id);
+        if (connection && connection.label !== fresh.name) get().updateConnection(id, { label: fresh.name });
+      }).catch(() => undefined);
     };
     ws.onmessage = (message) => {
-      if (mine !== attempt) return;
+      if (!isCurrent()) return;
       const event = JSON.parse(message.data) as Event;
-      if (event.type === "plugins") void loadPlugins(mine);
-      else if (event.type === "plugin") dispatchPluginEvent(event.id, event.data);
-      else queueEvent(mine, event);
+      if (event.type === "plugins") void loadPlugins(id, run);
+      else if (event.type === "plugin") {
+        if (id === get().activeId) dispatchPluginEvent(event.id, event.data);
+      } else queueEvent(id, run, event);
     };
-    ws.onclose = () => retry(socketFailures + 1);
+    ws.onclose = (event) => {
+      if (!isCurrent()) return;
+      // The service closes every socket for a revoked or expired client with 4403.
+      if (event.code === 4403) get().updateConnection(id, EXPIRED);
+      else retry(socketFailures + 1);
+    };
   }
 
   /**
@@ -999,7 +1099,7 @@ export const useApp = create<AppState>((set, get) => {
     const follow = (layout: Layout, selected: Record<string, string>) => {
       const key = selectionKey(connection, feature, project);
       const focused = tabs.focusedTab(layout);
-      const session = focused && tabSession(get().sessions, focused.content);
+      const session = focused && tabSession(sessionsFor(get(), connection), focused.content);
       if (session) selected[key] = session;
       else if (!focused) delete selected[key];
       return selected;
@@ -1010,7 +1110,7 @@ export const useApp = create<AppState>((set, get) => {
         project,
         (view) => {
           const before = withFeaturePinned(view.layout, feature, project);
-          const layout = foldIntoFixed(change(before), { connection, feature, project }, get().sessions);
+          const layout = foldIntoFixed(change(before), { connection, feature, project }, sessionsFor(get(), connection));
           return layout === before ? view : { ...view, layout };
         },
         (view) => saveSelected(follow(view.layout, { ...get().selected })),
@@ -1026,7 +1126,7 @@ export const useApp = create<AppState>((set, get) => {
 
   /** Open a tab; a session that one of the view's fixed tabs stands for shows in that tab instead. */
   function openIn(owner: ViewOwner, layout: Layout, content: TabContent, area: Area, mode: OpenMode): Layout {
-    const fixed = content.kind === "session" ? fixedFor(owner, get().sessions, content.sessionId) : undefined;
+    const fixed = content.kind === "session" ? fixedFor(owner, sessionsFor(get(), owner.connection), content.sessionId) : undefined;
     return fixed ? tabs.open(layout, fixed[1].content, fixed[0]) : tabs.open(layout, content, area, mode);
   }
 
@@ -1084,50 +1184,143 @@ export const useApp = create<AppState>((set, get) => {
     }
   }
 
-  async function connect(target: Connection) {
-    closeLink();
-    const mine = attempt;
-    set({ link: { state: "connecting" }, sessions: {}, sessionsLoaded: false, plugins: [], pluginsLoaded: false, history: NO_HISTORY });
-    // Another tab may have renewed the token while this one was asleep: don't call it signed out.
-    await syncCredentials();
-    if (mine !== attempt) return;
-    const connection = get().connections.find((c) => c.id === target.id) ?? target;
-    const result = await checkConnection(connection);
-    if (mine !== attempt) return;
-    if (result.update) get().updateConnection(connection.id, result.update);
-    if (!result.ok) {
-      set({ link: { state: "failed", failure: result } });
-      return;
+  function updateConnections(connections: Connection[], preserveRun?: string) {
+    const state = get();
+    const byId = new Map(connections.map((connection) => [connection.id, connection]));
+    const views = new Map(state.connectionViews);
+    for (const before of state.connections) {
+      const after = byId.get(before.id);
+      if (!after || before.url !== after.url || before.clientId !== after.clientId || !!before.token !== !!after.token
+        || (!after.token && before.serviceToken !== after.serviceToken)) {
+        clients.delete(before.id);
+        if (before.id !== preserveRun) closeLink(before.id);
+        if (!after) views.delete(before.id);
+        else views.set(before.id, {
+          ...EMPTY_VIEW,
+          link: after.token ? EMPTY_VIEW.link : { state: "failed", failure: { kind: after.clientId ? "expired" : "no_token" } },
+        });
+      }
     }
-    const { name } = result.service;
-    // The service's own name, shown unless the user gave one. A connection added signed out has only its host.
-    if (connection.label !== name) get().updateConnection(connection.id, { label: name });
-    void openEvents(mine, result.service);
-    // Over HTTP, so the tabs come back even when the event socket is blocked.
-    loadVisible();
-    // For the limit on active sessions, even with the left panel shut.
-    void get().loadHistory();
+    const activeView = views.get(state.activeId);
+    set({
+      connections,
+      connectionViews: views,
+      ...(activeView !== state.connectionViews.get(state.activeId) ? activeFields(activeView ?? EMPTY_VIEW) : {}),
+    });
+    for (const before of state.connections) {
+      const after = byId.get(before.id);
+      const run = runs.get(before.id);
+      if (run && after && (before.token !== after.token || before.expiresAt !== after.expiresAt)) scheduleExpiry(after, run);
+    }
   }
 
-  /** Take credentials another tab saved, such as a token it renewed. Changes nothing else. */
-  async function syncCredentials() {
-    const merged = mergeCredentials(get().connections, await platform.loadConnections());
-    if (merged !== get().connections) set({ connections: merged });
+  function scheduleExpiry(connection: Connection, run: ConnectionRun) {
+    clearTimeout(run.expiry);
+    const { id, token, expiresAt } = connection;
+    if (!token || expiresAt === undefined) return;
+    const delay = Math.max(0, expiresAt - Date.now());
+    run.expiry = setTimeout(() => {
+      if (runs.get(id) !== run) return;
+      if (Date.now() < expiresAt) scheduleExpiry(connection, run);
+      else void expire(id, clientFor(id), token);
+    }, Math.min(delay, 2_147_483_647));
+  }
+
+  async function expire(id: string, client: ServiceClient, token: string) {
+    await syncCredentials();
+    // A request can be rejected after the token it used has already been renewed.
+    if (!token || clients.get(id) !== client || client.token !== token) return;
+    get().updateConnection(id, EXPIRED);
+  }
+
+  async function connect(target: Connection) {
+    const { id } = target;
+    closeLink(id);
+    const run: ConnectionRun = { events: [] };
+    runs.set(id, run);
+    const previous = viewFor(id);
+    updateView(id, { link: { state: "connecting" }, sessionState: previous.updatedAt === null ? "not_loaded" : "stale" });
+    await syncCredentials({ id, run });
+    if (runs.get(id) !== run) return;
+    const connection = get().connections.find((c) => c.id === id)!;
+    const result = await checkConnection(connection);
+    if (runs.get(id) !== run) return;
+    const current = get().connections.find((c) => c.id === id)!;
+    if (current.token !== connection.token) {
+      void connect(current);
+      return;
+    }
+    const patch = { ...result.update, ...(result.ok ? { label: result.service.name } : {}) };
+    if (Object.keys(patch).length) {
+      const connections = get().connections.map((c) => c.id === id ? { ...c, ...patch } : c);
+      updateConnections(connections, id);
+      persist(connections);
+    }
+    const updated = get().connections.find((c) => c.id === id)!;
+    scheduleExpiry(updated, run);
+    if (!result.ok) {
+      if (result.kind !== "unreachable" || !updated.token) {
+        closeLink(id);
+        updateView(id, { ...EMPTY_VIEW, link: { state: "failed", failure: result } });
+      } else {
+        updateView(id, {
+          link: { state: "failed", failure: result },
+          sessionState: viewFor(id).updatedAt === null ? "disconnected" : "stale",
+        });
+      }
+      return;
+    }
+    void openEvents(id, run, result.service);
+    // Layouts also load when the metadata socket is blocked.
+    if (get().activeId === id) loadVisible();
+    void loadHistoryFor(id);
+  }
+
+  async function syncCredentials(connecting?: { id: string; run: ConnectionRun }) {
+    const starting = new Map(get().connections.map((c) => [c.id, c]));
+    const saved = await platform.loadConnections().catch(() => []);
+    const before = get().connections;
+    // A storage read can finish after a local sign-out or renewal.
+    const unchanged = new Set(before.filter((c) => {
+      const start = starting.get(c.id);
+      return start && start.url === c.url && start.token === c.token && start.clientId === c.clientId && start.serviceToken === c.serviceToken;
+    }).map((c) => c.id));
+    const merged = mergeCredentials(before, saved.filter((c) => unchanged.has(c.id)));
+    if (merged === before) return;
+    const preserve = connecting && runs.get(connecting.id) === connecting.run ? connecting.id : undefined;
+    updateConnections(merged, preserve);
+    const active = activeConnection(get());
+    if (active?.token && active.id !== preserve && viewFor(active.id).link.state === "connecting" && !runs.has(active.id)) {
+      void connect(active);
+    }
+  }
+
+  async function loadHistoryFor(id: string) {
+    const client = clientFor(id);
+    const token = client.token;
+    try {
+      const listing = await client.history();
+      if (clients.get(id) === client) {
+        updateView(id, { history: { items: listing.items, windowSeconds: listing.window_seconds, maxActive: listing.max_active } });
+      }
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) void expire(id, client, token);
+      else if (get().activeId === id && clients.get(id) === client) set({ error: error instanceof Error ? error.message : String(error) });
+    }
   }
 
   async function renewOne(id: string) {
     const run = async () => {
-      await syncCredentials(); // another tab may have just renewed it
+      await syncCredentials();
       const connection = get().connections.find((c) => c.id === id);
       if (!connection || !needsRenewal(connection)) return;
+      const client = clientFor(id);
+      const token = client.token;
       try {
-        const body = await new ServiceClient(connection.url, connection.token).renew();
-        get().updateConnection(id, credentialsFrom(body));
+        const body = await client.renew();
+        if (clients.get(id) === client && client.token === token) get().updateConnection(id, credentialsFrom(body));
       } catch (error) {
-        // Unreachable: try on the next check, the token is still good for hours.
-        if (!(error instanceof ApiError && error.status === 401)) return;
-        get().updateConnection(id, EXPIRED);
-        if (id === get().activeId) void connect(activeConnection(get()));
+        if (error instanceof ApiError && error.status === 401) void expire(id, client, token);
       }
     };
     // One tab renews, and the others take the new token from storage.
@@ -1150,7 +1343,11 @@ export const useApp = create<AppState>((set, get) => {
     }
   }
 
+  let watching = false;
+
   function watchCredentials() {
+    if (watching) return;
+    watching = true;
     setInterval(() => void renewDue(), RENEW_CHECK_MS);
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") void renewDue();
@@ -1171,16 +1368,12 @@ export const useApp = create<AppState>((set, get) => {
     features: loadFeatures(),
     settings: loadSettings(),
     activeId: "",
-    link: { state: "connecting" },
-    sessions: {},
-    plugins: [],
-    pluginsLoaded: false,
-    history: NO_HISTORY,
+    connectionViews: new Map(),
+    ...activeFields(EMPTY_VIEW),
     selected: loadSelected(),
     layouts: loadLayouts(),
     scopes: loadScopes(),
     projectViews: {},
-    sessionsLoaded: false,
     ...loadLayout(),
     splits: loadSplits(),
     folded: loadFolded(),
@@ -1208,10 +1401,17 @@ export const useApp = create<AppState>((set, get) => {
     },
 
     switchTo(id) {
-      void sync.flushAll(get().activeId);
+      const connection = get().connections.find((row) => row.id === id);
+      if (!connection) return;
+      const previous = get().activeId;
+      if (id !== previous) void sync.flushAll(previous);
       platform.saveActiveId(id);
-      set({ activeId: id, switcherOpen: false, error: null });
-      void connect(activeConnection(get()));
+      const view = viewFor(id);
+      set({ activeId: id, ...activeFields(view), switcherOpen: false, error: null });
+      if (view.link.state === "connected" || view.link.state === "reconnecting") {
+        loadVisible();
+        void loadHistoryFor(id);
+      } else if (!runs.has(id) || view.link.state === "failed") void connect(connection);
     },
 
     retry() {
@@ -1219,22 +1419,23 @@ export const useApp = create<AppState>((set, get) => {
     },
 
     setToken(token) {
-      get().updateConnection(get().activeId, { ...SIGNED_OUT, serviceToken: token });
+      const id = get().activeId;
+      get().updateConnection(id, { ...SIGNED_OUT, serviceToken: token });
       void connect(activeConnection(get()));
     },
 
-    signIn(token) {
-      get().updateConnection(get().activeId, credentialsFrom(token));
-      void connect(activeConnection(get()));
+    signIn(token, client, id) {
+      if (clients.get(id) !== client) return;
+      get().updateConnection(id, credentialsFrom(token));
+      const connection = get().connections.find((row) => row.id === id)!;
+      void connect(connection);
     },
 
     async signOut() {
       const connection = activeConnection(get());
-      if (connection.clientId && connection.token) {
-        await new ServiceClient(connection.url, connection.token).revokeClient(connection.clientId).catch(() => undefined);
-      }
-      get().updateConnection(connection.id, SIGNED_OUT);
-      void connect(activeConnection(get()));
+      const { id, url, clientId, token } = connection;
+      get().updateConnection(id, SIGNED_OUT);
+      if (clientId && token) await new ServiceClient(url, token).revokeClient(clientId).catch(() => undefined);
     },
 
     setFeature(feature) {
@@ -1250,13 +1451,18 @@ export const useApp = create<AppState>((set, get) => {
       const { [feature]: _old, ...rest } = state.scopes[connection] ?? {};
       saveScopes({ ...state.scopes, [connection]: project ? { ...rest, [feature]: project } : rest });
       if (!project) return;
+      const client = clientFor(connection);
       await loadProject(connection, project);
-      enter({ connection, feature, project });
+      if (clients.get(connection) === client) enter({ connection, feature, project });
     },
 
     async setPluginEnabled(id, enabled) {
+      const connection = get().activeId;
+      const client = clientFor(connection);
       const updated = await get().act((client) => client.setPluginEnabled(id, enabled));
-      if (updated) set({ plugins: get().plugins.map((p) => (p.id === id ? updated : p)) });
+      if (updated && clients.get(connection) === client) {
+        updateView(connection, { plugins: viewFor(connection).plugins.map((p) => p.id === id ? updated : p) });
+      }
     },
 
     updateSettings(changes) {
@@ -1267,9 +1473,10 @@ export const useApp = create<AppState>((set, get) => {
     },
 
 
-    markStopped() {
-      closeLink();
-      set({ link: { state: "failed", failure: { kind: "stopped" } }, sessions: {}, sessionsLoaded: false, plugins: [], pluginsLoaded: false });
+    markStopped(id, client) {
+      if (clients.get(id) !== client) return;
+      closeLink(id);
+      updateView(id, { ...EMPTY_VIEW, link: { state: "failed", failure: { kind: "stopped" } } });
     },
 
     addConnection(connection) {
@@ -1282,7 +1489,7 @@ export const useApp = create<AppState>((set, get) => {
     updateConnection(id, fields) {
       const connections = get().connections.map((c) => (c.id === id ? { ...c, ...fields } : c));
       persist(connections);
-      set({ connections });
+      updateConnections(connections);
     },
 
     removeConnection(id) {
@@ -1292,10 +1499,14 @@ export const useApp = create<AppState>((set, get) => {
       const { [id]: _feature, ...features } = get().features;
       const { [id]: _views, ...projectViews } = get().projectViews;
       const { [id]: _scopes, ...scopes } = get().scopes;
-      set({ connections, features, projectViews });
+      updateConnections(connections);
+      set({ features, projectViews });
       saveScopes(scopes);
       saveLayouts(layouts);
-      if (get().activeId === id && connections[0]) get().switchTo(connections[0].id);
+      if (get().activeId === id) {
+        if (connections[0]) get().switchTo(connections[0].id);
+        else set({ activeId: "" });
+      }
     },
 
     select(sessionId, mode = "replace", area = "left") {
@@ -1312,7 +1523,7 @@ export const useApp = create<AppState>((set, get) => {
       showFeature(feature);
     },
     openTabIn(owner, content, area, mode = "replace") {
-      const project = content.kind === "session" ? get().sessions[content.sessionId]?.project : undefined;
+      const project = content.kind === "session" ? sessionsFor(get(), owner.connection)[content.sessionId]?.project : undefined;
       if (owner.project && project && project !== owner.project) return;
       updateLayoutIn(owner, (layout) => openIn(owner, layout, content, area, mode));
     },
@@ -1328,9 +1539,7 @@ export const useApp = create<AppState>((set, get) => {
     closeActiveTab: () => updateLayout((layout) => tabs.closeActive(layout)),
 
     async loadHistory() {
-      const listing = await get().act((client) => client.history());
-      if (!listing) return;
-      set({ history: { items: listing.items, windowSeconds: listing.window_seconds, maxActive: listing.max_active } });
+      await loadHistoryFor(get().activeId);
     },
 
     async resumeHistory(item) {
@@ -1346,10 +1555,12 @@ export const useApp = create<AppState>((set, get) => {
     },
 
     async removeHistory(item) {
+      const owner = ownerOf(get(), "sessions");
+      const client = clientFor(owner.connection);
       const done = await get().act((client) => client.deleteHistory(item.id));
-      if (done === undefined) return;
-      updateLayout((layout) => tabs.closeWhere(layout, (c) => c.kind === "past" && c.historyId === item.id), "sessions");
-      await get().loadHistory();
+      if (done === undefined || clients.get(owner.connection) !== client) return;
+      updateLayoutIn(owner, (layout) => tabs.closeWhere(layout, (c) => c.kind === "past" && c.historyId === item.id));
+      await loadHistoryFor(owner.connection);
     },
 
     setPanelWidth,
@@ -1377,17 +1588,88 @@ export const useApp = create<AppState>((set, get) => {
     },
     setError: (error) => set({ error }),
 
+    rememberSession(id, client, session) {
+      if (clients.get(id) !== client || !client.token) return false;
+      const { sessions, sessionState } = viewFor(id);
+      updateView(id, {
+        sessions: { ...sessions, [session.id]: session },
+        ...(sessionState === "ready" ? { updatedAt: Date.now() } : {}),
+      });
+      return true;
+    },
+
+    pinRequest(source, destination, sourceClient) {
+      if (clients.get(source.hostId) !== sourceClient) throw new Error(`Source client for ${source.hostId} has changed`);
+      const pin = ({ hostId, sessionId }: SessionRef) => {
+        const ref = Object.freeze({ hostId, sessionId });
+        const view = viewFor(hostId);
+        const session = Object.hasOwn(view.sessions, sessionId) ? view.sessions[sessionId] : undefined;
+        const client = clients.get(hostId);
+        if (view.sessionState !== "ready" || !session?.managed || !client) throw new Error(`Session ${hostId}/${sessionId} is unavailable`);
+        const assertCurrent = () => {
+          const current = viewFor(hostId);
+          if (clients.get(hostId) !== client || current.sessionState !== "ready"
+            || !Object.hasOwn(current.sessions, sessionId) || !current.sessions[sessionId].managed
+            || current.sessions[sessionId].created_at !== session.created_at) {
+            throw new Error(`Session ${hostId}/${sessionId} is no longer available`);
+          }
+        };
+        return { ref, assertCurrent };
+      };
+      const from = pin(source);
+      const to = pin(destination);
+      return Object.freeze({
+        source: from.ref,
+        destination: to.ref,
+        assertCurrent() {
+          from.assertCurrent();
+          to.assertCurrent();
+        },
+      });
+    },
+
     async act(action) {
+      const id = get().activeId;
+      const client = clientFor(id);
+      const token = client.token;
+      const isShown = () => get().activeId === id && clients.get(id) === client;
       try {
-        const result = await action(activeClient(get()));
-        set({ error: null });
-        return result;
+        const result = await action(client);
+        if (isShown()) set({ error: null });
+        return clients.get(id) === client ? result : undefined;
       } catch (error) {
-        // Revoked or run out: the connection check says which, and offers to sign in again.
-        if (error instanceof ApiError && error.status === 401) void connect(activeConnection(get()));
-        else set({ error: error instanceof Error ? error.message : String(error) });
+        if (error instanceof ApiError && error.status === 401) void expire(id, client, token);
+        else if (isShown()) set({ error: error instanceof Error ? error.message : String(error) });
         return undefined;
       }
     },
   };
 });
+
+export const agentop = createAgentop(
+  () => {
+    const { connections, connectionViews } = useApp.getState();
+    return Object.freeze(connections.map(({ id, label, alias }) => {
+      const link = connectionViews.get(id)?.link;
+      const name = link?.state === "connected" || link?.state === "reconnecting" ? link.service.name : label;
+      const visibleAlias = alias?.trim();
+      return Object.freeze({ id, name, ...(visibleAlias ? { alias: visibleAlias } : {}), connected: link?.state === "connected" });
+    }));
+  },
+  (id): Snapshot<SessionView> => {
+    const view = useApp.getState().connectionViews.get(id) ?? EMPTY_VIEW;
+    const items = sortedSessions(view.sessions).filter((session) => session.managed).map((session): SessionView => {
+      const running = session.status === "running";
+      return Object.freeze({
+        hostId: id,
+        sessionId: session.id,
+        name: sessionTitle(session),
+        tool: session.tool,
+        running,
+        writable: running && session.attachable && !session.readonly,
+        project: session.project ?? null,
+      });
+    });
+    return Object.freeze({ state: view.sessionState, updatedAt: view.updatedAt, items: Object.freeze(items) });
+  },
+);
