@@ -41,10 +41,6 @@ def terminal_scope(session_id: str) -> str:
     return f"terminal:{session_id}"
 
 
-def attachment_scope(session_id: str) -> str:
-    return f"terminal-attachment:{session_id}"
-
-
 def bearer_value(authorization: str | None) -> str | None:
     scheme, _, value = (authorization or "").partition(" ")
     value = value.strip()

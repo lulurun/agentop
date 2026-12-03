@@ -293,16 +293,6 @@ class SessionStore:
         row = self._sessions.get(session_id) or {}
         return (row.get("tmux") or {}).get("session") or session_id
 
-    def managed_terminal(self, session_id: str) -> str | None:
-        row = self._sessions.get(session_id)
-        if row and row.get("managed") and not row.get("readonly") and row.get("status") == "running":
-            return (row.get("tmux") or {}).get("session")
-        return None
-
-    def managed_session_for_terminal(self, terminal: str) -> str | None:
-        matches = [sid for sid in self._sessions if self.managed_terminal(sid) == terminal]
-        return matches[0] if len(matches) == 1 else None
-
     @staticmethod
     def _collect(with_meta: bool):
         tmux_sessions = Session.list_all()

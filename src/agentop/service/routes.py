@@ -16,7 +16,6 @@ from .api import (
     clients,
     history,
     projects,
-    prompt_delivery,
     sessions,
     sockets,
     start,
@@ -47,6 +46,6 @@ def create_v2_app(ctx: Context) -> FastAPI:
     if ctx.plugins is not None:
         # Plugin routes go under /plugins/{id}/, behind the same token.
         ctx.plugins.attach(v2, AUTHED, clients.sign_in_for(ctx))
-    for area in (admin, sessions, history, projects, sockets, start, prompt_delivery):
+    for area in (admin, sessions, history, projects, sockets, start):
         v2.include_router(area.router)
     return v2

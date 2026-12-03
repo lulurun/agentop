@@ -1,19 +1,13 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Session } from "../api/client";
-import { supportsBridge } from "../api/bridgeTransport";
 import { connectionName, failureMessage, tokenFromInput, type ConnectFailure } from "../connections";
 import { platform } from "../platform";
 import { LoginMethods, useLoginMethods } from "../plugins/Login";
-import { BridgeBackground } from "../plugins/remote-bridge/background";
-import { prepareRemote } from "../plugins/remote-bridge/delivery";
 import { PluginPanel, TerminalInputs } from "../plugins/Slot";
 import { activeConnection, currentFeature, ownerOf, selectedId, useActiveClient, useApp, type AppState } from "../store";
 import { TerminalView } from "../terminal/TerminalView";
 import { pluginOf } from "../features";
 import { Workbench, type SessionPaneProps } from "./Workbench";
-
-const remoteBridge = new BridgeBackground(prepareRemote(() => useApp.getState().connections));
-if (typeof window !== "undefined") window.addEventListener("pagehide", () => remoteBridge.close());
 
 type Selection = Pick<AppState, "sessions" | "selected" | "activeId" | "features" | "plugins" | "pluginsLoaded" | "scopes">;
 
@@ -231,12 +225,6 @@ function SessionBanner({ session }: { session: Session }) {
 /** A session in a tab: its terminal, or why there isn't one. */
 function SessionPane({ session, focused, visible, client, onClose }: SessionPaneProps) {
   const activeId = useApp((s) => s.activeId);
-  const bridgeEnabled = useApp((s) => s.plugins.some((p) => p.id === "remote-bridge" && p.state === "enabled"));
-  const sessionId = session?.id;
-  const onAttachment = useCallback((proof: string) => {
-    if (!sessionId) return;
-    remoteBridge.attach(activeId, client, sessionId, proof);
-  }, [activeId, client, sessionId]);
   const settings = useApp((s) => s.settings);
   const loaded = useApp((s) => Object.keys(s.sessions).length > 0);
   // The plugins below the terminal that are taking its input, such as the Input bar.
@@ -286,8 +274,6 @@ function SessionPane({ session, focused, visible, client, onClose }: SessionPane
           locked={session.status === "exited"}
           typing={takers.length === 0}
           onWatchedClick={focusTaker}
-          onAttachment={bridgeEnabled && session.managed && !session.readonly && session.status === "running"
-            && supportsBridge(client) ? onAttachment : undefined}
           keyboard={keyboard}
           overlay={<ExitedCurtain session={session} />}
         />
