@@ -12,6 +12,8 @@ from agentop.plugin_manifest import read_flags
 from agentop.results import OpsError
 from agentop.tmux import Session
 
+from . import role_instructions
+
 ROLE_NAMES = {"paxton": "Paxton", "fox": "Fox"}
 
 
@@ -90,30 +92,13 @@ def start_params(selection: dict) -> dict:
 
 def orientation(project: dict, role: str) -> str:
     name, folder = project["name"], project["folder"]
-    if role == "paxton":
-        instructions = (
-            "Discuss the direction and plan with the owner. After explicit approval, use `agentop project-relay "
-            "plan draft save --help` to save a private draft and `plan publish --help` to approve a revision. "
-            "Use `run --help` for owner-authorized execution controls and `inbox list` to read passive updates."
-        )
-    else:
-        instructions = (
-            "Run `agentop project-relay status --json` to read the approved plan and task records. "
-            "Use `agentop project-relay agents` or `agentop project-relay task recommend --tier standard` "
-            "to choose a Worker CLI and model for each approved action. Use `task start --help` for dispatch. "
-            "After a Worker reports, inspect the saved artifact against its criteria and record your verification "
-            "with `agentop project-relay task accept`, `reject` or `fail`. Record commit and test evidence "
-            "and any concerns in the artifact or your verification. Omit `--keep` from task acceptance. Relay "
-            "records and verifies Worker cleanup after acceptance or terminal failure. Rejection leaves the Worker "
-            "available for correction. Accept and direct `note --done` save an action boundary. "
-            "Reports, corrections and failed attempts preserve your context. If multiple reports arrive, accept one "
-            "action, then inspect remaining reports from recovery after the clear. Save a specific next step and "
-            "end the turn with `yield waiting --revision <revision> --next <specific next step>` or the appropriate "
-            "owner, blocked or done yield. Relay verifies your turn ended, clears the Fox conversation and "
-            "wakes you with a compact recovery checkpoint when work continues. On restoration read "
-            "`agentop project-relay recovery` and `status` for action evidence and Worker cleanup, then follow the "
-            "saved next step. Use `yield done` after milestone closure and run review."
-        )
+    filename = role_instructions.FILES[role]
+    instructions = (
+        f"Read {folder}/{filename} completely at startup and after /clear or context compaction. "
+        "AGENTS.md and CLAUDE.md contain the persistent role selector. "
+        f"The same role skill is included here:\n\n"
+        f"<project-relay-skill role=\"{role}\">\n{role_instructions.body(role)}\n</project-relay-skill>"
+    )
     if project.get("migration") and role == "paxton":
         instructions += (
             " This project was migrated from Projects. Read the preserved project instructions in "
@@ -136,12 +121,14 @@ def ensure_role(project: dict, data: dict, role: str, *, defer_prompt: bool = Fa
     if old_session in live:
         if previous.get("startup_error") or record.get("status") != "running" or not previous.get("ready"):
             raise Conflict(f"Inspect {old_session}; startup is uncertain. Close its tmux session before retrying")
+        role_instructions.write(project)
         if role == "fox":
             protect_input(name, old_session, "guarded")
         return previous
 
     selection = selected(project, role)
     pair(**selection)
+    role_instructions.write(project)
     tool = selection["tool"]
     agent = agentclis.get_agent(tool)
     label = ROLE_NAMES[role]
@@ -162,7 +149,7 @@ def ensure_role(project: dict, data: dict, role: str, *, defer_prompt: bool = Fa
             ops.resume_session(tool, resume, project["folder"], label, name=session, project=name, params=params)
         else:
             ops.start(tool, project["folder"], label, params, name=session, project=name)
-        if not defer_prompt and (role == "fox" or not entry["oriented"]):
+        if not defer_prompt:
             ops.first_prompt(session, orientation(project, role), name, label)
     except (OpsError, OSError) as exc:
         entry["startup_error"] = str(exc)

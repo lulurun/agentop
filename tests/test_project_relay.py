@@ -460,7 +460,9 @@ def test_relay_worker_lifecycle_with_role_recovery_and_two_selections(local):
     del local.live[created["paxton_session"]]
     local.here.session = run(*create, "--json")["paxton_session"]
     assert local.launches[-1][:3] == ("codex", "Paxton", "gpt-6.2-sol")
-    assert local.launches[-1].resumed == original_paxton and local.here.session not in local.prompts
+    assert local.launches[-1].resumed == original_paxton
+    assert "PAXTON_SKILL.md" in local.prompts[local.here.session]
+    assert '<project-relay-skill role="paxton">' in local.prompts[local.here.session]
     paxton = local.here.session
 
     plan = local.root / "plan.json"
@@ -1446,6 +1448,7 @@ def test_twenty_compact_action_boundaries(local, monkeypatch, tool):
             assert result['clear_verified_at'] <= result['restore_at'] <= result['restored_at']
             marker, _, payload = local.restores[-1].splitlines()
             assert reset_id in marker and len(local.restores[-1].encode()) < 3_000
+            assert "Read FOX_SKILL.md completely" in local.restores[-1]
             for previous in range(1, i):
                 assert f'verification-{previous:02d} ' not in payload
             assert json.loads(payload) == head
