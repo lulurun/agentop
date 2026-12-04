@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ServiceClient, Session, StartDecision, StartSettings, StartSettingsPatch, StartTool } from "../api/client";
 import { useStart } from "../start";
+import { useStartSettingsStore } from "../startSettings";
 import { useActiveClient, useApp } from "../store";
 import { StartView, defaultModel } from "./StartView";
 
@@ -92,6 +93,7 @@ beforeEach(() => {
   calls = [];
   client();
   useStart.setState({ draft: "", pending: [] });
+  useStartSettingsStore.setState({ entries: new Map() });
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -156,7 +158,8 @@ describe("Start a session settings", () => {
     await act(async () => q("button.start-gear")!.click());
     await choose(q<HTMLSelectElement>('select[aria-label="claude default model"]')!, "cat-big");
     await choose(field("Probe CLI"), "codex");
-    expect(replies).toHaveLength(2);
+    // The second waits for the first's answer.
+    expect(replies).toHaveLength(1);
 
     await act(async () => useApp.setState({ activeId: "other-test" }));
     await flush();

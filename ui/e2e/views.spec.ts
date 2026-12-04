@@ -378,6 +378,30 @@ test("settings change the theme and terminal font, and persist", async ({ page }
   expect(await page.evaluate(() => localStorage.getItem("agentop.fontSize"))).toBe("16");
 });
 
+test("Settings' default models persist on the service, and the start buffer shows them", async ({ page }) => {
+  const s = await open(page);
+  const dialog = page.getByRole("dialog");
+  const claude = dialog.getByLabel("claude default model");
+  const saved = () => JSON.parse(readFileSync(join(s.root, "state/state/start.json"), "utf8")).default_models;
+
+  await page.getByRole("button", { name: "Settings" }).click();
+  await claude.selectOption("claude-opus-5-5");
+  await dialog.getByLabel("codex default model").selectOption("gpt-6.2-sol");
+  await expect.poll(() => existsSync(join(s.root, "state/state/start.json")) && saved()).toEqual({ claude: "claude-opus-5-5", codex: "gpt-6.2-sol" });
+  await page.reload();
+  await expect(page.locator(".link-connected")).toBeVisible();
+  await page.getByRole("button", { name: "Settings" }).click();
+  await expect(claude).toHaveValue("claude-opus-5-5");
+  await claude.selectOption("");
+  await expect.poll(saved).toEqual({ claude: null, codex: "gpt-6.2-sol" });
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+
+  await page.getByRole("main").getByRole("tab", { name: "New", exact: true }).click();
+  await page.getByTitle("How agentop chooses").click();
+  await expect(page.getByLabel("claude default model")).toHaveValue("");
+  await expect(page.getByLabel("codex default model")).toHaveValue("gpt-6.2-sol");
+});
+
 test("Status lists the service's plugins, and switches them", async ({ page }) => {
   await open(page);
   const plugin = (id: string, fields: Record<string, unknown>) => ({

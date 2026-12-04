@@ -35,6 +35,7 @@ CLEAR_LEAD = 20.0
 UNKNOWN = 50.0
 
 _record_lock = threading.Lock()
+_settings_lock = threading.Lock()
 
 
 # ------------------------------------------------------------------ settings
@@ -73,6 +74,12 @@ def can_probe(agent: AgentCli) -> bool:
 
 def save_settings(changes: dict, installed: Optional[list[str]] = None) -> dict:
     """Merge and save; what changed is checked against the catalogue. Raises ValueError for a tool, model or number that isn't one."""
+    # Saves run in threads: without the lock two of them merge into the same old file and one is lost.
+    with _settings_lock:
+        return _save_settings(changes, installed)
+
+
+def _save_settings(changes: dict, installed: Optional[list[str]]) -> dict:
     changes = {k: v for k, v in changes.items() if k in DEFAULTS}
     merged = {**settings(), **changes}
     if installed is None:

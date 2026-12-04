@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { StartModel, StartSettings, StartSettingsPatch, StartTool } from "../api/client";
 import { useStart, type Pending } from "../start";
+import { useStartSettings } from "../startSettings";
 import { activeCount, useActiveClient, useApp } from "../store";
 import { GearIcon } from "./icons";
 import { ToolBadge } from "./Sidebar";
@@ -46,21 +47,15 @@ export function StartView() {
   const { draft, pending, setDraft, send } = useStart();
   const [touch] = useState(touchScreen);
   const [tools, setTools] = useState<StartTool[]>([]);
-  const [settings, setSettings] = useState<StartSettings | null>(null);
-  const [settingsError, setSettingsError] = useState("");
+  const { settings, loadError, saveError, save: saveSettings } = useStartSettings(client);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
-  const current = useRef(client);
-  current.current = client;
   const atLimit = useApp((s) => activeCount(s.sessions) >= s.history.maxActive);
 
   useEffect(() => {
     let live = true;
     setTools([]);
-    setSettings(null);
-    setSettingsError("");
     client.startModels().then((rows) => live && setTools(rows), () => live && setTools([]));
-    client.startSettings().then((row) => live && setSettings(row), (e: Error) => live && setSettingsError(e.message));
     return () => { live = false; };
   }, [client]);
   useEffect(() => {
@@ -72,16 +67,6 @@ export function StartView() {
     if (!prompt) return;
     setDraft("");
     send(client, prompt);
-  }
-
-  async function saveSettings(patch: StartSettingsPatch) {
-    setSettingsError("");
-    try {
-      const saved = await client.saveStartSettings(patch);
-      if (current.current === client) setSettings(saved);
-    } catch (e) {
-      if (current.current === client) setSettingsError(e instanceof Error ? e.message : String(e));
-    }
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -119,7 +104,7 @@ export function StartView() {
           </div>
         </div>
         {atLimit && <p className="start-note">All sessions are in use: starting one closes the Sessions session idle longest.</p>}
-        {settingsOpen && <StartSettingsPanel tools={tools} settings={settings} error={settingsError} save={saveSettings} />}
+        {settingsOpen && <StartSettingsPanel tools={tools} settings={settings} error={saveError || loadError} save={saveSettings} />}
         {pending.length > 0 && (
           <ol className="start-rows" aria-label="Starting">
             {pending.map((p) => (
@@ -292,18 +277,18 @@ export function defaultModel(tools: StartTool[], tool: string, defaults: Default
   return id && tools.find((t) => t.name === tool)?.models.some((m) => m.id === id) ? id : null;
 }
 
-function ModelOptions({ models, value }: { models: StartModel[]; value: string | null }) {
+export function ModelOptions({ models, value, ids = false }: { models: StartModel[]; value: string | null; ids?: boolean }) {
   return (
     <>
       {value && !models.some((m) => m.id === value) && <option value={value}>{value} (unavailable)</option>}
       {models.map((m) => (
-        <option key={m.id} value={m.id}>{m.label}</option>
+        <option key={m.id} value={m.id}>{ids && m.label !== m.id ? `${m.label} (${m.id})` : m.label}</option>
       ))}
     </>
   );
 }
 
-function StartSettingsPanel({ tools, settings, error, save }: { tools: StartTool[]; settings: StartSettings | null; error: string; save: (patch: StartSettingsPatch) => Promise<void> }) {
+function StartSettingsPanel({ tools, settings, error, save }: { tools: StartTool[]; settings: StartSettings | null; error: string; save: (patch: StartSettingsPatch) => void }) {
   const probeTools = useMemo(() => tools.filter((t) => t.installed && t.can_probe), [tools]);
   const installed = useMemo(() => tools.filter((t) => t.installed), [tools]);
   if (!settings) return error ? <p className="start-error" role="alert">{error}</p> : null;
@@ -315,7 +300,7 @@ function StartSettingsPanel({ tools, settings, error, save }: { tools: StartTool
       <div className="start-editor-row">
         <label className="field">
           Probe CLI
-          <select value={probe ? settings.probe_tool : ""} disabled={!probeTools.length} onChange={(e) => void save({ probe_tool: e.target.value, probe_model: null })}>
+          <select value={probe ? settings.probe_tool : ""} disabled={!probeTools.length} onChange={(e) => save({ probe_tool: e.target.value, probe_model: null })}>
             {!probe && <option value="">{probeTools.length ? "Choose…" : "No installed CLI can probe"}</option>}
             {probeTools.map((t) => (
               <option key={t.name} value={t.name}>{t.name}</option>
@@ -324,14 +309,14 @@ function StartSettingsPanel({ tools, settings, error, save }: { tools: StartTool
         </label>
         <label className="field">
           Probe model
-          <select value={probe ? (settings.probe_model ?? "") : ""} disabled={!probe} onChange={(e) => void save({ probe_model: e.target.value || null })}>
+          <select value={probe ? (settings.probe_model ?? "") : ""} disabled={!probe} onChange={(e) => save({ probe_model: e.target.value || null })}>
             <option value="">{askLabel ? `CLI default (${askLabel})` : "CLI default"}</option>
             {probe && <ModelOptions models={light} value={settings.probe_model} />}
           </select>
         </label>
         <label className="field">
           Close after idle (hours, 0 = never)
-          <input type="number" min={0} step={1} defaultValue={settings.idle_hours} onBlur={(e) => void save({ idle_hours: Math.max(0, Number(e.target.value) || 0) })} />
+          <input type="number" min={0} step={1} defaultValue={settings.idle_hours} onBlur={(e) => save({ idle_hours: Math.max(0, Number(e.target.value) || 0) })} />
         </label>
       </div>
       <div className="start-defaults">
@@ -342,7 +327,7 @@ function StartSettingsPanel({ tools, settings, error, save }: { tools: StartTool
           return (
             <label key={t.name} className="start-default">
               <ToolBadge tool={t.name} />
-              <select aria-label={`${t.name} default model`} value={value ?? ""} onChange={(e) => void save({ default_models: { [t.name]: e.target.value || null } })}>
+              <select aria-label={`${t.name} default model`} value={value ?? ""} onChange={(e) => save({ default_models: { [t.name]: e.target.value || null } })}>
                 <option value="">CLI default</option>
                 <ModelOptions models={t.models} value={value} />
               </select>

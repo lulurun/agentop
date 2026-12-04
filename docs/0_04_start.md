@@ -79,7 +79,7 @@ On a check every minute, for the `default` project's counted sessions that agent
 
 ## 7 Settings
 
-Kept on the service (`~/.agentop/state/start.json`), set in the buffer's settings:
+Kept on the service (`~/.agentop/state/start.json`), set in the buffer's settings; `default_models` also in the app's Settings dialog. Both show one copy per service in the app, which saves one change at a time, and the service serializes saves:
 
 - `probe_tool` and `probe_model`: the probe's tool, which must be installed and have a one-shot command, and a model it lists as light; `null` takes its `ask_model` while it lists that as light, else its first listed light model. Default `antigravity`. At probe time a saved model the tool no longer lists as light gives way to one it does, and a tool with none gives way to the next installed tool that has one. A tool listing no light model can't probe (`can_probe` false in `GET /start/models`).
 - `default_models`: `{tool: model or null}`, merged per tool when saved, each a model the tool lists; null or absent is the tool's own default.

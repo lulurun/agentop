@@ -1,8 +1,9 @@
 """Sessions' start from a prompt: the probe's answer, the chooser, tidying, settings, and the launch route."""
 
 import json
-from pathlib import Path
+import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -170,6 +171,25 @@ def test_the_probe_runs_on_an_installed_light_model(home):
     assert starting.save_settings({"probe_tool": "codex", "probe_model": None}, INSTALLED)["probe_tool"] == "codex"
     # A saved setting doesn't stop another being changed after the catalogue moves on.
     assert starting.save_settings({"idle_hours": 3}, [])["idle_hours"] == 3
+
+
+def test_saves_made_at_once_keep_each_others_defaults(home, monkeypatch):
+    write = starting.jsonfile.write_json_atomic
+
+    def slow(path, data):
+        time.sleep(0.05)
+        write(path, data)
+
+    monkeypatch.setattr(starting.jsonfile, "write_json_atomic", slow)
+    threads = [
+        threading.Thread(target=starting.save_settings, args=({"default_models": {tool: model}}, INSTALLED))
+        for tool, model in (("codex", "gpt-6.2-sol"), ("claude", "sonnet 5.5"))
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert starting.settings()["default_models"] == {"codex": "gpt-6.2-sol", "claude": "claude-sonnet-5-5"}
 
 
 def test_default_models_are_per_tool_and_null_is_the_tools_own(home):
