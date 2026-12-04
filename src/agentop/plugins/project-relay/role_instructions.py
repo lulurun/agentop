@@ -37,7 +37,9 @@ the registered session. Resolve these relative files from the project root
   direction, draft, approved plan, run state and inbox. Route approved execution
   to Fox through Relay instead of doing the implementation yourself.
 - `fox`: read `FOX_SKILL.md` completely and continue as Fox. Recover the approved
-  plan, tasks and recovery checkpoint before dispatching or deciding reports.
+  plan, tasks and current recovery checkpoint before dispatching or deciding reports.
+  Durable Relay records govern progress. Clearing context is optional and
+  requires no acknowledgement from another role.
 - `null`: you are a Worker or an external session. Follow your assigned task;
   do not load either role skill or take over Paxton or Fox.
 

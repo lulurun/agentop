@@ -1,9 +1,8 @@
-"""Fox action completion, context reset and restoration under the Relay lock."""
+"""Fox completion checkpoints and optional context clearing under the Relay lock."""
 
 from __future__ import annotations
 
 import hashlib
-import json
 import subprocess
 import time
 from dataclasses import dataclass
@@ -22,7 +21,8 @@ from . import metrics, plans, relay, workers
 LIMIT = 6
 SIGNALS_IGNORED = {('Notification', 'idle_prompt')}
 BROWSER_INPUT_SETTLE = 1.0
-BROWSER_CLEAR_WAIT = 3.0
+CLEAR_WAIT = 30.0
+CLEAR_OBSERVE = 3.0
 
 
 def _short(text, limit=480):
@@ -33,22 +33,8 @@ def _listed(values):
     return {'count': len(values), 'first': values[:LIMIT]}
 
 
-def pending(data):
-    return next((row for row in data['deliveries'].values()
-                 if row['kind'] == 'boundary' and row['delivery_state'] not in ('confirmed', 'superseded')), None)
-
-
-def legacy_uncertain(data):
-    return any(row['kind'] == 'clear' and row.get('attempted_session')
-               and row['delivery_state'] not in ('confirmed', 'superseded') for row in data['deliveries'].values())
-
-
-def require_restored(data):
-    if legacy_uncertain(data):
-        raise relay.Conflict('An earlier Fox clear is unverified. Inspect its delivery in status')
-    if item := pending(data):
-        raise relay.Conflict(f"Fox action boundary {item['event_id']} is pending. Read `agentop project-relay recovery` "
-                             "and end the turn with a checkpoint when ready")
+def scheduled(item):
+    return item['kind'] == 'boundary' and item.get('clear_request') and item['clear_state'] in ('pending', 'sending')
 
 
 def _hooks(pane):
@@ -58,18 +44,22 @@ def _hooks(pane):
 
 
 def _conversation(pane, hooks):
-    return next((row['conversation'] for row in reversed(hooks) if row.get('conversation')), None) or pane.conversation()
+    return pane.conversation() or next((row['conversation'] for row in reversed(hooks) if row.get('conversation')), None)
 
 
 def anchor(project, data):
     session = data['roles']['fox']['session']
-    identity = workers.managed_identity(project, session)
-    agent = agentclis.get_agent(identity['tool']) if identity else None
-    pane = wake.Pane(agent, session, identity['agent_pid'], session) if agent else None
-    hooks = _hooks(pane) if pane else []
+    identity = None
+    try:
+        identity = workers.managed_identity(project, session)
+        agent = agentclis.get_agent(identity['tool']) if identity else None
+        pane = wake.Pane(agent, session, identity['agent_pid'], session) if agent else None
+        conversation = _conversation(pane, _hooks(pane)) if pane else None
+    except (OSError, ValueError, psutil.Error, subprocess.SubprocessError):
+        conversation = None
     return {'session': session, 'identity': identity, 'at': time.time(),
             'configured_model': relay.selected(projects.get(project), 'fox').get('model'),
-            'conversation': _conversation(pane, hooks) if pane else None}
+            'conversation': conversation}
 
 
 def reset_id(revision, action):
@@ -85,8 +75,8 @@ def record(project, data, event, origin, *, task=None):
                 if task is None else {task['artifact']: event.get('artifact_sha256')})
     generation = plans.generation(revision)
     milestone = int(action.split('A')[0][1:])
-    item = {'event_id': eid, 'kind': 'boundary', 'target': 'fox', 'delivery_state': 'queued',
-            'clear_state': 'pending', 'restore_state': 'pending', 'created_at': event['at'],
+    item = {'event_id': eid, 'kind': 'boundary', 'target': 'fox', 'delivery_state': 'superseded',
+            'clear_state': 'skipped', 'restore_state': 'skipped', 'created_at': event['at'],
             'checkpoint_id': f'C-{eid}', 'revision': revision, 'action': action, 'origin': origin,
             'approved_at_completion': data['approved_revision'], 'executing_at_completion': data['executing_revision'],
             'outcome': {'event_id': event['event_id'], 'trigger': event['kind'],
@@ -114,53 +104,80 @@ def _fox_events(data):
             and row['delivery_state'] not in ('confirmed', 'superseded')]
 
 
-def head(project, data, item):
+def latest(data):
+    return max((item for item in data['deliveries'].values() if item['kind'] == 'boundary'),
+               key=lambda item: item['created_at'], default=None)
+
+
+def head(project, data, item=None):
     from . import workflow
 
-    revision = data['executing_revision'] or data['track_revision']
+    revision = data['executing_revision']
     active = plans.actions(data['plans'].get(revision))
-    track_actions = {track.action_ref(a): a for m in track.load_plan(project)['milestones'] for a in m['actions']}
-    ready = [aid for aid, a in active.items() if track_actions.get(aid, {}).get('status') == 'planned'
-             and all(track_actions.get(dep, {}).get('status') == 'done' for dep in a.get('depends_on', ()))]
-    checkpoint = data.get('checkpoints', {}).get(item.get('fox_checkpoint_id'), data.get('checkpoint', {}))
-    use_yield = checkpoint.get('at', 0) >= item['created_at']
+    milestones = track.load_plan(project)['milestones'] if active else ()
+    track_actions = {track.action_ref(a): a for m in milestones for a in m['actions']}
     tasks = pursuit.open_tasks(project)
-    questions = [q['question_id'] for q in data['decisions'].values() if not (q.get('answer') or q.get('superseded'))]
-    candidate = ready[0] if ready else None
-    if tasks:
-        next_step = 'Inspect open tasks and resolve pending reports before dispatch.'
-    elif questions:
-        next_step = 'Inspect open owner decisions and follow the recorded answers.'
+    reports = [rid for task in tasks if (rid := workflow.report_id(task))]
+    decisions = [q for q in data['decisions'].values() if not (q.get('answer') or q.get('superseded'))]
+    queued = data['plans'].get(data.get('queued_revision'), {})
+    state = data['run_state']
+    candidate = next((aid for aid, a in active.items()
+                      if track_actions.get(aid, {}).get('status') == 'planned'
+                      and all(track_actions.get(dep, {}).get('status') == 'done' for dep in a.get('depends_on', ()))
+                      and queued.get('change') != 'direction' and aid not in queued.get('affected_actions', ())
+                      and all(q['action'] not in (None, aid) for q in decisions)), None) if state == 'running' else None
+    checkpoint = data.get('checkpoint', {})
+    current = (checkpoint and checkpoint.get('revision') == (revision or data.get('track_revision'))
+               and (not item or checkpoint.get('at', 0) >= item['created_at']))
+    last_event = data['events'][-1] if data['events'] else {}
+    use_next = current and state != 'idle' and last_event.get('event_id') == checkpoint['checkpoint_id']
+    if reports:
+        next_step = 'Inspect the pending Worker reports and decide them against the recorded criteria.'
+    elif use_next:
+        next_step = _short(checkpoint['next'])
+    elif state == 'closing':
+        next_step = 'Drain open tasks and record the close checkpoint.'
+    elif state != 'running':
+        next_step = 'Follow the recorded run controls and owner decisions.'
     elif candidate:
         next_step = f'Check the current approved criteria and dependencies for {candidate}, then dispatch it if eligible.'
+    elif tasks or decisions or queued:
+        next_step = 'Inspect open tasks, owner decisions and queued revisions.'
     else:
         next_step = 'Check milestone closure, record the run review and yield done if the run is complete.'
-    cleanup = data['deliveries'].get(item['outcome'].get('cleanup_id'))
-    cleanup_head = workers.summary(cleanup) if cleanup else None
-    if cleanup_head and cleanup_head.get('error'):
-        cleanup_head['error'] = _short(cleanup_head['error'])
-    return {**workflow.revisions(project, data), 'run_state': data['run_state'], 'checkpoint_id': item['checkpoint_id'],
-            'reset_id': item['event_id'], 'completion': _action_ref(data, item['revision'], item['action']),
-            'next_action': _action_ref(data, revision, candidate) if candidate else None, 'verified_outcome': item['outcome'],
-            'concerns': _short(checkpoint.get('concerns') or checkpoint.get('need') or checkpoint.get('question')) if use_yield else '',
-            'fox_checkpoint': checkpoint.get('checkpoint_id') if use_yield else None,
-            'open_tasks': _listed([task['id'] for task in tasks]),
-            'pending_reports': _listed([rid for task in tasks if (rid := workflow.report_id(task))]),
-            'open_decisions': _listed(questions), 'pending_events': _listed([d['event_id'] for d in _fox_events(data)]),
-            'worker_cleanup': cleanup_head,
-            'next': _short(checkpoint['next']) if use_yield else next_step}
+    result = {**workflow.revisions(project, data), 'run_state': state,
+              'checkpoint_id': checkpoint.get('checkpoint_id') if current else None,
+              'next_action': _action_ref(data, revision, candidate) if candidate else None,
+              'concerns': _short(checkpoint.get('concerns') or checkpoint.get('need') or checkpoint.get('question')) if current else '',
+              'fox_checkpoint': checkpoint.get('checkpoint_id') if current else None,
+              'open_tasks': _listed([task['id'] for task in tasks]), 'pending_reports': _listed(reports),
+              'open_decisions': _listed([q['question_id'] for q in decisions]),
+              'pending_events': _listed([d['event_id'] for d in _fox_events(data)]), 'next': next_step}
+    if item:
+        cleanup = data['deliveries'].get(item['outcome'].get('cleanup_id'))
+        result.update(reset_id=item['event_id'], completion_checkpoint_id=item['checkpoint_id'],
+                      completion=_action_ref(data, item['revision'], item['action']),
+                      verified_outcome=item['outcome'], worker_cleanup=workers.summary(cleanup) if cleanup else None)
+    return result
 
 
-def rearm(project, data, checkpoint):
-    if not (item := pending(data)) or item['clear_state'] != 'pending':
-        return
-    origin = item['origin']
-    current = anchor(project, data)
-    if (current['session'] == origin['session'] and current['identity'] == origin['identity']
-            and current['conversation'] and origin['conversation'] in (None, current['conversation'])):
-        item['origin'] = {**current, 'at': checkpoint['at']}
-        item['fox_checkpoint_id'] = checkpoint['checkpoint_id']
-        item['head'] = head(project, data, item)
+def request_clear(project, data, checkpoint):
+    item = latest(data)
+    if (not item or item['outcome']['event_id'] not in checkpoint['events'] or item.get('clear_request')
+            or item['clear_state'] != 'skipped' or item['restore_state'] != 'skipped'
+            or item.get('clear_at') or item.get('restore_at')):
+        return None
+    origin = anchor(project, data)
+    item['clear_request'] = {'checkpoint_id': checkpoint['checkpoint_id'], 'origin': origin,
+                             'at': checkpoint['at'], 'revision': checkpoint['revision']}
+    item['head'] = head(project, data, item)
+    if origin['conversation'] and origin['identity'] and all(
+        origin[key] == item['origin'][key] for key in ('session', 'identity', 'conversation')
+    ):
+        item.update(clear_state='pending', delivery_state='queued')
+    else:
+        item['error'] = 'The completed action Fox process or conversation cannot be verified'
+    return item['event_id']
 
 
 @dataclass
@@ -176,13 +193,13 @@ class Target:
 
 
 def target(project, data, item):
-    origin = item['origin']
+    origin = item['clear_request']['origin']
     session = origin['session']
     identity = workers.managed_identity(project, session)
     if data['roles'].get('fox', {}).get('session') != session or not identity or identity != origin['identity']:
         return None
     agent = agentclis.get_agent(identity['tool'])
-    if agent is None or agent.prompt_mark is None:
+    if agent is None or agent.name not in ('claude', 'codex') or agent.prompt_mark is None:
         return None
     try:
         process = psutil.Process(identity['agent_pid'])
@@ -200,7 +217,9 @@ def target(project, data, item):
 
 def _prepare(target):
     status = wake.known(target.pane.status())
-    if status and status.state in ('working', 'input'):
+    if status is None:
+        return 'Fox status cannot be verified'
+    if status.state in ('working', 'input'):
         return 'Fox is generating or waiting for input'
     screen = target.terminal.screen(escapes=True)
     if target.pane.agent.draft(screen) is not False:
@@ -212,166 +231,102 @@ def _digest(screen):
     return hashlib.sha256(screen.encode()).hexdigest()
 
 
-def _stop(item, hooks, conversation):
-    origin = item['origin']
-    if not origin['conversation'] or conversation != origin['conversation']:
-        return None
-    checkpoint_at = max(origin['at'], item.get('checkpoint_saved_at', item['created_at']))
-    recent = [row for row in hooks if row['at'] > checkpoint_at]
-    if not recent or any(row['event'] in wake.NEWER for row in recent):
-        return None
-    last = recent[-1]
-    if (last['event'] == 'Stop' and last.get('conversation') in (None, conversation)
-            and time.time() - last['at'] >= wake.AFTER_STOP_SECONDS):
-        return last['at']
-    return None
+def _skip(item, reason):
+    item.update(clear_state='skipped', delivery_state='superseded', error=reason)
 
 
-def _writable(current):
-    if recent_owner_input(current.pane.sid, BROWSER_INPUT_SETTLE):
-        raise PromptDeferred('Recent owner terminal input is still settling')
-    return current.terminal.for_relay(current.pane.tmux)
+def _uncertain_in_conversation(data, item):
+    origin = item['clear_request']['origin']
+    for row in data['deliveries'].values():
+        if row is item:
+            continue
+        if row['kind'] in ('clear', 'resume'):
+            if (row.get('attempted_session') == origin['session']
+                    and row['delivery_state'] not in ('confirmed', 'superseded')):
+                return True
+        elif row['kind'] == 'boundary':
+            clear_unverified = row.get('clear_state') in ('unknown', 'sending') or (
+                row.get('clear_at') and row.get('clear_state') != 'confirmed')
+            restore_unverified = row.get('restore_state') in ('unknown', 'sending') or (
+                row.get('restore_at') and row.get('restore_state') != 'confirmed')
+            if clear_unverified or restore_unverified:
+                prior = row.get('post_conversation') or row.get('pre_conversation') or row['origin'].get('conversation')
+                if prior == origin['conversation'] or (not prior and row['origin']['session'] == origin['session']):
+                    return True
+    return False
 
 
 def _clear(project, data, item, current):
+    request = item['clear_request']
     hooks = current.hooks()
-    conversation = current.pane.conversation() or current.conversation(hooks)
-    if not (stop := _stop(item, hooks, conversation)):
-        item['error'] = 'Awaiting a verified Stop after the Fox checkpoint on the same conversation'
+    conversation = current.conversation(hooks)
+    recent = [row for row in hooks if row['at'] > request['at']]
+    if conversation != request['origin']['conversation'] or any(row['event'] in wake.NEWER for row in recent):
+        _skip(item, 'Fox changed conversations or began a newer turn')
+        return
+    if current.pane.agent.draft(current.terminal.screen(escapes=True)) is not False:
+        _skip(item, 'Fox has a draft or its empty prompt cannot be verified')
+        return
+    if not recent or recent[-1]['event'] != 'Stop' or time.time() - recent[-1]['at'] < wake.AFTER_STOP_SECONDS:
+        return
+    if recent[-1].get('conversation') not in (None, conversation):
+        _skip(item, 'Fox Stop is for another conversation')
         return
     if reason := _prepare(current):
-        item['error'] = reason
+        _skip(item, reason)
         return
     screen = current.terminal.screen()
     if not screen or current.pane.agent.cleared(screen):
-        item['error'] = 'Fox does not show a verifiable pre-clear conversation'
+        _skip(item, 'Fox does not show a verifiable pre-clear conversation')
         return
-    terminal = _writable(current)
-    item['head'] = head(project, data, item)
-    item.update(pre_conversation=conversation, pre_screen=_digest(screen), stop_at=stop,
-                clear_at=time.time(), clear_state='sending', delivery_state='sending', error=None,
+    if recent_owner_input(current.pane.sid, BROWSER_INPUT_SETTLE):
+        _skip(item, 'Recent owner terminal input is still settling')
+        return
+    terminal = current.terminal.for_relay(current.pane.tmux)
+    stop = recent[-1]['at']
+    item.update(pre_conversation=conversation, pre_screen=_digest(screen), stop_at=stop, clear_at=time.time(),
+                clear_state='sending', delivery_state='sending', error=None,
                 pane_identity=_terminal_identity(current))
     turn_start = next((row['at'] for row in reversed(hooks) if row['at'] < stop
                        and row['event'] == 'UserPromptSubmit' and row.get('conversation') == conversation), None)
     metrics.action(data, item, item['clear_at'], 'pre_clear', turn_start=turn_start)
     relay.save(project, data)
-    if not relay.enabled() or current.hooks() != hooks or _prepare(current) or current.terminal.screen() != screen:
-        item.update(clear_state='pending', delivery_state='queued', error='Fox changed before clear submission')
+    if (not relay.enabled() or current.hooks() != hooks or current.conversation(hooks) != conversation
+            or _prepare(current) or current.terminal.screen() != screen):
+        _skip(item, 'Fox changed before clear submission')
         return
-    try:
-        terminal.clear_context()
-    except PromptDeferred as exc:
-        item.update(clear_state='pending', delivery_state='queued', error=str(exc))
-        return
-    if terminal.browser_attached:
-        # Browser input waits on the typing lock while the tool consumes /clear.
-        deadline = time.monotonic() + BROWSER_CLEAR_WAIT
-        while time.monotonic() < deadline:
-            _observe_clear(item, current)
-            if item['clear_state'] == 'confirmed':
-                break
-            time.sleep(wake.POLL_SECONDS)
+    terminal.clear_context()
+    # Keep browser writes serialized while the tool consumes /clear.
+    deadline = time.monotonic() + CLEAR_OBSERVE
+    while True:
+        if _observe_clear(item, current):
+            return
+        if not terminal.browser_attached or time.monotonic() >= deadline:
+            break
+        time.sleep(wake.POLL_SECONDS)
+    item.update(clear_state='unknown', delivery_state='unknown',
+                error='Fox clear is unverified; submission will not be repeated')
 
 
 def _observe_clear(item, current):
     hooks = current.hooks()
     later = [row for row in hooks if row['at'] >= item['clear_at']]
     screen = current.terminal.screen()
-    conversation = current.pane.conversation() or current.conversation(hooks)
+    conversation = current.conversation(hooks)
     fresh = bool(screen and _digest(screen) != item['pre_screen'] and current.pane.agent.cleared(screen))
     rollover = bool(conversation and conversation != item['pre_conversation'])
     hook_clear = bool(later and later[-1].get('source') == 'clear')
-    screen_proof = fresh and (hook_clear or current.pane.agent.name == 'codex')
-    if not _clear_hooks(later) or not (rollover or screen_proof):
-        item.update(clear_state='unknown', delivery_state='unknown', error='Fox clear is unverified; submission will not be repeated')
-        return
-    item.update(clear_state='confirmed', delivery_state='queued', error=None, clear_verified_at=time.time(),
-                post_conversation=conversation if conversation != item['pre_conversation'] else None,
+    if later and (len(later) != 1 or later[0]['event'] != 'SessionStart' or later[0].get('source') not in (None, 'clear')):
+        return False
+    if not (rollover or (fresh and (hook_clear or current.pane.agent.name == 'codex'))):
+        return False
+    item.update(clear_state='confirmed', delivery_state='confirmed', error=None, clear_verified_at=time.time(),
+                post_conversation=conversation if rollover else None,
                 post_screen=_digest(screen), post_session_start=later[-1]['at'] if later else None,
                 clear_proof='conversation rollover on the pinned Fox process' if rollover
                 else 'SessionStart(clear) and fresh prompt screen' if hook_clear
                 else 'fresh Codex banner, no prior prompts and no thread footer')
-
-
-def _clear_hooks(later):
-    return (not later or (len(later) == 1 and later[0]['event'] == 'SessionStart'
-                          and later[0].get('source') in (None, 'clear')))
-
-
-def _restoration_text(item):
-    head = item['restore_head']
-    return (f"[Project Relay restoration {item['event_id']}]\n"
-            "Your Fox context was reset after a verified action. Read FOX_SKILL.md completely, "
-            "then use this saved recovery head. "
-            "Read only the needed records with `agentop project-relay plan show --revision <revision> --action <id>`, "
-            "`execution show --event <id>`, `task show <id>`, "
-            "`task list`, or `decision show <id>` under `agentop project-relay`. "
-            "Use `recovery` for the current head or `recovery --reset <id> --events` for all included event references. "
-            "Follow the recorded next step and run controls.\n"
-            + json.dumps(head, ensure_ascii=False, separators=(',', ':')))
-
-
-def _restore(project, data, item, current):
-    hooks = current.hooks()
-    later = [row for row in hooks if row['at'] >= item['clear_at']]
-    conversation = current.pane.conversation() or current.conversation(hooks)
-    screen = current.terminal.screen()
-    if not screen:
-        item['error'] = 'The fresh Fox prompt is unavailable'
-        return
-    if reason := _prepare(current):
-        item['error'] = reason
-        return
-    if (not _clear_hooks(later)
-            or (item['post_conversation'] and conversation != item['post_conversation'])):
-        item.update(delivery_state='unknown', restore_state='unknown', restore_at=None,
-                    error='Fox changed after the clear and before restoration')
-        return
-    if not current.pane.agent.cleared(screen):
-        item['error'] = 'Awaiting a verifiable fresh Fox prompt after the clear'
-        return
-    terminal = _writable(current)
-    item['restore_head'] = head(project, data, item)
-    item['restore_events'] = [{key: row[key] for key in ('event_id', 'kind', 'task_id', 'round') if key in row}
-                              for row in _fox_events(data)]
-    item.update(restore_state='sending', delivery_state='sending', restore_at=time.time(), error=None)
-    relay.save(project, data)
-    if not relay.enabled() or current.hooks() != hooks or _prepare(current) or current.terminal.screen() != screen:
-        item.update(restore_state='pending', delivery_state='queued', error='Fox changed before restoration submission')
-        return
-    text = _restoration_text(item)
-    try:
-        terminal.paste(text)
-    except PromptDeferred as exc:
-        item.update(restore_state='pending', delivery_state='queued', error=str(exc))
-        return
-    current.pane.agent.settle_paste(text)
-    terminal.enter()
-
-
-def _receipt(data, item, current):
-    hooks = current.hooks()
-    receipt = next((row for row in hooks
-                    if row['event'] == 'UserPromptSubmit' and row['at'] >= item['clear_at']), None)
-    if receipt and receipt.get('relay_restore') == item['event_id'] and receipt['at'] >= item['restore_at']:
-        conversation = receipt.get('conversation') or current.conversation(hooks)
-        if (conversation and conversation != item['pre_conversation']
-                and item['post_conversation'] in (None, conversation)):
-            item.update(delivery_state='confirmed', restore_state='confirmed', restored_at=receipt['at'],
-                        post_conversation=conversation, restore_proof='Fox UserPromptSubmit hook', error=None)
-            for row in item['restore_events']:
-                delivery = data['deliveries'][row['event_id']]
-                if delivery['delivery_state'] not in ('confirmed', 'superseded'):
-                    delivery.update(delivery_state='confirmed', proof=item['event_id'], error=None)
-            successor = pending(data)
-            if (successor and successor['clear_state'] == 'pending' and successor['origin']['at'] < item['clear_at']
-                    and all(successor['origin'][key] == item['origin'][key] for key in ('session', 'identity'))
-                    and successor['origin']['conversation'] == item['pre_conversation']):
-                successor['origin'].update(at=receipt['at'], conversation=conversation)
-                successor['previous_reset'] = item['event_id']
-            return
-    item.update(delivery_state='unknown', restore_state='unknown',
-                error='Fox restoration receipt is unverified; submission will not be repeated')
+    return True
 
 
 def _terminal_identity(current):
@@ -379,68 +334,45 @@ def _terminal_identity(current):
     return [terminal.server_pid, terminal.id, terminal.pane_pid]
 
 
-def _retire_unsubmitted(data, reason):
-    for item in data['deliveries'].values():
-        if (item['kind'] != 'boundary' or item['delivery_state'] in ('confirmed', 'superseded')
-                or item['clear_state'] in ('sending', 'unknown') or item['restore_state'] in ('sending', 'unknown')):
-            continue
-        if item['clear_state'] == 'pending':
-            item['clear_state'] = 'skipped'
-        item.update(delivery_state='superseded', restore_state='skipped', retired_at=time.time(), error=reason)
-
-
-def reconcile(project, data, live, *, receipt_only=False):
-    if not relay.enabled():
-        return
-    reconcile_metrics(project, data, live)
-    state = data['run_state']
-    if state == 'closed' and data.get('closed_by') == 'Paxton' and not receipt_only:
-        _retire_unsubmitted(data, 'Owner closed the run')
-    item = pending(data)
-    if item is None or legacy_uncertain(data):
-        return
-    verifying_restore = item['restore_state'] in ('sending', 'unknown') and item.get('restore_at')
-    verifying_clear = item['clear_state'] in ('sending', 'unknown')
-    if receipt_only and not verifying_restore:
-        return
-    if item['restore_state'] in ('unknown', 'blocked') and not verifying_restore:
-        return
-    session = item['origin']['session']
-    try:
-        with typing(session, wait=False):
-            current = target(project, data, item) if session in live else None
-            if current is None or (item.get('pane_identity') and _terminal_identity(current) != item['pane_identity']):
-                if verifying_clear:
-                    item['clear_state'] = 'unknown'
-                    item['delivery_state'] = 'unknown'
-                if verifying_restore:
-                    item['restore_state'] = 'unknown'
-                    item['delivery_state'] = 'unknown'
-                item['error'] = 'The checkpoint Fox process is offline, replaced, or unverifiable'
-            elif verifying_restore:
-                _receipt(data, item, current)
-            elif verifying_clear:
-                _observe_clear(item, current)
-            elif item['clear_state'] == 'confirmed' and state in ('complete', 'closed'):
-                item.update(delivery_state='confirmed', restore_state='skipped', error=None)
-            elif state not in ('running', 'closing', 'complete', 'closed'):
-                item['error'] = f'Fox reset is deferred while the run is {state}'
-            elif item['clear_state'] == 'confirmed':
-                _restore(project, data, item, current)
-            else:
-                _clear(project, data, item, current)
-    except TypingBusy:
-        item['error'] = 'Fox terminal input is in progress'
-    except PromptDeferred as exc:
-        if item['restore_state'] == 'sending':
-            item.update(restore_state='unknown', delivery_state='unknown')
-        item['error'] = str(exc)
-    except (OSError, PasteError, psutil.Error, subprocess.SubprocessError) as exc:
-        for phase in ('clear_state', 'restore_state'):
-            if item[phase] == 'sending':
-                item[phase] = 'unknown'
-        item.update(delivery_state='unknown', error=str(exc))
-    relay.save(project, data)
+def reconcile(project, data, live):
+    if live is not None:
+        reconcile_metrics(project, data, live)
+    items = [item for item in data['deliveries'].values() if scheduled(item)]
+    for item in items:
+        request = item['clear_request']
+        if item['clear_state'] == 'sending':
+            item.update(clear_state='unknown', delivery_state='unknown',
+                        error='Fox clear was interrupted; submission will not be repeated')
+        elif (time.time() > request['at'] + CLEAR_WAIT or
+              data.get('checkpoint', {}).get('checkpoint_id') != request['checkpoint_id'] or
+              not data['events'] or data['events'][-1]['event_id'] != request['checkpoint_id'] or
+              request['revision'] != (data['executing_revision'] or data.get('track_revision')) or
+              data['run_state'] not in ('running', 'complete') or _fox_events(data)):
+            _skip(item, 'The opportunity for optional clearing passed')
+        elif live is None:
+            _skip(item, 'The tmux inventory is unavailable')
+        elif _uncertain_in_conversation(data, item):
+            _skip(item, 'An earlier context write on this Fox conversation is unverified')
+        else:
+            session = request['origin']['session']
+            try:
+                with typing(session, wait=False):
+                    current = target(project, data, item) if session in live else None
+                    if current is None:
+                        _skip(item, 'The checkpoint Fox process is offline, replaced, unsupported or unverifiable')
+                    else:
+                        _clear(project, data, item, current)
+            except TypingBusy:
+                _skip(item, 'Fox terminal input is in progress')
+            except PromptDeferred as exc:
+                _skip(item, str(exc))
+            except (OSError, ValueError, PasteError, psutil.Error, subprocess.SubprocessError) as exc:
+                if item['clear_state'] == 'sending':
+                    item.update(clear_state='unknown', delivery_state='unknown', error=str(exc))
+                else:
+                    _skip(item, str(exc))
+    if items:
+        relay.save(project, data)
 
 
 def reconcile_metrics(project, data, live):
@@ -462,15 +394,3 @@ def reconcile_metrics(project, data, live):
             changed = True
     if changed:
         relay.save(project, data)
-
-
-def holds_fox(data):
-    return data['run_state'] == 'complete' or pending(data) is not None
-
-
-def holds_stop(project, data, session):
-    if pending(data) or legacy_uncertain(data):
-        return True
-    item = data['deliveries'].get(data.get('close_boundary'))
-    return bool(item and (session != item['origin']['session']
-                          or workers.managed_identity(project, session) != item['origin']['identity']))

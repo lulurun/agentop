@@ -170,7 +170,7 @@ Routes: `GET /agents`, `GET`, `POST /projects`, `GET /projects/{name}/status`, `
 
 This UI does not implement a plan editor, approval controls, execution controls or decision/inbox management. Those remain Relay commands in the role terminals. Input Reception keeps its generic behavior; Relay-specific planning-context restoration and a complete real-agent lifecycle pilot are not verified by this UI slice. The passive count does not acknowledge inbox entries or answer decisions.
 
-See [Fox action boundaries and recovery](0_12_09_project_relay.md) for the execution lifecycle.
+See [Project Relay execution and recovery](0_12_09_project_relay.md) for the execution lifecycle.
 
 ### Dialogues (`dialogue`)
 

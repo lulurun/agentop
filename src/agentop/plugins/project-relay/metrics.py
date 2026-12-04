@@ -1,4 +1,4 @@
-"""Durable Fox usage observations and reports over Relay's boundary records."""
+"""Fox usage at action completion and historical reset diagnostics."""
 
 from __future__ import annotations
 
@@ -183,7 +183,7 @@ def _error(item):
     if not item.get('error'):
         return None
     if item['delivery_state'] == 'superseded':
-        return 'retired'
+        return 'clear_skipped' if item.get('clear_request') else 'retired'
     if item['restore_state'] in ('sending', 'blocked', 'unknown'):
         return 'restoration_unverified'
     if item['clear_state'] in ('sending', 'unknown'):
@@ -233,10 +233,10 @@ def report(project, data, *, revision=None, action=None):
     return {'project': project, 'schema_version': 1, 'measured_usage': summarize(samples),
             'recovery_usage': summarize(recovery_samples),
             'resets': {'cycles': len(cycles), 'clear_success': clears['confirmed'],
-                       'clear_failed_or_unverified': sum(c['clear_status'] == 'unknown' or (
+                       'clear_failed_or_unverified': sum(c['clear_status'] in ('failed', 'unknown') or (
                            c['clear_status'] == 'sending' and c['delivery_status'] == 'unknown') for c in cycles),
                        'restoration_success': restores['confirmed'],
-                       'restoration_failed_or_unverified': sum(c['restoration_status'] in ('blocked', 'unknown') or (
+                       'restoration_failed_or_unverified': sum(c['restoration_status'] in ('blocked', 'failed', 'unknown') or (
                            c['restoration_status'] == 'sending' and c['delivery_status'] == 'unknown') for c in cycles),
                        'clear_statuses': dict(clears), 'restoration_statuses': dict(restores)},
             'context_coverage': {'pre_clear_samples': sum(c['pre_clear_context'] is not None for c in cycles),
@@ -277,9 +277,9 @@ def format_text(report):
         f"Fox metrics for {report['project']}",
         f"Observed tokens: {_usage_text(report['measured_usage'])}",
         f"Observed recovery tokens (included above): {_usage_text(report['recovery_usage'])}",
-        (f"Clears: {resets['clear_success']}/{resets['cycles']} verified, "
+        (f"Optional clears: {resets['clear_success']}/{resets['cycles']} completions with verified clear, "
          f"{resets['clear_failed_or_unverified']} failed or unverified"),
-        (f"Restorations: {resets['restoration_success']} verified, "
+        (f"Historical restorations: {resets['restoration_success']} verified, "
          f"{resets['restoration_failed_or_unverified']} failed or unverified"),
         (f"Request-input coverage: {context['pre_clear_samples']} pre-clear, "
          f"{context['post_restore_samples']} first post-restore, {context['paired_samples']} paired"),

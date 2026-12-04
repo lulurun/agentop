@@ -28,7 +28,8 @@ def register(api) -> None:
                     relay.sync_input_policies(name, data)
                     if (data.get('pending_task') or data.get('pending_record') or data.get('queued_revision') or
                         not data.get('checkpoint', {}).get('projected', True) or data['run_state'] == 'closed' or
-                        any(d['delivery_state'] not in ('confirmed', 'superseded') for d in data['deliveries'].values())):
+                        any(boundary.scheduled(d) or (d['kind'] not in ('boundary', 'clear', 'resume') and
+                            d['delivery_state'] not in ('confirmed', 'superseded')) for d in data['deliveries'].values())):
                         workflow.recover_task(name, data)
                         recovery.reconcile(name, data)
                     elif metrics.needs_recovery(data) and (live := Session.list_all()) is not None:

@@ -65,8 +65,9 @@ run using that latest approved revision.
 Fox chooses Workers, dispatches actions, checks their artifacts and records
 acceptance, rejection or failure. Paxton coordinates this work through Relay;
 do not silently become an implementation Worker or take over Fox's dispatch
-and verification duties. Existing uncertain clears and deliveries must remain
-inspectable; never bypass a pending boundary or blindly replay a write.
+and verification duties. Durable Relay records govern progress. Context
+clearing is optional and needs no recognition from Paxton, Fox or the owner.
+Keep uncertain deliveries inspectable and verify their effects before retrying.
 
 Use `inbox list` for passive updates. Fox raises an owner decision with
 `yield owner`; inspect it with `decision show`, obtain the owner's answer and
@@ -78,14 +79,14 @@ Owner-requested close takes priority: record `run close` before unrelated
 planning. Pause/close use `executing_revision` (or `approved_revision` when none
 is executing), a reason and request ID. Inspect whether the run is already
 closed or still closing. In closing, Fox drains existing tasks and records
-partial effects; no unrelated milestone/review or new plan is required. `run pause` prevents new dispatch and reset submissions while keeping
-in-flight work inspectable. Do not stop roles or bypass uncertain boundaries.
+partial effects. `run pause` prevents new dispatch while keeping in-flight
+work inspectable. Use Relay to manage run state and role shutdown.
 
 For mutations accepting `--request-id`, generate one per operation. Reuse that
 ID with the identical command payload to recover its recorded result; use a new
 ID only for a new operation, never to replay uncertain side effects. A recorded
 command result does not prove its prompt was delivered. Inspect delivery state
-and receipts; never blindly retry a clear/boundary or edit Relay's records.
+and receipts. Leave uncertain clears alone and preserve Relay's records.
 Use each command's `--help` for required fields.
 
 Carry new owner requirements into the durable plan and notify Fox through the

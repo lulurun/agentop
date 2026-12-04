@@ -125,30 +125,23 @@ def validate_active(data, revision):
         raise relay.Conflict(f'The run is {state}')
 
 
-def checkpoint(project, data, eid, kind, revision, fields):
+def checkpoint(project, data, eid, kind, revision, fields, *, clear=False):
     state = data['run_state']
-    reset = boundary.pending(data)
-    final_retry = state == 'complete' and reset and reset['clear_state'] == 'pending' and kind == 'done'
-    if final_retry:
-        finished = data.get('checkpoint', {}).get('revision', reset['revision'])
-        if revision != finished:
-            raise relay.Conflict(f'The final checkpoint belongs to {finished}')
-    else:
-        validate_active(data, revision)
+    validate_active(data, revision)
     tasks = pursuit.open_tasks(project)
     pending = [report_id(t) for t in tasks if report_id(t)]
     decisions = data['decisions']
-    if pending and (kind == 'done' or (kind == 'waiting' and not reset)):
+    if pending and kind in ('done', 'waiting'):
         raise relay.Conflict(f"Resolve the pending reports first: {', '.join(pending)}")
     close = kind == 'done' and state == 'closing'
-    if kind == 'waiting' and not (boundary.pending(data) or tasks or data.get('queued_revision') or
+    if kind == 'waiting' and not (tasks or data.get('queued_revision') or
                                    state in ('paused', 'closing') or
                                    any(not (row.get('answer') or row.get('superseded')) for row in decisions.values())):
         raise relay.Conflict('Waiting requires pending work, a transition, or a pause')
     if kind == 'done':
         if tasks:
             raise relay.Conflict('Drain open tasks before yielding done')
-        if not close and not final_retry:
+        if not close:
             if data.get('queued_revision') or any(not q.get('answer') and not q.get('superseded') for q in decisions.values()):
                 raise relay.Conflict('Resolve pending transitions and owner decisions before yielding done')
             plan = track.load_plan(project)
@@ -168,8 +161,6 @@ def checkpoint(project, data, eid, kind, revision, fields):
           'actions': sorted({t['action'] for t in tasks} | ({ref} if ref else set())),
           'tasks': [t['id'] for t in tasks], 'pending_reports': pending,
           'events': [row['event_id'] for row in data['events'][data.get('checkpoint_cursor', 0):]], **fields}
-    if final_retry:
-        cp['ping'] = False
     if kind == 'owner':
         current = next((q for q in decisions.values() if not (q.get('answer') or q.get('superseded')) and
                         (q['revision'], q['action'], q['question']) == (revision, ref, fields['question'])), None)
@@ -191,8 +182,13 @@ def checkpoint(project, data, eid, kind, revision, fields):
         data['executing_revision'] = None
     cp['pending_decisions'] = [qid for qid, decision in decisions.items() if not (decision.get('answer') or decision.get('superseded'))]
     data['checkpoint'] = cp
-    boundary.rearm(project, data, cp)
     data.setdefault('checkpoints', {})[cp['checkpoint_id']] = cp
     event(data, cp['checkpoint_id'], 'yield', revision=revision, checkpoint_id=cp['checkpoint_id'], action=ref)
     data['checkpoint_cursor'] = len(data['events'])
-    return {'checkpoint_id': cp['checkpoint_id'], 'question_id': cp.get('question_id')}
+    result = {'checkpoint_id': cp['checkpoint_id'], 'question_id': cp.get('question_id')}
+    if clear:
+        if reset := boundary.request_clear(project, data, cp):
+            result['reset_id'] = reset
+        else:
+            result['clear_note'] = 'No eligible new completion for an optional clear'
+    return result

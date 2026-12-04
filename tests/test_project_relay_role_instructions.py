@@ -1,14 +1,23 @@
 import asyncio
 import json
 import shutil
-from types import SimpleNamespace
 from importlib import import_module
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
-from pathlib import Path
+import test_project_relay
+from test_project_relay import (
+    PAIR_ARGS,
+    pilot,
+    relay_command,
+    served_after_startup,
+    snapshot,
+)
 
 from agentop import ops, projects, registry
-from test_project_relay import PAIR_ARGS, local, pilot, relay_command, served_after_startup, snapshot
+
+local = test_project_relay.local
 
 instructions = import_module('agentop.plugins.project-relay.role_instructions')
 relay = import_module('agentop.plugins.project-relay.relay')
@@ -28,7 +37,10 @@ def test_skills_and_selector_exist_before_launch_and_startup_uses_the_same_body(
         for role, filename in instructions.FILES.items():
             assert (folder / filename).read_text().strip() == instructions.body(role)
             assert instructions.body(role) in (folder / 'AGENTS.md').read_text()
-        assert 'current_role' in (folder / 'AGENTS.md').read_text()
+        selector = (folder / 'AGENTS.md').read_text()
+        assert 'current_role' in selector
+        assert 'Clearing context is optional' in selector
+        assert 'requires no acknowledgement from another role' in selector
         assert (folder / 'CLAUDE.md').read_text() == '@AGENTS.md\n'
         observed.append(short_name)
         return original(tool, cwd, short_name, params, **kwargs)

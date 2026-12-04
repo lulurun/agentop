@@ -62,7 +62,6 @@ def _deliver(project, data, item, target, live):
     eid = item['event_id']
     marker = f'[Project Relay delivery {eid}]'
     state = item['delivery_state']
-    prior = item.get('attempted_session')
     if item['kind'] == 'role-recovery' and target != item['recovery_session']:
         item.update(delivery_state='superseded', error='The reopened role session was replaced')
         return
@@ -72,17 +71,16 @@ def _deliver(project, data, item, target, live):
     if fox_start and not fox.get('ready'):
         item['error'] = 'Fox startup is pending or uncertain'
         return
-    if target in live and prompt_seen(target, marker):
+    attempted = item.get('attempted_session')
+    if (target in live and prompt_seen(target, marker)
+            or attempted and attempted != target and prompt_seen(attempted, marker)):
         item.update(delivery_state='confirmed', error=None)
-        if fox_start:
+        if fox_start and attempted in (None, target):
             fox['oriented'] = True
         return
-    if prior and prior != target and role_signal:
-        state = 'queued'
-        item.update(delivery_state=state, attempted_session=None)
     if state in ('unknown', 'sending'):
-        item['delivery_state'] = 'unknown'
-        item.setdefault('error', 'Prompt submission is unverified; inspect the session before retrying')
+        item.update(delivery_state='unknown',
+                    error=item.get('error') or 'Prompt submission is unverified; inspect the session before retrying')
         return
     first_brief = item['kind'] == 'brief' and item['round'] == 1
     first_fox = fox_start and not fox.get('oriented')
@@ -120,6 +118,9 @@ def _deliver(project, data, item, target, live):
     item.update(delivery_state='sending', attempted_session=target, error=None)
     relay.save(project, data)
     prompt = f"{marker}\n{item['text']}"
+    if item['target'] == 'fox' and not fox_start:
+        prompt += ("\n\nIf you cleared, reopened or compacted context, reread FOX_SKILL.md "
+                   "and use `agentop project-relay recovery` and `status` for the current records.")
     if (first_brief or first_fox) and not item.get('retried'):
         ops.first_prompt(target, prompt, project)
     else:
@@ -196,13 +197,13 @@ def reconcile(project, data):
     live = Session.list_all()
     workers.reconcile(project, data, tasks, live)
     if live is None:
+        boundary.reconcile(project, data, live)
         return
-    boundary.reconcile(project, data, live)
-    uncertain_legacy = boundary.legacy_uncertain(data)
     for item in data['deliveries'].values():
         if not relay.enabled():
             break
-        if item['delivery_state'] in ('confirmed', 'superseded') or item['kind'] == 'stop':
+        if (item['delivery_state'] in ('confirmed', 'superseded')
+                or item['kind'] in ('stop', 'boundary', 'clear', 'resume')):
             continue
         kind = item['kind']
         target = item['target']
@@ -213,26 +214,19 @@ def reconcile(project, data):
             item.update(delivery_state='superseded', error=None)
             continue
         if task and kind == 'brief' and task['rounds'][item['round'] - 1].get('reported_at'):
-            item.update(delivery_state='confirmed', error=None)
+            item.update(delivery_state='superseded', error=None)
             continue
         if task and kind == 'report' and (task['status'] != 'open' or len(task['rounds']) != item['round']):
-            item.update(delivery_state='confirmed', proof='Fox recorded a decision', error=None)
+            item.update(delivery_state='superseded', error=None)
             continue
         try:
-            if kind == 'clear' and not item.get('attempted_session'):
-                item.update(delivery_state='superseded', error='Replaced by action-boundary resets')
-            elif kind == 'resume':
-                item.update(delivery_state='superseded', error='Legacy restoration requires inspection')
-            elif kind not in ('boundary', 'clear') and data['run_state'] != 'closed' and not _brief_held(data, item, task):
-                if item['target'] != 'fox' or not (uncertain_legacy or boundary.holds_fox(data)):
-                    _deliver(project, data, item, target, live)
+            if data['run_state'] != 'closed' and not _brief_held(data, item, task):
+                _deliver(project, data, item, target, live)
         except (OSError, OpsError, PasteError) as exc:
             item.update(delivery_state='unknown', error=str(exc))
     if data['run_state'] == 'closed' and relay.enabled():
         for role in relay.ROLE_NAMES:
             session = data['roles'].get(role, {}).get('session')
-            if role == 'fox' and boundary.holds_stop(project, data, session):
-                continue
             if session in live:
                 try:
                     if not safe_to_type(session):
@@ -241,6 +235,7 @@ def reconcile(project, data):
                     continue
     relay.save(project, data)
     plans.adopt(project, data)
+    boundary.reconcile(project, data, live)
 
 
 def _brief_held(data, item, task):
@@ -249,7 +244,7 @@ def _brief_held(data, item, task):
     queued = data['plans'].get(data.get('queued_revision'), {})
     held = (data['run_state'] == 'closing' or
             (item['round'] == 1 and not item.get('launch_started') and
-             (data['run_state'] != 'running' or boundary.pending(data) or boundary.legacy_uncertain(data))) or
+             data['run_state'] != 'running') or
             (task['action'] in queued.get('affected_actions', ()) and
              (queued.get('stop_affected') or not item.get('launch_started'))))
     if held and item['delivery_state'] == 'queued':

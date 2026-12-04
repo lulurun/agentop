@@ -43,7 +43,7 @@ def register_cli(cli) -> None:
     usage = command(commands, "metrics", fox_metrics, "Show observed Fox usage and potential context reduction")
     usage.add_argument("--revision")
     usage.add_argument("--action")
-    head = command(commands, "recovery", recovery_head, "Read Fox's compact recovery checkpoint")
+    head = command(commands, "recovery", recovery_head, "Read current Fox recovery or historical context diagnostics")
     head.add_argument("--reset")
     head.add_argument("--events", action="store_true")
     head.add_argument("--after")
@@ -102,7 +102,7 @@ def register_cli(cli) -> None:
     for kind, field in (("accept", "checked"), ("reject", "feedback"), ("fail", "note")):
         decision = request(command(tasks, kind, task_decide, f"{kind.capitalize()} a Worker task"), required=kind != "accept")
         if kind == "accept":
-            decision.description = "Record verified evidence and queue Worker closure. Then save Fox's next step with yield and end the turn."
+            decision.description = "Record verified evidence and queue Worker cleanup."
         decision.set_defaults(kind=kind, field=field)
         decision.add_argument("task")
         decision.add_argument(f"--{field}", required=True)
@@ -123,8 +123,8 @@ def register_cli(cli) -> None:
         for field in fields:
             stop.add_argument(f"--{field}", required=True)
         flags = stop.add_mutually_exclusive_group()
-        flags.add_argument("--clear", action="store_true", help="Compatibility flag; action boundaries control clearing")
-        flags.add_argument("--keep", action="store_true", help="Compatibility flag; action boundaries still apply")
+        flags.add_argument("--clear", action="store_true", help="Request an optional safe context clear after the checkpoint")
+        flags.add_argument("--keep", action="store_true", help="Keep Fox context (the default)")
         stop.add_argument("--concerns")
         if kind == "owner":
             stop.add_argument("--action")
@@ -265,8 +265,6 @@ def _write(args, role, operation, payload, commit, *, effects=True):
                 raise relay.Conflict('Only the assigned Worker may report this task')
         elif role:
             relay.require_role(project, data, here, role)
-        if role == 'fox' and boundary.pending(data):
-            boundary.reconcile(name, data, Session.list_all() or {}, receipt_only=True)
         result = workflow.request(name, data, here, args.request_id, operation, payload,
                                   lambda eid, sig: commit(project, data, here, eid, sig))
         if effects:
@@ -392,7 +390,6 @@ def run_control(args):
                         iid = previous['event_id']
                         return {'instruction_id': iid, 'instruction': kind, 'delivery_id': iid}
                 if kind == 'start' and state == 'complete':
-                    boundary.require_restored(data)
                     active = plans.actions(data['plans'][latest])
                     rows = track.load_plan(name)['milestones']
                     if not any(track.action_ref(a) in active and a['status'] == 'planned'
@@ -410,12 +407,8 @@ def run_control(args):
                     data['run_state'] = 'paused'
                 else:
                     data['close_reason'] = reason
-                    reset = boundary.pending(data)
-                    boundary_held = reset or boundary.legacy_uncertain(data)
-                    if state == 'complete' or (boundary_held and not pursuit.open_tasks(name)):
+                    if state == 'complete':
                         data.update(run_state='closed', executing_revision=None, queued_revision=None, closed_by='Paxton')
-                        if reset:
-                            data['close_boundary'] = reset['event_id']
                         for decision in data['decisions'].values():
                             if not decision.get('answer'):
                                 decision['superseded'] = f'I-{eid}'
@@ -442,8 +435,7 @@ def run_control(args):
         result = workflow.request(name, data, here, args.request_id, f'run.{kind}', [args.revision, reason], commit)
         fox = data['roles'].get('fox', {})
         delivery = data['deliveries'].get(result.get('delivery_id'), {})
-        if (kind in ('start', 'resume', 'close') and data['run_state'] in ('running', 'closing')
-                and not (boundary.pending(data) or boundary.legacy_uncertain(data))):
+        if kind in ('start', 'resume', 'close') and data['run_state'] in ('running', 'closing'):
             deferred = kind == 'start' and delivery.get('delivery_state') in ('queued', 'sending', 'unknown')
             fox = relay.ensure_role(project, data, 'fox', defer_prompt=deferred)
         recovery.reconcile(name, data)
@@ -489,23 +481,25 @@ def recovery_head(args):
     name = project['name']
     with relay.locked(name):
         data = relay.state(name)
-        resets = [row for row in data['deliveries'].values() if row['kind'] == 'boundary']
-        if args.reset:
-            item = next((row for row in resets if row['event_id'] == args.reset), None)
-            if item is None:
-                raise relay.Conflict(f'No Fox action boundary {args.reset}')
-        else:
-            item = boundary.pending(data) or (resets[-1] if resets else None)
-        if item is None:
-            return {'project': name, 'recovery': None}
+        if not args.reset:
+            if args.events:
+                return {'project': name, **_page(data['events'], args.after, args.limit)}
+            latest = boundary.latest(data)
+            return {'project': name, 'recovery': boundary.head(name, data, latest),
+                    'reset': _reset_details(latest) if latest else None}
+        item = data['deliveries'].get(args.reset)
+        if not item or item['kind'] not in ('boundary', 'clear', 'resume'):
+            raise relay.Conflict(f'No Fox context record {args.reset}')
         if args.events:
             return {'project': name, 'reset_id': item['event_id'],
                     **_page(item.get('restore_events', ()), args.after, args.limit)}
-        head = item.get('restore_head', item['head'])
-        cleanup = data['deliveries'].get(item['outcome'].get('cleanup_id'))
-        return {'project': name, 'recovery': {**head, 'worker_cleanup': workers.summary(cleanup)} if cleanup else head,
-                'reset': {key: value for key, value in item.items()
-                          if key not in ('head', 'restore_head', 'restore_events', 'outcome')}}
+        return {'project': name, 'recovery': item.get('restore_head', item.get('head')),
+                'reset': _reset_details(item)}
+
+
+def _reset_details(item):
+    return {key: value for key, value in item.items()
+            if key not in ('head', 'restore_head', 'restore_events', 'outcome')}
 
 
 def project_status(project: dict) -> dict:
@@ -579,7 +573,6 @@ def task_start(args):
         workflow.validate_revision(data, args.revision)
         if data['run_state'] != 'running':
             raise relay.Conflict(f"Dispatch is paused while the run is {data['run_state']}")
-        boundary.require_restored(data)
         action = _eligible(name, data, args.action)
         tasks = pursuit.load_tasks(name)
         if any(t['status'] == 'open' and t['action'] == args.action for t in tasks):
@@ -654,7 +647,6 @@ def task_decide(args):
         if task['status'] != 'open' or (args.kind != 'fail' and workflow.report_id(task) != rid):
             raise relay.Conflict(f'{rid or args.task} is not an open task or pending report')
         if args.kind == 'accept':
-            boundary.require_restored(data)
             with _require_artifact(name, task).open('rb') as artifact:
                 digest = task['rounds'][-1].get('artifact_sha256')
                 if digest and hashlib.file_digest(artifact, 'sha256').hexdigest() != digest:
@@ -671,11 +663,7 @@ def task_decide(args):
     # Preserve the request signature for retries of decisions recorded without --keep.
     result = _write(args, 'fox', f'task.{args.kind}', [args.task, rid, text, False], commit)
     if args.kind == 'accept':
-        revision = result['executing_revision'] or result['approved_revision']
-        result['next_step'] = (f"Save Fox's next step with `agentop project-relay yield waiting --revision "
-                               f"{revision} --next <specific next step>` or the appropriate "
-                               'owner, blocked or done yield. End the turn so Relay can verify the action-boundary reset. '
-                               'Read recovery and status on restoration.')
+        result['next_step'] = 'Review remaining reports and continue eligible work, or record an appropriate yield checkpoint.'
     return result
 
 
@@ -688,7 +676,7 @@ def yield_turn(args):
         fields.update(action=args.action, meanwhile=_read(args.meanwhile).strip())
     return _write(args, 'fox', f'yield.{args.kind}', [args.revision, fields, args.clear, args.keep],
                   lambda project, data, here, eid, sig: workflow.checkpoint(
-                      project['name'], data, eid, args.kind, args.revision, fields))
+                      project['name'], data, eid, args.kind, args.revision, fields, clear=args.clear))
 
 
 def _decision(data, question):
@@ -827,7 +815,6 @@ def execution_note(args):
         if args.done:
             if data['run_state'] != 'running':
                 raise relay.Conflict('The run must be running to complete an action')
-            boundary.require_restored(data)
             _eligible(name, data, args.action)
             if not args.evidence:
                 raise ValueError('--done requires --evidence')

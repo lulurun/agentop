@@ -8,7 +8,16 @@ import uuid
 from contextlib import contextmanager
 from dataclasses import asdict
 
-from agentop import agentclis, cli_models, jsonfile, ops, paths, projects, registry, starting
+from agentop import (
+    agentclis,
+    cli_models,
+    jsonfile,
+    ops,
+    paths,
+    projects,
+    registry,
+    starting,
+)
 from agentop.plugin_manifest import read_flags
 from agentop.results import OpsError
 from agentop.tmux import Session
@@ -232,14 +241,14 @@ def reopen_project(name: str) -> dict:
             raise Conflict(f"{name} is not closed")
         for selection in project["settings"].values():
             pair(**selection)
-        # Finish durable close projections before changing state; retain uncertain Fox boundaries.
+        # Finish durable close projections before changing state.
         from . import recovery
 
         recovery.records(name, data)
         previous_session = data['roles'].get('paxton', {}).get('session')
         paxton = ensure_role(project, data, "paxton")
         for item in data["deliveries"].values():
-            if item["kind"] not in ("boundary", "clear", "stop") and item["delivery_state"] not in ("confirmed", "superseded"):
+            if item["kind"] not in ("boundary", "clear", "resume", "stop") and item["delivery_state"] not in ("confirmed", "superseded"):
                 item.update(delivery_state="superseded", error=None)
         data["run_state"] = "idle"
         data.pop("closed_by", None)
