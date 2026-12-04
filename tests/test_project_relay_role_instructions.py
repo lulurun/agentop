@@ -39,7 +39,7 @@ def test_skills_and_selector_exist_before_launch_and_startup_uses_the_same_body(
             assert instructions.body(role) in (folder / 'AGENTS.md').read_text()
         selector = (folder / 'AGENTS.md').read_text()
         assert 'current_role' in selector
-        assert 'Clearing context is optional' in selector
+        assert 'token-saving optimization for Fox' in selector
         assert 'requires no acknowledgement from another role' in selector
         assert (folder / 'CLAUDE.md').read_text() == '@AGENTS.md\n'
         observed.append(short_name)

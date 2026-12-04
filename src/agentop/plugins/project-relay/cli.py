@@ -40,7 +40,7 @@ def register_cli(cli) -> None:
         create_parser.add_argument(f"--{role}-tool", required=True)
         create_parser.add_argument(f"--{role}-model")
     command(commands, "status", status, "Show the approved plan, role selections and Worker tasks")
-    usage = command(commands, "metrics", fox_metrics, "Show observed Fox usage and potential context reduction")
+    usage = command(commands, "metrics", fox_metrics, "Show observed Fox token usage")
     usage.add_argument("--revision")
     usage.add_argument("--action")
     head = command(commands, "recovery", recovery_head, "Read current Fox recovery or historical context diagnostics")
@@ -123,8 +123,8 @@ def register_cli(cli) -> None:
         for field in fields:
             stop.add_argument(f"--{field}", required=True)
         flags = stop.add_mutually_exclusive_group()
-        flags.add_argument("--clear", action="store_true", help="Request an optional safe context clear after the checkpoint")
-        flags.add_argument("--keep", action="store_true", help="Keep Fox context (the default)")
+        flags.add_argument("--clear", action="store_true", help=argparse.SUPPRESS)
+        flags.add_argument("--keep", action="store_true", help=argparse.SUPPRESS)
         stop.add_argument("--concerns")
         if kind == "owner":
             stop.add_argument("--action")
@@ -358,7 +358,8 @@ def plan_publish(args):
         if data['run_state'] == 'running':
             delivery = f'{eid}:publication'
             recovery.queue(data, delivery, 'instruction', 'fox',
-                           f'Paxton approved {revision}. Check `agentop project-relay status` before new dispatch.')
+                           f'Paxton approved {revision}. Check `agentop project-relay status` before new dispatch.',
+                           revision=revision)
             result['delivery_id'] = delivery
         return result
 
@@ -518,7 +519,8 @@ def project_status(project: dict) -> dict:
                            'tmux_present': None if live is None else entry.get('session') in live}
         deliveries = [{key: value for key, value in item.items()
                        if key not in ('text', 'head', 'restore_head', 'restore_events', 'outcome')}
-                      for item in data['deliveries'].values() if item['delivery_state'] not in ('confirmed', 'superseded')]
+                      for item in data['deliveries'].values() if item['kind'] not in ('boundary', 'clear', 'resume')
+                      and item['delivery_state'] not in ('confirmed', 'superseded')]
         return _overview(name, data, {'folder': project['folder'], 'run_state': data['run_state'], 'roles': roles,
                                       'current_role': current_role,
                                       'queued_plan': data['plans'].get(data.get('queued_revision')),
@@ -676,7 +678,7 @@ def yield_turn(args):
         fields.update(action=args.action, meanwhile=_read(args.meanwhile).strip())
     return _write(args, 'fox', f'yield.{args.kind}', [args.revision, fields, args.clear, args.keep],
                   lambda project, data, here, eid, sig: workflow.checkpoint(
-                      project['name'], data, eid, args.kind, args.revision, fields, clear=args.clear))
+                      project['name'], data, eid, args.kind, args.revision, fields))
 
 
 def _decision(data, question):

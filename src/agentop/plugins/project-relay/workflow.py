@@ -125,7 +125,7 @@ def validate_active(data, revision):
         raise relay.Conflict(f'The run is {state}')
 
 
-def checkpoint(project, data, eid, kind, revision, fields, *, clear=False):
+def checkpoint(project, data, eid, kind, revision, fields):
     state = data['run_state']
     validate_active(data, revision)
     tasks = pursuit.open_tasks(project)
@@ -185,10 +185,4 @@ def checkpoint(project, data, eid, kind, revision, fields, *, clear=False):
     data.setdefault('checkpoints', {})[cp['checkpoint_id']] = cp
     event(data, cp['checkpoint_id'], 'yield', revision=revision, checkpoint_id=cp['checkpoint_id'], action=ref)
     data['checkpoint_cursor'] = len(data['events'])
-    result = {'checkpoint_id': cp['checkpoint_id'], 'question_id': cp.get('question_id')}
-    if clear:
-        if reset := boundary.request_clear(project, data, cp):
-            result['reset_id'] = reset
-        else:
-            result['clear_note'] = 'No eligible new completion for an optional clear'
-    return result
+    return {'checkpoint_id': cp['checkpoint_id'], 'question_id': cp.get('question_id')}

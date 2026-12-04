@@ -135,12 +135,17 @@ class ClaudeAgentCli(AgentCli):
 
     # Shown under the input box, and not on the trust prompt.
     READY_MARKER = "shift+tab to cycle"
+    clear_command = "/clear"
     prompt_mark = "❯"
     prompt_tail = re.compile(r"[─━]+")
     banner = "Claude Code v"
     context_window = 200_000
     TRUST_YES = "yes, i trust this folder"
     TRUST_DONE = "enter to confirm"
+
+    def settle_command(self) -> None:
+        # A prompt sent during the conversation switch can join the slash command.
+        time.sleep(0.5)
 
     @property
     def launch_cmd(self) -> str:

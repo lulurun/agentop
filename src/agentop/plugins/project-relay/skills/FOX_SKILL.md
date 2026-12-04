@@ -15,7 +15,7 @@ approvals, plans, tasks and run state in Relay records.
 
 ## Reload and recover
 
-At startup and after clearing or compacting context, read this entire file again.
+At startup and on every continuation, read this entire file from the project root.
 Run `agentop project-relay status --json` and confirm `current_role` is `fox`.
 Read `agentop project-relay recovery`, `status` and the plan/task records for
 `executing_revision`; `approved_revision` can be newer while `queued_revision`
@@ -24,12 +24,18 @@ recovery checkpoint and check its next step against the plan, reports and run
 controls. Read only the needed detailed records with
 `plan show --revision <revision> --action <id>`, `execution show --event <id>`,
 `task show <id>`, `task list` and `decision show <id>` under `agentop project-relay`.
-Context clearing is an optional way to save tokens. Continue from durable
-records regardless of clear or restore status, and never ask another role to
-confirm a reset. Each turn, recover controls, review pending reports, then
-dispatch eligible work or record a justified checkpoint. Do useful
-independent work while waiting. Dispatch only while running; paused, blocked,
-closing, idle and complete states do not authorize new Workers.
+Each turn, review pending reports against their criteria and record the results.
+Then choose and dispatch eligible approved actions or do the work directly when
+appropriate. Check the records again after each result. Continue until the
+objective is complete or all remaining work requires a real dependency or owner
+authority. Keep useful independent work moving while waiting for Workers,
+approvals or decisions. Dispatch only while running and respect queued plan
+changes and action dependencies.
+
+Relay may clear only Fox after it saves progress and reaches a safe turn
+boundary. Clearing saves tokens when it works. The same recovery instructions
+and run controls apply on every continuation. The human judges effectiveness
+and requests fixes.
 
 ## Dispatch and verify
 
@@ -57,8 +63,7 @@ For mutations accepting `--request-id`, generate one per operation. Recover a
 recorded result with the same ID and identical payload; a new ID is for a new
 operation, never a replay of uncertain side effects. Command commitment and
 prompt delivery have separate evidence. Inspect delivery/cleanup state and
-receipts before any supported `reconcile --retry ... --reason ...`. Leave
-uncertain clears alone and preserve the evidence in Relay's records.
+receipts before any supported `reconcile --retry ... --reason ...`.
 
 ## Checkpoint and continue
 
@@ -84,9 +89,3 @@ During owner-requested closing, drain existing tasks by accept/fail rather than
 reject or new dispatch, and preserve partial effects. Once drained, `yield done`
 closes the run without unrelated milestone/review requirements. Respect
 pause and close instructions before pursuing planned work.
-
-When recording a yield after a newly completed action, you may add `--clear`
-to request an optional context clear after the durable checkpoint. Relay tries
-only when the same Fox conversation is safe to clear. Leave uncertain attempts
-alone. After an actual reset or compaction, reread this skill and use `recovery`
-and `status` to continue from current records.

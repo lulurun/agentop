@@ -51,9 +51,15 @@ def pane_for(session):
     return wake.pane_of({**row, 'pid': row.get('agent_pid'), 'id': session, 'tmux': {'session': session}})
 
 
-def safe_to_type(session):
+def safe_to_type(session, *, after=None):
     pane = pane_for(session)
-    return wake.session_blocker(pane) if pane else 'Session status is unavailable'
+    if not pane:
+        return 'Session status is unavailable'
+    if after is not None:
+        status = wake.known(pane.status())
+        if not status or status.since <= after or status.state in ('working', 'input'):
+            return 'Fox has not reached a prompt after recording progress'
+    return wake.session_blocker(pane)
 
 
 def _deliver(project, data, item, target, live):
@@ -66,7 +72,7 @@ def _deliver(project, data, item, target, live):
         item.update(delivery_state='superseded', error='The reopened role session was replaced')
         return
     fox_start = item['kind'] == 'start'
-    role_signal = item['kind'] in ('report', 'decision', 'start', 'instruction', 'resume')
+    role_signal = item['kind'] in ('report', 'decision', 'start', 'instruction', 'continuation')
     fox = data['roles'].get('fox', {})
     if fox_start and not fox.get('ready'):
         item['error'] = 'Fox startup is pending or uncertain'
@@ -109,7 +115,7 @@ def _deliver(project, data, item, target, live):
         item['error'] = 'Fox is offline' if role_signal else 'Worker is offline'
         return
     elif not first_fox or item.get('retried'):
-        reason = safe_to_type(target)
+        reason = safe_to_type(target, after=item.get('after_progress'))
         if reason:
             item['error'] = reason
             return
@@ -118,9 +124,11 @@ def _deliver(project, data, item, target, live):
     item.update(delivery_state='sending', attempted_session=target, error=None)
     relay.save(project, data)
     prompt = f"{marker}\n{item['text']}"
-    if item['target'] == 'fox' and not fox_start:
-        prompt += ("\n\nIf you cleared, reopened or compacted context, reread FOX_SKILL.md "
-                   "and use `agentop project-relay recovery` and `status` for the current records.")
+    if item['target'] == 'fox':
+        prompt += ("\n\nRead the project's FOX_SKILL.md completely. Recover the current plan, run controls, "
+                   "reports, tasks and next step with `agentop project-relay recovery` and `status`. "
+                   "Verify pending reports and record progress, then pursue eligible approved work until "
+                   "the objective is complete or the remaining work requires owner authority or a real dependency.")
     if (first_brief or first_fox) and not item.get('retried'):
         ops.first_prompt(target, prompt, project)
     else:
@@ -191,14 +199,37 @@ def records(project, data):
         plans.adopt(project, data)
 
 
+def _queue_continuation(project, data):
+    item = boundary.latest(data)
+    if not item:
+        return
+    eid = f"{item['event_id']}:continue"
+    running = (item.get('pursue') and data['run_state'] == 'running'
+               and item['revision'] == data['executing_revision'])
+    signals = [row for row in boundary.fox_events(data) if row['kind'] != 'continuation']
+    head = boundary.head(project, data, item) if running and not signals else None
+    actionable = head and (head['next_action'] or not any(
+        (head['open_tasks']['count'], head['open_decisions']['count'], data['queued_revision'])))
+    for row in data['deliveries'].values():
+        if (row['kind'] == 'continuation' and row['delivery_state'] == 'queued'
+                and (row['event_id'] != eid or not actionable)):
+            row.update(delivery_state='superseded', error=None)
+    if actionable:
+        queue(data, eid, 'continuation', 'fox', 'Continue the approved run from the recorded progress.',
+              after_progress=item['created_at'])
+
+
 def reconcile(project, data):
     records(project, data)
     tasks = {task['id']: task for task in pursuit.load_tasks(project, strict=True)}
     live = Session.list_all()
     workers.reconcile(project, data, tasks, live)
+    plans.adopt(project, data)
+    boundary.try_clear(project, data, live)
     if live is None:
-        boundary.reconcile(project, data, live)
+        relay.save(project, data)
         return
+    _queue_continuation(project, data)
     for item in data['deliveries'].values():
         if not relay.enabled():
             break
@@ -234,8 +265,6 @@ def reconcile(project, data):
                 except (OSError, OpsError, PasteError):
                     continue
     relay.save(project, data)
-    plans.adopt(project, data)
-    boundary.reconcile(project, data, live)
 
 
 def _brief_held(data, item, task):

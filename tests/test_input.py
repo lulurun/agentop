@@ -127,9 +127,9 @@ def test_claude_gets_a_bracketed_paste_so_line_breaks_stay_in_the_prompt(monkeyp
     calls = []
     monkeypatch.setattr(Session, "paste_text", staticmethod(lambda name, text: calls.append(("plain", text))))
     monkeypatch.setattr(Session, "paste_text_bracketed", staticmethod(lambda name, text: calls.append(("bracketed", text))))
-    monkeypatch.setattr(Session, "send_keys", staticmethod(lambda name, *keys: calls.append(("keys", *keys))))
+    monkeypatch.setattr(Session, "enter", staticmethod(lambda name: calls.append(("enter", name))))
     agentclis.get_agent("claude").send_text("t", "line one\nline two")
-    assert calls == [("bracketed", "line one\nline two"), ("keys", "Enter")]
+    assert calls == [("bracketed", "line one\nline two"), ("enter", "t")]
 
 
 # Reception: the check before a prompt goes in, and the clear the owner may choose.

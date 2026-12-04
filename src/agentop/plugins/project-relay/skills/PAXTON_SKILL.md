@@ -66,7 +66,8 @@ Fox chooses Workers, dispatches actions, checks their artifacts and records
 acceptance, rejection or failure. Paxton coordinates this work through Relay;
 do not silently become an implementation Worker or take over Fox's dispatch
 and verification duties. Durable Relay records govern progress. Context
-clearing is optional and needs no recognition from Paxton, Fox or the owner.
+clearing is a token-saving optimization that Relay applies only to Fox after
+durable progress at a safe turn boundary. The human judges its effectiveness.
 Keep uncertain deliveries inspectable and verify their effects before retrying.
 
 Use `inbox list` for passive updates. Fox raises an owner decision with
@@ -86,7 +87,7 @@ For mutations accepting `--request-id`, generate one per operation. Reuse that
 ID with the identical command payload to recover its recorded result; use a new
 ID only for a new operation, never to replay uncertain side effects. A recorded
 command result does not prove its prompt was delivered. Inspect delivery state
-and receipts. Leave uncertain clears alone and preserve Relay's records.
+and receipts.
 Use each command's `--help` for required fields.
 
 Carry new owner requirements into the durable plan and notify Fox through the

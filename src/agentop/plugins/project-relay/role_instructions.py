@@ -38,7 +38,8 @@ the registered session. Resolve these relative files from the project root
   to Fox through Relay instead of doing the implementation yourself.
 - `fox`: read `FOX_SKILL.md` completely and continue as Fox. Recover the approved
   plan, tasks and current recovery checkpoint before dispatching or deciding reports.
-  Durable Relay records govern progress. Clearing context is optional and
+  Review reports and pursue eligible approved actions from durable Relay records.
+  Clearing context is a token-saving optimization for Fox and
   requires no acknowledgement from another role.
 - `null`: you are a Worker or an external session. Follow your assigned task;
   do not load either role skill or take over Paxton or Fox.

@@ -14,7 +14,8 @@ import os
 import re
 import subprocess
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 
 import psutil
@@ -153,14 +154,12 @@ class PromptPane:
         Session._load_and_paste(self.id, text.encode(), bracketed=True, pane=self)
 
     def enter(self) -> None:
-        if self.relay_clients is None:
-            self._run(f"send-keys -t {self.id} Enter")
-        else:
-            Session._load_and_paste(self.id, b"\n", pane=self)
+        # paste-buffer writes to the pane even when tmux selects a read-only client.
+        Session._load_and_paste(self.id, b"\r", pane=self)
 
-    def clear_context(self) -> None:
-        # Some tmux versions resolve send-keys through a read-only viewer.
-        Session._load_and_paste(self.id, b"/clear\n", pane=self)
+    def submit(self, text: str) -> None:
+        with Session._buffer(self.id, text.encode()) as body, Session._buffer(self.id, b"\r") as enter:
+            self._run(f"paste-buffer -dpr -b {body} -t {self.id} ; paste-buffer -dr -b {enter} -t {self.id}")
 
     def screen(self, escapes: bool = False) -> str:
         return CapturePane.screen(self.id, escapes, pinned=True)
@@ -367,20 +366,14 @@ class Session:
             return None
 
     @staticmethod
-    def _load_and_paste(name: str, payload: bytes, bracketed: bool = False, *, pane: PromptPane | None = None) -> None:
-        """Paste from a private tmux buffer so concurrent sends cannot swap payloads."""
+    @contextmanager
+    def _buffer(name: str, payload: bytes) -> Iterator[str]:
         buffer = f"agentop-{uuid.uuid4().hex}"
         try:
-            r1 = run("load-buffer", "-b", buffer, "-", input=payload, timeout=15)
-            if r1.returncode != 0:
-                raise PasteError(f"[{name}] tmux load-buffer failed: {r1.stderr.decode(errors='replace').strip()}")
-            if pane is not None:
-                flags = "-dpr" if bracketed else "-d"
-                pane._run(f"paste-buffer {flags} -b {buffer} -t {pane.id}")
-            else:
-                r2 = run("paste-buffer", "-d", *(["-p"] if bracketed else []), "-b", buffer, "-t", pane_target(name), timeout=30)
-                if r2.returncode != 0:
-                    raise PasteError(f"[{name}] tmux paste-buffer failed: {r2.stderr.decode(errors='replace').strip()}")
+            result = run("load-buffer", "-b", buffer, "-", input=payload, timeout=15)
+            if result.returncode != 0:
+                raise PasteError(f"[{name}] tmux load-buffer failed: {result.stderr.decode(errors='replace').strip()}")
+            yield buffer
         except _ERRORS as exc:
             raise PasteError(f"[{name}] paste of {len(payload)} bytes failed: {exc}") from exc
         finally:
@@ -388,6 +381,23 @@ class Session:
                 run("delete-buffer", "-b", buffer)
             except _ERRORS:
                 pass
+
+    @staticmethod
+    def _load_and_paste(name: str, payload: bytes, bracketed: bool = False, *, pane: PromptPane | None = None) -> None:
+        with Session._buffer(name, payload) as buffer:
+            if pane is not None:
+                flags = "-dpr" if bracketed else "-d"
+                pane._run(f"paste-buffer {flags} -b {buffer} -t {pane.id}")
+            else:
+                result = run("paste-buffer", "-d", *(["-p"] if bracketed else []), "-b", buffer, "-t",
+                             pane_target(name), timeout=30)
+                if result.returncode != 0:
+                    raise PasteError(f"[{name}] tmux paste-buffer failed: {result.stderr.decode(errors='replace').strip()}")
+
+    @staticmethod
+    def enter(name: str) -> None:
+        # Unlike send-keys, a paste targets the pane even with a read-only viewer.
+        Session._load_and_paste(name, b"\r")
 
     @staticmethod
     def paste_text(name: str, text: str) -> None:

@@ -48,7 +48,7 @@ def local(tmp_path, monkeypatch, capsys):
             return False if screen in ("old", "fresh") else bool(screen)
 
         def cleared(self, screen):
-            return screen == "fresh"
+            pytest.fail("Relay must never inspect clear effectiveness")
 
         def conversation_reader(self, path):
             from agentop.conversation import Message
@@ -106,6 +106,7 @@ def local(tmp_path, monkeypatch, capsys):
     for name in ("codex", "claude", "antigravity"):
         fake = UsageCli() if name in usage_readers else FakeCli()
         fake.name = name
+        fake.clear_command = '/clear' if name in usage_readers else None
         fake.models = agentclis.get_agent(name).models if name != "antigravity" else ()
         agents.append(fake)
         if name != "antigravity":
@@ -141,25 +142,23 @@ def local(tmp_path, monkeypatch, capsys):
             assert session == self.name
             return self
 
-        def clear_context(self):
+        def submit(self, text):
+            assert text == '/clear'
             clears.append(self.name)
-            saved = json.loads((projects.meta_dir('pilot') / 'relay.json').read_text())
-            item, = [row for row in saved['deliveries'].values()
-                     if row['kind'] == 'boundary' and row['clear_state'] == 'sending']
+            saved = snapshot_state()
+            assert 'clear_after' not in saved
+            assert self.name == saved['roles']['fox']['session']
+            item = max((row for row in saved['deliveries'].values() if row['kind'] == 'boundary'),
+                       key=lambda row: row['created_at'])
             assert item['head']['completion_checkpoint_id'] == item['checkpoint_id']
-            assert saved['checkpoint']['projected']
-            assert saved['checkpoint']['checkpoint_id'] == item['clear_request']['checkpoint_id']
-            assert saved['checkpoint']['next'] in pursuit.read_next('pilot')
+            assert item['head']['next']
+            assert track.find_action(track.load_plan('pilot'), 1, int(item['action'].split('A')[1]))['status'] == 'done'
             assert any(row['event_id'] == item['outcome']['event_id'] for row in saved['events'])
             if here.clear_mode == 'confirm':
                 confirm_clear(self.name)
             elif here.clear_mode == 'interrupt':
                 from agentop.tmux import PasteError
-                raise PasteError('simulated unavailable clear acknowledgement')
-
-        def paste(self, text):
-            restores.append(text)
-            pytest.fail('Context clearing must not send or replay an automatic restoration prompt')
+                raise PasteError('simulated terminal write failure')
 
     def confirm_clear(name):
         conversations[name] = f'{name}-reset-{len(clears)}'
@@ -173,7 +172,7 @@ def local(tmp_path, monkeypatch, capsys):
         Process=lambda pid: SimpleNamespace(pid=pid, create_time=lambda: 1.0, parents=list),
         Error=RuntimeError))
     monkeypatch.setattr(boundary, '_foreground', lambda process: True)
-    monkeypatch.setattr(PromptPane, 'active', lambda name, live, *, detached: Terminal(name, live))
+    monkeypatch.setattr(PromptPane, 'active', lambda name, live, **kwargs: Terminal(name, live))
     monkeypatch.setattr(StopPane, 'active', lambda name: StopPane(name, '$1', '%1', 1, 1, 1) if name in live else None)
     monkeypatch.setattr(StopPane, 'present', lambda pane: pane.session in live)
 
@@ -185,7 +184,6 @@ def local(tmp_path, monkeypatch, capsys):
 
     monkeypatch.setattr(workers, '_process', worker_process)
     monkeypatch.setattr(workers, 'foreground', lambda process: True)
-    monkeypatch.setattr(wake, 'AFTER_STOP_SECONDS', 0)
 
     def record(name, text):
         messages.setdefault(name, []).append(text)
@@ -668,6 +666,8 @@ def test_drafts_append_revise_and_direction_preserve_pinned_worker_criteria(loca
     verified = relay_command(local, 'reconcile', '--retry', decided['delivery_id'],
                              '--reason', 'Verified the original Worker is still present')
     assert verified['executing_revision'] == 'P1R3' and decided['accept'] == ['Evidence 1']
+    assert 'Revision P1R3 is now executing' in local.messages[p.fox][-1]
+    assert 'FOX_SKILL.md completely' in local.messages[p.fox][-1]
     assert decided['dispatch']['revision'] == 'P1R1'
     assert track.find_action(track.load_plan('pilot'), 1, 1)['status'] == 'planned'
     local.here.session = p.paxton
@@ -1160,7 +1160,7 @@ def test_direct_note_completes_action_and_replays_once(local, monkeypatch, inter
         local.signal(p.fox, 'Stop')
 
     result = relay_command(local, *args)
-    assert not local.clears
+    assert local.clears == ([p.fox] if interrupted else [])
     assert relay_command(local, *args)['event_id'] == result['event_id']
     assert track.find_action(track.load_plan('pilot'), 1, 1)['status'] == 'done'
     assert track.has_entry('pilot', 'M1A1')
@@ -1352,15 +1352,6 @@ def direct_completion(local, p, action='M1A1'):
                          '--text', f'Verified {action}', '--request-id', f'complete-{action}')
 
 
-def optional_clear(local, p):
-    dispatch(local, p, 'M1A2', request='concurrent-work')
-    result = direct_completion(local, p)
-    checkpoint = relay_command(local, 'yield', 'waiting', '--revision', 'P1R1', '--clear',
-                               '--next', 'Verify evidence from the second Worker.', '--request-id', 'clear-checkpoint')
-    assert checkpoint['reset_id'] == result['reset_id']
-    return result['reset_id']
-
-
 def install_fake_antigravity(local):
     binary = local.root / 'bin' / 'missing-antigravity-relay-test'
     binary.write_text('#!/bin/sh\nexit 99\n')
@@ -1398,27 +1389,27 @@ def test_twenty_completions_continue_without_clear_hooks(local, monkeypatch, too
         artifact, = head['verified_outcome']['artifacts']['first']
         assert artifact['sha256'] == hashlib.sha256((p.folder / artifact['path']).read_bytes()).hexdigest()
     metrics = relay_command(local, 'metrics')
-    assert metrics['resets']['clear_statuses'] == {'skipped': 20}
-    assert metrics['resets']['restoration_success'] == 0
+    assert len(metrics['actions']) == 20
+    assert set(metrics) == {'project', 'schema_version', 'measured_usage', 'actions'}
     measured = metrics['measured_usage']['tokens']['total_input_tokens']
     assert measured == (None if tool == 'antigravity' else sum(range(101, 121)))
     assert not local.clears and not local.restores
 
 
-@pytest.mark.parametrize('obstacle', ['draft', 'busy', 'owner-input', 'unsupported', 'missing-hooks', 'replaced', 'newer-turn', 'pause'])
-def test_optional_clear_skips_unsafe_or_unverifiable_panes(local, monkeypatch, obstacle):
+@pytest.mark.parametrize('obstacle', ['draft', 'busy', 'owner-input', 'unsupported', 'missing-hooks',
+                                       'replaced', 'newer-turn', 'pause'])
+def test_automatic_clear_skips_unsafe_or_unverifiable_panes(local, monkeypatch, obstacle):
     if obstacle == 'unsupported':
         install_fake_antigravity(local)
     p = pilot(local, count=3, fox_args=('--fox-tool', 'antigravity' if obstacle == 'unsupported' else 'claude'))
     local.here.session = p.fox
-    reset_id = optional_clear(local, p)
+    direct_completion(local, p)
     if obstacle == 'draft':
         local.drafts[p.fox] = 'Owner draft'
     elif obstacle == 'replaced':
         registry.upsert_session(p.fox, {'agent_pid': 999, 'agent_started': 2.0})
     elif obstacle == 'missing-hooks':
         monkeypatch.setattr(local.boundary.wake, 'hook_events', lambda pane: None)
-        assert relay_command(local, 'recovery')['reset']['clear_state'] == 'pending'
         monkeypatch.setattr(local.boundary, 'CLEAR_WAIT', -1)
     elif obstacle == 'newer-turn':
         local.signal(p.fox, 'UserPromptSubmit')
@@ -1432,11 +1423,9 @@ def test_optional_clear_skips_unsafe_or_unverifiable_panes(local, monkeypatch, o
         local.status[p.fox] = SessionStatus(p.fox, 'input', time.time(), 'hook')
     if obstacle == 'owner-input':
         with typing(p.fox, owner_input=True):
-            relay_command(local, 'reconcile')
+            local.boundary.try_clear('pilot', snapshot_state(), local.live)
     else:
         relay_command(local, 'reconcile')
-    reset = relay_command(local, 'recovery', '--reset', reset_id)['reset']
-    assert reset['clear_state'] == 'skipped' and reset['error']
     assert not local.clears and not local.restores
     if obstacle == 'draft':
         assert local.drafts[p.fox] == 'Owner draft'
@@ -1444,124 +1433,96 @@ def test_optional_clear_skips_unsafe_or_unverifiable_panes(local, monkeypatch, o
         assert dispatch(local, p, 'M1A3', request='new-action', name='next-worker')['status'] == 'open'
 
 
-@pytest.mark.parametrize('mode', ['confirm', 'manual', 'interrupt', 'process-lost'])
-def test_optional_clear_preserves_checkpoint_and_progress(local, monkeypatch, mode):
-    p = pilot(local, count=3)
+def test_accepted_progress_clears_only_fox_after_the_turn_ends(local):
+    p = pilot(local)
     local.here.session = p.fox
-    reset_id = optional_clear(local, p)
-    assert relay_command(local, 'recovery')['reset']['clear_state'] == 'pending'
+    task = dispatch(local, p)
+    _, submitted = report(local, p, task)
+    local.here.session = p.fox
+    accepted = relay_command(local, 'task', 'accept', task['id'], '--report', submitted['report_id'],
+                             '--checked', 'Verified artifact against the criteria', '--request-id', 'accept')
+    local.signal(p.fox, 'PostToolUse')
+    relay_command(local, 'reconcile')
+    assert snapshot_state()['clear_after'] == accepted['reset_id'] and not local.clears
+    local.signal(p.paxton, 'Stop')
+    local.signal(p.fox, 'Stop')
+    relay_command(local, 'reconcile')
+    assert local.clears == [p.fox]
+    assert 'FOX_SKILL.md completely' in local.messages[p.fox][-1]
+    assert local.stops == [task['dispatch']['session']]
+
+
+@pytest.mark.parametrize('tool', ['codex', 'claude'])
+@pytest.mark.parametrize('mode', ['confirm', 'no-result', 'interrupt', 'process-lost'])
+def test_automatic_clear_and_pursuit_are_independent(local, monkeypatch, tool, mode):
+    p = pilot(local, count=3, fox_args=('--fox-tool', tool))
+    local.here.session = p.fox
+    local.status[p.fox] = SessionStatus(p.fox, 'working', time.time(), 'hook')
+    result = direct_completion(local, p)
+    assert snapshot_state()['clear_after'] == result['reset_id']
+    assert not local.clears
     local.here.clear_mode = mode
+    local.signal(p.paxton, 'Stop')
     local.signal(p.fox, 'Stop')
 
     class ProcessLost(BaseException):
         pass
 
     if mode == 'process-lost':
-        terminal = type(PromptPane.active(p.fox, None, detached=True))
-        send = terminal.clear_context
+        terminal = type(PromptPane.active(p.fox, None))
+        send = terminal.submit
 
-        def interrupted(self):
-            send(self)
+        def interrupted(self, text):
+            send(self, text)
             raise ProcessLost
 
         with monkeypatch.context() as patch:
-            patch.setattr(terminal, 'clear_context', interrupted)
+            patch.setattr(terminal, 'submit', interrupted)
             with pytest.raises(ProcessLost):
                 relay_command(local, 'reconcile')
-        assert snapshot_state()['deliveries'][reset_id]['clear_state'] == 'sending'
     reset = finish_boundary(local, p.fox, stop=False)
-    assert reset['clear_state'] == ('confirmed' if mode == 'confirm' else 'unknown')
-    assert reset['restore_state'] == 'skipped'
-    relay_command(local, 'reconcile', '--retry', reset_id, '--reason', 'Never replay a clear', code=3)
-    if mode == 'manual':
-        local.confirm_clear(p.fox)
-    local.signal(p.fox, 'SessionStart', source='resume')
+    assert 'clear_after' not in snapshot_state()
+    assert not {'clear_state', 'restore_state', 'clear_proof', 'restore_proof'} & reset.keys()
+    relay_command(local, 'reconcile', '--retry', result['reset_id'], '--reason', 'Cannot retry a checkpoint', code=3)
+    assert local.clears == [p.fox] and not local.restores
+    assert "Read the project's FOX_SKILL.md completely" in local.messages[p.fox][-1]
+    assert 'Continue the approved run from the recorded progress.' in local.messages[p.fox][-1]
     head = relay_command(local, 'recovery')['recovery']
     assert head['verified_outcome']['rationale'] == 'Verified M1A1'
-    assert head['next'] == 'Verify evidence from the second Worker.'
-    task = pursuit.open_tasks('pilot')[0]
-    if mode == 'confirm':
-        local.drafts[p.fox] = 'Owner draft after the clear'
+    assert head['next_action']['action'] == 'M1A2'
+    task = dispatch(local, p, 'M1A2', request='next-action')
     _, report_result = report(local, p, task)
+    assert report_result['delivery_state'] == 'confirmed'
+    assert 'FOX_SKILL.md completely' in local.messages[p.fox][-1]
     local.here.session = p.fox
-    if mode == 'confirm':
-        assert report_result['delivery_state'] == 'queued'
-        assert local.drafts.pop(p.fox) == 'Owner draft after the clear'
-        relay_command(local, 'reconcile')
-    else:
-        assert report_result['delivery_state'] == 'confirmed'
-    assert snapshot_state()['deliveries'][report_result['report_id']]['delivery_state'] == 'confirmed'
-    assert 'agentop project-relay recovery' in local.messages[p.fox][-1]
     relay_command(local, 'task', 'accept', task['id'], '--report', report_result['report_id'],
                   '--checked', 'Verified', '--request-id', 'finish-second')
-    assert dispatch(local, p, 'M1A3', request='next-action')['delivery_state'] == 'confirmed'
-    if mode in ('interrupt', 'process-lost'):
-        relay_command(local, 'yield', 'waiting', '--revision', 'P1R1', '--clear',
-                      '--next', 'Review the third Worker report.', '--request-id', 'another-clear')
-        assert 'earlier context write' in finish_boundary(local, p.fox)['error']
-    assert local.clears == [p.fox] and not local.restores
+    assert dispatch(local, p, 'M1A3', request='last-action')['delivery_state'] == 'confirmed'
 
 
-def seed_historical_restoration(local, p, *, clear=True):
+def test_metrics_preserve_samples_without_polling_historical_restoration(local):
+    p = pilot(local, fox_args=('--fox-tool', 'codex'))
+    local.here.session = p.fox
+    usage = UsageFixture(local, p.fox, 'codex')
+    usage.request('first', 120, 8)
+    direct_completion(local, p)
     state = snapshot_state()
     item = local.boundary.latest(state)
-    if clear:
-        local.confirm_clear(p.fox)
-    item.update(clear_state='confirmed', delivery_state='confirmed', restore_state='confirmed',
-                pre_conversation=item['origin']['conversation'], post_conversation=local.conversations[p.fox],
-                restored_at=time.time(), restore_proof='Fox UserPromptSubmit hook')
+    item.update(clear_state='confirmed', restore_state='confirmed', restored_at=time.time(),
+                post_conversation=local.conversations[p.fox])
     local.boundary.relay.save('pilot', state)
-
-
-def test_historical_metrics_continue_from_recorded_receipt(local, monkeypatch):
-    p = pilot(local, count=3)
-    local.here.session = p.fox
-    monkeypatch.setattr(local.boundary.metrics, 'RECOVERY_SETTLE', 0)
-    usage = UsageFixture(local, p.fox, 'claude')
-    usage.request('pre', 120, 8)
-    optional_clear(local, p)
-    reset = finish_boundary(local, p.fox)
-    assert reset['clear_state'] == 'confirmed'
-    assert relay_command(local, 'metrics')['cycles'][0]['pre_clear_context']['input_tokens'] == 120
-    seed_historical_restoration(local, p, clear=False)
-    usage.request('recover-1', 25, 3)
-    usage.request('recover-2', 30, 7)
+    usage.request('second', 55, 4)
+    local.here.clear_mode = 'no-result'
     local.signal(p.fox, 'Stop')
     relay_command(local, 'reconcile')
-    first, = relay_command(local, 'metrics')['cycles']
-    assert first['recovery_usage']['tokens']['total_input_tokens'] == 55
-    assert first['potential_no_clear_estimate']['potential_input_token_reduction'] == 65
-    assert not local.restores
-
-
-def test_clipped_recovery_interval_can_be_counted_once_as_action_usage(local, monkeypatch):
-    p = pilot(local, fox_args=('--fox-tool', 'codex', '--fox-model', 'GPT-6.2-Sol'))
-    (p.folder / 'proof.md').write_text('Evidence')
-    local.here.session = p.fox
-    monkeypatch.setattr(local.boundary.metrics, 'RECOVERY_SETTLE', 0)
-
-    def complete(action):
-        relay_command(local, 'note', action, '--revision', 'P1R1', '--text', 'Verified', '--evidence', 'proof.md',
-                      '--done', '--request-id', f'complete-{action}')
-
-    complete('M1A1')
-    local.confirm_clear(p.fox)
-    transcript = local.root / f'{local.conversations[p.fox]}.jsonl'
-    # The first cumulative counter predates the receipt and contributes no new usage.
-    transcript.write_text(json.dumps(codex_count(time.time(), {'input_tokens': 500}, None)) + '\n')
-    seed_historical_restoration(local, p, clear=False)
-    with transcript.open('a') as stream:
-        stream.write(json.dumps(codex_count(time.time(), {'input_tokens': 540}, None)) + '\n')
-    local.signal(p.fox, 'Stop')
-    relay_command(local, 'reconcile')
-    complete('M1A2')
-
-    result = relay_command(local, 'metrics')
-    first, second = result['cycles']
-    assert first['recovery_usage']['tokens']['total_input_tokens'] is None
-    assert second['action_usage']['coverage']['cumulative_intervals'] == 1
-    assert result['measured_usage']['tokens']['total_input_tokens'] == 40
-    assert relay_command(local, 'metrics', '--action', 'M1A2')['measured_usage'] == second['action_usage']
+    assert 'recovery' not in snapshot_state()['fox_metrics'][item['event_id']]
+    direct_completion(local, p, 'M1A2')
+    metrics = relay_command(local, 'metrics')
+    assert metrics['measured_usage']['tokens']['total_input_tokens'] == 175
+    first, second = metrics['actions']
+    assert first['measured_usage']['tokens']['total_input_tokens'] == 120
+    assert second['measured_usage']['tokens']['total_input_tokens'] == 55
+    assert relay_command(local, 'metrics', '--action', 'M1A2')['measured_usage'] == second['measured_usage']
 
 
 def test_concurrent_reports_stay_individually_reviewable_across_one_boundary(local, monkeypatch):

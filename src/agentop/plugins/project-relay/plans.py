@@ -179,6 +179,13 @@ def adopt(project, data):
             decision['superseded'] = rev
     if data['run_state'] in ('running', 'paused', 'blocked'):
         data['executing_revision'] = rev
+    if data['run_state'] == 'running' and not any(
+            row['kind'] == 'instruction' and row.get('revision') == rev and row['delivery_state'] == 'queued'
+            for row in data['deliveries'].values()):
+        from . import recovery
+
+        recovery.queue(data, f'{rev}:adopted', 'instruction', 'fox',
+                       f'Revision {rev} is now executing. Review and pursue the eligible work.')
     relay.save(project, data)
 
 

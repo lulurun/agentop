@@ -31,7 +31,7 @@ from agentop import launcher, oneshot
 from agentop.conversation import Reader
 from agentop.paths import state_dir
 from agentop.results import SavedSession, StartFailed, StartResult
-from agentop.tmux import Session
+from agentop.tmux import PromptPane, Session
 
 ProgressCallback = Callable[[str], None]
 
@@ -171,12 +171,24 @@ class AgentCli:
         """Paste and submit, sending no Enter if the paste failed."""
         Session.paste_text_bracketed(session, text)
         self.settle_paste(text)
-        Session.send_keys(session, "Enter")
+        Session.enter(session)
 
     def settle_paste(self, text: str) -> None:
         pass
 
     # ------------------------------------------------------------------ clearing its context
+    clear_command: str | None = None
+    turn_end_settle: float = 0
+
+    def clear_context(self, pane: PromptPane) -> None:
+        """Submit the tool’s local clear command to the pinned pane."""
+        if self.clear_command is not None:
+            pane.submit(self.clear_command)
+            self.settle_command()
+
+    def settle_command(self) -> None:
+        pass
+
     # What starts the input line, and each earlier prompt the screen shows above it; None for a tool
     # whose screen isn't read, so agentop never clears it on its own.
     prompt_mark: str | None = None

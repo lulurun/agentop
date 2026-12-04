@@ -25,8 +25,6 @@ from . import pursuit, track
 CLEAR_TIMEOUT = 20.0
 # The feed is refreshed on the service's 2 s scan, so a turn that is just ending gets this long to show its Stop.
 TURN_END_WAIT = 5.0
-# Codex can still refuse /clear for a moment after its Stop hook.
-AFTER_STOP_SECONDS = 1.0
 POLL_SECONDS = 0.5
 # Right after a clear the tool is still redrawing, and a prompt typed into that can be lost.
 SETTLE_SECONDS = 1.0
@@ -102,7 +100,7 @@ def turn_blocker(pane: Pane, wait: float = TURN_END_WAIT) -> str | None:
         if status.state == "input":
             return "the Coordinator is waiting for input"
         if status.state != "working":
-            settled = status.since + AFTER_STOP_SECONDS - _now()
+            settled = status.since + pane.agent.turn_end_settle - _now()
             if settled > 0:
                 _sleep(settled)
             return None

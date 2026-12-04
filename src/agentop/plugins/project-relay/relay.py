@@ -251,6 +251,7 @@ def reopen_project(name: str) -> dict:
             if item["kind"] not in ("boundary", "clear", "resume", "stop") and item["delivery_state"] not in ("confirmed", "superseded"):
                 item.update(delivery_state="superseded", error=None)
         data["run_state"] = "idle"
+        data.pop("clear_after", None)
         data.pop("closed_by", None)
         data.pop("close_reason", None)
         if paxton['session'] == previous_session:

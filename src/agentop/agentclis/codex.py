@@ -111,6 +111,9 @@ class CodexAgentCli(AgentCli):
     _HELPERS = ("app-server", "codex-code-mode-host")
     # The status line under the prompt: "<model> · <folder> · <thread name, or its first message cut with …>".
     _FOOTER_RE = re.compile(r"^\s*\S[^·\n]* · (?P<cwd>[~/][^·\n]*?) · (?P<name>[^·\n]+?)\s*$", re.MULTILINE)
+    clear_command = "/clear"
+    # The composer can still reject a command immediately after Stop.
+    turn_end_settle = 1.0
     prompt_mark = "›"
     prompt_tail = re.compile(r"\S[^·]* · [~/][^·]*(?: · .*)?")
     banner = ">_ OpenAI Codex"
@@ -228,6 +231,10 @@ class CodexAgentCli(AgentCli):
 
     def settle_paste(self, text: str) -> None:
         time.sleep(_BASE_SETTLE_SECONDS + _SETTLE_SECONDS_PER_KB * (len(text) / 1024))
+
+    def settle_command(self) -> None:
+        # Allow the TUI to switch composers before the next paste or browser input.
+        time.sleep(_BASE_SETTLE_SECONDS)
 
     def start_session(self, cwd: str, short_name: str = "", params: dict | None = None, **kwargs) -> StartResult:
         """Pre-trust cwd before launching, otherwise codex's first-run 'Do you
