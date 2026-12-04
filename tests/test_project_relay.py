@@ -740,6 +740,36 @@ def test_missing_delivery_retries_and_correction_rounds(local):
     assert local.stops == [task['dispatch']['session']]
 
 
+def test_exhausted_correction_rounds_offer_working_relay_failure_command(local):
+    import shlex
+
+    p = pilot(local, count=1)
+    local.here.session = p.fox
+    task = dispatch(local, p)
+    for round_n in range(1, 4):
+        _, submitted = report(local, p, task, round_n)
+        local.here.session = p.fox
+        args = ('task', 'reject', task['id'], '--report', submitted['report_id'],
+                '--feedback', 'Criterion 1 still needs evidence', '--request-id', f'reject-{round_n}')
+        if round_n < 3:
+            assert relay_command(local, *args)['task_round'] == round_n + 1
+        else:
+            failed = relay_command(local, *args, code=3)
+    assert 'all 3 rounds' in failed.err and 'agentop coordinator' not in failed.err
+    assert 'ask Paxton to replan' in failed.err
+    command = failed.err.split('Close it with ', 1)[1].split(', then ', 1)[0]
+    fields = shlex.split(command)
+    assert fields[:5] == ['agentop', 'project-relay', 'task', 'fail', task['id']]
+    assert '--note' in fields and '--request-id' in fields
+    before = relay_command(local, 'task', 'show', task['id'])
+    assert before['status'] == 'open' and len(before['rounds']) == 3
+    assert not local.stops and not local.clears
+    fields[fields.index('--note') + 1] = 'Three rounds exhausted; ask Paxton to replan'
+    fields[fields.index('--request-id') + 1] = 'fail-exhausted'
+    terminal = relay_command(local, *fields[2:])
+    assert terminal['status'] == 'failed' and terminal['worker_cleanup']['cleanup_outcome'] == 'stopped'
+    assert local.stops == [task['dispatch']['session']] and not local.clears
+
 def test_accept_rejects_legacy_keep_before_committing(local):
     p = pilot(local)
     local.here.session = p.fox

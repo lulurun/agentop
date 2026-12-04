@@ -406,10 +406,13 @@ def reject(project: str, session: str, feedback: str, *, task_id: str | None = N
     def change(task):
         _reported(task)
         if len(task["rounds"]) >= MAX_ROUNDS:
-            raise PursuitError(
-                f"{task['id']} has used all {MAX_ROUNDS} rounds. Close it with agentop coordinator task fail {task['session']} --note …, "
-                "then replan or take the decision to the owner"
-            )
+            if (projects.get(project) or {}).get('owner') == projects.RELAY:
+                command = f"agentop project-relay task fail {task['id']} --note … --request-id …"
+                followup = "then ask Paxton to replan or raise an owner decision"
+            else:
+                command = f"agentop coordinator task fail {task['session']} --note …"
+                followup = "then replan or take the decision to the owner"
+            raise PursuitError(f"{task['id']} has used all {MAX_ROUNDS} rounds. Close it with {command}, {followup}")
         task["rounds"][-1]["feedback"] = feedback.strip()
         task["rounds"].append({"sent_at": time.time()})
 

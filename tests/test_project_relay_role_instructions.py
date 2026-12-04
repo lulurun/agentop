@@ -237,6 +237,7 @@ def test_service_tick_does_not_install_or_edit_guidance(local, monkeypatch):
     plugin = import_module('agentop.plugins.project-relay')
     http = import_module('agentop.plugins.project-relay.http')
     monkeypatch.setattr(http, 'register_routes', lambda api: None)
+    monkeypatch.setattr(plugin, 'role_instructions', instructions)
     installs = []
     monkeypatch.setattr(instructions, 'write', lambda project: installs.append(project['name']))
     tasks = []

@@ -100,8 +100,10 @@ def test_three_rounds_then_only_fail(alpha):
         pursuit.accept(alpha, "dev", "")
     pursuit.reject(alpha, "dev", "criterion 1 fails")
     pursuit.report(alpha, "dev", "fixed")
-    with pytest.raises(pursuit.PursuitError, match="all 3 rounds"):
+    with pytest.raises(pursuit.PursuitError, match="all 3 rounds") as exhausted:
         pursuit.reject(alpha, "dev", "still wrong")
+    assert "agentop coordinator task fail dev --note …" in str(exhausted.value)
+    assert "project-relay" not in str(exhausted.value)
     task = pursuit.fail(alpha, "dev", "the split was wrong; replanning")
     assert task["status"] == "failed" and len(task["rounds"]) == 3
     assert [e["kind"] for e in pursuit.events(alpha)][-1] == "task.fail"
