@@ -301,7 +301,8 @@ def _clear_hooks(later):
 def _restoration_text(item):
     head = item['restore_head']
     return (f"[Project Relay restoration {item['event_id']}]\n"
-            "Your Fox context was reset after a verified action. Use this saved recovery head. "
+            "Your Fox context was reset after a verified action. Read FOX_SKILL.md completely, "
+            "then use this saved recovery head. "
             "Read only the needed records with `agentop project-relay plan show --revision <revision> --action <id>`, "
             "`execution show --event <id>`, `task show <id>`, "
             "`task list`, or `decision show <id>` under `agentop project-relay`. "

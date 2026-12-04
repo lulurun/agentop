@@ -513,6 +513,9 @@ def project_status(project: dict) -> dict:
     with relay.locked(name):
         data = relay.state(name)
         live = Session.list_all()
+        here = ops.current_session()
+        current_role = next((role for role in relay.ROLE_NAMES
+                             if here and here[1] == name and data['roles'].get(role, {}).get('session') == here[0]), None)
         roles = {}
         for role in relay.ROLE_NAMES:
             entry = data['roles'].get(role, {})
@@ -523,6 +526,7 @@ def project_status(project: dict) -> dict:
                        if key not in ('text', 'head', 'restore_head', 'restore_events', 'outcome')}
                       for item in data['deliveries'].values() if item['delivery_state'] not in ('confirmed', 'superseded')]
         return _overview(name, data, {'folder': project['folder'], 'run_state': data['run_state'], 'roles': roles,
+                                      'current_role': current_role,
                                       'queued_plan': data['plans'].get(data.get('queued_revision')),
                                       'inbox_unread': sum(not row['read'] for row in data['inbox'].values()),
                                       'plan': data['plans'].get(data['executing_revision'] or data['approved_revision']),

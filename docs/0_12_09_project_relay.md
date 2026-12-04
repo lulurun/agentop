@@ -14,6 +14,14 @@ The recovery checkpoint records revisions, current and candidate action and crit
 
 Pausing suspends new clear and restoration submissions. Resuming continues reconciliation against the pinned Fox process. Once the run is complete, Relay verifies the final safe clear and leaves Fox idle. If the owner submits a new prompt before the final clear, Fox can record a fresh `yield done` checkpoint on the finished revision. A later run needs a verified final clear, explicit owner-authorized `run start` and approved new work. During a close, Fox can drain open tasks through the same boundaries. Paxton can explicitly close a run held by a boundary after its Workers drain, retiring resets that have yet to submit a terminal write. In-flight attempts remain inspectable and can still be verified. A closed run never starts Fox for recovery. Earlier optional clear records are retained for inspection.
 
+## Persistent Paxton and Fox roles
+
+Each Relay project has `PAXTON_SKILL.md` and `FOX_SKILL.md`, generated from the same packaged role guidance embedded in startup prompts. `AGENTS.md` contains a managed role selector. `CLAUDE.md` imports it, or gets the same selector appended when the owner has custom Claude instructions. The owner’s text outside the managed block is preserved. The role files are agentop-managed and refreshed when a role starts or resumes, when an existing role is explicitly recovered, on plugin/service startup, and during service reconciliation. Existing Relay projects receive the files without starting, prompting or clearing a session. Migrated Projects receive the same mechanism alongside their preserved legacy context.
+
+On startup, after `/clear`, and after compaction, the agent reads the selector and runs `agentop project-relay status --json`. Its `current_role` identifies the exact registered Paxton or Fox session; a Worker, external caller or unrelated session gets `null`, even if it has the same display name. Paxton reloads `PAXTON_SKILL.md`, the durable direction/plan, private draft, run state and inbox, then continues planning and routing approved execution to Fox. Fox reloads `FOX_SKILL.md`, the approved plan, tasks and recovery head, then continues execution and verification. Role selection is independent of the current working directory and cleared conversation text.
+
+New and resumed role processes receive the skill body in their orientation prompt. Fox's compact automatic restoration packet explicitly instructs it to read `FOX_SKILL.md` before using the saved recovery head; it does not repeat the whole skill in every bounded packet. Existing clear receipts, uncertainty checks, approval requirements and run controls still apply. Persistent instructions provide the same reload contract as the legacy Projects Coordinator; they do not infer missing state or replay uncertain writes.
+
 ## Fox token metrics
 
 ```sh

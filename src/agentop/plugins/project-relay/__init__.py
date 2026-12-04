@@ -4,7 +4,7 @@ def register(api) -> None:
     from agentop import projects
     from agentop.tmux import Session
 
-    from . import boundary, metrics, recovery, relay, workflow
+    from . import boundary, metrics, recovery, relay, role_instructions, workflow
     from .http import register_routes
 
     register_routes(api)
@@ -13,8 +13,9 @@ def register(api) -> None:
         try:
             with relay.locked(project['name'], wait=False):
                 relay.sync_input_policies(project['name'], relay.state(project['name']))
+                role_instructions.write(project)
         except (BlockingIOError, OSError, ValueError) as exc:
-            api.log.warning('Cannot protect Project Relay input for %s: %s', project['name'], exc)
+            api.log.warning('Cannot initialize Project Relay %s: %s', project['name'], exc)
 
     def tick():
         for project in projects.list_projects(projects.RELAY):
@@ -25,6 +26,7 @@ def register(api) -> None:
                 with relay.locked(name, wait=False):
                     data = relay.state(name)
                     relay.sync_input_policies(name, data)
+                    role_instructions.write(project)
                     if (data.get('pending_task') or data.get('pending_record') or data.get('queued_revision') or
                         not data.get('checkpoint', {}).get('projected', True) or data['run_state'] == 'closed' or
                         any(d['delivery_state'] not in ('confirmed', 'superseded') for d in data['deliveries'].values())):
