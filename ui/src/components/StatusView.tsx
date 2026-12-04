@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ServiceInfo, UpdateInfo } from "../api/client";
 import { ApiError } from "../api/client";
-import { connectionName, isEncrypted, isLoopback } from "../connections";
-import { activeConnection, useActiveClient, useApp } from "../store";
+import { connectionName, isEncrypted, isLoopback, type Connection } from "../connections";
+import { activeConnection, connectionClient, useApp } from "../store";
 import { ClientsSection } from "./ClientsSection";
 import { formatDuration } from "./format";
+import { ModelDefaults } from "./ModelDefaults";
 import { PluginsSection } from "./PluginsSection";
 
 type Action = "restart" | "stop" | "update";
@@ -74,16 +75,16 @@ function updateSummary(info: UpdateInfo | null): string {
   return info.behind === 1 ? "1 new commit" : `${info.behind} new commits`;
 }
 
-/**
- * The selected service's Status, in a tab (docs/0_10_ui.md): what it is, Stop,
- * Restart and Update, the clients signed in to it, and its plugins.
- */
 export function StatusView({ onClose }: { onClose(): void }) {
   const connection = useApp(activeConnection);
+  return connection ? <ConnectionStatus key={connection.id} connection={connection} onClose={onClose} /> : null;
+}
+
+function ConnectionStatus({ connection, onClose }: { connection: Connection; onClose(): void }) {
   const markStopped = useApp((s) => s.markStopped);
   const updateConnection = useApp((s) => s.updateConnection);
   const removeConnection = useApp((s) => s.removeConnection);
-  const client = useActiveClient();
+  const client = connectionClient(connection);
 
   const [info, setInfo] = useState<ServiceInfo | null>(null);
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
@@ -248,7 +249,10 @@ export function StatusView({ onClose }: { onClose(): void }) {
           </div>
           {info && <ClientsSection client={client} connection={connection} />}
         </section>
-        <PluginsSection />
+        <div className="status-settings">
+          <ModelDefaults client={client} host={name} />
+          <PluginsSection />
+        </div>
       </div>
     </section>
   );

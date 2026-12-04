@@ -360,7 +360,7 @@ test("turning Dialogues off while one runs asks first, then stops it", async ({ 
   await expect.poll(() => JSON.parse(readFileSync(meta, "utf8")).status).toBe("stopped");
 });
 
-test("settings change the theme and terminal font, and persist", async ({ page }) => {
+test("settings change the theme, terminal font and renderer, and persist", async ({ page }) => {
   await open(page);
   const background = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--surface").trim());
 
@@ -370,31 +370,86 @@ test("settings change the theme and terminal font, and persist", async ({ page }
   await page.getByLabel("Theme").selectOption("dark");
   expect(await background()).not.toBe(light);
   await page.getByLabel("Terminal font size").fill("16");
+  await page.getByLabel("Terminal drawing").selectOption("auto");
   await page.getByRole("button", { name: "Close", exact: true }).click();
 
   await page.reload();
   await expect(page.locator(".link-connected")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("dark");
   expect(await page.evaluate(() => localStorage.getItem("agentop.fontSize"))).toBe("16");
+  expect(await page.evaluate(() => localStorage.getItem("agentop.renderer"))).toBe("auto");
 });
 
-test("Settings' default models persist on the service, and the start buffer shows them", async ({ page }) => {
-  const s = await open(page);
-  const dialog = page.getByRole("dialog");
-  const claude = dialog.getByLabel("claude default model");
-  const saved = () => JSON.parse(readFileSync(join(s.root, "state/state/start.json"), "utf8")).default_models;
+test("Status default models persist on their own service and are shared with Start", async ({ page }) => {
+  const box = await open(page);
+  const other = new Service("other");
+  cleanup.push(() => other.dispose());
+  await other.start();
 
-  await page.getByRole("button", { name: "Settings" }).click();
+  const settingsPath = (s: Service) => join(s.root, "state/state/start.json");
+  const saved = (s: Service) => JSON.parse(readFileSync(settingsPath(s), "utf8"));
+  const boxSettings = { probe_tool: "claude", probe_model: "claude-haiku-5-5", idle_hours: 7, default_models: { claude: "claude-sonnet-5-5", codex: "gpt-6.2-sol" } };
+  const otherSettings = { ...boxSettings, idle_hours: 11, default_models: { claude: "claude-haiku-5-5" } };
+  writeFileSync(settingsPath(box), JSON.stringify(boxSettings));
+  writeFileSync(settingsPath(other), JSON.stringify(otherSettings));
+
+  const requests: { origin: string; method: string; path: string }[] = [];
+  page.on("request", (request) => {
+    const { origin, pathname } = new URL(request.url());
+    if (/^\/api\/v2\/start\/(models|settings)(\/|$)/.test(pathname)) {
+      requests.push({ origin, method: request.method(), path: pathname });
+    }
+  });
+  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(dialog.getByText("This app", { exact: true })).toBeVisible();
+  await expect(dialog.locator(".settings-version dt")).toHaveText(["This app", "box"]);
+  await expect(dialog.getByRole("combobox")).toHaveCount(2);
+  await expect(dialog.getByRole("region", { name: "Default models" })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  expect(requests).toEqual([]);
+
+  const defaults = page.getByRole("region", { name: "Status", exact: true }).getByRole("region", { name: "Default models" });
+  const claude = defaults.getByLabel("claude default model");
+  await openStatus(page);
+  await expect(defaults.getByRole("heading")).toHaveText("Default models on box");
+  await expect(claude).toHaveValue("claude-sonnet-5-5");
+  await expect(defaults.getByLabel("codex default model").locator("option", { hasText: "GPT Fake Discovered" })).toHaveAttribute("value", "gpt-fake-discovered");
   await claude.selectOption("claude-opus-5-5");
-  await dialog.getByLabel("codex default model").selectOption("gpt-6.2-sol");
-  await expect.poll(() => existsSync(join(s.root, "state/state/start.json")) && saved()).toEqual({ claude: "claude-opus-5-5", codex: "gpt-6.2-sol" });
+  const changed = { ...boxSettings, default_models: { ...boxSettings.default_models, claude: "claude-opus-5-5" } };
+  await expect.poll(() => saved(box)).toEqual(changed);
+  expect(saved(other)).toEqual(otherSettings);
+
+  await page.locator(".switcher-current").click();
+  await page.getByRole("menuitem", { name: "Connect to a service" }).click();
+  await dialog.getByLabel("Address").fill(other.connectInfo);
+  await dialog.getByRole("button", { name: "Test connection" }).click();
+  await dialog.getByRole("button", { name: "Add and connect" }).click();
+  await expect(page.locator(".switcher-current")).toContainText("other");
+  await expect(page.locator(".link-connected")).toBeVisible();
+
+  const sinceSwitch = requests.length;
+  await openStatus(page, "other");
+  await expect(defaults.getByRole("heading")).toHaveText("Default models on other");
+  await expect(claude).toHaveValue("claude-haiku-5-5");
+  await claude.selectOption("");
+  await expect.poll(() => saved(other)).toEqual({ ...otherSettings, default_models: { claude: null } });
+  expect(saved(box)).toEqual(changed);
+  expect(requests.slice(sinceSwitch)).toEqual(expect.arrayContaining([
+    { origin: other.url, method: "GET", path: "/api/v2/start/models" },
+    { origin: other.url, method: "GET", path: "/api/v2/start/settings" },
+    { origin: other.url, method: "PUT", path: "/api/v2/start/settings" },
+  ]));
+  expect(requests.slice(sinceSwitch).every((request) => request.origin === other.url)).toBe(true);
+
+  await openStatus(page, "box");
+  await expect(claude).toHaveValue("claude-opus-5-5");
   await page.reload();
   await expect(page.locator(".link-connected")).toBeVisible();
-  await page.getByRole("button", { name: "Settings" }).click();
+  await openStatus(page);
   await expect(claude).toHaveValue("claude-opus-5-5");
   await claude.selectOption("");
-  await expect.poll(saved).toEqual({ claude: null, codex: "gpt-6.2-sol" });
-  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect.poll(() => saved(box)).toEqual({ ...boxSettings, default_models: { ...boxSettings.default_models, claude: null } });
 
   await page.getByRole("main").getByRole("tab", { name: "New", exact: true }).click();
   await page.getByTitle("How agentop chooses").click();

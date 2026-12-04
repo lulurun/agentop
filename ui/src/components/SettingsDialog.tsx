@@ -4,9 +4,7 @@ import { FONT_SIZES, type Settings } from "../settings";
 import { activeConnection, useActiveClient, useApp } from "../store";
 import { connectionName } from "../connections";
 import { Dialog } from "./Dialog";
-import { ModelDefaults } from "./ModelDefaults";
 
-/** How this app looks (the same for every service), and the connected service's default models. Its plugins are in its Status tab. */
 export function SettingsDialog() {
   const settings = useApp((s) => s.settings);
   const update = useApp((s) => s.updateSettings);
@@ -54,7 +52,6 @@ export function SettingsDialog() {
           <option value="dom">Compatible</option>
         </select>
       </label>
-      {connection && <ModelDefaults client={client} host={connectionName(connection, service?.name)} />}
       <dl className="settings-version">
         <div><dt>This app</dt><dd>{__UI_VERSION__}</dd></div>
         {service && (

@@ -1,4 +1,4 @@
-/** Each service's start settings, shared by the Start view and Settings (docs/0_04_start.md section 7). */
+/** Each service's start settings, shared by the Start view and Status. */
 import { useCallback, useEffect, useMemo } from "react";
 import { create } from "zustand";
 import type { ServiceClient, StartSettings, StartSettingsPatch } from "./api/client";

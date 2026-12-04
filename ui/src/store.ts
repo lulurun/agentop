@@ -659,7 +659,7 @@ export function activeConnection(state: Pick<AppState, "connections" | "activeId
 
 const clients = new Map<string, ServiceClient>();
 
-function connectionClient(connection: Connection): ServiceClient {
+export function connectionClient(connection: Connection): ServiceClient {
   const existing = clients.get(connection.id);
   if (existing) return existing;
   const client = new ServiceClient(connection.url, () => {

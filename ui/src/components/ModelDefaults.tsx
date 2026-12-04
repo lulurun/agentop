@@ -71,9 +71,9 @@ export function ModelDefaults({ client, host }: { client: ServiceClient; host: s
   }
 
   return (
-    <section className="settings-models" aria-label="Default models">
+    <section className="status-section model-defaults" aria-label="Default models">
       <h3>Default models on {host}</h3>
-      <p className="field-hint">For new sessions whose prompt names no model.</p>
+      <p className="field-hint">Used when a new session has no explicit model choice.</p>
       {body}
       {saving && <p className="settings-note" role="status">Saving…</p>}
       {saveError && <p className="start-error" role="alert">Couldn't save: {saveError}</p>}
