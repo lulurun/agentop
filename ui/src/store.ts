@@ -391,7 +391,7 @@ export function isShown(state: Pick<AppState, "scopes" | "activeId" | "features"
 /** A view's tabs, whether or not it is shown. */
 export function layoutIn(state: Pick<AppState, "layouts" | "projectViews">, { connection, feature, project }: ViewOwner): Layout {
   const saved = project ? state.projectViews[connection]?.[project]?.layout : state.layouts[connection]?.[feature];
-  return withFeaturePinned(saved ?? EMPTY_LAYOUT, feature, project);
+  return withFeaturePinned(saved, feature, project);
 }
 
 /** The feature's layout has been read, or there is none to read: until then its middle panel shows nothing. */
@@ -413,9 +413,10 @@ const EMPTY_LAYOUT = tabs.emptyLayout();
 
 type LayoutState = Pick<AppState, "layouts" | "selected" | "activeId" | "features" | "plugins" | "pluginsLoaded" | "scopes" | "projectViews">;
 
-/** A layout with the feature's pinned tabs in it: Sessions' start buffer, or a plugin's `home`, and its project's fixed tabs. */
-function withFeaturePinned(layout: Layout, feature: FeatureId, project?: string): Layout {
-  if (feature === "sessions") return withPinned(layout, tabs.START_TAB);
+/** A saved layout, or its default, with a plugin's required tabs restored. */
+function withFeaturePinned(saved: Layout | undefined, feature: FeatureId, project?: string): Layout {
+  if (feature === "sessions") return saved ?? withPinned(EMPTY_LAYOUT, tabs.START_TAB);
+  const layout = saved ?? EMPTY_LAYOUT;
   const home = homeTab(feature);
   let next = home ? withPinned(layout, home) : layout;
   for (const [area, tab] of project ? fixedTabs(feature, project) : []) next = withFixed(next, tab, area);
@@ -767,13 +768,15 @@ export const useApp = create<AppState>((set, get) => {
     const key = `${connection}\n${project}`;
     const existing = get().projectViews[connection]?.[project];
     const client = clientFor(connection);
-    if (!existing) setView(connection, project, { ...defaultView(), ready: false }, false);
+    const defaults = defaultView();
+    if (project === DEFAULT_PROJECT) defaults.layout = withPinned(defaults.layout, tabs.START_TAB);
+    if (!existing) setView(connection, project, { ...defaults, ready: false }, false);
     const run = (async () => {
       // Edits made while the file couldn't be read were made on the defaults, not on it: the file wins.
       if (!everLoaded.has(key)) sync.discard(connection, project);
       const result = await sync.load(connection, project);
       if (clients.get(connection) !== client) return;
-      const now = get().projectViews[connection]?.[project] ?? { ...defaultView(), ready: false };
+      const now = get().projectViews[connection]?.[project] ?? { ...defaults, ready: false };
       if (result.kind === "failed") {
         // The service is away, or older and without the route: show what there is and save nothing.
         if (!now.ready) setView(connection, project, { ...((project === DEFAULT_PROJECT && legacyView(connection)) || now), ready: true }, false);
@@ -788,12 +791,12 @@ export const useApp = create<AppState>((set, get) => {
       const parsed = fromFile(result.file);
       if (parsed === "newer") {
         sync.forbidWrites(connection, project);
-        setView(connection, project, { ...defaultView(), ready: true }, false);
+        setView(connection, project, { ...defaults, ready: true }, false);
         return;
       }
       sync.allowWrites(connection, project);
       const legacy = !parsed && result.file === null && project === DEFAULT_PROJECT ? legacyView(connection) : null;
-      const read = parsed ?? legacy ?? defaultView();
+      const read = parsed ?? legacy ?? defaults;
       const view = cleanView(read, connection);
       const save = !!legacy || view !== read;
       if (now.ready && !save && sameView(now, view)) return;
@@ -1121,7 +1124,7 @@ export const useApp = create<AppState>((set, get) => {
       );
       return;
     }
-    const before = withFeaturePinned(state.layouts[connection]?.[feature] ?? EMPTY_LAYOUT, feature);
+    const before = withFeaturePinned(state.layouts[connection]?.[feature], feature);
     const layout = change(before);
     if (layout === before) return;
     const layouts = { ...state.layouts, [connection]: { ...state.layouts[connection], [feature]: layout } };

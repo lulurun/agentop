@@ -36,6 +36,28 @@ const shownTerminals = (page: Page) => page.locator(".tab-pane:not([hidden])").g
 
 const row = (page: Page, name: string) => page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name });
 
+test("New session stays closed after reload and can be reopened", async ({ page }) => {
+  const s = await service("alpha");
+  await page.goto(s.signedInUrl);
+  const main = page.locator(".main");
+  await expect(main.getByRole("tab", { name: "New", exact: true })).toBeVisible();
+  await main.getByRole("button", { name: "Close New", exact: true }).click();
+  await expect(main.getByRole("tab")).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("navigation", { name: "Sessions", exact: true })).toBeVisible();
+  await expect(main.getByRole("tab")).toHaveCount(0);
+  await page.getByRole("region", { name: "New session", exact: true }).getByRole("button", { name: "New session", exact: true }).last().click();
+  await startSession(page, "one", join(s.root, "project"));
+  await main.getByRole("button", { name: "Close New", exact: true }).click();
+  await expect(main.getByRole("tab")).toHaveText(["one"]);
+  await expect(row(page, "one")).toBeVisible();
+  await page.reload();
+  await expect(main.getByRole("tab")).toHaveText(["one"]);
+  await expect(shownTerminals(page).locator(".xterm-rows")).toContainText("fake agent ready");
+  await page.getByRole("region", { name: "New session", exact: true }).getByRole("button", { name: "New session", exact: true }).last().click();
+  await expect(main.getByRole("tab", { name: "New", exact: true })).toBeVisible();
+});
+
 test("clicking a session switches the tab, and a new tab or the side keeps both", async ({ page }) => {
   const s = await service("alpha");
   const other = join(s.root, "other");
@@ -78,12 +100,12 @@ test("clicking a session switches the tab, and a new tab or the side keeps both"
 
   await page.reload();
   await expect(page.locator(".main").getByRole("tab")).toHaveText(["New", "two", "one"]);
-  // Ctrl+Shift+L closes the active tab; the session keeps running. The start buffer can't be closed.
+  // Ctrl+Shift+L closes the active tab; the session keeps running.
   await page.keyboard.press("Control+Shift+KeyL");
   await expect(page.locator(".main").getByRole("tab")).toHaveText(["New", "two"]);
   await page.keyboard.press("Control+Shift+KeyA");
   await page.keyboard.press("Control+Shift+KeyL");
-  await expect(page.locator(".main").getByRole("tab")).toHaveText(["New", "two"]);
+  await expect(page.locator(".main").getByRole("tab")).toHaveText(["two"]);
   await expect(row(page, "one")).toBeVisible();
 });
 

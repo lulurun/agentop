@@ -392,7 +392,7 @@ describe("Sessions, the default project", () => {
     app().setFeature("sessions");
     await until(() => saved(url, "default") !== undefined);
     expect(saved(url, "default")?.["mid-panel"].left.tabs.map((t: any) => t.content.kind)).toEqual(["file"]);
-    expect(shownFiles()).toEqual(["start", "old.py"]);
+    expect(shownFiles()).toEqual(["old.py"]);
     expect(app().layouts[id]?.sessions).toBeUndefined();
     expect(JSON.parse(localStorage.getItem("agentop.tabs") ?? "{}")[id]?.sessions).toBeUndefined();
   });
@@ -405,7 +405,7 @@ describe("Sessions, the default project", () => {
     useApp.getState().setFeature(LAYOUT);
     useApp.getState().setFeature("sessions");
     await until(() => !!useApp.getState().projectViews[id]?.default?.ready);
-    expect(shownFiles()).toEqual(["start", "old.py"]);
+    expect(shownFiles()).toEqual(["old.py"]);
     expect(useApp.getState().layouts[id]?.sessions).toBeDefined();
   });
 });

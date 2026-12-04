@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Session } from "./api/client";
-import { activeCount, parseLayouts, sessionSummary } from "./store";
+import { activeCount, layoutIn, parseLayouts, sessionSummary } from "./store";
+import * as tabs from "./tabs";
 
 function session(fields: Partial<Session>): Session {
   return { id: "s", display_name: "agentop", description: "", managed: true, ai_title: null, ...fields } as Session;
@@ -51,6 +52,29 @@ describe("saved tabs", () => {
     const tab = { tabs: [{ id: "f", content: { kind: "file", file: { sessionId: "a", source: "workdir", path: "x" } } }], active: "f" };
     const saved = { left: tab, right: null, focused: "left" };
     expect(parseLayouts({ home: { "plugin:projects": saved, "plugin:dialogue": saved, sessions: saved } })).toEqual({ home: { sessions: saved } });
+  });
+});
+
+describe("closing the New session tab", () => {
+  const owner = { connection: "home", feature: "sessions" } as const;
+
+  it("opens by default, but stays closed in a saved empty layout", () => {
+    const initial = layoutIn({ layouts: {}, projectViews: {} }, owner);
+    expect(initial.left?.tabs.map((tab) => tab.content.kind)).toEqual(["start"]);
+    const closed = tabs.close(initial, "left", "start");
+    const state = { layouts: { home: { sessions: closed } }, projectViews: {} };
+    expect(layoutIn(state, owner)).toEqual(tabs.emptyLayout());
+    expect(layoutIn(state, owner)).toBe(closed);
+  });
+
+  it("stays closed beside an existing session and can be reopened", () => {
+    const initial = layoutIn({ layouts: {}, projectViews: {} }, owner);
+    const opened = tabs.open(initial, { kind: "session", sessionId: "running" }, "left", "tab", "running");
+    const closed = tabs.close(opened, "left", "start");
+    const state = { layouts: { home: { sessions: closed } }, projectViews: {} };
+    expect(layoutIn(state, owner).left?.tabs.map((tab) => tab.id)).toEqual(["running"]);
+    const reopened = tabs.open(layoutIn(state, owner), { kind: "start" }, "left", "tab", "new-start");
+    expect(reopened.left?.tabs.map((tab) => tab.content.kind)).toEqual(["session", "start"]);
   });
 });
 
