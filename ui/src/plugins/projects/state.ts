@@ -90,6 +90,7 @@ export function projectState(PLUGIN_ID: string, roleName: string) {
     tool: string;
     error: string;
     busy: boolean;
+    reopening?: string;
   }
 
   const EMPTY_DRAFT: Draft = { name: "", tool: "", error: "", busy: false };

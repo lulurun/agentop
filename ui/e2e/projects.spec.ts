@@ -426,3 +426,22 @@ test("a project saved before keeps its own tabs and sizes, and gains the two", a
   expect(saved["mid-panel"].split).toBe(0.4);
   expect(saved["left-panel"]).toEqual({ open: true, width: 300 });
 });
+
+
+test("the New project page lists a closed project and reopens it with its files preserved", async ({ page }) => {
+  test.setTimeout(150_000);
+  const s = await open(page);
+  const folder = join(s.root, "state/projects/closed-one");
+  mkdirSync(join(folder, ".project"), { recursive: true });
+  writeFileSync(join(folder, ".project/closed.json"), JSON.stringify({ owner: "projects", created_at: 1 }));
+  writeFileSync(join(folder, "notes.txt"), "Keep this work.");
+  await projectButton(page).click();
+  const closed = creator(page).getByRole("region", { name: "Closed projects" });
+  await expect(closed.getByText("closed-one", { exact: true })).toBeVisible();
+  await closed.getByRole("button", { name: "Reopen closed-one", exact: true }).click();
+  await expect(page.getByTestId("terminal")).toContainText("fake agent ready", { timeout: 45_000 });
+  await expect(areaTabs(page, "Left")).toHaveText(["Coordinator: closed-one"]);
+  expect(readFileSync(join(folder, "notes.txt"), "utf8")).toBe("Keep this work.");
+  await projectButton(page).click();
+  await expect(creator(page).getByText("No closed projects.")).toBeVisible();
+});

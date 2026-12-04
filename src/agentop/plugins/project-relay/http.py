@@ -46,7 +46,16 @@ def register_routes(api) -> None:
 
     @api.router.get("/projects")
     async def listing():
-        return await call(projects.list_projects, api.id)
+        return await call(relay.list_projects)
+
+    @api.router.get("/projects/closed")
+    async def closed_projects():
+        return await call(lambda: relay.list_projects(closed=True))
+
+    @api.router.post("/projects/{name}/reopen")
+    async def reopen(name: str):
+        own(name)
+        return await call(relay.reopen_project, name)
 
     @api.router.post("/projects", status_code=201)
     async def create(body: NewProject):

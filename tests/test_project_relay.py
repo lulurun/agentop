@@ -994,6 +994,19 @@ def test_waiting_owner_blocked_clear_and_run_controls(local):
     relay_command(local, 'create', 'pilot', *PAIR_ARGS, code=3)
     assert p.paxton in local.stops and p.fox in local.stops
     assert (p.folder / task['artifact']).is_file()
+    relay = import_module('agentop.plugins.project-relay.relay')
+    tasks_before = pursuit.load_tasks('pilot')
+    reopened = relay.reopen_project('pilot')
+    assert relay.state('pilot')['run_state'] == 'idle'
+    assert reopened['paxton_session'] in local.live
+    assert local.launches[-1].role == 'Paxton' and local.launches[-1].resumed
+    assert p.fox not in local.live
+    assert pursuit.load_tasks('pilot') == tasks_before
+    assert 'reopened by the owner, in the app' in track.closed_state('pilot')
+    recovery = import_module('agentop.plugins.project-relay.recovery')
+    with relay.locked('pilot'):
+        recovery.reconcile('pilot', relay.state('pilot'))
+    assert reopened['paxton_session'] in local.live
 
 
 def test_superseded_ids_are_not_reused_and_invalid_drafts_leave_current_one(local):
@@ -1250,6 +1263,24 @@ def test_owner_http_routes_share_creation_and_keep_reads_passive(local, monkeypa
         failed = client.post(f'{base}/projects', json={**body, 'name': 'launch-error'}, headers=auth)
         assert failed.status_code == 502 and 'simulated missing prompt' in failed.json()['detail']
         local.here.fail_prompt = False
+        relay = import_module('agentop.plugins.project-relay.relay')
+        with relay.locked('pilot'):
+            data = relay.state('pilot')
+            data.update(run_state='closed', closed_by='Paxton', close_reason='Owner finished')
+            relay.save('pilot', data)
+        before = len(local.launches)
+        assert 'pilot' not in [p['name'] for p in client.get(f'{base}/projects', headers=auth).json()]
+        assert [p['name'] for p in client.get(f'{base}/projects/closed', headers=auth).json()] == ['pilot']
+        assert len(local.launches) == before
+        assert client.post(f'{base}/projects/legacy/reopen', headers=auth).status_code == 404
+        reopened = client.post(f'{base}/projects/pilot/reopen', headers=auth)
+        assert reopened.status_code == 200, reopened.text
+        assert relay.state('pilot')['run_state'] == 'idle'
+        assert projects.get('pilot')['settings']['fox']['tool'] == 'claude'
+        assert 'reopened by the owner, in the app' in track.closed_state('pilot')
+        assert client.get(f'{base}/projects/closed', headers=auth).json() == []
+        assert client.post(f'{base}/projects/pilot/reopen', headers=auth).status_code == 409
+        assert [launch.role for launch in local.launches].count('Fox') == 0
         assert client.patch('/api/v2/plugins/project-relay', json={'enabled': False}, headers=auth).status_code == 200
         assert client.get(f'{base}/projects/pilot/status', headers=auth).status_code == 404
 

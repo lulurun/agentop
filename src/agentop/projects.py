@@ -80,6 +80,30 @@ def list_projects(owner: str | None = None) -> list[dict]:
     return sorted(found, key=lambda p: (p.get("created_at") or 0, p["name"]))
 
 
+def list_closed(owner: str) -> list[dict]:
+    """Closed projects belonging to an owner, including folders from before close records."""
+    root = projects_dir()
+    if not root.is_dir():
+        return []
+    found = []
+    for directory in root.iterdir():
+        name = directory.name
+        if name == DEFAULT or not directory.is_dir() or not kept(name):
+            continue
+        try:
+            record = json.loads((meta_dir(name) / "closed.json").read_text())
+        except (OSError, ValueError):
+            record = None
+        if not isinstance(record, dict):
+            # Older Projects releases removed metadata; their skill identifies the owner.
+            if not (directory / "COORDINATOR_SKILL.md").is_file() or (meta_dir(name) / "relay.json").exists():
+                continue
+            record = {"owner": "projects", "created_at": None}
+        if record.get("owner") == owner:
+            found.append({**record, "name": name, "folder": str(directory)})
+    return sorted(found, key=lambda p: p["name"])
+
+
 def create(name: str, owner: str, welcome: str = "", instructions: str = "", *,
            fresh: bool = False, settings: dict | None = None) -> dict:
     """Make the folder and its record, or the record only on a closed project's kept folder. Raises ProjectError."""
@@ -147,6 +171,7 @@ def close(name: str) -> None:
         raise ProjectError("The default project can't be closed")
     if not exists(name):
         raise ProjectError(f"No project called {name}")
+    write_json_atomic(meta_dir(name) / "closed.json", get(name))
     _meta_path(name).unlink()
 
 
