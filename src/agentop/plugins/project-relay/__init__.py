@@ -26,7 +26,6 @@ def register(api) -> None:
                 with relay.locked(name, wait=False):
                     data = relay.state(name)
                     relay.sync_input_policies(name, data)
-                    role_instructions.write(project)
                     if (data.get('pending_task') or data.get('pending_record') or data.get('queued_revision') or
                         not data.get('checkpoint', {}).get('projected', True) or data['run_state'] == 'closed' or
                         any(d['delivery_state'] not in ('confirmed', 'superseded') for d in data['deliveries'].values())):

@@ -1,34 +1,50 @@
-"""Persistent role instructions reloaded through project AGENTS.md and CLAUDE.md."""
+"""Version-gated generated role guidance and editable project memory."""
 
+import hashlib
+import json
 import os
 import tempfile
 from pathlib import Path
 
-from agentop import projects
+from agentop import jsonfile, projects
 
 FILES = {"paxton": "PAXTON_SKILL.md", "fox": "FOX_SKILL.md"}
 BEGIN = "<!-- agentop:relay-rules begin: agentop rewrites this block -->"
 END = "<!-- agentop:relay-rules end -->"
+MANIFEST = "relay-instructions.json"
+GUIDE = "PROJECT_GUIDE.md"
+GUIDE_TEMPLATE = """# Project guide
+
+Keep durable project rules, preferences and working habits here. Paxton and Fox
+read this editable guide at initialization, reopening and after context resets.
+Keep approved plans, task evidence and run controls in Relay records.
+"""
 RULES = """## Project Relay roles
 
 Before every request, including initialization, reopening, `/clear`, and context
 compaction, identify your role and follow only its conditional section below.
-Run `agentop project-relay status --json` from this
-project and read `current_role`, which identifies the registered session, and
-`folder`, the absolute project directory used to resolve the skill paths:
+Read `PROJECT_GUIDE.md` from the project root on every initialization, reopening,
+context clear or compaction, and before acting on a new request. Run
+`agentop project-relay status --json` and read `current_role`, which identifies
+the registered session. Resolve these relative files from the project root
+(`folder` in status), including when your current directory is elsewhere:
 
-- `paxton`: read `<folder>/PAXTON_SKILL.md` completely and continue as Paxton. Recover the
+- `paxton`: read `PAXTON_SKILL.md` completely and continue as Paxton. Recover the
   direction, draft, approved plan, run state and inbox. Route approved execution
   to Fox through Relay instead of doing the implementation yourself.
-- `fox`: read `<folder>/FOX_SKILL.md` completely and continue as Fox. Recover the approved
+- `fox`: read `FOX_SKILL.md` completely and continue as Fox. Recover the approved
   plan, tasks and recovery checkpoint before dispatching or deciding reports.
 - `null`: you are a Worker or an external session. Follow your assigned task;
   do not load either role skill or take over Paxton or Fox.
 
 Identify your role from the registered session, never just from the working
 folder, a session title or an old prompt. Reload the same skill after every
-context reset. The role files are agentop-managed; keep project-specific
-requirements outside the managed rules block. The complete role guidance below
+context reset. `AGENTS.md`, `CLAUDE.md`, `PAXTON_SKILL.md` and `FOX_SKILL.md`
+are generated agentop guidance: agents must not edit them. Agentop updates them
+only when its shipped instruction templates change. Keep durable project rules,
+preferences and habits in editable `PROJECT_GUIDE.md`; Paxton and Fox maintain
+it as they learn the project. Do not put project memory into the generated files.
+The complete role guidance below
 is persistent context, not a role assignment: only the section matching
 `current_role` applies. If it is `null`, neither section applies. After a context
 reset, recover from the matching skill and durable records before acting; do
@@ -62,24 +78,81 @@ def _write(path: Path, text: str) -> None:
     try:
         with os.fdopen(fd, "w") as stream:
             stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
         os.replace(temporary, path)
     finally:
         Path(temporary).unlink(missing_ok=True)
+    try:
+        directory = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    except OSError:
+        pass
+
+
+def bundle() -> dict[str, str]:
+    return {"AGENTS.md": _with_rules("# Project Relay\n"), "CLAUDE.md": "@AGENTS.md\n",
+            **{filename: body(role) + "\n" for role, filename in FILES.items()}}
+
+
+def _owner_text(text: str, *, claude: bool = False) -> str:
+    start, end = text.find(BEGIN), text.find(END)
+    if (start >= 0) != (end >= 0) or (start >= 0 and end < start):
+        raise ValueError("Cannot migrate malformed Relay instruction markers")
+    if start >= 0:
+        text = text[:start] + text[end + len(END):]
+    if claude:
+        text = ''.join(line for line in text.splitlines(keepends=True) if line.strip() != '@AGENTS.md')
+    return text
+
+
+def _memory_section(filename: str, owner: str) -> str:
+    digest = hashlib.sha256(json.dumps([filename, owner]).encode()).hexdigest()
+    marker = f'<!-- agentop:relay-owner {filename} {digest} -->'
+    scope = ('Claude Code-specific guidance; other agents must not adopt these instructions.\n\n'
+             if filename == 'CLAUDE.md' else '')
+    return f'{marker}\n## Preserved from {filename}\n\n{scope}{owner}'
 
 
 def write(project: dict) -> None:
-    """Refresh managed skills and rules while preserving the owner's instruction text."""
+    """Install a changed packaged bundle once, preserving project memory in the guide."""
     if project.get("owner") != projects.RELAY:
         return
     folder = Path(project["folder"])
-    for role, filename in FILES.items():
-        _write(folder / filename, body(role) + "\n")
-    agents = folder / "AGENTS.md"
-    _write(agents, _with_rules(agents.read_text() if agents.exists() else f"# Project Relay: {project['name']}\n"))
-    claude = folder / "CLAUDE.md"
-    if not claude.exists():
-        _write(claude, "@AGENTS.md\n")
-    else:
-        text = claude.read_text()
-        if BEGIN in text or not any(line.strip() == "@AGENTS.md" for line in text.splitlines()):
-            _write(claude, _with_rules(text))
+    manifest = folder / '.project' / MANIFEST
+    contents = bundle()
+    fingerprint = hashlib.sha256(json.dumps(contents, sort_keys=True).encode()).hexdigest()
+    try:
+        installed = json.loads(manifest.read_text())
+    except FileNotFoundError:
+        installed = {}
+    if not isinstance(installed, dict) or installed.get('schema_version', 1) != 1:
+        raise ValueError("Unsupported Relay instruction manifest")
+    guide = folder / GUIDE
+    if installed.get('template_sha256') == fingerprint:
+        if not guide.exists():
+            _write(guide, GUIDE_TEMPLATE)
+        return
+    memory = guide.read_text() if guide.exists() else GUIDE_TEMPLATE
+    for filename in ('AGENTS.md', 'CLAUDE.md'):
+        path = folder / filename
+        if not path.exists():
+            continue
+        text = path.read_text()
+        if text == contents[filename]:
+            continue
+        owner = _owner_text(text, claude=filename == 'CLAUDE.md')
+        for heading in ('# Project Relay\n', f"# Project Relay: {project['name']}\n"):
+            if owner.startswith(heading):
+                owner = owner[len(heading):]
+                break
+        section = _memory_section(filename, owner)
+        if owner.strip() and section not in memory:
+            memory += ('\n' if memory.endswith('\n') else '\n\n') + section
+    _write(guide, memory)
+    for filename, text in contents.items():
+        _write(folder / filename, text)
+    jsonfile.write_json_atomic(manifest, {'schema_version': 1, 'template_sha256': fingerprint})
