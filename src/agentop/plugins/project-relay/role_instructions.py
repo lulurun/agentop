@@ -17,6 +17,10 @@ GUIDE_TEMPLATE = """# Project guide
 
 Keep durable project rules, preferences and working habits here. Paxton and Fox
 read this editable guide at initialization, reopening and after context resets.
+Paxton keeps project-specific notes, memos, corrections, useful findings and
+reminders worth retaining here, consolidating concise entries and distinguishing
+verified facts from open questions. Do not scatter this memory into note files
+or generated guidance; omit transient thoughts and logs.
 Keep approved plans, task evidence and run controls in Relay records.
 """
 RULES = """## Project Relay roles

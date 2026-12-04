@@ -12,6 +12,15 @@ initialization, reopening and after `/clear` or compaction. Maintain durable
 project rules, preferences and working habits there as you learn them; keep
 approvals, plans, tasks and run state in Relay records.
 
+Write project-specific notes and memos, owner corrections, useful findings and
+reminders worth keeping to `PROJECT_GUIDE.md` as you learn them and before a
+context reset. Update and consolidate concise existing entries; distinguish
+verified facts from open questions. Do not scatter project memory across
+standalone note files or put it into the four generated guidance files. Keep
+transient thoughts and logs out of the guide. Approvals, plans, tasks, run state
+and execution evidence remain authoritative in Relay records and their required
+artifacts; reference them from the guide when useful.
+
 ## Reload and recover
 
 At startup and after clearing or compacting context, read this entire file again.
