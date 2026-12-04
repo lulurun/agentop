@@ -11,18 +11,20 @@ def register_routes(api) -> None:
     from agentop.plugins.projects import progress, track
     from agentop.results import OpsError
 
-    from . import cli, relay
+    from . import cli, migration, relay
 
     class Selection(BaseModel):
         model_config = ConfigDict(extra="forbid")
         tool: str
         model: str | None = None
 
-    class NewProject(BaseModel):
+    class MigrateProject(BaseModel):
         model_config = ConfigDict(extra="forbid")
-        name: str
         paxton: Selection
         fox: Selection
+
+    class NewProject(MigrateProject):
+        name: str
 
     def own(name: str) -> dict:
         found = projects.get(name)
@@ -50,7 +52,12 @@ def register_routes(api) -> None:
 
     @api.router.get("/projects/closed")
     async def closed_projects():
-        return await call(lambda: relay.list_projects(closed=True))
+        return await call(migration.closed_projects)
+
+    @api.router.post("/projects/{name}/migrate")
+    async def migrate(name: str, body: MigrateProject):
+        return await call(migration.migrate, name,
+                          {role: getattr(body, role).model_dump() for role in relay.ROLE_NAMES})
 
     @api.router.post("/projects/{name}/reopen")
     async def reopen(name: str):

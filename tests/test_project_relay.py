@@ -1281,6 +1281,21 @@ def test_owner_http_routes_share_creation_and_keep_reads_passive(local, monkeypa
         assert client.get(f'{base}/projects/closed', headers=auth).json() == []
         assert client.post(f'{base}/projects/pilot/reopen', headers=auth).status_code == 409
         assert [launch.role for launch in local.launches].count('Fox') == 0
+        projects.close('legacy')
+        assert client.patch('/api/v2/plugins/projects', json={'enabled': False}, headers=auth).status_code == 200
+        assert [p['name'] for p in client.get(f'{base}/projects/closed', headers=auth).json()] == ['legacy']
+        selections = {role: body[role] for role in ('paxton', 'fox')}
+        assert client.post(f'{base}/projects/legacy/migrate', json=selections).status_code == 401
+        invalid = client.post(f'{base}/projects/legacy/migrate', headers=auth,
+                              json={**selections, 'fox': {'tool': 'antigravity'}})
+        assert invalid.status_code == 400, invalid.text
+        assert not projects.exists('legacy')
+        converted = client.post(f'{base}/projects/legacy/migrate', headers=auth, json=selections)
+        assert converted.status_code == 200, converted.text
+        assert projects.get('legacy')['owner'] == projects.RELAY
+        assert client.get(f'{base}/projects/closed', headers=auth).json() == []
+        assert client.get(f'{base}/projects/legacy/status', headers=auth).json()['run_state'] == 'idle'
+        assert client.post(f'{base}/projects/legacy/migrate', headers=auth, json=selections).json() == converted.json()
         assert client.patch('/api/v2/plugins/project-relay', json={'enabled': False}, headers=auth).status_code == 200
         assert client.get(f'{base}/projects/pilot/status', headers=auth).status_code == 404
 

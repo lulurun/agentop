@@ -67,3 +67,9 @@ Talk to Paxton for new requests. Fox starts with its input bar locked; use its e
 ## Reopening a project
 
 The New project page lists closed Project Relay projects with a Reopen button. Reopen uses the saved Paxton and Fox tool/model selections and resumes Paxton when possible. The run returns to idle; Fox and execution start only through the existing approved-run controls. Files, plans, task records, conversations and uncertain Fox boundaries are preserved. Pending messages from the closed run are superseded. The closed marker records the reopening.
+
+### Migrating closed Projects
+
+Project Relay's New project page also lists closed projects owned by the legacy Projects feature. Choose Paxton and Fox tools/models above the list, then use **Convert and reopen**. This works with the Projects plugin disabled. Migration converts the existing folder to Project Relay, opens Paxton and leaves execution idle until a plan is approved and started.
+
+Source trees, notes, results, task records and session history stay in place. Original project metadata, AGENTS.md, CLAUDE.md, the Coordinator skill and the saved layout are preserved under `.project/legacy-projects/`. The active instructions switch to Relay and point to the preserved requirements; the saved Coordinator and Progress tabs switch to Relay. The first Relay plan uses the generation after the last legacy direction, leaving the old plan files intact. Running legacy sessions and unresolved legacy tasks must be stopped/resolved before migration. Invalid tool/model selections leave the project closed. A failed Paxton start leaves a converted project that can be recovered by retrying with the same selections.
