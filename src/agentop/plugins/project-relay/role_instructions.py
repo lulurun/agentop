@@ -11,8 +11,9 @@ BEGIN = "<!-- agentop:relay-rules begin: agentop rewrites this block -->"
 END = "<!-- agentop:relay-rules end -->"
 RULES = """## Project Relay roles
 
-At startup, after `/clear`, and after context compaction, reload your role before
-handling the next request. Run `agentop project-relay status --json` from this
+Before every request, including initialization, reopening, `/clear`, and context
+compaction, identify your role and follow only its conditional section below.
+Run `agentop project-relay status --json` from this
 project and read `current_role`, which identifies the registered session, and
 `folder`, the absolute project directory used to resolve the skill paths:
 
@@ -27,7 +28,11 @@ project and read `current_role`, which identifies the registered session, and
 Identify your role from the registered session, never just from the working
 folder, a session title or an old prompt. Reload the same skill after every
 context reset. The role files are agentop-managed; keep project-specific
-requirements outside the managed rules block.
+requirements outside the managed rules block. The complete role guidance below
+is persistent context, not a role assignment: only the section matching
+`current_role` applies. If it is `null`, neither section applies. After a context
+reset, recover from the matching skill and durable records before acting; do
+not rely on remembered instructions or an earlier `oriented` flag.
 """
 
 
@@ -36,7 +41,11 @@ def body(role: str) -> str:
 
 
 def _with_rules(text: str) -> str:
-    block = f"{BEGIN}\n{RULES.strip()}\n{END}"
+    sections = '\n\n'.join(
+        f'<project-relay-skill when-current-role="{role}">\n{body(role)}\n</project-relay-skill>'
+        for role in FILES
+    )
+    block = f"{BEGIN}\n{RULES.strip()}\n\n{sections}\n{END}"
     start, end = text.find(BEGIN), text.find(END)
     if start >= 0 and end > start:
         return text[:start] + block + text[end + len(END):]

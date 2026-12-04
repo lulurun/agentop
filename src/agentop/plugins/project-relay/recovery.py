@@ -63,6 +63,9 @@ def _deliver(project, data, item, target, live):
     marker = f'[Project Relay delivery {eid}]'
     state = item['delivery_state']
     prior = item.get('attempted_session')
+    if item['kind'] == 'role-recovery' and target != item['recovery_session']:
+        item.update(delivery_state='superseded', error='The reopened role session was replaced')
+        return
     fox_start = item['kind'] == 'start'
     role_signal = item['kind'] in ('report', 'decision', 'start', 'instruction', 'resume')
     fox = data['roles'].get('fox', {})

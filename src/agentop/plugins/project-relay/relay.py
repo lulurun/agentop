@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import uuid
 from contextlib import contextmanager
 from dataclasses import asdict
 
@@ -235,6 +236,7 @@ def reopen_project(name: str) -> dict:
         from . import recovery
 
         recovery.records(name, data)
+        previous_session = data['roles'].get('paxton', {}).get('session')
         paxton = ensure_role(project, data, "paxton")
         for item in data["deliveries"].values():
             if item["kind"] not in ("boundary", "clear", "stop") and item["delivery_state"] not in ("confirmed", "superseded"):
@@ -242,6 +244,13 @@ def reopen_project(name: str) -> dict:
         data["run_state"] = "idle"
         data.pop("closed_by", None)
         data.pop("close_reason", None)
+        if paxton['session'] == previous_session:
+            recovery.queue(data, f'reopen-{uuid.uuid4().hex}', 'role-recovery', 'paxton',
+                           'The owner reopened this project. Reload your role skill and recover the current '
+                           'status, approved plan, private draft and inbox before handling the next request. '
+                           'The run is idle; reopening does not authorize execution.\n\n'
+                           + orientation(project, 'paxton'), recovery_session=paxton['session'])
         save(name, data)
         track.mark(name, "reopened", "the owner, in the app")
+        recovery.reconcile(name, data)
     return {"project": name, "folder": project["folder"], "paxton_session": paxton["session"]}
