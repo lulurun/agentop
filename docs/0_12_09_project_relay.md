@@ -63,3 +63,7 @@ The twenty-action harness uses simulated lifecycle hooks and a synthetic termina
 ## Human input
 
 Talk to Paxton for new requests. Fox starts with its input bar locked; use its explicit unlock switch only when direct input is needed, and relock it afterwards. Workers always remain locked. These UI guards do not interrupt Relay task delivery, reports, or recovery. Existing role and Worker records receive the policy when the service starts or reconciles Relay.
+
+## Reopening a project
+
+The New project page lists closed Project Relay projects with a Reopen button. Reopen uses the saved Paxton and Fox tool/model selections and resumes Paxton when possible. The run returns to idle; Fox and execution start only through the existing approved-run controls. Files, plans, task records, conversations and uncertain Fox boundaries are preserved. Pending messages from the closed run are superseded. The closed marker records the reopening.

@@ -204,6 +204,8 @@ input::placeholder { color: var(--quiet); }
 .project-row:hover { background: var(--raised); }
 .project-row[aria-current="true"] { background: color-mix(in srgb, var(--action) 14%, transparent); box-shadow: inset 3px 0 0 var(--action); }
 .project-row[aria-current="true"] .project-pick { font-weight: 600; }
+.project-creator form, .project-creator .closed-projects { flex-shrink: 0; width: 100%; max-width: 520px; }
+.project-creator .closed-projects { margin-top: 32px; }
 .project-creator form { width: 100%; max-width: 520px; }
 .project-creator select {
   width: 100%;

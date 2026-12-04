@@ -37,6 +37,7 @@ beforeEach(() => {
   plugin = {
     client: {
       get: (path: string) => {
+        if (path === "/projects/closed") return Promise.resolve([]);
         expect(path).toBe("/agents");
         asked += 1;
         return new Promise<Agent[]>((resolve) => { answer = resolve; });

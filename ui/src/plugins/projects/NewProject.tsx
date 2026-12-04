@@ -15,6 +15,9 @@ import {
   type Project,
 } from "./state";
 
+import { ClosedProjects } from "./ClosedProjects";
+import * as state from "./state";
+
 type Tools = { connection: string; names: string[] } | { connection: string; error: string };
 
 export function NewProject({ plugin }: { plugin: PluginContext }) {
@@ -122,10 +125,11 @@ export function NewProject({ plugin }: { plugin: PluginContext }) {
         {draft.error && <p className="form-error" role="alert">{draft.error}</p>}
         <div className="placard-actions">
           <button type="submit" className="primary" disabled={!ready}>
-            {draft.busy ? "Creating…" : "Create"}
+            {draft.busy ? (draft.reopening ? "Reopening…" : "Creating…") : "Create"}
           </button>
         </div>
       </form>
+      <ClosedProjects plugin={plugin} state={state} busy={draft.busy} />
     </section>
   );
 }

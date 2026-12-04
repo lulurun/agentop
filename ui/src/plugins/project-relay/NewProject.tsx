@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 import { create } from "zustand";
 import { isShown, useActiveClient, useApp, type ViewOwner } from "../../store";
 import type { PluginContext } from "../types";
+import { ClosedProjects } from "../projects/ClosedProjects";
 import { state } from "./state";
 
 const { EMPTY_DRAFT, FEATURE, isCreator, listing, NAME_PATTERN, openProject, preferredTool, updateDraft, useDrafts } = state;
@@ -95,8 +96,9 @@ export function NewProject({ plugin }: { plugin: PluginContext }) {
         {agents?.length === 0 && <p className="form-error" role="alert">No agent tool is installed on this service.</p>}
         {catalog?.service === service && catalog.error && <p className="form-error" role="alert">{catalog.error}</p>}
         {draft.error && <p className="form-error" role="alert">{draft.error}</p>}
-        <div className="placard-actions"><button type="submit" className="primary" disabled={!ready}>{draft.busy ? "Creating…" : "Create"}</button></div>
+        <div className="placard-actions"><button type="submit" className="primary" disabled={!ready}>{draft.busy ? (draft.reopening ? "Reopening…" : "Creating…") : "Create"}</button></div>
       </form>
+      <ClosedProjects plugin={plugin} state={state} busy={draft.busy} />
     </section>
   );
 }

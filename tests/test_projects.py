@@ -73,6 +73,10 @@ def test_names_and_the_default_project(tmp_path, monkeypatch):
     assert not projects.kept("alpha")
     projects.close("alpha")
     assert projects.get("alpha") is None and projects.folder("alpha").is_dir() and projects.kept("alpha")
+    assert [p["name"] for p in projects.list_closed("projects")] == ["alpha"]
+    assert projects.list_closed("dialogue") == []
+    projects.create("alpha", "projects")
+    assert projects.list_closed("projects") == []
     assert not hasattr(projects, "remove")
 
 
@@ -228,8 +232,13 @@ def test_the_projects_plugin_makes_closes_and_loads_again_its_own(fake_agents, q
         projects.close("alpha")
         assert service.http.post("/projects/alpha/coordinator").status_code == 404
         assert service.http.get(base).json() == []
-        again = service.http.post(base, json={"name": "alpha"})
+        closed = service.http.get(f"{base}/closed").json()
+        assert [p["name"] for p in closed] == ["alpha"]
+        assert service.http.post(f"{base}/missing/reopen").status_code == 404
+        again = service.http.post(f"{base}/alpha/reopen")
         assert again.status_code == 201, again.text
+        assert service.http.get(f"{base}/closed").json() == []
+        assert service.http.post(f"{base}/alpha/reopen").status_code == 404
         row = next(r for r in service.http.get("/sessions").json()
                    if r["project"] == "alpha" and r["display_name"] == "Coordinator" and r["id"] != coordinator_row["id"])
         service.wait_for(row["id"], "running")
@@ -340,3 +349,15 @@ def test_a_kept_project_resumes_its_coordinator_only_with_the_same_tool(tmp_path
 
     asyncio.run(check())
     assert started == [("codex", "OLD-1"), ("codex", "OLD-1"), ("claude", None)]
+
+
+def test_closed_projects_from_before_close_records(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
+    projects.create("old", "projects")
+    coordinator.write_instructions(projects.get("old"))
+    projects.close("old")
+    (projects.meta_dir("old") / "closed.json").unlink()
+    projects.folder("unrelated").mkdir()
+    projects.create("dialogue", "dialogue")
+    projects.close("dialogue")
+    assert [p["name"] for p in projects.list_closed("projects")] == ["old"]

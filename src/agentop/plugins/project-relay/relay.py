@@ -216,3 +216,38 @@ def create_project(name: str, selections: dict, *, caller: tuple | None = None) 
             raise Conflict(f"{name} is closed; use status to inspect its records")
         paxton = ensure_role(project, data, "paxton")
     return {"project": name, "folder": project["folder"], "selections": settings, "paxton_session": paxton["session"]}
+
+
+def list_projects(*, closed: bool = False) -> list[dict]:
+    """List this plugin's projects by open or closed state without waking sessions."""
+    return [p for p in projects.list_projects(projects.RELAY)
+            if (state(p["name"])["run_state"] == "closed") == closed]
+
+
+def reopen_project(name: str) -> dict:
+    """Reopen a closed project with its saved selections and Paxton conversation."""
+    from agentop.plugins.projects import track
+
+    project = projects.get(name)
+    if project is None or project.get("owner") != projects.RELAY:
+        raise Conflict("No such Project Relay project")
+    with locked(name):
+        data = state(name)
+        if data["run_state"] != "closed":
+            raise Conflict(f"{name} is not closed")
+        for selection in project["settings"].values():
+            pair(**selection)
+        # Finish durable close projections before changing state; retain uncertain Fox boundaries.
+        from . import recovery
+
+        recovery.records(name, data)
+        paxton = ensure_role(project, data, "paxton")
+        for item in data["deliveries"].values():
+            if item["kind"] not in ("boundary", "clear", "stop") and item["delivery_state"] not in ("confirmed", "superseded"):
+                item.update(delivery_state="superseded", error=None)
+        data["run_state"] = "idle"
+        data.pop("closed_by", None)
+        data.pop("close_reason", None)
+        save(name, data)
+        track.mark(name, "reopened", "the owner, in the app")
+    return {"project": name, "folder": project["folder"], "paxton_session": paxton["session"]}

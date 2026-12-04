@@ -52,6 +52,16 @@ def register(api) -> None:
     async def list_projects():
         return projects.list_projects(api.id)
 
+    @api.router.get("/projects/closed")
+    async def closed_projects():
+        return await asyncio.to_thread(projects.list_closed, api.id)
+
+    @api.router.post("/projects/{name}/reopen", status_code=201)
+    async def reopen_project(name: str):
+        if not any(p["name"] == name for p in await asyncio.to_thread(projects.list_closed, api.id)):
+            raise HTTPException(404, "No such closed project")
+        return await create_project(NewProject(name=name))
+
     @api.router.post("/projects", status_code=201)
     async def create_project(body: NewProject):
         """A new project, or a closed one's kept folder taken back as it is."""
