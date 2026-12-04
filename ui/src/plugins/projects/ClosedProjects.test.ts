@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { PluginContext } from "../types";
 import type { projectState } from "./state";
-import { ClosedProjects } from "./ClosedProjects";
+import { ClosedProjects, type MigrationSelections } from "./ClosedProjects";
 
 const app = vi.hoisted(() => ({ activeId: "one", closeTabsIn: vi.fn() }));
 vi.mock("../../store", () => ({
@@ -19,8 +19,8 @@ let post: ReturnType<typeof vi.fn>;
 let state: ReturnType<typeof projectState>;
 const row = { name: "old", folder: "/projects/old", owner: "projects", created_at: 1 };
 const flush = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-function render() {
-  act(() => root.render(createElement(ClosedProjects, { plugin: { client: { get, post } } as unknown as PluginContext, state, busy: false })));
+function render(migration?: MigrationSelections) {
+  act(() => root.render(createElement(ClosedProjects, { plugin: { client: { get, post } } as unknown as PluginContext, state, busy: false, migration })));
 }
 async function click(label: string) {
   await act(async () => {
@@ -82,4 +82,28 @@ it("shows an empty list and lets a failed listing be retried", async () => {
   await click("Retry");
   await flush();
   expect(container.textContent).toContain("No closed projects.");
+});
+
+
+it("converts legacy Projects in Relay using the selected tools and opens the converted project", async () => {
+  state = { ...state, FEATURE: "plugin:project-relay" };
+  const selections = { paxton: { tool: "codex", model: "chosen-model" }, fox: { tool: "claude", model: null } };
+  render(selections);
+  await flush();
+  expect(container.textContent).toContain("Legacy Projects");
+  await click("Convert and reopen old");
+  expect(post).toHaveBeenCalledWith("/projects/old/migrate", selections);
+  expect(state.openProject).toHaveBeenCalledWith("one", "old", true);
+  expect(app.closeTabsIn).toHaveBeenCalledWith({ connection: "one", feature: "plugin:project-relay" }, state.isCreator);
+});
+
+it("requires valid tool selections for migration while ordinary Relay reopening remains available", async () => {
+  state = { ...state, FEATURE: "plugin:project-relay" };
+  get.mockResolvedValue([row, { ...row, name: "relay-old", owner: "project-relay" }]);
+  render();
+  await flush();
+  expect(container.querySelector<HTMLButtonElement>('button[aria-label="Convert and reopen old"]')!.disabled).toBe(true);
+  expect(container.querySelector<HTMLButtonElement>('button[aria-label="Reopen relay-old"]')!.disabled).toBe(false);
+  await click("Reopen relay-old");
+  expect(post).toHaveBeenCalledWith("/projects/relay-old/reopen");
 });

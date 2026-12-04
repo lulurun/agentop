@@ -184,3 +184,48 @@ test("Relay narrow-screen creation submits from selects and keeps independent ro
   expect(s.tmux("list-sessions", "-F", "#S").trim()).toBe("keeper");
   await page.screenshot({ path: info.outputPath("relay-phone-no-paxton.png") });
 });
+
+
+test("closed legacy Projects convert and open in Relay using the chosen roles", async ({ page }, info) => {
+  test.setTimeout(150_000);
+  const s = await new Service("migration-box").start();
+  services.push(s);
+  const folder = join(s.root, "state/projects/legacy");
+  mkdirSync(join(folder, ".project"), { recursive: true });
+  mkdirSync(join(folder, "track/3"), { recursive: true });
+  writeFileSync(join(folder, ".project/closed.json"), JSON.stringify({ owner: "projects", created_at: 1 }));
+  writeFileSync(join(folder, "AGENTS.md"), "# Old Coordinator\n\nKeep the owner's requirements.\n");
+  writeFileSync(join(folder, "notes.txt"), "Preserved notes.");
+  writeFileSync(join(folder, "track/3/PLAN.md"), "# Plan 3\n\n## M1 Legacy work  [done]\n\n- M1A1 Original work  [done]\n");
+  await page.goto(s.signedInUrl);
+  await expect(page.locator(".link-connected")).toBeVisible();
+  const headers = await page.evaluate(() => {
+    const connections = JSON.parse(localStorage.getItem("agentop.connections") ?? "[]");
+    return { Authorization: `Bearer ${connections[0].token}` };
+  });
+  expect((await page.request.patch(`${s.url}/api/v2/plugins/project-relay`, { headers, data: { enabled: true } })).ok()).toBeTruthy();
+  expect((await page.request.patch(`${s.url}/api/v2/plugins/projects`, { headers, data: { enabled: false } })).ok()).toBeTruthy();
+  await feature(page, "Project Relay");
+  await left(page).getByRole("button", { name: "New project", exact: true }).click();
+  const closed = creator(page).getByRole("region", { name: "Closed projects" });
+  await expect(closed.getByText("legacy", { exact: true })).toBeVisible();
+  await expect(closed.getByText("Legacy Projects", { exact: true })).toBeVisible();
+  await creator(page).getByLabel("Paxton tool").selectOption("codex");
+  await creator(page).getByLabel("Paxton model").selectOption("gpt-6.2-sol");
+  await creator(page).getByLabel("Fox tool").selectOption("claude");
+  await creator(page).getByLabel("Fox model").selectOption("claude-sonnet-5-5");
+  await page.screenshot({ path: info.outputPath("legacy-project-migration.png") });
+  await closed.getByRole("button", { name: "Convert and reopen legacy", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "Paxton: legacy", exact: true })).toBeVisible({ timeout: 45_000 });
+  await expect(page.getByRole("tab", { name: "Progress: legacy", exact: true })).toBeVisible();
+  await expect(page.getByTestId("terminal")).toContainText("got: You are Paxton", { timeout: 45_000 });
+  expect(Object.values(sessions(s, "legacy")).map((r) => r.display_name)).toEqual(["Paxton"]);
+  const meta = JSON.parse(readFileSync(join(folder, ".project/project.json"), "utf8"));
+  expect(meta.owner).toBe("project-relay");
+  expect(meta.settings).toEqual({ paxton: { tool: "codex", model: "gpt-6.2-sol" }, fox: { tool: "claude", model: "claude-sonnet-5-5" } });
+  expect(readFileSync(join(folder, ".project/legacy-projects/AGENTS.md"), "utf8")).toContain("Keep the owner's requirements.");
+  expect(readFileSync(join(folder, "notes.txt"), "utf8")).toBe("Preserved notes.");
+  expect(JSON.parse(readFileSync(join(folder, ".project/relay.json"), "utf8")).initial_generation).toBe(4);
+  await left(page).getByRole("button", { name: "New project", exact: true }).click();
+  await expect(creator(page).getByText("No closed projects.")).toBeVisible();
+});

@@ -114,6 +114,13 @@ def orientation(project: dict, role: str) -> str:
             "`agentop project-relay recovery` and `status` for action evidence and Worker cleanup, then follow the "
             "saved next step. Use `yield done` after milestone closure and run review."
         )
+    if project.get("migration") and role == "paxton":
+        instructions += (
+            " This project was migrated from Projects. Read the preserved project instructions in "
+            ".project/legacy-projects/ and the existing track, briefs and results. The old Coordinator's "
+            "conversation is available in session history. Discuss the next plan with the owner; "
+            "legacy plans do not authorize Relay execution."
+        )
     return f"You are {ROLE_NAMES[role]} for the Project Relay project {name}. The project folder is {folder}.\n\n{instructions}"
 
 

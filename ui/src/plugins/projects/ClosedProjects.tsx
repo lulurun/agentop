@@ -5,7 +5,14 @@ import type { Project, projectState } from "./state";
 
 type ProjectsState = ReturnType<typeof projectState>;
 
-export function ClosedProjects({ plugin, state, busy }: { plugin: PluginContext; state: ProjectsState; busy: boolean }) {
+export type MigrationSelections = Record<"paxton" | "fox", { tool: string; model: string | null }>;
+
+export function ClosedProjects({ plugin, state, busy, migration }: {
+  plugin: PluginContext;
+  state: ProjectsState;
+  busy: boolean;
+  migration?: MigrationSelections;
+}) {
   const service = useApp((s) => s.activeId);
   const [result, setResult] = useState<{ service: string; projects?: Project[]; error?: string } | null>(null);
   const [opening, setOpening] = useState<{ service: string; name: string } | null>(null);
@@ -21,13 +28,19 @@ export function ClosedProjects({ plugin, state, busy }: { plugin: PluginContext;
     return () => { live = false; };
   }, [plugin, service, refresh]);
 
-  async function reopen(name: string) {
-    if (busy) return;
+  const isLegacy = (project: Project) => state.FEATURE === "plugin:project-relay" && project.owner === "projects";
+
+  async function reopen(project: Project) {
+    const name = project.name;
+    const convert = isLegacy(project);
+    if (busy || (convert && !migration)) return;
     const owner: ViewOwner = { connection: service, feature: state.FEATURE };
     setOpening({ service, name });
     state.updateDraft(service, { busy: true, reopening: name, error: "" });
     try {
-      await plugin.client.post(`/projects/${encodeURIComponent(name)}/reopen`);
+      const path = `/projects/${encodeURIComponent(name)}`;
+      if (convert) await plugin.client.post(`${path}/migrate`, migration);
+      else await plugin.client.post(`${path}/reopen`);
     } catch (error) {
       state.updateDraft(service, { busy: false, reopening: "", error: error instanceof Error ? error.message : String(error) });
       setOpening(null);
@@ -45,13 +58,14 @@ export function ClosedProjects({ plugin, state, busy }: { plugin: PluginContext;
   return <section className="closed-projects" aria-label="Closed projects">
     <h2>Closed projects</h2>
     <p className="view-row-meta">Reopen a project to continue with its saved files and history.</p>
+    {state.FEATURE === "plugin:project-relay" && <p className="view-row-meta">Legacy Projects can be converted using the Paxton and Fox selections above.</p>}
     {!current && <p className="view-row-meta" role="status">Loading closed projects…</p>}
     {current?.error && <div role="alert"><p className="form-error">Couldn't list closed projects: {current.error}</p><button type="button" onClick={() => setRefresh((value) => value + 1)}>Retry</button></div>}
     {current?.projects?.length === 0 && <p className="view-row-meta">No closed projects.</p>}
     {current?.projects?.map((project) => <div className="view-row" key={project.name}>
-      <div className="view-row-main"><div className="view-row-title">{project.name}</div><p className="view-row-meta">{project.folder}</p></div>
-      <button type="button" aria-label={`Reopen ${project.name}`} disabled={busy} onClick={() => void reopen(project.name)}>
-        {opening?.service === service && opening.name === project.name ? "Reopening…" : "Reopen"}
+      <div className="view-row-main"><div className="view-row-title">{project.name}</div>{isLegacy(project) && <p className="view-row-meta">Legacy Projects</p>}<p className="view-row-meta">{project.folder}</p></div>
+      <button type="button" aria-label={`${isLegacy(project) ? "Convert and reopen" : "Reopen"} ${project.name}`} disabled={busy || (isLegacy(project) && !migration)} onClick={() => void reopen(project)}>
+        {opening?.service === service && opening.name === project.name ? "Reopening…" : isLegacy(project) ? "Convert and reopen" : "Reopen"}
       </button>
     </div>)}
   </section>;

@@ -122,7 +122,7 @@ def publish(data, document, expect, change, approval, stop):
     if stop and change not in ('revise', 'direction'):
         raise ValueError('--stop-affected needs revise or direction')
     old = data['plans'].get(current)
-    n = generation(current) if current else 1
+    n = generation(current) if current else data.get('initial_generation', 1)
     fresh = change == 'direction'
     history = [p for rev, p in data['plans'].items() if generation(rev) == n] if not fresh else []
     new, keys = normalize(document, old, history, new_direction=fresh)
@@ -165,7 +165,8 @@ def adopt(project, data):
         relay.save(project, data)
     if track.generation(project) and track.generation(project) < n:
         old_n = track.generation(project)
-        track._finish_plan(project, old_n, track.load_plan(project, old_n), None, n)
+        if old_n > data.get('migration', {}).get('legacy_generation', 0):
+            track._finish_plan(project, old_n, track.load_plan(project, old_n), None, n)
     track.gen_dir(project, n).mkdir(parents=True, exist_ok=True)
     if not track.direction_path(project, n).exists():
         track._sole_write(track.direction_path(project, n), track._direction_file(n, plan['direction']))

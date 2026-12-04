@@ -45,6 +45,7 @@ export function NewProject({ plugin }: { plugin: PluginContext }) {
   function change(role: keyof Roles, pair: Selection) {
     useRoles.setState((s) => ({ drafts: { ...s.drafts, [service]: { ...(s.drafts[service] ?? emptyRoles), [role]: pair } } }));
   }
+  const pair = (role: keyof Roles) => ({ tool: selection(role).tool, model: selection(role).model || null });
   const wanted = draft.name.trim();
   const badName = !!wanted && !NAME_PATTERN.test(wanted);
   const ready = !draft.busy && !!wanted && !badName && valid("paxton") && valid("fox");
@@ -52,7 +53,6 @@ export function NewProject({ plugin }: { plugin: PluginContext }) {
     event?.preventDefault();
     if (!ready) return;
     const owner: ViewOwner = { connection: service, feature: FEATURE };
-    const pair = (role: keyof Roles) => ({ tool: selection(role).tool, model: selection(role).model || null });
     updateDraft(service, { busy: true, error: "" });
     try {
       await plugin.client.post("/projects", { name: wanted, paxton: pair("paxton"), fox: pair("fox") });
@@ -98,7 +98,7 @@ export function NewProject({ plugin }: { plugin: PluginContext }) {
         {draft.error && <p className="form-error" role="alert">{draft.error}</p>}
         <div className="placard-actions"><button type="submit" className="primary" disabled={!ready}>{draft.busy ? (draft.reopening ? "Reopening…" : "Creating…") : "Create"}</button></div>
       </form>
-      <ClosedProjects plugin={plugin} state={state} busy={draft.busy} />
+      <ClosedProjects plugin={plugin} state={state} busy={draft.busy} migration={valid("paxton") && valid("fox") ? { paxton: pair("paxton"), fox: pair("fox") } : undefined} />
     </section>
   );
 }

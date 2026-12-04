@@ -10,6 +10,7 @@ import json
 import os
 import re
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from agentop.jsonfile import move_aside, write_json_atomic
@@ -104,17 +105,25 @@ def list_closed(owner: str) -> list[dict]:
     return sorted(found, key=lambda p: p["name"])
 
 
+@contextmanager
+def locked():
+    """Serialize creation and migration of project records."""
+    root = projects_dir()
+    root.mkdir(parents=True, exist_ok=True)
+    fd = os.open(root, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
 def create(name: str, owner: str, welcome: str = "", instructions: str = "", *,
            fresh: bool = False, settings: dict | None = None) -> dict:
     """Make the folder and its record, or the record only on a closed project's kept folder. Raises ProjectError."""
     if not is_valid_name(name):
         raise ProjectError("A project's name is 1-96 lowercase letters, digits, '-' or '_', starting with a letter or digit")
-    root = projects_dir()
-    root.mkdir(parents=True, exist_ok=True)
-    fd = os.open(root, os.O_RDONLY)
-    try:
-        # A kept folder must not be adopted by another creator before its new record lands.
-        fcntl.flock(fd, fcntl.LOCK_EX)
+    with locked():
         if exists(name):
             raise ProjectError(f"There is a project called {name} already")
         if fresh:
@@ -129,8 +138,6 @@ def create(name: str, owner: str, welcome: str = "", instructions: str = "", *,
             record["settings"] = settings
         write_json_atomic(_meta_path(name), record)
         return get(name)
-    finally:
-        os.close(fd)
 
 
 def adopt(name: str, owner: str, welcome: str = "", instructions: str = "") -> dict:
