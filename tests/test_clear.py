@@ -69,6 +69,23 @@ def test_each_adapter_tells_an_idle_input_from_an_unsafe_one(agent, shown, busy)
     assert "isn't on screen" in agent.input_problem("$ \n")
 
 
+@pytest.mark.parametrize("placeholder", [
+    "Auto mode: edits & safe commands auto-approved (shift+tab to cycle)",
+    "Plan mode: research & plan only (shift+tab to cycle)",
+    "Accept-edits mode: file edits auto-approved (shift+tab to cycle)",
+])
+@pytest.mark.parametrize("mark", [">", "\x1b[94m>\x1b[39m"], ids=["no-color", "color"])
+def test_antigravity_mode_placeholders_are_not_a_draft_even_unstyled(mark, placeholder):
+    def screen(typed):
+        return (" \u2503 Auto is now the default agent mode\n \u2503 esc to dismiss\n" + "\u2500" * 80 + f"\n{mark} {typed}\n"
+                + "\u2500" * 80 + "\n? for shortcuts      auto\x1b[2m \u00b7 Gemini 4 Hydrogen \u00b7 low\n")
+
+    agent = AntigravityAgentCli()
+    assert agent.input_problem(screen(placeholder)) is None
+    assert "unsent text" in agent.input_problem(screen(f"{placeholder} and more"))
+    assert "unsent text" in agent.input_problem(screen("Auto mode: please"))
+
+
 def test_antigravity_stays_out_of_automatic_clearing():
     assert AntigravityAgentCli().prompt_mark is None
 

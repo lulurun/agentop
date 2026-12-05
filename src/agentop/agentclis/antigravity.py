@@ -22,6 +22,12 @@ _TOOL_DIR = "antigravity-cli"
 # Moves agy's whole state folder (its --gemini_dir), which has no variable of its own.
 GEMINI_DIR_ENV = "AGENTOP_GEMINI_DIR"
 _RULE = re.compile(r"[─━]+")
+# Under NO_COLOR agy draws the input line's mode placeholders unstyled, like typed text.
+_MODE_PLACEHOLDER = re.compile(
+    r"^((?:\x1b\[[0-9;]*m)*>(?:\x1b\[[0-9;]*m)*) (?:Auto mode: edits & safe commands auto-approved"
+    r"|Plan mode: research & plan only|Accept-edits mode: file edits auto-approved) \(shift\+tab to cycle\)[ \t]*$",
+    re.MULTILINE,
+)
 # brain/ has one folder per conversation. Conversations from before the rename to
 # Antigravity are only in its binary store, conversations/, and aren't read.
 _TRANSCRIPT = Path(".system_generated/logs/transcript.jsonl")
@@ -79,6 +85,7 @@ class AntigravityAgentCli(AgentCli):
 
     def input_problem(self, screen: str) -> str | None:
         # agy draws its placeholder grey rather than dim.
+        screen = _MODE_PLACEHOLDER.sub(r"\1", screen)
         return super().input_problem(screen.replace("\x1b[90m", "\x1b[2m"))
 
     def settle_command(self) -> None:

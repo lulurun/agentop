@@ -162,6 +162,7 @@ def test_send(source, target, case, problem, spec_workspace, agentop, tmp_path, 
         evidence["error"] = support.redact(f"{type(exc).__name__}: {exc}")[:4000]
         for role, name in sessions.items():
             (tmp_path / f"failure-pane-{role}.txt").write_text(support.redact(tmux.CapturePane.scrollback(name)))
+            (tmp_path / f"failure-screen-escapes-{role}.txt").write_text(repr(support.redact(screen(role, escapes=True))))
         raise
     finally:
         survivors = []
