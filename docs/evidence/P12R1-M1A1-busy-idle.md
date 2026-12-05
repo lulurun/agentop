@@ -1,0 +1,99 @@
+# P12_M1A1-1 round 1: busy/idle detection specs
+
+## Result
+All three installed CLIs passed idle -> busy -> idle in one run (r3, 149.54 s) on the final production
+and spec code. Not self-accepted. Source commit: `32560972ccf9d92e007e86553528d9835f02303b` on local `spec` (parent 2d8893d).
+After r3 only `tests/` changed (one unused noqa removed). No push, merge, release, restart, worktree,
+delegation or role clear.
+
+## What was added
+- `spec/test_busy_idle.py` (one case per installed catalogue entry), `spec/status_support.py`.
+- Detector: the production `attention` plugin inside an isolated `agentop serve` (free port, only that
+  plugin on), read from its `state/attention/feed.sock` by a persistent subscription. Hooks and screen
+  rules are production code. Session control: `agentop --data-dir <ws>/.agentop start/send/list/stop`.
+- Mapping: idle = `idle` or `done`; busy = `working`; `input` fails; `unknown` is not initial idle.
+- Docs: `spec/README.md`, `docs/0_12_05_attention.md`.
+
+## Defects found and fixed
+1. Antigravity false idle. agy backgrounds the command, shows `? for shortcuts · 1 task(s)` and a still
+   screen; the feed published `done` before the command ended (r1: 2.3 s early; r2: 2.5 s early).
+   Fix: `AgentCli.busy(screen)`, Antigravity override, attention watcher never turns a screen that shows
+   work into `done`.
+2. Claude 2.1.337 under NO_COLOR: placeholder `Try "…"` has no dim styling, so input readiness read it as
+   a draft (r1 Claude timed out before any prompt). Fix in `claude.py`.
+- Spec defects fixed after retained failures: r1 Antigravity compared whole-second transcript time with a
+  sub-second marker; the first end margin (3 s) let an early `done` pass, so **r2's Antigravity "pass" is
+  not valid proof**. The window now runs to the command's end.
+
+## r3 proof (seconds relative to the command's own start marker; command end = 20.0)
+| CLI / model / version | sent | feed transitions (state source/event @ s) | assistant token | tool call | distinct screens in window |
+|---|---|---|---|---|---|
+| claude / claude-haiku-5-5 / 2.1.337 | -2.3 | idle hook SessionStart @-5.5; working UserPromptSubmit @-1.3; working PreToolUse @0.8; done Stop @22.1 | 20.7 | toolu_01KLUGqjzjDJDqNiFFZ8qSSi | 33 |
+| codex / gpt-6-luna / 0.174.0 | -5.4 | done screen @-8.5 (initial); working screen @-4.1; working UserPromptSubmit @-2.0; working PreToolUse @0.1; done Stop @21.4 | 20.9 | call_eb1d9cf7741b4cacb8fd033860b3fd8a | 31 |
+| antigravity / gemini-4-hydrogen-low / 1.5.24 as catalogued (binary now 1.5.25) | -5.4 | done screen @-8.6 (initial); working screen @-4.3; done screen @27.7 | 19.5 (whole-second record; token on screen 2.4 s after end) | 1:0 | 21 |
+
+- Antigravity stationary screen: 7.0 s with no change inside the command (idle footer, `1 task(s)`);
+  the feed stayed `working`.
+- Codex/Antigravity "initial idle" is screen-derived `done` (startup redraw settled), with an empty input line.
+- Each case also asserts: one completed shell call naming the case's probe script, script ran >= 19.5 s,
+  exact assistant-role token, new idle held 6 s with `since` >= end, same agent PID alive, input empty.
+- One controlled transition per CLI; `since >= end` excludes stale state.
+
+Evidence (observations, hook events, markers, tool command, reply record, screens.txt, service.log):
+`~/.agentop/.spec/b1/r3/run-1_91a_35/pytest/test_busy_idle_{claude,codex,antigravity}_0/`.
+
+## Retained runs
+- r1 `b1/r1/run-arj4ls3k`: codex passed; claude failed (defect 2); antigravity failed (timestamp check; also shows defect 1).
+- r2 `b1/r2/run-txovq9ld`: antigravity only; passed under the too-lax margin (see above).
+- l1 `b1/l1/run-tud7qqfi`: existing lifecycle spec, 3 passed in 60.72 s after the adapter changes.
+- Send matrix not rerun: `input_problem` changes only for the Claude uncoloured placeholder.
+
+## Commands
+`b1` = `~/.agentop/.spec/b1`. `sh b1/run.sh <abs workspace> ["-k antigravity"]` runs the spec runner's own
+environment (`spec_runner._run_pytest`) on `spec/test_busy_idle.py` only, with NO_COLOR=1 and TMPDIR in b1.
+Lifecycle: `sh b1/run-life.sh <abs workspace>`. The normal `agentop spec --target core` also collects it
+(not run as a whole here).
+
+## Regressions
+- Full `tests/`: 962 passed, 1 failed:
+  `test_track.py::test_only_the_coordinator_closes_once_no_task_is_open_and_create_loads_the_folder_again`,
+  which also fails with `src/` stashed (known baseline).
+- The 4 new detector/adapter tests fail without the source fix and pass with it.
+- Final focused set (attention, signals, clear, spec_*): 95 passed. Ruff clean on the new files.
+
+## Cleanup
+Every case recorded `cleanup: clean` (session stopped, service ended, private tmux server killed, marked
+processes reaped, copied auth removed, signal files removed after copying their events into evidence).
+No b1 processes or auth copies remain. Stale tmux socket files remain in the run folders.
+
+## Isolation failures and side effects (please check)
+- **The host's `agy` binary was updated 1.5.24 -> 1.5.25 (mtime 15:35:40) during r1.** The first `serve`
+  ran its startup catalogue refresh; `agy models` ignores AGENTOP_GEMINI_DIR, so it ran against the real
+  `~/.gemini` and agy spawned its updater; real `updater/update_status.json` says "Update successful".
+  r1 and r2 both wrote logs/cache there (cli-20261205_1535*..1538*). Not reverted.
+- Fix in the harness only: it starts `serve` with `cli_models.refresh_in_background` stubbed. r3 added no
+  such log and left the binary's mtime unchanged. The product bug (antigravity `list_models` lacks
+  `--gemini_dir`) is **not fixed**: out of scope, suggest backlog.
+- AGY_CLI_DISABLE_AUTO_UPDATE does not stop agy spawning its updater even in isolated sessions.
+- Unit tests (not the specs) created empty `/tmp/agentop-1000-*` socket folders (product long-path
+  fallback); empty ones newer than this task's start were removed. Two small edit scripts were briefly
+  written in the session scratchpad under /tmp, then deleted.
+
+## Production files (sha256 before vs after, list in b1/prod-before.sha256)
+Unchanged: outer cli_models.json, agentop config, codex auth/config, claude settings/credentials, other listed
+files. Changed: `antigravity-oauth-token` (mtime 15:40:55, matching the hourly refresh logged by the host's
+long-running agy process since Nov 18).
+
+## Limitations
+- An Antigravity background task left running (e.g. a server) now keeps the session `working`.
+- The screen rules depend on current CLI wording.
+- Screen-only idle lags: Antigravity `done` arrived 7.7 s after the command ended.
+- The spec's workspace path must keep the feed socket inside it (asserted).
+
+## Final source hashes
+    e90085fcd0f323f15a17803f68a8590698ccb4e926ed1ee4e462db304bfb75b0  spec/test_busy_idle.py
+    a51c8620c3262ceb57fdfa7a671cc7a95be514250e491cce483f2b71bdddeacc  spec/status_support.py
+    947936e2cd2e078d82e3cef106388b5e2956b1d2c6cedd8b38924c9f01c1af4c  src/agentop/plugins/attention/__init__.py
+    9b0c08e730d927baef9e3c438d3ea68fa34a75dae743854d1fde8469330bf76c  src/agentop/agentclis/base.py
+    7f2aa77716f313a7f9d76763d41a7361b53af3610a245e1edf09af7a115116e3  src/agentop/agentclis/claude.py
+    b6736dd255de7b0712ac86849cc8a092fce53e35f27d387c98a34f59d39fb720  src/agentop/agentclis/antigravity.py
