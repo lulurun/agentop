@@ -187,10 +187,15 @@ class AgentCli:
     def input_mark(self) -> str | None:
         return self.prompt_mark
 
+    def busy(self, screen: str) -> bool:
+        """Whether a plain capture shows work still under way, even if the screen has stopped changing."""
+        lines = [line for line in screen.splitlines() if line.strip()]
+        return any(self.busy_marker in line.lower() for line in lines[-6:])
+
     def input_problem(self, screen: str) -> str | None:
         """Why a capture with escapes doesn't show an idle, empty input line, or None when it does."""
         lines = [line for line in _plain(screen).splitlines() if line.strip()]
-        if any(self.busy_marker in line.lower() for line in lines[-6:]):
+        if AgentCli.busy(self, "\n".join(lines)):
             return "it is busy with a turn"
         draft = _draft(screen, self.input_mark, self.input_tail or self.prompt_tail)
         if draft is None:

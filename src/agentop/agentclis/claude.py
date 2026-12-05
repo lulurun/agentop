@@ -113,6 +113,8 @@ def _initialize_models(stdout: str) -> tuple[tuple[Model, ...], Optional[str]]:
 
 
 _CURSOR_ON_PLACEHOLDER = re.compile(r"\x1b\[7m.\x1b\[0;2m")
+# Under NO_COLOR the placeholder isn't dim at all.
+_UNCOLOURED_PLACEHOLDER = re.compile(r'^(❯\xa0)\x1b\[7mT\x1b\[0mry "[^\n]*"[ \t]*$', re.MULTILINE)
 
 
 class ClaudeAgentCli(AgentCli):
@@ -143,6 +145,7 @@ class ClaudeAgentCli(AgentCli):
 
     def input_problem(self, screen: str) -> str | None:
         # An empty input draws the cursor over the placeholder's first letter, which alone isn't dim.
+        screen = _UNCOLOURED_PLACEHOLDER.sub(r"\1", screen)
         return super().input_problem(_CURSOR_ON_PLACEHOLDER.sub("\x1b[2m", screen))
 
     prompt_mark = "❯"

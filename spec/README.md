@@ -91,6 +91,37 @@ A run takes about 10 minutes. Interrupting it (a signal or an outer timeout)
 skips the case's cleanup and can leave its copied sign-in files in the case
 folder: delete them.
 
+## The busy and idle spec
+
+`test_busy_idle.py` runs one case per installed CLI, with the same catalogue,
+models (first light model, or `AGENTOP_SPEC_MODEL_<TOOL>`), timeouts and
+isolation as the lifecycle spec. It starts its own `agentop serve` on a free
+port with only the `attention` plugin on, and records what that plugin
+publishes on `state/attention/feed.sock`. Session control is the normal CLI;
+no public command shows the status, so the harness reads the socket.
+
+| Meaning | Agentop state |
+|---------|---------------|
+| idle | `idle` (hook: session started), or `done` (turn ended; a screen that went quiet) |
+| busy | `working` |
+| not accepted | `input`; `unknown` as the initial state |
+
+One prompt has the agent run a script that writes a start time, sleeps 20 s and
+writes an end time, then reply with a fresh token. The case needs idle before
+the prompt; `working` from 3 s after the start until the end time, with no gap;
+the token in an assistant record after that; and a new idle that holds for 6 s,
+with the same agent process alive and its input line empty.
+
+Claude and Codex report through hooks once a turn starts. Antigravity, and Codex
+before its first prompt, are read from the screen. `serve` is started without
+its model catalogue refresh, because that runs `agy models` against the real
+`~/.gemini`. The workspace path must be short enough for the feed's socket to
+stay inside it. Agy may still start its own updater, which can replace the
+installed `agy`.
+
+A case's folder holds `evidence.json` (observations, hook events, the script's
+times, the tool call and the reply), `screens.txt` and `service.log`.
+
 ## Writing scenarios
 
 When adding a scenario:

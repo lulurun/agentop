@@ -22,6 +22,7 @@ _TOOL_DIR = "antigravity-cli"
 # Moves agy's whole state folder (its --gemini_dir), which has no variable of its own.
 GEMINI_DIR_ENV = "AGENTOP_GEMINI_DIR"
 _RULE = re.compile(r"[─━]+")
+_RUNNING_TASKS = re.compile(r"· [1-9]\d* task\(s\)")
 # Under NO_COLOR agy draws the input line's mode placeholders unstyled, like typed text.
 _MODE_PLACEHOLDER = re.compile(
     r"^((?:\x1b\[[0-9;]*m)*>(?:\x1b\[[0-9;]*m)*) (?:Auto mode: edits & safe commands auto-approved"
@@ -82,6 +83,11 @@ class AntigravityAgentCli(AgentCli):
     # prompt_mark stays None: agentop never clears agy on its own.
     input_mark = ">"
     input_tail = _RULE
+
+    def busy(self, screen: str) -> bool:
+        # agy backgrounds a long command and shows an idle footer and a still screen until it ends.
+        lines = [line for line in screen.splitlines() if line.strip()]
+        return super().busy(screen) or bool(lines and _RUNNING_TASKS.search(lines[-1]))
 
     def input_problem(self, screen: str) -> str | None:
         # agy draws its placeholder grey rather than dim.
