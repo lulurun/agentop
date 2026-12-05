@@ -27,7 +27,7 @@ __all__ = [
     "Agent", "ClearResult", "Event", "Message", "NotReady", "PastSession", "SessionNotFound", "StartFailed",
     "StartSpec", "State", "Status", "StopResult",
     "add_transcript_archive", "attach_argv", "clear", "current_id", "driver", "get", "history_get",
-    "history_list", "list", "on", "send", "start", "stop", "typing", "update",
+    "history_list", "list", "on", "send", "start", "status", "stop", "typing", "update",
 ]
 
 _list = builtins.list
@@ -380,7 +380,19 @@ def start(spec: StartSpec, *, on_progress: Callable[[str], None] | None = None) 
 
 
 def stop(id: str, **kwargs) -> StopResult:  # noqa: A002
-    return get(id).stop(**kwargs)
+    """Stop a session; one whose agent has already exited has its tmux session ended. Raises SessionNotFound."""
+    try:
+        return get(id).stop(**kwargs)
+    except SessionNotFound:
+        record = records.load(closed=True)["sessions"].get(id)
+        if not (record and record.get("managed") and record.get("tool") and Session.has(id)):
+            raise
+        return AgentInstance(driver(record["tool"]), id).stop()
+
+
+def status(id: str) -> Status:  # noqa: A002
+    """A session's status, without looking for its process: NON_IDLE `unknown` when none is known."""
+    return _status(id)
 
 
 def clear(id: str) -> ClearResult:  # noqa: A002

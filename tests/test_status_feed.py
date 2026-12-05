@@ -58,7 +58,7 @@ def test_dialogue_actor_waits_for_its_feed_and_ignores_input(tmp_path, monkeypat
     import threading
     import time
 
-    from agentop.core.actor import Actor
+    from agentop.plugins.dialogue.actor import Actor
     from agentop.core.feed import serve
     from agentop.core.tmux import CapturePane
 
@@ -67,7 +67,7 @@ def test_dialogue_actor_waits_for_its_feed_and_ignores_input(tmp_path, monkeypat
         from agentop.core.feed import socket_path
 
         path = socket_path(tmp_path)
-        monkeypatch.setattr("agentop.core.actor.state_dir", lambda: tmp_path)
+        monkeypatch.setattr("agentop.core.api.state_dir", lambda: tmp_path)
         monkeypatch.setattr(CapturePane, "scrollback", lambda session: "answer")
         bridge = asyncio.create_task(serve(feed, path))
         try:
@@ -96,7 +96,7 @@ def test_actor_reconnects_after_bridge_restart(tmp_path, monkeypatch):
     import threading
     import time
 
-    from agentop.core.actor import Actor
+    from agentop.plugins.dialogue.actor import Actor
     from agentop.core.feed import serve
     from agentop.core.feed import socket_path
     from agentop.core.tmux import CapturePane
@@ -104,7 +104,7 @@ def test_actor_reconnects_after_bridge_restart(tmp_path, monkeypatch):
     async def run():
         feed = StatusFeed()
         path = socket_path(tmp_path)
-        monkeypatch.setattr("agentop.core.actor.state_dir", lambda: tmp_path)
+        monkeypatch.setattr("agentop.core.api.state_dir", lambda: tmp_path)
         monkeypatch.setattr(CapturePane, "scrollback", lambda session: "answer")
         bridge = asyncio.create_task(serve(feed, path))
         for _ in range(100):

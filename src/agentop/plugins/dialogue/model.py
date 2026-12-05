@@ -8,12 +8,12 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from agentop import paths, projects
+from agentop import core, paths, projects
 from agentop.core import records as registry
-from agentop.core.control import AgentInstance
 from agentop.agentclis import get_agent
 
 from .scenarios.reader import load as load_scenario
+from .actor import Actor
 from .status import DialogueStatus
 
 LOG = logging.getLogger(__name__)
@@ -231,13 +231,28 @@ class DialogueMeta:
             return None
 
 
+class Party:
+    """One of the dialogue's two agents: its session, and the Actor that takes its turns."""
+
+    def __init__(self, agent, session: str, name: str):
+        self.session = session
+        self.actor = Actor(session, name, agent.idle_seconds, send_text=agent.deliver)
+
+    def attach(self, stop_event) -> Party:
+        self.actor.attach(stop_event)
+        return self
+
+    def stop(self) -> None:
+        core.stop(self.session)
+
+
 class Dialogue:
     def __init__(
         self,
         meta: DialogueMeta,
         topic: str,
-        instance_a: AgentInstance,
-        instance_b: AgentInstance,
+        instance_a: Party,
+        instance_b: Party,
         role_a: str,
         role_b: str,
         opening: str | None = None,
@@ -283,8 +298,8 @@ class Dialogue:
 
         agent_a = get_agent(meta.agent_a)
         agent_b = get_agent(meta.agent_b)
-        instance_a = AgentInstance(agent_a, meta.session_a, scenario.name_a)
-        instance_b = AgentInstance(agent_b, meta.session_b, scenario.name_b)
+        instance_a = Party(agent_a, meta.session_a, scenario.name_a)
+        instance_b = Party(agent_b, meta.session_b, scenario.name_b)
 
         return cls(
             meta=meta,

@@ -1,15 +1,13 @@
-"""AgentInstance: a running agent process bound to a tmux session with an Actor."""
+"""Stopping an agent: Ctrl-C, /exit, then its tmux session."""
 
 from __future__ import annotations
 
 import subprocess
-import threading
 import time
 from contextlib import nullcontext
 
 import psutil
 
-from agentop.core.actor import Actor
 from agentop.core.drivers.base import Driver
 from agentop.results import StopResult
 from agentop.core.tmux import Session, StopPane
@@ -23,15 +21,9 @@ _POLL = 0.2
 
 
 class AgentInstance:
-    def __init__(self, agent: Driver, session: str, name: str = ""):
+    def __init__(self, agent: Driver, session: str):
         self.agent = agent
         self.session = session
-        self.actor = Actor(
-            session=session,
-            name=name,
-            idle_seconds=agent.idle_seconds,
-            send_text=agent.deliver,
-        )
 
     def send_command(self, text: str) -> None:
         """Send a raw operational command to the agent process (e.g. /exit)."""
@@ -75,10 +67,6 @@ class AgentInstance:
 
     def agent_running(self) -> bool:
         return agent_running(self.session)
-
-    def attach(self, stop_event: threading.Event) -> AgentInstance:
-        self.actor.attach(stop_event)
-        return self
 
 
 def agent_running(session: str) -> bool:

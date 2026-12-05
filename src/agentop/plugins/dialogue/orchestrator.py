@@ -6,7 +6,7 @@ import logging
 import os
 import threading
 
-from agentop.core.actor import Actor
+from .actor import Actor
 
 from .model import Dialogue, end_note, tell_coordinator
 from .parser import ResponseParser

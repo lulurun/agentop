@@ -153,3 +153,18 @@ def test_agentop_history_lists_only_agentops_ended_sessions(fake_agents, tmp_pat
     cli.cmd_history(argparse.Namespace(**{**vars(args), "json": True}))
     [item] = json.loads(capsys.readouterr().out)
     assert (item["id"], item["conversation_id"]) == ("core-dev", "conv-1")
+
+
+def test_stop_ends_a_session_whose_agent_already_exited(fake_agents, tmp_path):
+    import os
+    import signal
+
+    agent = started(tmp_path)
+    os.kill(agent.pid, signal.SIGKILL)
+    deadline = time.monotonic() + 5
+    while core.list() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert core.list() == [] and Session.has(agent.id)
+    assert core.stop(agent.id).tmux_killed and not Session.has(agent.id)
+    with pytest.raises(core.SessionNotFound):
+        core.stop(agent.id)

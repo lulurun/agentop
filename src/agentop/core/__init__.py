@@ -8,7 +8,7 @@ _API = frozenset({
     "Agent", "ClearResult", "Event", "Message", "NotReady", "PastSession", "SessionNotFound", "StartFailed",
     "StartSpec", "State", "Status", "StopResult",
     "add_transcript_archive", "attach_argv", "clear", "current_id", "driver", "get", "history_get",
-    "history_list", "list", "on", "send", "start", "stop", "typing", "update",
+    "history_list", "list", "on", "send", "start", "status", "stop", "typing", "update",
 })
 
 
