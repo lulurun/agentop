@@ -45,6 +45,11 @@ def pane_target(name: str) -> str:
     return f"={name}:"
 
 
+def attach_argv(name: str, read_only: bool) -> list[str]:
+    """The command that attaches a terminal to a session, as a person or, read-only, as a watcher."""
+    return argv("-u", "attach-session", *(["-f", "read-only,ignore-size"] if read_only else []), "-t", session_target(name))
+
+
 _ERRORS = (subprocess.TimeoutExpired, subprocess.SubprocessError, FileNotFoundError)
 
 

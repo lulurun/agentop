@@ -1,5 +1,5 @@
 """What a tool has besides running: models, one-shot prompts, saved sessions, usage. Each tool's subclass
-extends its core Driver (agentop.core.drivers), which has how it runs and keeps its conversations."""
+extends its Driver (agentop.drivers), which has how it runs and keeps its conversations."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from typing import Optional
 
 from agentop import oneshot
 from agentop.results import SavedSession
-from agentop.core.drivers.base import Driver
+from agentop.core.driver import Driver
 
 TIERS = ("light", "standard", "complex")
 

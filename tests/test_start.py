@@ -30,9 +30,9 @@ def test_cli_can_disable_claude_remote_control(monkeypatch, capsys, cwd):
         def get_sessions(self, with_meta=False):
             return []
 
-        def start(self, tool, working_dir, short_name, params, project):
-            seen.update(tool=tool, cwd=working_dir, name=short_name, params=params, project=project)
-            return SimpleNamespace(name="dev-abc123", pid=123)
+        def start_session(self, project, tool, name, *, work_dir, model, prompt, remote_control):
+            seen.update(tool=tool, cwd=work_dir, name=name, remote_control=remote_control, project=project)
+            return {"id": "dev-abc123", "pid": 123, "tool": tool, "model": None, "work_dir": work_dir, "tmux": "dev-abc123"}
 
     monkeypatch.setattr(cli, "_ops", lambda: FakeOps())
     args = SimpleNamespace(
@@ -44,11 +44,12 @@ def test_cli_can_disable_claude_remote_control(monkeypatch, capsys, cwd):
         model=None,
         untracked=False,
         no_remote_control=True,
+        json=False,
     )
 
     cli.cmd_start(args)
 
-    assert seen["params"] == {"remote_control": False}
+    assert seen["remote_control"] is False
     assert seen["project"] == "alpha"
     assert "Started:  dev-abc123" in capsys.readouterr().out
 

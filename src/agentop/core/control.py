@@ -8,7 +8,7 @@ from contextlib import nullcontext
 
 import psutil
 
-from agentop.core.drivers.base import Driver
+from agentop.core.driver import Driver
 from agentop.results import StopResult
 from agentop.core.tmux import Session, StopPane
 

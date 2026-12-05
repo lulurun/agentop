@@ -154,7 +154,8 @@ def test_the_service_sends_by_name_and_says_why_it_cant(service, monkeypatch):
 def _send_args(**fields):
     import argparse
 
-    return argparse.Namespace(**{"target": "coordinator", "prompt": "done", "no_header": True, "project": "alpha", **fields})
+    return argparse.Namespace(**{"target": "coordinator", "prompt": "done", "no_header": True, "project": "alpha",
+                                 "json": False, **fields})
 
 
 def test_agentop_send_types_directly_not_through_the_service(monkeypatch, capsys):
@@ -162,7 +163,8 @@ def test_agentop_send_types_directly_not_through_the_service(monkeypatch, capsys
 
     monkeypatch.setattr(cli, "_service_api", lambda *a, **k: pytest.fail("asked the service"))
     sent = []
-    monkeypatch.setattr(ops, "send", lambda target, text, project=None, sender=None: sent.append((target, text, project, sender)) or Sent("C-1", "C-1"))
+    monkeypatch.setattr(ops, "send_prompt", lambda target, text, project=None, sender=None:
+                        sent.append((target, text, project, sender)) or {"id": "C-1", "project": project, "display_name": "c"})
     cli.cmd_send(_send_args())
     assert sent == [("coordinator", "done", "alpha", None)]
     assert "Sent to C-1." in capsys.readouterr().out
@@ -175,7 +177,7 @@ def test_agentop_send_reports_a_name_that_means_several(monkeypatch, capsys):
     def several(*a, **k):
         raise OpsError("Several active sessions are called 'dev': dev-1, dev-2", matches=["dev-1", "dev-2"])
 
-    monkeypatch.setattr(ops, "send", several)
+    monkeypatch.setattr(ops, "send_prompt", several)
     with pytest.raises(SystemExit):
         cli.cmd_send(_send_args())
     err = capsys.readouterr().err

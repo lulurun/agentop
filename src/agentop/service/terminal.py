@@ -19,7 +19,7 @@ from anyio import CancelScope
 from fastapi import WebSocket, WebSocketDisconnect
 
 from agentop.core import tmux
-from agentop.core.drivers.base import TypingBusy, typing
+from agentop.core.driver import TypingBusy, typing
 from agentop.core.tmux import Session
 
 LOG = logging.getLogger(__name__)
@@ -159,7 +159,7 @@ async def bridge(ws: WebSocket, tmux_session: str, cols: int, rows: int, read_on
         os.set_blocking(master, False)
         env = {**os.environ, "TERM": "xterm-256color", "COLORTERM": "truecolor"}
         proc = await asyncio.create_subprocess_exec(
-            *tmux.argv("-u", "attach-session", *(["-f", "read-only,ignore-size"] if read_only else []), "-t", tmux.session_target(tmux_session)),
+            *tmux.attach_argv(tmux_session, read_only),
             stdin=slave,
             stdout=slave,
             stderr=slave,

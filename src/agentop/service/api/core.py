@@ -1,0 +1,102 @@
+"""/core: the core operations, the same as the CLI's, each answering what `agentop … --json` prints (docs/0_02_core.md, 8.3).
+
+A session is named by its id or, with ?project=, its name in that project (or <project>/<name>).
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+
+from fastapi import APIRouter, HTTPException
+
+from agentop import ops
+from agentop.core import NotReady, ProjectNotFound, SessionNotFound
+from agentop.results import OpsError, StartFailed
+
+from ..models import (
+    CoreCleared,
+    CoreClosedProject,
+    CoreCreateProject,
+    CoreProject,
+    CoreSendPrompt,
+    CoreSent,
+    CoreSession,
+    CoreSessionState,
+    CoreStartSession,
+    CoreStopped,
+)
+from .context import AUTHED
+
+router = APIRouter(prefix="/core", dependencies=AUTHED)
+
+
+async def _run(op: Callable, *args, **kwargs):
+    """The op in a thread, its errors as HTTP: 404 not found, 409 not now or ambiguous, 400 otherwise."""
+    try:
+        return await asyncio.to_thread(op, *args, **kwargs)
+    except (SessionNotFound, ProjectNotFound) as exc:
+        raise HTTPException(404, {"message": str(exc)}) from exc
+    except StartFailed as exc:
+        raise HTTPException(409, {"message": str(exc), "tmux": exc.name}) from exc
+    except NotReady as exc:
+        raise HTTPException(409, {"message": str(exc)}) from exc
+    except OpsError as exc:
+        raise HTTPException(409 if exc.matches else 400, {"message": str(exc), "matches": exc.matches}) from exc
+
+
+@router.get("/projects", response_model=list[CoreProject])
+async def list_projects():
+    return await _run(ops.list_projects)
+
+
+@router.post("/projects", response_model=CoreProject, status_code=201)
+async def create_project(body: CoreCreateProject):
+    return await _run(ops.create_project, body.name)
+
+
+@router.get("/projects/{name}", response_model=CoreProject)
+async def get_project(name: str):
+    return await _run(ops.get_project, name)
+
+
+@router.post("/projects/{name}/close", response_model=CoreClosedProject)
+async def close_project(name: str):
+    return await _run(ops.close_project, name)
+
+
+@router.get("/projects/{name}/sessions", response_model=list[CoreSession])
+async def project_sessions(name: str):
+    return await _run(ops.project_sessions, name)
+
+
+@router.post("/projects/{name}/sessions", response_model=CoreSession, status_code=201)
+async def start_session(name: str, body: CoreStartSession):
+    """Start a session in the project; answers once the tool's process is up (and its first prompt typed, if given)."""
+    return await _run(ops.start_session, name, body.tool, body.name, work_dir=body.work_dir, model=body.model,
+                      prompt=body.prompt, remote_control=body.remote_control)
+
+
+@router.get("/sessions/{session}", response_model=CoreSession)
+async def get_session(session: str, project: str | None = None):
+    return await _run(ops.get_session, session, project)
+
+
+@router.get("/sessions/{session}/state", response_model=CoreSessionState)
+async def session_state(session: str, project: str | None = None):
+    return await _run(ops.session_state, session, project)
+
+
+@router.post("/sessions/{session}/clear", response_model=CoreCleared)
+async def clear_session(session: str, project: str | None = None):
+    return await _run(ops.clear_session, session, project)
+
+
+@router.post("/sessions/{session}/stop", response_model=CoreStopped)
+async def stop_session(session: str, project: str | None = None):
+    return await _run(ops.stop_session, session, project)
+
+
+@router.post("/sessions/{session}/send", response_model=CoreSent)
+async def send_prompt(session: str, body: CoreSendPrompt, project: str | None = None):
+    return await _run(ops.send_prompt, session, body.prompt, project, sender=body.sender)

@@ -373,26 +373,26 @@ def test_only_the_coordinator_closes_once_no_task_is_open_and_create_loads_the_f
     monkeypatch.setattr(ops, "get_sessions", lambda with_meta=False: live)
     monkeypatch.setattr(ops, "stop", stopped.append)
     monkeypatch.setattr(ops, "stop_detached", lambda name, sessions: stopped.append((name, sessions)))
-    monkeypatch.setattr(sys.modules["agentop.cli"], "_projects_plugin_on", lambda: True)
+    monkeypatch.setattr(sys.modules["agentop.plugins.projects.cli"], "_projects_plugin_on", lambda: True)
     ag(capsys, "project", "remove", "alpha", code=2)
-    ag(capsys, "project", "close", "alpha", "--delete-folder", code=2)
+    ag(capsys, "coordinator", "close-project", "alpha", "--delete-folder", code=2)
 
     # Not from another session, nor from outside one.
     monkeypatch.setattr(ops, "current_session", lambda: ("api-1", "alpha", "api"))
-    _, err = ag(capsys, "project", "close", "alpha", code=1)
+    _, err = ag(capsys, "coordinator", "close-project", "alpha", code=1)
     assert "only alpha's Coordinator closes it" in err
     monkeypatch.setattr(ops, "current_session", lambda: None)
-    ag(capsys, "project", "close", "alpha", code=1)
+    ag(capsys, "coordinator", "close-project", "alpha", code=1)
     as_coordinator(monkeypatch)
 
     # It waits for the running execution, which is closed as usual.
-    _, err = ag(capsys, "project", "close", "alpha", code=1)
+    _, err = ag(capsys, "coordinator", "close-project", "alpha", code=1)
     assert "tasks are open: P1_M2A2-1 (api)" in err
     assert pursuit.close_request(alpha)
     _, err = start(capsys, "new", "M2A1", code=1)
     assert "project close is pending" in err
     report(monkeypatch, capsys, "api", "commands written")
-    _, err = ag(capsys, "project", "close", "alpha", code=1)
+    _, err = ag(capsys, "coordinator", "close-project", "alpha", code=1)
     assert "tasks are open" in err
     ag(capsys, "coordinator", "task", "accept", "api", "--checked", "ran them", "--project", "alpha")
     assert track.find_action(track.load_plan(alpha), 2, 2)["status"] == "done"
@@ -403,7 +403,7 @@ def test_only_the_coordinator_closes_once_no_task_is_open_and_create_loads_the_f
     stopped.clear()
 
     before = snapshot(folder())
-    out, _ = ag(capsys, "project", "close", "alpha", "--note", "shipped the track")
+    out, _ = ag(capsys, "coordinator", "close-project", "alpha", "--note", "shipped the track")
     # Nothing else is stopped; the Coordinator's own session ends last, from a process of its own.
     assert stopped == [("coord-1", live)]
     assert "Closed alpha: marked in track/1/CLOSED.md, and gone from agentop project list." in out
@@ -425,13 +425,13 @@ def test_only_the_coordinator_closes_once_no_task_is_open_and_create_loads_the_f
 
     monkeypatch.setattr(ops, "get_sessions", lambda with_meta=False: [])
     monkeypatch.setattr("agentop.agentclis.installed", lambda agents: [SimpleNamespace(name="claude")])
-    out, _ = ag(capsys, "project", "create", "alpha")
+    out, _ = ag(capsys, "coordinator", "create", "alpha")
     assert f"Project alpha, loaded from its kept folder and marked reopened: {folder()}" in out
     assert sessions.started[-1] == projects.COORDINATOR
     assert sessions.prompts[-1] == coordinator.resume_prompt(projects.get(alpha))
     reloaded = snapshot(folder())
     assert reloaded.pop("track/1/CLOSED.md").decode().splitlines()[-1].endswith(
-        "reopened by the owner, with agentop project create")
+        "reopened by the owner, with agentop coordinator create")
     assert {k: v for k, v in reloaded.items() if k not in (".project/project.json", ".project/events.jsonl")} == {
         k: v for k, v in before.items() if k not in (".project/project.json", ".project/events.jsonl")}
     out, _ = ag(capsys, "coordinator", "status", "--project", "alpha")
@@ -734,10 +734,10 @@ def test_priority_close_survives_status_and_clear_and_drains_normal_decisions(al
     assert track.find_action(plan, 2, 1)["status"] == "done"
     assert track.find_action(plan, 2, 2)["status"] == "planned"
     assert "Not needed for close" in track.execution_path(alpha, 1, 2).read_text()
-    assert "No task is open: run agentop project close alpha now" in cli.status_text(alpha)
+    assert "No task is open: run agentop coordinator close-project alpha now" in cli.status_text(alpha)
     stopped = []
     monkeypatch.setattr(ops, "stop_detached", lambda *args: stopped.append(projects.get(alpha)))
-    ag(capsys, "project", "close", "alpha")
+    ag(capsys, "coordinator", "close-project", "alpha")
     assert stopped == [None]
     assert (folder() / "track/1/PLAN.md").is_file()
 

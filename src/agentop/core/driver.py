@@ -1,4 +1,7 @@
-"""What every agent tool does while one runs in tmux, and how it keeps its conversations; one subclass per tool."""
+"""The Driver interface: what every agent CLI does while it runs in tmux, and how it keeps its conversations.
+
+Its defaults are here; each CLI's own is in agentop.drivers, which registers them.
+"""
 
 from __future__ import annotations
 
@@ -370,3 +373,19 @@ class Driver:
         """
         return None
 
+
+
+_registered: dict[str, Driver] = {}
+
+
+def register(*drivers: Driver) -> None:
+    """Make these the drivers the core uses for their tools, replacing any registered before."""
+    _registered.update({d.name: d for d in drivers})
+
+
+def get(name: str) -> Driver | None:
+    return _registered.get(name)
+
+
+def registered() -> list[Driver]:
+    return list(_registered.values())

@@ -12,7 +12,7 @@ from agentop.agentclis import usage
 from agentop.agentclis.base import AgentCli, CliRunner, Model, ModelList, files_under, infer_tier, tail_records
 from agentop.core.conversation import epoch, json_lines
 from agentop.results import SavedSession, saved_session
-from agentop.core.drivers.claude import ClaudeDriver, _sum_usage
+from agentop.drivers.claude import ClaudeDriver, _sum_usage
 
 
 def _initialize_models(stdout: str) -> tuple[tuple[Model, ...], Optional[str]]:

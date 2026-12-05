@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 import zstandard
 
 if TYPE_CHECKING:
-    from agentop.core.drivers.base import Driver
+    from agentop.core.driver import Driver
 
 
 @dataclass

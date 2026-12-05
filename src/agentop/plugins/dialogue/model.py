@@ -8,7 +8,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from agentop import core, paths, projects
+from agentop import paths, projects
+from agentop.core import Sessions
 from agentop.core import records as registry
 from agentop.agentclis import get_agent
 
@@ -243,7 +244,7 @@ class Party:
         return self
 
     def stop(self) -> None:
-        core.stop(self.session)
+        Sessions.stop(self.session)
 
 
 class Dialogue:

@@ -10,7 +10,7 @@ from typing import Optional
 from agentop import oneshot
 from agentop.agentclis.base import AgentCli, CliRunner, Model, ModelList, infer_tier
 from agentop.results import SavedSession, saved_session
-from agentop.core.drivers.antigravity import _TRANSCRIPT, _USER_INPUT_RE, AntigravityDriver
+from agentop.drivers.antigravity import _TRANSCRIPT, _USER_INPUT_RE, AntigravityDriver
 
 
 class AntigravityAgentCli(AntigravityDriver, AgentCli):

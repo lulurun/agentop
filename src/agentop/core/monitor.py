@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from agentop.core import drivers, tmux
+from agentop.core import driver as drivers, tmux
 from agentop.core import hooks as signals
 
 QUIET_SECONDS = 4.0

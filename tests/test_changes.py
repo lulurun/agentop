@@ -229,11 +229,11 @@ def test_the_viewer_diffs_a_file_in_a_nested_repository(client):
 
 
 def test_a_project_folder_work_dir_hides_its_records(tmp_path, monkeypatch):
-    from agentop import projects
+    from agentop.core import Projects
     from agentop.service.plugins import PluginAPI
 
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path / "home"))
-    folder = projects.create("alpha", "projects").dir()
+    folder = Projects.create("alpha", owner="projects").dir
     (folder / "notes.md").write_text("hi")
     assert PluginAPI.inside(folder, "notes.md") == (folder / "notes.md").resolve()
     with pytest.raises(files.OutsideRoot):

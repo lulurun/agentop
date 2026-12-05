@@ -14,7 +14,7 @@ from typing import Optional
 
 import psutil
 
-from agentop.core.drivers.base import Driver
+from agentop.core.driver import Driver
 from agentop.core.conversation import TRANSCRIPT, Message, Reader, epoch, json_lines
 
 _TOOL_DIR = "antigravity-cli"

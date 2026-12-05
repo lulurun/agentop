@@ -7,7 +7,7 @@ import pytest
 
 from agentop import agentclis
 from agentop.core import tmux
-from agentop.core.drivers.base import recent_owner_input, typing
+from agentop.core.driver import recent_owner_input, typing
 from agentop.service import terminal
 from agentop.core.tmux import CapturePane, PasteError, PromptDeferred, Session
 

@@ -1112,7 +1112,7 @@ def mark(project: str, event: str, by: str, note: str = "") -> Path:
         with open(path, "a") as f:
             f.write(line + "\n")
     else:
-        path.write_text(f"# Closed\n\nWritten by agentop project close and create; the last line says which it is now.\n\n{line}\n")
+        path.write_text(f"# Closed\n\nWritten by agentop coordinator close-project and create; the last line says which it is now.\n\n{line}\n")
     return path
 
 

@@ -109,15 +109,25 @@ def register_cli(cli) -> None:
     top = cli.command(
         "coordinator",
         lambda args: run_coordinator(args, top),
-        help="A Projects Coordinator's commands: direction, plan, milestone, note, task, yield, review, status",
+        help="A Projects Coordinator's commands: create, direction, plan, milestone, note, task, yield, review, status, close-project",
         description="The Coordinator's record is track/<N>/ in the project folder: DIRECTION.md, PLAN.md and "
         "EXECUTION_M<m>.md. These commands write it; files of older directions are never written.",
     )
     common = _common()
     sub = top.add_subparsers(dest="coordinator_command", metavar="<subcommand>")
 
-    closing = sub.add_parser("close", parents=[common], help="Prioritize closing: drain existing tasks, then project close")
+    create = sub.add_parser(
+        "create", help="Make a Projects project, or load a closed one's kept folder, and start its Coordinator"
+    )
+    create.add_argument("name")
+    closing = sub.add_parser("close", parents=[common], help="Prioritize closing: drain existing tasks, then close-project")
     closing.add_argument("--note", default="", help="Why the owner asked to close")
+    close_project = sub.add_parser(
+        "close-project",
+        help="Run by a project's Coordinator once no task is open: mark it closed in track/, drop it from the list, end this session",
+    )
+    close_project.add_argument("name")
+    close_project.add_argument("--note", help="One line for the mark, e.g. what it ended with")
 
     direction = sub.add_parser("direction", help="The project's direction: change, new, add, show")
     dsub = direction.add_subparsers(dest="direction_command", metavar="<subcommand>")
@@ -766,6 +776,88 @@ def coordinator_status(args, project: str) -> None:
     print(status_text(project))
 
 
+def _ops_module():
+    from agentop import ops
+
+    return ops
+
+
+def _projects_plugin_on() -> bool:
+    from agentop import paths
+    from agentop.plugin_manifest import ManifestError, is_enabled, plugin_folders, plugin_roots, read_flags, read_manifest
+
+    for folder in plugin_folders(plugin_roots()):
+        try:
+            manifest = read_manifest(folder)
+        except ManifestError:
+            continue
+        if manifest.id == "projects":
+            return is_enabled(manifest, read_flags(paths.state_dir() / "plugins.json") or {})
+    return False
+
+
+def coordinator_create(args):
+    from agentop import agentclis, coordinator, projects
+    from agentop.plugins.projects.texts import INSTRUCTIONS, WELCOME
+    from agentop.results import OpsError
+
+    if not _projects_plugin_on():
+        print("Error: the Projects plugin is off. Turn it on in Status → Plugins", file=sys.stderr)
+        sys.exit(1)
+    kept = projects.kept(args.name)
+    try:
+        found = projects.create(args.name, "projects", WELCOME, INSTRUCTIONS)
+    except projects.ProjectError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
+    if kept:
+        reopened = track.reopen(args.name, "the owner, with agentop coordinator create")
+        print(f"Project {args.name}, loaded from its kept folder{' and marked reopened' if reopened else ''}: {found['folder']}")
+    else:
+        print(f"Project {args.name}: {found['folder']}")
+    print("Starting its Coordinator …")
+    try:
+        name = coordinator.start_now(found, [a.name for a in agentclis.installed(agentclis.AGENTS)])
+    except OpsError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
+    if name is None:
+        print("Error: no agent tool is installed", file=sys.stderr)
+        sys.exit(1)
+    print(f"  Attach: tmux attach-session -t {name}")
+
+
+def coordinator_close_project(args):
+    from agentop import projects
+
+    found = projects.get(args.name)
+    if found is None or found.get("owner") != "projects":
+        print(f"Error: no project called {args.name} (only the Projects plugin's are closed here)", file=sys.stderr)
+        sys.exit(1)
+    here = _ops_module().current_session()
+    if not here or here[1] != args.name or here[2] != projects.COORDINATOR:
+        print(f"Error: only {args.name}'s Coordinator closes it: ask it there", file=sys.stderr)
+        sys.exit(1)
+    pursuit.request_close(args.name, args.note or "")
+    with pursuit._locked(args.name):
+        tasks = pursuit.open_tasks(args.name)
+        if tasks:
+            print(f"Error: tasks are open: {track.task_names(tasks)}. Wait for their reports and accept or fail each "
+                  "as usual, then close", file=sys.stderr)
+            sys.exit(1)
+        marked = track.mark(args.name, "closed", f"`{here[2]}` of {here[1]}", args.note or "")
+        # Read before the entry goes: a closed project's sessions are no longer listed.
+        live = _ops_module().get_sessions(with_meta=False)
+        projects.close(args.name)
+        pursuit.log(args.name, "close.complete")
+    print(f"Closed {args.name}: marked in {marked.relative_to(projects.folder(args.name))}, and gone from agentop project list.")
+    print(f"Its folder, files and other sessions are kept as they are: {found['folder']}")
+    print(f"  agentop coordinator create {args.name} loads it again.")
+    # Last, and from a process of its own: it ends the session this command runs in.
+    print("Closing this session now.", flush=True)
+    _ops_module().stop_detached(here[0], live)
+
+
 def run_coordinator(args, parser) -> None:
     command = getattr(args, "coordinator_command", None)
     if not command:
@@ -776,6 +868,12 @@ def run_coordinator(args, parser) -> None:
         return
     if command == "review":
         run_review(args)
+        return
+    if command == "create":
+        coordinator_create(args)
+        return
+    if command == "close-project":
+        coordinator_close_project(args)
         return
     if command == "task":
         if not getattr(args, "task_command", None):

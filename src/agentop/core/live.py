@@ -7,7 +7,7 @@ import time
 
 import psutil
 
-from agentop.core import drivers, tmux
+from agentop.core import driver as drivers, tmux
 
 PANE_FORMAT = "#{session_name}|#{window_name}|#{pane_index}|#{pane_pid}"
 
@@ -42,7 +42,7 @@ def _agent_in(pid: int) -> tuple[psutil.Process, str] | None:
             name, cmdline = proc.name(), " ".join(proc.cmdline())
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             continue
-        for driver in drivers.all():
+        for driver in drivers.registered():
             if driver.matches(name, cmdline):
                 return proc, driver.name
     return None

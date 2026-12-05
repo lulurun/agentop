@@ -10,7 +10,7 @@ import psutil
 
 from agentop import agentclis, projects
 from agentop.core.control import foreground as _foreground
-from agentop.core.drivers.base import TypingBusy, recent_owner_input, typing
+from agentop.core.driver import TypingBusy, recent_owner_input, typing
 from agentop.plugins.projects import pursuit, track, wake
 from agentop.prompt import UNSAFE_CONTROL
 from agentop.core.tmux import PasteError, PromptPane

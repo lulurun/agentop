@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from agentop import agentclis
-from agentop.core import drivers, tmux
+from agentop.core import driver as drivers, tmux
 from agentop.agentclis.base import AgentCli
 
 
@@ -65,7 +65,7 @@ def private_agentop_home(tmp_path_factory, monkeypatch):
 def drivers_follow_agents(monkeypatch):
     """Tests swap agentclis.AGENTS for fakes; the core looks tools up in drivers, so it must see the same ones."""
     monkeypatch.setattr(drivers, "get", agentclis.get_agent)
-    monkeypatch.setattr(drivers, "all", lambda: list(agentclis.AGENTS))
+    monkeypatch.setattr(drivers, "registered", lambda: list(agentclis.AGENTS))
 
 
 @pytest.fixture(autouse=True)

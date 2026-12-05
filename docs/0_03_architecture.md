@@ -93,7 +93,7 @@ Everything described here is the **core**: always loaded, never switched off. Ne
 
 ## 2 Agent layer
 
-`agentclis/` and `core/drivers/` are the one place for the differences between the agent tools. Each tool has a `Driver` in the core, for what differs while one runs (launching, typing, clearing, reading its status and transcripts), and a module in `agentclis/`, whose `AgentCli` subclass extends that Driver with the rest (models, one-shot prompts, quota, session metadata, the Memory archive). Both are the same object: `agentclis` registers its `AgentCli`s as the core's drivers. The rest of agentop asks a tool's `AgentCli` (`get_agent(name)`) and never names a tool itself: a new tool is a new module, and a change in how a tool works is a change to its module only.
+`agentclis/` and `drivers/` are the one place for the differences between the agent tools. Each tool has a `Driver` in `drivers/`, implementing the core's interface (`core/driver.py`), for what differs while one runs (launching, typing, clearing, reading its status and transcripts), and a module in `agentclis/`, whose `AgentCli` subclass extends that Driver with the rest (models, one-shot prompts, quota, session metadata, the Memory archive). Both are the same object: `agentclis` registers its `AgentCli`s as the core's drivers. The rest of agentop asks a tool's `AgentCli` (`get_agent(name)`) and never names a tool itself: a new tool is a new module, and a change in how a tool works is a change to its module only.
 
 ### 2.1 AgentCli (`agentclis/base.py`)
 

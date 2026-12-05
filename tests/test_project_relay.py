@@ -17,7 +17,7 @@ from test_request_usage import claude_message, codex_count
 from agentop import agentclis, cli, coordinator, ops, paths, projects
 from agentop.core import records as registry, hooks as signals
 from agentop.agentclis.base import AgentCli, QuotaWindow
-from agentop.core.drivers.base import typing
+from agentop.core.driver import typing
 from agentop.plugins.projects import progress, pursuit, track
 from agentop.results import OpsError, StartResult, StopResult
 from agentop.core.feed import SessionStatus
@@ -317,7 +317,9 @@ def test_service_discovers_and_enables_the_cli_only_plugin(local, monkeypatch):
 
 
 def test_legacy_cannot_claim_a_relay_project_while_its_record_is_being_written(local, monkeypatch):
-    write = projects.write_json_atomic
+    from agentop.core import projects as core_projects
+
+    write = core_projects.write_json_atomic
     ready, finish, legacy_started = Event(), Event(), Event()
 
     def write_when_released(path, record):
@@ -330,7 +332,7 @@ def test_legacy_cannot_claim_a_relay_project_while_its_record_is_being_written(l
         legacy_started.set()
         return projects.create("pilot", "projects")
 
-    monkeypatch.setattr(projects, "write_json_atomic", write_when_released)
+    monkeypatch.setattr(core_projects, "write_json_atomic", write_when_released)
     with ThreadPoolExecutor(max_workers=2) as pool:
         relay = pool.submit(projects.create, "pilot", projects.RELAY, fresh=True)
         try:

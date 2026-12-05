@@ -7,7 +7,7 @@ import threading
 import time
 from collections.abc import Callable
 
-from agentop import core
+from agentop.core import Sessions, SessionState
 from agentop.core.tmux import CapturePane
 
 LOG = logging.getLogger(__name__)
@@ -66,8 +66,8 @@ class Actor:
     def _receive_status(self) -> str | None:
         deadline = time.monotonic() + _TIMEOUT
         while not self._stop.is_set() and time.monotonic() < deadline:
-            status = core.status(self.session)
-            if status.state == core.State.IDLE and status.since >= self._before_send:
+            state = Sessions.state_info(self.session)
+            if state.state == SessionState.IDLE and state.since >= self._before_send:
                 return CapturePane.scrollback(self.session)
             self._stop.wait(_STATUS_POLL)
         return None

@@ -116,10 +116,35 @@ def _tracked_coordinator(project: str) -> bool:
     return bool(here and here[1] == project and here[2] == projects.COORDINATOR and found and found.get("owner") == "projects")
 
 
-def cmd_start(args):
-    from agentop import agentclis
+def _fail(exc) -> None:
+    """Print an OpsError the way every core command does, and exit 1."""
+    from agentop.core import SessionNotFound
+    from agentop.results import StartFailed
 
-    cwd = os.path.expanduser(args.cwd)
+    print(f"Error: {exc}", file=sys.stderr)
+    if isinstance(exc, StartFailed) and exc.name:
+        print(f"The tmux session was kept: tmux attach-session -t {exc.name}", file=sys.stderr)
+    elif isinstance(exc, SessionNotFound):
+        print("Run 'agentop list' to see the active sessions.", file=sys.stderr)
+    sys.exit(1)
+
+
+def _run(args, op, *op_args, **op_kwargs):
+    """Call a core operation; with --json print what it returned, as the API's /core route answers. Exits 1 on OpsError."""
+    from agentop.results import OpsError
+
+    try:
+        result = op(*op_args, **op_kwargs)
+    except OpsError as exc:
+        _fail(exc)
+    if getattr(args, "json", False):
+        print(json.dumps(result, indent=2, default=str))
+        return None
+    return result
+
+
+def cmd_start(args):
+    cwd = os.path.expanduser(args.cwd) if args.cwd else None
     project = _own_project(args)
     if _tracked_coordinator(project):
         from agentop.plugins.projects import pursuit
@@ -136,58 +161,34 @@ def cmd_start(args):
         sys.exit(1)
     if args.prompt == "-":
         args.prompt = sys.stdin.read()
-    params = {}
-    if args.model:
-        try:
-            params["model"] = agentclis.get_agent(args.tool).model_id(args.model)
-        except ValueError as exc:
-            print(f"Error: {exc}", file=sys.stderr)
-            sys.exit(1)
-    print(f"Starting {args.tool} session '{args.session_name}' in {cwd}, project {project} …")
-    from agentop.results import OpsError, StartFailed
-
-    try:
-        taken = [
-            s for s in _ops().get_sessions(with_meta=False)
-            if s.get("project") == project and s.get("display_name", "").lower() == args.session_name.lower()
-        ]
-        if taken:
-            raise OpsError(f"A session called {args.session_name} is already in {project}. Pick another name")
-        if args.no_remote_control:
-            params["remote_control"] = False
-        result = _ops().start(args.tool, cwd, args.session_name, params, project=project)
-    except OpsError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        if isinstance(exc, StartFailed) and exc.name:
-            print(f"The tmux session was kept: tmux attach-session -t {exc.name}", file=sys.stderr)
-        sys.exit(1)
-    name = result.name
+    if not args.json:
+        print(f"Starting {args.tool} session '{args.session_name}' in {cwd or 'the project folder'}, project {project} …")
+        if args.prompt:
+            print("It gets its first prompt once it is up …")
+    started = _run(args, _ops().start_session, project, args.tool, args.session_name, work_dir=cwd, model=args.model,
+                   prompt=args.prompt, remote_control=not args.no_remote_control)
     if args.untracked and _tracked_coordinator(project):
         from agentop.plugins.projects import pursuit
 
         pursuit.log(project, "start.untracked", session=args.session_name)
-    if args.prompt:
-        print("Typing in the first prompt once it is up …")
-        try:
-            _ops().first_prompt(name, args.prompt)
-        except OpsError as exc:
-            print(f"Error: {exc}", file=sys.stderr)
-    print(f"Started:  {name}")
-    print(f"  PID:    {result.pid}")
-    print(f"  Tool:   {args.tool}")
-    if "model" in params:
-        print(f"  Model:  {params['model']}")
-    print(f"  CWD:    {cwd}")
-    print(f"  Attach: tmux attach-session -t {name}")
+    if started is None:
+        return
+    print(f"Started:  {started['id']}")
+    print(f"  PID:    {started['pid']}")
+    print(f"  Tool:   {started['tool']}")
+    if started["model"]:
+        print(f"  Model:  {started['model']}")
+    print(f"  CWD:    {started['work_dir']}")
+    print(f"  Attach: tmux attach-session -t {started['tmux']}")
 
 
 def cmd_history(args):
     from dataclasses import asdict
     from datetime import datetime
 
-    from agentop import core
+    from agentop.core import Sessions
 
-    sessions = core.history_list(project=args.project or None, tool=args.tool or None)[: args.limit]
+    sessions = Sessions.list_past(project=args.project or None, tool=args.tool or None)[: args.limit]
 
     if args.json:
         print(json.dumps([asdict(s) for s in sessions], indent=2, default=str))
@@ -208,193 +209,127 @@ def cmd_history(args):
         print(col.format(name[:24], s.tool, title, last, _shorten(s.work_dir)))
 
 
-def cmd_stop(args):
-    from agentop.results import OpsError
+def _session_line(info: dict) -> str:
+    return f"{info['project']}/{info['display_name']}"
 
-    try:
-        found = _ops().find_session(args.name, project=_own_project(args))
-        result = _ops().stop(found["name"])
-    except OpsError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        if "not found" in str(exc).lower():
-            print("Run 'agentop list' to see available sessions.", file=sys.stderr)
-        sys.exit(1)
-    print(f"Stopping '{args.name}' …")
-    if result.sent_exit:
+
+def cmd_show(args):
+    found = _run(args, _ops().get_session, args.session, _own_project(args))
+    if found is None:
+        return
+    print(f"Session:  {_session_line(found)}  ({found['id']})")
+    print(f"  Tool:   {found['tool']}{' (' + found['model'] + ')' if found['model'] else ''}")
+    print(f"  PID:    {found['pid'] or '—'}")
+    print(f"  CWD:    {found['work_dir']}")
+    if found["description"]:
+        print(f"  About:  {found['description']}")
+    if found["readonly"]:
+        print("  Read-only: people only watch it")
+    print(f"  Attach: tmux attach-session -t {found['tmux']}")
+
+
+def cmd_state(args):
+    from datetime import datetime
+
+    found = _run(args, _ops().session_state, args.session, _own_project(args))
+    if found is None:
+        return
+    since = datetime.fromtimestamp(found["since"]).strftime("%H:%M:%S") if found["since"] else "—"
+    print(f"{found['state']} since {since} ({found['detail'] or found['state']}, from {found['source']})")
+
+
+def cmd_stop(args):
+    if not args.json:
+        print(f"Stopping '{args.name}' …")
+    result = _run(args, _ops().stop_session, args.name, _own_project(args))
+    if result is None:
+        return
+    if result["detached"]:
+        print("  Stopping this session from a process of its own.")
+        return
+    if result["sent_exit"]:
         print("  Sent /exit to agent.")
-    if result.forced:
+    if result["forced"]:
         print("  The agent didn't exit in time, so its tmux session was killed.")
-    elif result.tmux_killed:
+    elif result["tmux_killed"]:
         print("  Tmux session killed.")
     print("Done.")
 
 
 def cmd_clear(args):
-    from agentop.results import OpsError
-
-    try:
-        cleared = _ops().clear(args.name, project=_own_project(args))
-    except OpsError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        if not exc.matches and "don't see" in str(exc):
-            print("Run 'agentop list' to see the active sessions.", file=sys.stderr)
-        sys.exit(1)
-    print(f"Sent the clear command to {cleared.name}.")
+    cleared = _run(args, _ops().clear_session, args.name, _own_project(args))
+    if cleared is not None:
+        print(f"Sent the clear command to {cleared['id']}.")
 
 
 def cmd_send(args):
     text = sys.stdin.read() if args.prompt in (None, "-") else args.prompt
-    from agentop.core.tmux import Session
+    from agentop import projects
+    from agentop.core import Sessions
 
     here = _ops().current_session()
-    sender = None if args.no_header else (f"{here[1]}/{here[2]}" if here else Session.current())
-    from agentop import projects
-    from agentop.results import OpsError
-
+    sender = None if args.no_header else (f"{here[1]}/{here[2]}" if here else Sessions.current_id())
     project = _own_project(args)
     found = projects.get(project) if project and args.target == projects.COORDINATOR else None
     if found and found.get("owner") == "projects":
         from agentop.plugins.projects import pursuit
 
         text = pursuit.wake_note(project) + text
-    try:
-        # Not through the service: the typing lock already keeps this from interleaving with the Input bar's prompts.
-        sent = _ops().send(args.target, text, project=project, sender=sender)
-    except OpsError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        if not exc.matches:
-            print("Run 'agentop list' to see the active sessions.", file=sys.stderr)
-        sys.exit(1)
-    print(f"Sent to {sent.name}.")
-    print(f"  Watch:  tmux attach-session -t {sent.tmux}")
+    # Not through the service: the typing lock already keeps this from interleaving with the Input bar's prompts.
+    sent = _run(args, _ops().send_prompt, args.target, text, project, sender=sender)
+    if sent is not None:
+        print(f"Sent to {sent['id']}.")
+        print(f"  Watch:  tmux attach-session -t {sent['id']}")
+
+
+def _project_line(info: dict) -> str:
+    return f"{info['name']} ({info['owner'] or '—'}): {_shorten(info['dir'])}"
 
 
 def cmd_project_list(args):
-    from agentop import projects
-
-    found = projects.list_projects()
-    if args.json:
-        print(json.dumps(found, indent=2))
+    found = _run(args, _ops().list_projects)
+    if found is None:
         return
     live = _ops().get_sessions(with_meta=False)
-    col = "{:<40} {:<10} {:<9} {}"
+    col = "{:<40} {:<14} {:<9} {}"
     print(col.format("PROJECT", "OWNER", "SESSIONS", "FOLDER"))
     for p in found:
         count = sum(1 for s in live if s.get("project") == p["name"])
-        print(col.format(p["name"], p.get("owner") or "—", count, _shorten(p["folder"])))
-
-
-def _projects_plugin_on() -> bool:
-    from agentop import paths
-    from agentop.plugin_manifest import ManifestError, is_enabled, plugin_folders, plugin_roots, read_flags, read_manifest
-
-    for folder in plugin_folders(plugin_roots()):
-        try:
-            manifest = read_manifest(folder)
-        except ManifestError:
-            continue
-        if manifest.id == "projects":
-            return is_enabled(manifest, read_flags(paths.state_dir() / "plugins.json") or {})
-    return False
-
-
-def cmd_project_create(args):
-    from agentop import agentclis, coordinator, projects
-    from agentop.plugins.projects.texts import INSTRUCTIONS, WELCOME
-    from agentop.results import OpsError
-
-    if not _projects_plugin_on():
-        print("Error: the Projects plugin is off. Turn it on in Status → Plugins", file=sys.stderr)
-        sys.exit(1)
-    from agentop.plugins.projects import track
-
-    kept = projects.kept(args.name)
-    try:
-        found = projects.create(args.name, "projects", WELCOME, INSTRUCTIONS)
-    except projects.ProjectError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        sys.exit(1)
-    if kept:
-        reopened = track.reopen(args.name, "the owner, with agentop project create")
-        print(f"Project {args.name}, loaded from its kept folder{' and marked reopened' if reopened else ''}: {found['folder']}")
-    else:
-        print(f"Project {args.name}: {found['folder']}")
-    print("Starting its Coordinator …")
-    try:
-        name = coordinator.start_now(found, [a.name for a in agentclis.installed(agentclis.AGENTS)])
-    except OpsError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        sys.exit(1)
-    if name is None:
-        print("Error: no agent tool is installed", file=sys.stderr)
-        sys.exit(1)
-    print(f"  Attach: tmux attach-session -t {name}")
-
-
-def cmd_project_close(args):
-    from agentop import projects
-    from agentop.plugins.projects import pursuit, track
-
-    found = projects.get(args.name)
-    if found is None or found.get("owner") != "projects":
-        print(f"Error: no project called {args.name} (only the Projects plugin's are closed here)", file=sys.stderr)
-        sys.exit(1)
-    here = _ops().current_session()
-    if not here or here[1] != args.name or here[2] != projects.COORDINATOR:
-        print(f"Error: only {args.name}'s Coordinator closes it: ask it there", file=sys.stderr)
-        sys.exit(1)
-    pursuit.request_close(args.name, args.note or "")
-    with pursuit._locked(args.name):
-        tasks = pursuit.open_tasks(args.name)
-        if tasks:
-            print(f"Error: tasks are open: {track.task_names(tasks)}. Wait for their reports and accept or fail each "
-                  "as usual, then close", file=sys.stderr)
-            sys.exit(1)
-        marked = track.mark(args.name, "closed", f"`{here[2]}` of {here[1]}", args.note or "")
-        # Read before the entry goes: a closed project's sessions are no longer listed.
-        live = _ops().get_sessions(with_meta=False)
-        projects.close(args.name)
-        pursuit.log(args.name, "close.complete")
-    print(f"Closed {args.name}: marked in {marked.relative_to(projects.folder(args.name))}, and gone from agentop project list.")
-    print(f"Its folder, files and other sessions are kept as they are: {found['folder']}")
-    print(f"  agentop project create {args.name} loads it again.")
-    # Last, and from a process of its own: it ends the session this command runs in.
-    print("Closing this session now.", flush=True)
-    _ops().stop_detached(here[0], live)
+        print(col.format(p["name"], p["owner"] or "—", count, _shorten(p["dir"])))
 
 
 def cmd_project_show(args):
-    from agentop import projects
-    from agentop.core import records as registry
-
-    name = args.name or (_ops().current_session() or (None, "default"))[1]
-    found = projects.get(name)
+    found = _run(args, _ops().get_project, args.name or _own_project(args))
     if found is None:
-        print(f"Error: no project called {name}", file=sys.stderr)
-        sys.exit(1)
-    live = {s["name"]: s for s in _ops().get_sessions(with_meta=False)}
-    records = {k: v for k, v in registry.load()["sessions"].items() if v.get("project") == name}
-    sessions = [
-        {
-            "name": r.get("display_name") or k,
-            "tmux": k,
-            "tool": r.get("tool"),
-            "cwd": r.get("cwd") or "",
-            "running": k in live,
-            "readonly": bool(r.get("readonly")),
-        }
-        for k, r in records.items()
-        if k in live or not r.get("ended_at")
-    ]
-    if args.json:
-        print(json.dumps({**found, "sessions": sessions}, indent=2))
         return
-    print(f"Project: {name} ({found.get('owner')})")
-    print(f"Folder:  {found['folder']}")
-    for s in sessions:
-        state = "running" if s["running"] else "stopped"
+    print(f"Project: {found['name']} ({found['owner'] or '—'})")
+    print(f"Folder:  {found['dir']}")
+
+
+def cmd_project_sessions(args):
+    found = _run(args, _ops().project_sessions, args.name or _own_project(args))
+    if found is None:
+        return
+    if not found:
+        print("No running sessions.")
+    for s in found:
         extra = ", read-only" if s["readonly"] else ""
-        print(f"  {s['name']:<24} {s['tool'] or '?':<12} {state}{extra}  {_shorten(s['cwd'])}")
+        print(f"  {s['display_name']:<24} {s['tool']:<12} {s['id']}{extra}  {_shorten(s['work_dir'])}")
+
+
+def cmd_project_create(args):
+    found = _run(args, _ops().create_project, args.name)
+    if found is not None:
+        print(f"Project {found['name']}: {found['dir']}")
+
+
+def cmd_project_close(args):
+    closed = _run(args, _ops().close_project, args.name)
+    if closed is None:
+        return
+    print(f"Closed {closed['name']}; its folder is kept: {closed['dir']}")
+    for stopped in closed["stopped"]:
+        print(f"  Stopped {stopped}")
 
 
 # ---------------------------------------------------------------------------
@@ -721,7 +656,7 @@ def main():
     )
     p_start.add_argument("session_name", type=_session_name_type, help="Session name (max 31 chars)")
     p_start.add_argument("--tool", required=True, choices=agentclis.names())
-    p_start.add_argument("--cwd", default=os.path.expanduser("~"), help="Working directory (default: home directory)")
+    p_start.add_argument("--cwd", help="Working directory (default: the project's folder)")
     p_start.add_argument("--project", help="The project to start it in (default: this session's, else default)")
     p_start.add_argument("--model", help='Its model by name or ID (default: the tool\'s own), such as "Opus 5.5" or "GPT-6.2-Sol"')
     p_start.add_argument("--prompt", help="Its first prompt, typed in once it is up, after a line about its project; '-' reads it from stdin")
@@ -731,6 +666,7 @@ def main():
         action="store_true",
         help="Do not expose a Claude session through claude.ai remote control",
     )
+    p_start.add_argument("--json", action="store_true", help="Print the started session's info as JSON")
 
     # history
     p_history = sub.add_parser(
@@ -746,6 +682,20 @@ def main():
     p_history.add_argument("--tool", choices=agentclis.names(), help="Filter by tool")
     p_history.add_argument("--limit", type=int, default=50, help="Maximum number of results (default: 50)")
 
+    # show, state
+    p_show = sub.add_parser("show", help="A running session's info: its project, tool, model, folder, process")
+    p_show.add_argument("session", help="Session name in this project, <project>/<name>, or its id")
+    p_show.add_argument("--project", help="The project to look the name up in (default: this session's, else default)")
+    p_show.add_argument("--json", action="store_true")
+    p_state = sub.add_parser(
+        "state", help="Whether a running session is IDLE or NON_IDLE, and since when",
+        description="IDLE: ready for a prompt. NON_IDLE: starting, working, or waiting on a question or permission.\n"
+        "Status comes from the service's monitor: without the service running, it is NON_IDLE (unknown).",
+    )
+    p_state.add_argument("session", help="Session name in this project, <project>/<name>, or its id")
+    p_state.add_argument("--project", help="The project to look the name up in (default: this session's, else default)")
+    p_state.add_argument("--json", action="store_true")
+
     # stop
     p_stop = sub.add_parser(
         "stop",
@@ -755,8 +705,9 @@ def main():
             "Only sessions started with 'agentop start' can be stopped."
         ),
     )
-    p_stop.add_argument("name", help="Session name in this project, or <project>/<name>")
+    p_stop.add_argument("name", help="Session name in this project, <project>/<name>, or its id")
     p_stop.add_argument("--project", help="The project to look the name up in (default: this session's, else default)")
+    p_stop.add_argument("--json", action="store_true")
 
     # clear
     p_clear = sub.add_parser(
@@ -768,8 +719,9 @@ def main():
             "or when unsent text or a dialog is on screen."
         ),
     )
-    p_clear.add_argument("name", help="Session name in this project, or <project>/<name>")
+    p_clear.add_argument("name", help="Session name in this project, <project>/<name>, or its id")
     p_clear.add_argument("--project", help="The project to look the name up in (default: this session's, else default)")
+    p_clear.add_argument("--json", action="store_true")
 
     # send
     p_send = sub.add_parser(
@@ -786,24 +738,31 @@ def main():
     p_send.add_argument("--project", help="The project to look the name up in (default: this session's, else default)")
     p_send.add_argument("prompt", nargs="?", help="The prompt; '-' or none reads it from stdin")
     p_send.add_argument("--no-header", action="store_true", help="Don't add the [agentop send from …] line")
+    p_send.add_argument("--json", action="store_true")
 
     # project
-    p_project = sub.add_parser("project", help="List projects, or show one's folder and sessions")
+    p_project = sub.add_parser("project", help="Projects: list, show, sessions, create, close")
     project_sub = p_project.add_subparsers(dest="project_command", metavar="<subcommand>")
-    p_plist = project_sub.add_parser("list", help="Every project, with its owner and folder")
+    p_plist = project_sub.add_parser("list", help="Every open project, with its owner and folder")
     p_plist.add_argument("--json", action="store_true")
-    p_pshow = project_sub.add_parser("show", help="A project's folder and sessions (default: this session's)")
+    p_pshow = project_sub.add_parser("show", help="A project's info (default: this session's)")
     p_pshow.add_argument("name", nargs="?")
+    p_pshow.add_argument("--project", help=argparse.SUPPRESS)
     p_pshow.add_argument("--json", action="store_true")
+    p_psessions = project_sub.add_parser("sessions", help="A project's running sessions (default: this session's)")
+    p_psessions.add_argument("name", nargs="?")
+    p_psessions.add_argument("--project", help=argparse.SUPPRESS)
+    p_psessions.add_argument("--json", action="store_true")
     p_pcreate = project_sub.add_parser(
-        "create", help="Make a project of the Projects plugin's, or load a closed one's kept folder, and start its Coordinator"
+        "create", help="Make a project: its folder and record. A closed project's kept folder is taken as it is"
     )
     p_pcreate.add_argument("name")
+    p_pcreate.add_argument("--json", action="store_true")
     p_pclose = project_sub.add_parser(
-        "close", help="Run by a project's Coordinator once no task is open: mark it closed in track/, drop it from the list, end this session"
+        "close", help="Stop a project's sessions and drop its record; its folder is kept. A plugin's project is closed by its plugin"
     )
     p_pclose.add_argument("name")
-    p_pclose.add_argument("--note", help="One line for the mark, e.g. what it ended with")
+    p_pclose.add_argument("--json", action="store_true")
 
     # cli-models
     p_cli_models = sub.add_parser("cli-models", help="The installed agent CLIs and the models each one lists")
@@ -880,6 +839,7 @@ def main():
         {
             "list": cmd_project_list,
             "show": cmd_project_show,
+            "sessions": cmd_project_sessions,
             "create": cmd_project_create,
             "close": cmd_project_close,
         }[args.project_command](args)
@@ -921,6 +881,8 @@ def main():
         "list": cmd_list,
         "history": cmd_history,
         "start": cmd_start,
+        "show": cmd_show,
+        "state": cmd_state,
         "stop": cmd_stop,
         "clear": cmd_clear,
         "send": cmd_send,

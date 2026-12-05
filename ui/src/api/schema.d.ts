@@ -151,6 +151,164 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/core/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Projects */
+        get: operations["list_projects_core_projects_get"];
+        put?: never;
+        /** Create Project */
+        post: operations["create_project_core_projects_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/core/projects/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Project */
+        get: operations["get_project_core_projects__name__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/core/projects/{name}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Close Project */
+        post: operations["close_project_core_projects__name__close_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/core/projects/{name}/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Project Sessions */
+        get: operations["project_sessions_core_projects__name__sessions_get"];
+        put?: never;
+        /**
+         * Start Session
+         * @description Start a session in the project; answers once the tool's process is up (and its first prompt typed, if given).
+         */
+        post: operations["start_session_core_projects__name__sessions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/core/sessions/{session}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Session */
+        get: operations["get_session_core_sessions__session__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/core/sessions/{session}/clear": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Clear Session */
+        post: operations["clear_session_core_sessions__session__clear_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/core/sessions/{session}/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send Prompt */
+        post: operations["send_prompt_core_sessions__session__send_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/core/sessions/{session}/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Session State */
+        get: operations["session_state_core_sessions__session__state_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/core/sessions/{session}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop Session */
+        post: operations["stop_session_core_sessions__session__stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/fs/dirs": {
         parameters: {
             query?: never;
@@ -393,7 +551,7 @@ export interface paths {
         put?: never;
         /**
          * Send Prompt
-         * @description agentop send, here so its prompts queue with the Input bar's in the one process (AgentCli.deliver).
+         * @description Type a prompt into a session found by name, as `agentop send` does.
          */
         post: operations["send_prompt_send_post"];
         delete?: never;
@@ -467,6 +625,26 @@ export interface paths {
         get: operations["session_changes_sessions__session_id__changes_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/clear": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Clear Session
+         * @description A fresh conversation in the session, by its tool's clear command; refused unless its input line is idle.
+         */
+        post: operations["clear_session_sessions__session_id__clear_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -773,6 +951,166 @@ export interface components {
             role: "user" | "assistant";
             /** Text */
             text: string;
+        };
+        /** CoreCleared */
+        CoreCleared: {
+            /** Id */
+            id: string;
+            /** New Conversation Id */
+            new_conversation_id: string | null;
+            /** Old Conversation Id */
+            old_conversation_id: string | null;
+        };
+        /** CoreClosedProject */
+        CoreClosedProject: {
+            /** Created At */
+            created_at: number | null;
+            /** Dir */
+            dir: string;
+            /** Instructions */
+            instructions: string;
+            /** Name */
+            name: string;
+            /** Owner */
+            owner: string;
+            /** Settings */
+            settings: {
+                [key: string]: unknown;
+            };
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "OPEN" | "CLOSED";
+            /** Stopped */
+            stopped: string[];
+            /** Welcome */
+            welcome: string;
+        };
+        /** CoreCreateProject */
+        CoreCreateProject: {
+            /** Name */
+            name: string;
+        };
+        /** CoreProject */
+        CoreProject: {
+            /** Created At */
+            created_at: number | null;
+            /** Dir */
+            dir: string;
+            /** Instructions */
+            instructions: string;
+            /** Name */
+            name: string;
+            /** Owner */
+            owner: string;
+            /** Settings */
+            settings: {
+                [key: string]: unknown;
+            };
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "OPEN" | "CLOSED";
+            /** Welcome */
+            welcome: string;
+        };
+        /** CoreSendPrompt */
+        CoreSendPrompt: {
+            /** Prompt */
+            prompt: string;
+            /** Sender */
+            sender?: string | null;
+        };
+        /** CoreSent */
+        CoreSent: {
+            /** Display Name */
+            display_name: string;
+            /** Id */
+            id: string;
+            /** Project */
+            project: string;
+        };
+        /** CoreSession */
+        CoreSession: {
+            /** Conversation Id */
+            conversation_id: string | null;
+            /** Counted */
+            counted: boolean;
+            /** Created At */
+            created_at: number | null;
+            /** Description */
+            description: string;
+            /** Display Name */
+            display_name: string;
+            /** Id */
+            id: string;
+            /** Model */
+            model: string | null;
+            /** Pid */
+            pid: number | null;
+            /** Project */
+            project: string;
+            /** Readonly */
+            readonly: boolean;
+            /** Started At */
+            started_at: number | null;
+            /** Tmux */
+            tmux: string;
+            /** Tool */
+            tool: string;
+            /** Work Dir */
+            work_dir: string;
+        };
+        /** CoreSessionState */
+        CoreSessionState: {
+            /** Detail */
+            detail: string;
+            /** Id */
+            id: string;
+            /** Since */
+            since: number;
+            /** Source */
+            source: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "IDLE" | "NON_IDLE";
+        };
+        /** CoreStartSession */
+        CoreStartSession: {
+            /** Model */
+            model?: string | null;
+            /** Name */
+            name: string;
+            /** Prompt */
+            prompt?: string | null;
+            /**
+             * Remote Control
+             * @default true
+             */
+            remote_control: boolean;
+            /** Tool */
+            tool: string;
+            /** Work Dir */
+            work_dir?: string | null;
+        };
+        /** CoreStopped */
+        CoreStopped: {
+            /** Detached */
+            detached: boolean;
+            /** Exited */
+            exited?: boolean | null;
+            /** Forced */
+            forced?: boolean | null;
+            /** Id */
+            id: string;
+            /** Sent Exit */
+            sent_exit?: boolean | null;
+            /** Tmux Killed */
+            tmux_killed?: boolean | null;
         };
         /** CreateSession */
         CreateSession: {
@@ -1912,6 +2250,387 @@ export interface operations {
             };
         };
     };
+    list_projects_core_projects_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreProject"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_project_core_projects_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CoreCreateProject"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreProject"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_project_core_projects__name__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreProject"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    close_project_core_projects__name__close_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreClosedProject"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    project_sessions_core_projects__name__sessions_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreSession"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_session_core_projects__name__sessions_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CoreStartSession"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreSession"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_session_core_sessions__session__get: {
+        parameters: {
+            query?: {
+                project?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreSession"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_session_core_sessions__session__clear_post: {
+        parameters: {
+            query?: {
+                project?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreCleared"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_prompt_core_sessions__session__send_post: {
+        parameters: {
+            query?: {
+                project?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CoreSendPrompt"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreSent"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    session_state_core_sessions__session__state_get: {
+        parameters: {
+            query?: {
+                project?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreSessionState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_session_core_sessions__session__stop_post: {
+        parameters: {
+            query?: {
+                project?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreStopped"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_dirs_fs_dirs_get: {
         parameters: {
             query?: {
@@ -2626,6 +3345,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GitChanges"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_session_sessions__session_id__clear_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SentPrompt"];
                 };
             };
             /** @description Validation Error */

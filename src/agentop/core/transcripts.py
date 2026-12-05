@@ -17,7 +17,7 @@ from pathlib import Path
 
 
 from agentop.core import conversation
-from agentop.core import drivers
+from agentop.core import driver as drivers
 
 MAX_FILES = 500
 

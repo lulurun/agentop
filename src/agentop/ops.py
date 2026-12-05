@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
 import time
 from contextlib import nullcontext
+from dataclasses import asdict
 
-
-from agentop import core, projects
+from agentop import projects
+from agentop.core import (
+    Project, ProjectNotFound, Projects, Session, SessionNotFound, SessionState, Sessions, StateInfo,
+)
 from agentop.core import live, records as registry
 from agentop.core.control import AgentInstance
 from agentop.agentclis import get_agent
@@ -55,14 +59,10 @@ def get_sessions(with_meta: bool = True) -> list[dict]:
 
 def current_session() -> tuple[str, str, str] | None:
     """The agentop session this process runs in, as (tmux name, project, name), or None outside one."""
-    from agentop.core.tmux import Session
-
-    tmux_name = Session.current()
+    tmux_name = Sessions.current_id()
     if not tmux_name:
         return None
-    record = registry.load()["sessions"].get(tmux_name)
-    if not record or not record.get("managed"):
-        return None
+    record = registry.load()["sessions"][tmux_name]
     return tmux_name, record.get("project") or projects.DEFAULT, record.get("display_name") or _bare(tmux_name)
 
 
@@ -76,16 +76,6 @@ def _agent(tool: str) -> AgentCli:
 def accepts_prompts(row: dict) -> bool:
     """Whether a session can be sent prompts: agentop started it, and its plugin didn't make it read-only (a dialogue's agents)."""
     return bool(row.get("managed")) and not row.get("readonly")
-
-
-def _place(agent: AgentCli, name: str | None, short_name: str, project: str, readonly: bool, counted: bool) -> str:
-    """Record the session's project and flags before it starts, so it is never listed without them."""
-    if not projects.exists(project) and project != projects.DEFAULT:
-        raise OpsError(f"No project called {project}")
-    name = name or agent.new_session_name(short_name)
-    flags = {"readonly": True if readonly else None, "counted": False if not counted else None}
-    registry.upsert_session(name, {"project": project, **flags})
-    return name
 
 
 def _launch_params(params: dict | None, cwd: str, project: str) -> dict:
@@ -123,32 +113,8 @@ def first_prompt(name: str, prompt: str, project: str | None = None, display_nam
         raise OpsError(f"The first prompt didn't reach {display_name}: {exc}") from exc
 
 
-def _record_start(tool: str, cwd: str, short_name: str, run) -> StartResult:
-    """Run a start, and register its outcome. A failure with a tmux session is kept, to be seen and closed.
-
-    The record is what marks a session as agentop's: the tool's own session ID
-    when known at launch, and else the agent's pid and start time, from which
-    the tool's own records give the ID later, even after it exits
-    (history.resolve_agent_ids).
-    """
-    record = {"managed": True, "tool": tool, "work_dir": cwd, "created_at": time.time(), "step": None}
-    try:
-        result: StartResult = run()
-    except StartFailed as exc:
-        if exc.name:
-            fields = {"display_name": short_name or exc.name, "status": "failed", "error": str(exc)}
-            registry.upsert_session(exc.name, {**record, **fields})
-        raise
-    fields = {
-        "display_name": short_name or result.name,
-        "status": "running",
-        "error": None,
-        "agent_session_id": result.agent_session_id,
-        "agent_pid": result.pid,
-        "agent_started": result.agent_started,
-    }
-    registry.upsert_session(result.name, {**record, **fields})
-    return result
+def _started(session: Session) -> StartResult:
+    return StartResult(session.id, session.pid, session.started_at, session.record.get("agent_session_id"))
 
 
 def start(
@@ -166,10 +132,10 @@ def start(
 
     `readonly` and `counted` are the starting plugin's (SessionModel): a dialogue's agents are read-only and not counted.
     """
-    agent = _agent(tool)
-    name = _place(agent, name, short_name, project, readonly, counted)
-    params = _launch_params(params, cwd, project)
-    return _record_start(tool, cwd, short_name, lambda: agent.start_session(cwd, short_name, params, name=name, on_progress=on_progress))
+    _agent(tool)
+    return _started(Sessions.start(tool, cwd, project=project, name=name or "", display_name=short_name,
+                                   params=_launch_params(params, cwd, project), readonly=readonly, counted=counted,
+                                   on_progress=on_progress))
 
 
 def stop(name: str, sessions: list[dict] | None = None, *, pane: StopPane | None = None,
@@ -227,15 +193,10 @@ def resume_session(
     params: dict | None = None,
 ) -> StartResult:
     """Resume a saved agent session in a new tmux window. Raises as start does."""
-    agent = _agent(tool)
-    name = _place(agent, name, short_name, project, False, True)
-    params = _launch_params(params, cwd, project)
-    return _record_start(
-        tool,
-        cwd,
-        short_name,
-        lambda: agent.resume_session(session_id, cwd, short_name, name=name, on_progress=on_progress, params=params),
-    )
+    _agent(tool)
+    return _started(Sessions.start(tool, cwd, project=project, name=name or "", display_name=short_name,
+                                   resume=session_id, params=_launch_params(params, cwd, project),
+                                   on_progress=on_progress))
 
 
 def delete_saved_session(tool: str, session_id: str) -> None:
@@ -273,12 +234,12 @@ def find_session(target: str, sessions: list[dict] | None = None, project: str |
         return found[0]
     if not found:
         where = f" in {project}" if project else ""
-        raise OpsError(f"I don't see an active session called '{target}'{where}")
+        raise SessionNotFound(f"I don't see an active session called '{target}'{where}")
     names = [s["name"] for s in found]
     raise OpsError(f"Several active sessions are called '{target}': {', '.join(names)}", matches=names)
 
 
-def _core_agent(s: dict, doing: str) -> core.Agent:
+def _core_agent(s: dict, doing: str) -> Session:
     """The core's handle on a live row from find_session, once it may be `doing` (sent prompts, cleared). Raises OpsError."""
     if not s.get("managed"):
         raise OpsError(f"{s['name']} was not started by agentop, so it can't be {doing}")
@@ -289,8 +250,8 @@ def _core_agent(s: dict, doing: str) -> core.Agent:
     return _handle(s)
 
 
-def _handle(s: dict) -> core.Agent:
-    return core.Agent(registry.load()["sessions"].get(s["name"]) or {}, s)
+def _handle(s: dict) -> Session:
+    return Session(registry.load()["sessions"].get(s["name"]) or {}, s)
 
 
 def clear(target: str, sessions: list[dict] | None = None, project: str | None = None) -> Sent:
@@ -309,15 +270,13 @@ def send(target: str, text: str, sessions: list[dict] | None = None, project: st
     agent = _core_agent(find_session(target, sessions, project), "sent prompts")
     if not text.strip():
         raise OpsError("The prompt is empty")
-    if sender:
-        text = f"[agentop send from {sender}]\n{text.strip()}"
-    agent.send_message(text)
+    agent.send(text, sender=sender)
     return Sent(agent.id, agent.tmux)
 
 
-def wait(target: str, *, project: str | None = None, after: float | None = None, timeout: float | None = None) -> core.Status:
+def wait(target: str, *, project: str | None = None, after: float | None = None, timeout: float | None = None) -> StateInfo:
     """Wait until a session is idle, after `after` when given. Raises OpsError, or TimeoutError."""
-    return _handle(find_session(target, project=project)).wait(core.State.IDLE, after=after, timeout=timeout)
+    return _handle(find_session(target, project=project)).wait(SessionState.IDLE, after=after, timeout=timeout)
 
 
 def ask(target: str, text: str, *, project: str | None = None, sender: str | None = None,
@@ -326,7 +285,7 @@ def ask(target: str, text: str, *, project: str | None = None, sender: str | Non
     sent_at = time.time()
     sent = send(target, text, project=project, sender=sender)
     agent = _handle(find_session(sent.name))
-    agent.wait(core.State.IDLE, after=sent_at, timeout=timeout)
+    agent.wait(SessionState.IDLE, after=sent_at, timeout=timeout)
     return agent.last_reply()
 
 
@@ -335,6 +294,168 @@ def clear_and_send(target: str, text: str, *, project: str | None = None, timeou
     agent = _core_agent(find_session(target, project=project), "cleared")
     cleared_at = time.time()
     agent.clear()
-    agent.wait(core.State.IDLE, after=cleared_at, timeout=timeout)
-    agent.send_message(text)
+    agent.wait(SessionState.IDLE, after=cleared_at, timeout=timeout)
+    agent.send(text)
     return Sent(agent.id, agent.tmux)
+
+
+# ---------------------------------------------------------------------- the core operations
+# What the CLI and the API's /core routes both offer, each returning the same plain dict, so
+# `agentop ... --json` prints exactly what the route answers. A session is named by its id or, in a project, its name.
+
+
+def project_info(project: Project) -> dict:
+    """A project's info, and its state: OPEN or CLOSED."""
+    return {**asdict(project.info), "dir": str(project.dir), "state": project.state.value}
+
+
+def session_info(session: Session) -> dict:
+    """What stays the same while a session runs."""
+    return asdict(session.info)
+
+
+def state_info(session_id: str, info: StateInfo) -> dict:
+    """What changes while it runs: IDLE or NON_IDLE, since when, and how that was seen."""
+    return {"id": session_id, "state": info.state.value, "since": info.since, "source": info.source,
+            "detail": info.detail}
+
+
+def _project(name: str) -> Project:
+    return Projects.default() if name == projects.DEFAULT else Projects.get(name)
+
+
+def _session(target: str, project: str | None = None) -> Session:
+    return _handle(find_session(target, project=project))
+
+
+def _plugins_project(owner: str, name: str, doing: str) -> str:
+    if owner == "projects":
+        return f"{name} is a Projects project: {doing} it with agentop coordinator {'create' if doing == 'create' else 'close-project'} {name}"
+    return f"{name} is the {owner} plugin's project: {doing} it there"
+
+
+def _closed_owner(name: str) -> str | None:
+    """Who a closed project's kept folder belonged to, when its plugin said."""
+    try:
+        record = json.loads((projects.meta_dir(name) / "closed.json").read_text())
+    except (OSError, ValueError):
+        record = None
+    if isinstance(record, dict):
+        return record.get("owner")
+    # Older Projects releases left no record; their skill says whose it was.
+    return "projects" if (projects.folder(name) / "COORDINATOR_SKILL.md").is_file() else None
+
+
+def list_projects() -> list[dict]:
+    return [project_info(p) for p in Projects.list()]
+
+
+def get_project(name: str) -> dict:
+    """Raises ProjectNotFound."""
+    return project_info(_project(name))
+
+
+def project_sessions(name: str) -> list[dict]:
+    """The project's running sessions. Raises ProjectNotFound."""
+    return [session_info(s) for s in _project(name).sessions]
+
+
+def create_project(name: str) -> dict:
+    """A core project, or one again on a closed core project's kept folder. A plugin's project is its plugin's to make. Raises OpsError."""
+    if projects.kept(name) and (owner := _closed_owner(name)) not in (None, projects.CORE):
+        raise OpsError(_plugins_project(owner, name, "create"))
+    try:
+        return project_info(Projects.create(name, owner=projects.CORE))
+    except projects.ProjectError as exc:
+        raise OpsError(str(exc)) from exc
+
+
+def close_project(name: str) -> dict:
+    """Stop the project's sessions, then drop its record; its folder is kept. A plugin's project is its plugin's to close. Raises OpsError."""
+    if name == projects.DEFAULT:
+        raise OpsError("The default project can't be closed")
+    project = Projects.get(name)
+    if project.owner not in ("", projects.CORE):
+        raise OpsError(_plugins_project(project.owner, name, "close"))
+    here = Sessions.current_id()
+    running = project.sessions
+    stopped = []
+    for session in running:
+        if session.id != here:
+            session.stop()
+            stopped.append(session.id)
+    # Read before the record goes: a closed project's sessions are no longer listed.
+    live = get_sessions(with_meta=False)
+    projects.close(name)
+    if any(s.id == here for s in running):
+        # Last, and from a process of its own: it ends the session this runs in.
+        stop_detached(here, live)
+        stopped.append(here)
+    return {**project_info(project), "state": "CLOSED", "stopped": stopped}
+
+
+def start_session(project: str, tool: str, name: str, *, work_dir: str | None = None, model: str | None = None,
+                  prompt: str | None = None, remote_control: bool = True) -> dict:
+    """Start a session called `name` in a project, working in `work_dir` (default: the project's folder).
+
+    With `prompt`, it is typed in once the tool is up. Raises OpsError, or StartFailed with the tmux session kept.
+    """
+    found = _project(project)
+    agent = _agent(tool)
+    if not is_valid_short_name(name):
+        raise OpsError("A session's name is 1-32 letters, digits, '-' or '_', starting with a letter or digit")
+    if any(s.display_name.lower() == name.lower() for s in found.sessions):
+        raise OpsError(f"A session called {name} is already in {found.name}. Pick another name")
+    params = {}
+    if model:
+        try:
+            params["model"] = agent.model_id(model)
+        except ValueError as exc:
+            raise OpsError(str(exc)) from exc
+    if not remote_control:
+        params["remote_control"] = False
+    work_dir = os.path.abspath(os.path.expanduser(work_dir)) if work_dir else str(found.dir)
+    if not os.path.isdir(work_dir):
+        raise OpsError(f"No such folder: {work_dir}")
+    session = Sessions.start(tool, work_dir, project=found.name, display_name=name,
+                             params=_launch_params(params, work_dir, found.name))
+    if prompt and prompt.strip():
+        first_prompt(session.id, prompt)
+    return session_info(session)
+
+
+def get_session(target: str, project: str | None = None) -> dict:
+    """Raises SessionNotFound, or OpsError when several match."""
+    return session_info(_session(target, project))
+
+
+def session_state(target: str, project: str | None = None) -> dict:
+    """IDLE or NON_IDLE, as the service's monitor sees it; NON_IDLE `unknown` when the service isn't running."""
+    session = _session(target, project)
+    return state_info(session.id, session.state_info)
+
+
+def clear_session(target: str, project: str | None = None) -> dict:
+    """A fresh conversation in the same agent; the old one stays saved. Raises OpsError, NotReady unless it is idle."""
+    session = _core_agent(find_session(target, project=project), "cleared")
+    cleared = session.clear()
+    return {"id": session.id, "old_conversation_id": cleared.old_conversation_id,
+            "new_conversation_id": cleared.new_conversation_id}
+
+
+def stop_session(target: str, project: str | None = None) -> dict:
+    """Ask the agent to exit, then end its tmux session; the session this runs in is stopped from a process of its own."""
+    session = _session(target, project)
+    if session.id == Sessions.current_id():
+        stop_detached(session.id)
+        return {"id": session.id, "detached": True}
+    result = session.stop()
+    return {"id": session.id, "detached": False, "sent_exit": result.sent_exit, "exited": result.exited,
+            "forced": result.forced, "tmux_killed": result.tmux_killed}
+
+
+def send_prompt(target: str, prompt: str, project: str | None = None, *, sender: str | None = None) -> dict:
+    """Type a prompt into a session and submit it; with `sender`, it says who it is from. Raises OpsError or NotReady."""
+    session = _session(target, project)
+    Sessions.send_to(session.id, prompt, sender=sender)
+    return {"id": session.id, "project": session.project, "display_name": session.display_name}

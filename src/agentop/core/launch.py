@@ -15,7 +15,7 @@ from agentop.results import StartFailed, StartResult
 from agentop.core.tmux import CapturePane, Session
 
 if TYPE_CHECKING:
-    from agentop.core.drivers.base import Driver
+    from agentop.core.driver import Driver
 
 
 def launch(

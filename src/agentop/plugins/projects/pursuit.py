@@ -133,7 +133,7 @@ def close_notice(project: str) -> str:
         return ""
     tasks = open_tasks(project)
     next_step = (f"Wait for {track.task_names(tasks)}; review reports and accept or fail normally."
-                 if tasks else f"No task is open: run agentop project close {project} now.")
+                 if tasks else f"No task is open: run agentop coordinator close-project {project} now.")
     return ("[agentop] Priority: close this project. Start no new ordinary work. " + next_step
             + " Unrelated planned work and warnings do not block closing."
             + (f" Request: {request['note']}" if request.get("note") else "") + "\n\n")
@@ -552,7 +552,7 @@ def yield_turn(project: str, kind: str, fields: dict[str, str]) -> dict:
         raise PursuitError("Nothing is pending: no open task awaits a report. Take the next action instead")
     if kind == "done":
         if close_request(project):
-            raise PursuitError(f"Project close is pending: drain existing tasks, then agentop project close {project}")
+            raise PursuitError(f"Project close is pending: drain existing tasks, then agentop coordinator close-project {project}")
         if pending:
             raise PursuitError(f"Tasks are still open: {', '.join(t['session'] for t in pending)}. Use 'waiting', or close them")
         closed = [e["at"] for e in events(project) if e["kind"] in ("task.accept", "task.fail")]

@@ -518,3 +518,85 @@ class StartRecent(BaseModel):
     cwd: str | None
     at: float | None
     closed_why: str | None
+
+
+# ---------------------------------------------------------------------- /core: the core operations, as the CLI's --json
+
+
+class CoreProject(BaseModel):
+    name: str
+    owner: str
+    dir: str
+    created_at: float | None
+    welcome: str
+    instructions: str
+    settings: dict
+    state: Literal["OPEN", "CLOSED"]
+
+
+class CoreClosedProject(CoreProject):
+    stopped: list[str]
+
+
+class CoreCreateProject(BaseModel):
+    name: str = Field(min_length=1)
+
+
+class CoreSession(BaseModel):
+    id: str
+    project: str
+    display_name: str
+    description: str
+    tool: str
+    model: str | None
+    work_dir: str
+    tmux: str
+    pid: int | None
+    created_at: float | None
+    started_at: float | None
+    readonly: bool
+    counted: bool
+    conversation_id: str | None
+
+
+class CoreStartSession(BaseModel):
+    tool: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    work_dir: str | None = None
+    model: str | None = None
+    prompt: str | None = Field(default=None, max_length=MAX_CHARS)
+    remote_control: bool = True
+
+
+class CoreSessionState(BaseModel):
+    id: str
+    state: Literal["IDLE", "NON_IDLE"]
+    since: float
+    source: str
+    detail: str
+
+
+class CoreCleared(BaseModel):
+    id: str
+    old_conversation_id: str | None
+    new_conversation_id: str | None
+
+
+class CoreStopped(BaseModel):
+    id: str
+    detached: bool
+    sent_exit: bool | None = None
+    exited: bool | None = None
+    forced: bool | None = None
+    tmux_killed: bool | None = None
+
+
+class CoreSendPrompt(BaseModel):
+    prompt: str = Field(min_length=1, max_length=MAX_CHARS)
+    sender: str | None = None
+
+
+class CoreSent(BaseModel):
+    id: str
+    project: str
+    display_name: str

@@ -21,7 +21,8 @@ import psutil
 from agentop import coordinator, ops, projects, starting
 from agentop import paths
 from agentop.core import feed as status_feed, records as registry
-from agentop.core import api as core_api, events as core_events
+from agentop.core import Sessions, StateInfo
+from agentop.core import events as core_events
 from agentop.core.monitor import Monitor
 from agentop.results import OpsError
 from agentop.core.tmux import Session
@@ -200,7 +201,7 @@ def _resumed_input_policy(tool: str, agent_session_id: str, project: str) -> dic
 
 
 def _status_changed(session_id: str, old, new) -> None:
-    core_events.emit("change", session_id, old=core_api.Status.of(old) if old else None, new=core_api.Status.of(new))
+    core_events.emit("change", session_id, old=StateInfo.of(old) if old else None, new=StateInfo.of(new))
 
 
 class SessionStore:
@@ -229,7 +230,7 @@ class SessionStore:
     # ------------------------------------------------------------------ lifecycle
 
     async def startup(self) -> None:
-        core_api.use_feed(self.feed)
+        Sessions.use_feed(self.feed)
         await self.refresh(with_meta=True)
         await self._reconcile_interrupted_starts()
         self._tick_task = asyncio.create_task(self._tick_loop())
@@ -245,8 +246,8 @@ class SessionStore:
             self.feed.clear()
 
     async def shutdown(self) -> None:
-        if core_api._local_feed is self.feed:
-            core_api.use_feed(None)
+        if Sessions.uses_feed(self.feed):
+            Sessions.use_feed(None)
         for task in (self._tick_task, self._feed_task):
             if task:
                 task.cancel()
