@@ -9,6 +9,7 @@ import time
 import uuid
 from pathlib import Path
 
+import containment
 import lifecycle_support as support
 import psutil
 import pytest
@@ -24,9 +25,6 @@ from agentop.status_feed import socket_path
 COMMAND_SECONDS = 20
 # The service scans every 2 s, so busy can trail the command's start by that much. Nothing excuses an early idle.
 MARGIN = 3.0
-# `serve` without its startup catalogue refresh, whose `agy models` writes the real ~/.gemini and starts agy's updater.
-SERVE = ("import sys; from agentop import cli_models; cli_models.refresh_in_background = lambda: None; "
-         "from agentop.cli import main; sys.exit(main())")
 # How long idle must hold at the end.
 STABLE = 6.0
 
@@ -74,6 +72,8 @@ def test_busy_idle(tool, problem, spec_workspace, agentop, tmp_path, monkeypatch
     short = f"busy-{tool[:4]}-{case[:8]}"
     cwd = tmp_path / "cwd"
     isolation = support.Isolation(tool, tmp_path / "cli", cwd)
+    sandbox = containment.Containment(spec_workspace, tmp_path / "sandbox")
+    host_before = sandbox.host_state()
     token = f"DONE-{case[8:18]}"
     marker, probe = cwd / "markers.log", cwd / "probe.sh"
     evidence = {"tool": tool, "version": entry.get("version"), "model": support.model_for(tool, entry),
@@ -132,9 +132,16 @@ def test_busy_idle(tool, problem, spec_workspace, agentop, tmp_path, monkeypatch
         probe.write_text(f"#!/bin/sh\necho \"start $(date +%s.%N)\" >> {marker}\nsleep {COMMAND_SECONDS}\n"
                          f"echo \"end $(date +%s.%N)\" >> {marker}\n")
 
+        sandbox.prepare()
+        evidence["containment"] = sandbox.verify()
+        # The server's panes and the service's own tool runs are everything that executes an agent CLI.
+        subprocess.run(sandbox.command(*tmux.argv("start-server", ";", "set-option", "-g", "exit-empty", "off")),
+                       check=True, timeout=30)
+
+        launched = time.time()
         with open(tmp_path / "service.log", "w") as log:
             service = subprocess.Popen(
-                [sys.executable, "-c", SERVE, "--data-dir", str(data), "serve", "--port", str(port)],
+                sandbox.command(sys.executable, "-m", "agentop.cli", "--data-dir", str(data), "serve", "--port", str(port)),
                 cwd=spec_workspace, stdout=log, stderr=subprocess.STDOUT)
 
         def listening():
@@ -143,6 +150,15 @@ def test_busy_idle(tool, problem, spec_workspace, agentop, tmp_path, monkeypatch
 
         support.wait("the service's status feed", listening, support.timeout("startup"))
         step("service", pid=service.pid, port=port, feed=str(feed))
+
+        def refreshed():
+            found = json.loads((data / "cli_models.json").read_text())
+            return found if found["refreshed_at"] >= launched else None
+
+        listed = support.wait("the service's own catalogue refresh", refreshed, support.timeout("startup"))
+        evidence["service_refresh"] = {name: {k: e.get(k) for k in ("status", "version", "executable", "error")}
+                                       for name, e in listed["tools"].items()}
+        assert listed["tools"][tool]["status"] == "ok", evidence["service_refresh"][tool]
 
         deadline = time.monotonic() + support.timeout("startup")
         model = ["--model", evidence["model"]] if evidence["model"] else []
@@ -154,6 +170,11 @@ def test_busy_idle(tool, problem, spec_workspace, agentop, tmp_path, monkeypatch
         support.wait("an input-ready screen", ready(), max(0.0, deadline - time.monotonic()))
         record = json.loads((data / "projects" / "default" / ".project" / "sessions.json").read_text())["sessions"][session["name"]]
         agent_id = support.identity(record["agent_pid"])
+        # The agent shares the service's view: nothing outside the workspace is writable to it.
+        assert os.readlink(f"/proc/{agent_id[0]}/ns/mnt") != os.readlink("/proc/self/ns/mnt")
+        if tool == "antigravity":
+            assert os.stat(f"/proc/{agent_id[0]}/exe").st_ino == sandbox.copy.stat().st_ino
+            evidence["containment"]["agent_runs_copy"] = True
         initial = support.wait("Agentop to report idle", held(status_support.IDLE, 3), support.timeout("control"), poll=0.25)
         assert support.ready_check(agent, tool, screen, settle=0, banner=False)()
         step("initial-idle", session=session["name"], pid=agent_id[0], process_started=agent_id[1], status=initial)
@@ -221,7 +242,9 @@ def test_busy_idle(tool, problem, spec_workspace, agentop, tmp_path, monkeypatch
 
         def stop_service():
             if service and service.poll() is None:
-                service.terminate()
+                # bwrap doesn't pass signals on.
+                for child in psutil.Process(service.pid).children() or [psutil.Process(service.pid)]:
+                    child.terminate()
                 try:
                     service.wait(15)
                 except subprocess.TimeoutExpired:
@@ -251,8 +274,15 @@ def test_busy_idle(tool, problem, spec_workspace, agentop, tmp_path, monkeypatch
         changes = [(at, text) for i, (at, text) in enumerate(screens) if i == 0 or text != screens[i - 1][1]]
         (tmp_path / "screens.txt").write_text(support.redact("".join(f"=== {at:.1f}\n{text}\n" for at, text in changes)))
 
+        def verify_host():
+            evidence["host_binary"] = {"before": host_before, "after": sandbox.host_state()}
+            assert evidence["host_binary"]["after"] == host_before, "the host binary changed during the run"
+
+        def remove_copy():
+            sandbox.copy.unlink(missing_ok=True)
+
         failed = support.run_all(stop_session, stop_service, stop_tmux, stop_processes, verify_gone, remove_secrets,
-                                 remove_signals)
+                                 remove_signals, verify_host, remove_copy)
         evidence["cleanup"] = failed or "clean"
         (tmp_path / "evidence.json").write_text(support.redact(json.dumps(evidence, indent=2)))
         print(f"\n{tool}: {evidence.get('result', 'failed')}; evidence {tmp_path / 'evidence.json'}")

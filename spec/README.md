@@ -113,11 +113,15 @@ the token in an assistant record after that; and a new idle that holds for 6 s,
 with the same agent process alive and its input line empty.
 
 Claude and Codex report through hooks once a turn starts. Antigravity, and Codex
-before its first prompt, are read from the screen. `serve` is started without
-its model catalogue refresh, because that runs `agy models` against the real
-`~/.gemini`. The workspace path must be short enough for the feed's socket to
-stay inside it. Agy may still start its own updater, which can replace the
-installed `agy`.
+before its first prompt, are read from the screen. The workspace path must be
+short enough for the feed's socket to stay inside it.
+
+It needs Linux and `bwrap`. `serve`, with its normal catalogue refresh, and the
+private tmux server run where only the workspace is writable, `/tmp` is a
+workspace folder, and a copy of `agy` (about 320 MB, removed afterwards) is
+mounted over the installed one: agy starts its updater even with
+`AGY_CLI_DISABLE_AUTO_UPDATE` set. The lifecycle and send specs are not
+contained this way, so their agy sessions can still update the installed `agy`.
 
 A case's folder holds `evidence.json` (observations, hook events, the script's
 times, the tool call and the reply), `screens.txt` and `service.log`.

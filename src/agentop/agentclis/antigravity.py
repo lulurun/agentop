@@ -115,7 +115,8 @@ class AntigravityAgentCli(AgentCli):
     def list_models(self, run: CliRunner) -> ModelList:
         """`agy models`: one "<id>\\t<label>" line per model the account can use."""
         models = []
-        for line in run(["models"], None).splitlines():
+        # Without the moved folder it would write the real one and start agy's updater there.
+        for line in run([*shlex.split(self._dir_flag()), "models"], None).splitlines():
             model_id, tab, label = line.strip().partition("\t")
             if tab and re.fullmatch(r"[A-Za-z0-9._:/-]+", model_id):
                 label = label.strip() or model_id
