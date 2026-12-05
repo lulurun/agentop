@@ -61,6 +61,36 @@ use the CLI once. Antigravity's keeps it, since its access token lasts an hour.
 also leaves the redacted pane text. The harness is in `lifecycle_support.py`,
 tested without live CLIs by `tests/test_spec_lifecycle.py`.
 
+## The send spec
+
+`test_send_matrix.py` has two cases for every ordered pair of distinct CLIs marked
+`installed`: with Claude, Codex and Antigravity that is 6 pairs and 12 cases.
+Fewer than two installed CLIs fails. Each case starts a sender and a receiver,
+and the harness types one prompt, into the sender only:
+
+| Case | What must be in the transcripts |
+|------|---------------------------------|
+| `<a>-to-<b>-oneway` | a's shell call running `agentop send` with its success line; b's user record that is exactly the message under a's `[agentop send from …]` line |
+| `<a>-to-<b>-reply` | the same, then b's shell call sending a literal reply back, and a's user record of it |
+
+A prompt that quotes the token, the assistant repeating it, tool output and a
+command's exit status alone don't count. The agents run a per-case `agentop`
+script in the case folder that runs this checkout with the run's `--data-dir`
+and private tmux server. Models and timeouts are chosen as for the lifecycle
+spec; a reply case is up to four model turns. To rerun only some cases:
+
+```bash
+AGENTOP_SPEC_SEND_ONLY=codex-to-claude-reply,claude-to-codex-oneway agentop spec --target core
+```
+
+A case's folder holds both CLIs' state, `evidence.json` and, on failure, both
+panes. The evidence readers are in `send_support.py`, tested without live CLIs
+by `tests/test_spec_send.py`.
+
+A run takes about 10 minutes. Interrupting it (a signal or an outer timeout)
+skips the case's cleanup and can leave its copied sign-in files in the case
+folder: delete them.
+
 ## Writing scenarios
 
 When adding a scenario:

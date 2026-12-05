@@ -66,20 +66,7 @@ def test_session_lifecycle(tool, problem, spec_workspace, agentop, tmp_path, mon
         return tmux.CapturePane.screen(session["name"], escapes) if session["name"] else ""
 
     def ready():
-        """Idle and empty input line, unchanged readiness for a moment."""
-        since = {"at": None}
-
-        def check():
-            shown = screen(escapes=True)
-            if support.BANNERS.get(tool, "") not in screen() and since["at"] is None:
-                return False
-            if agent.input_problem(shown) is not None:
-                since["at"] = None
-                return False
-            since["at"] = since["at"] or time.monotonic()
-            return time.monotonic() - since["at"] >= 3
-
-        return check
+        return support.ready_check(agent, tool, screen)
 
     def exchange(label):
         nonce = f"{label}{uuid.uuid4().hex[:6]}"

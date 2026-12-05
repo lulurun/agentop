@@ -226,6 +226,23 @@ def assert_fresh(agent, root: Path, before: Path, after: Path, old_marker: str) 
     assert before in found and any(old_marker in m.text for m in found[before]), "the saved conversation was lost"
 
 
+def ready_check(agent, tool: str, screen, settle: float = 3, banner: bool = True):
+    """A check for `wait`: the input line idle and empty for `settle` seconds; with `banner`, only once it has shown."""
+    since = {"at": None}
+
+    def check():
+        shown = screen(escapes=True)
+        if banner and since["at"] is None and BANNERS.get(tool, "") not in screen():
+            return False
+        if agent.input_problem(shown) is not None:
+            since["at"] = None
+            return False
+        since["at"] = since["at"] or time.monotonic()
+        return time.monotonic() - since["at"] >= settle
+
+    return check
+
+
 def identity(pid: int) -> tuple[int, float]:
     return pid, psutil.Process(pid).create_time()
 
