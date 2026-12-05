@@ -42,7 +42,7 @@ class Context:
 
     def session_row(self, session_id: str) -> dict | None:
         """A live session's row, or else a past one's, for reading its files."""
-        from agentop import history
+        from agentop.core import history
 
         return self.store.get(session_id) or history.record(session_id)
 

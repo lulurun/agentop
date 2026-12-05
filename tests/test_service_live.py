@@ -14,12 +14,12 @@ import uvicorn
 from websockets.exceptions import ConnectionClosed
 from websockets.sync.client import connect
 
-from agentop import registry
+from agentop.core import records as registry
 from agentop.service import identity
 from agentop.service.app import create_app
 from agentop.service.config import Settings
 from agentop.service.store import SessionStore
-from agentop.tmux import Session
+from agentop.core.tmux import Session
 
 
 class LiveService:

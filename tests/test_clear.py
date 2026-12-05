@@ -7,13 +7,14 @@ import uuid
 
 import pytest
 
-from agentop import agentclis, ops, tmux
+from agentop import agentclis, ops
+from agentop.core import tmux
 from agentop.agentclis.antigravity import AntigravityAgentCli
 from agentop.agentclis.base import AgentCli
 from agentop.agentclis.claude import ClaudeAgentCli
 from agentop.agentclis.codex import CodexAgentCli
 from agentop.results import OpsError
-from agentop.tmux import PasteError
+from agentop.core.tmux import PasteError
 
 RULE = "\x1b[38;5;244m" + "─" * 40 + "\x1b[39m"
 

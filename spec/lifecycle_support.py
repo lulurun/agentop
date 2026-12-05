@@ -11,7 +11,7 @@ from pathlib import Path
 
 import psutil
 
-from agentop.conversation import lines, records
+from agentop.core.conversation import lines, records
 
 OUTER_ENV = "AGENTOP_SPEC_OUTER"
 CASE_ENV = "AGENTOP_SPEC_CASE"

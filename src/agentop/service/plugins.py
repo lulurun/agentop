@@ -19,7 +19,8 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 
-from agentop import paths, transcripts
+from agentop import paths
+from agentop.core import transcripts
 from agentop.jsonfile import move_aside, write_json_atomic
 from agentop.plugin_manifest import (  # noqa: F401 - DEFAULT_ROOT and the rest are imported from here too
     DEFAULT_ROOT,
@@ -131,7 +132,7 @@ class PluginAPI:
 
     @property
     def status_socket_path(self):
-        from agentop.status_feed import socket_path
+        from agentop.core.feed import socket_path
 
         return socket_path(self._host.flags_path.parent)
 
@@ -141,7 +142,7 @@ class PluginAPI:
 
     def session(self, session_id: str) -> dict | None:
         """A live session's row, or else a past one's (tool, session_id, cwd), for reading its files."""
-        from agentop import history
+        from agentop.core import history
 
         return self._host.store.get(session_id) or history.record(session_id)
 
@@ -239,7 +240,7 @@ class PluginHost:
 
     def __init__(self, store, roots: list[Path] | None = None, data_dir: Path | None = None):
         self.store = store
-        from agentop.status_feed import StatusFeed
+        from agentop.core.feed import StatusFeed
 
         self.status_feed = StatusFeed()
         # Tests pass their own roots; the service always searches the built-in folder first.

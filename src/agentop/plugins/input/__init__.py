@@ -15,7 +15,7 @@ from agentop.agentclis import get_agent
 from agentop.agentclis.base import typing
 from agentop.ops import accepts_prompts
 from agentop.prompt import MAX_CHARS
-from agentop.tmux import CapturePane, PasteError, Session
+from agentop.core.tmux import CapturePane, PasteError, Session
 
 from . import reception
 

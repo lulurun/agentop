@@ -2,7 +2,7 @@ import json
 import subprocess
 import sys
 
-from agentop import signals
+from agentop.core import hooks as signals
 
 
 def test_lifecycle_and_ignored_notifications():

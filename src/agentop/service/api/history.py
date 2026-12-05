@@ -1,4 +1,4 @@
-"""History: past sessions agentop started, to see, resume or delete. The listing itself is agentop.history's."""
+"""History: past sessions agentop started, to see, resume or delete. The listing itself is agentop.core.history's."""
 
 from __future__ import annotations
 
@@ -6,7 +6,8 @@ import asyncio
 
 from fastapi import APIRouter, HTTPException
 
-from agentop import history, ops, registry, transcripts
+from agentop import ops
+from agentop.core import history, records as registry, transcripts
 from agentop.results import OpsError
 
 from ..models import HistoryConversation, HistoryListing, HistoryStats, SessionModel

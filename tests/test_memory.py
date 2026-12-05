@@ -162,7 +162,7 @@ def test_the_plugin_sweeps_at_start_and_on_request(client, tmp_path, home):
 
 
 def test_the_plugin_offers_its_archive_while_it_is_on(client, tmp_path):
-    from agentop import transcripts
+    from agentop.core import transcripts
 
     folder = tmp_path / "flags" / "plugins" / "memory" / "archive"
     assert transcripts.archive_roots() == [folder]

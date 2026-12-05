@@ -1,7 +1,7 @@
 import asyncio
 import json
 
-from agentop.status_feed import SessionStatus, StatusFeed
+from agentop.core.feed import SessionStatus, StatusFeed
 
 
 def test_subscribers_receive_only_their_session_and_latest_value():
@@ -57,16 +57,16 @@ def test_dialogue_actor_waits_for_its_feed_and_ignores_input(tmp_path, monkeypat
     import threading
     import time
 
-    from agentop.actor import Actor
+    from agentop.core.actor import Actor
     from agentop.plugins.attention.bridge import serve
-    from agentop.tmux import CapturePane
+    from agentop.core.tmux import CapturePane
 
     async def run():
         feed = StatusFeed()
-        from agentop.status_feed import socket_path
+        from agentop.core.feed import socket_path
 
         path = socket_path(tmp_path)
-        monkeypatch.setattr("agentop.actor.state_dir", lambda: tmp_path)
+        monkeypatch.setattr("agentop.core.actor.state_dir", lambda: tmp_path)
         monkeypatch.setattr(CapturePane, "scrollback", lambda session: "answer")
         bridge = asyncio.create_task(serve(feed, path))
         try:
@@ -95,15 +95,15 @@ def test_actor_reconnects_after_bridge_restart(tmp_path, monkeypatch):
     import threading
     import time
 
-    from agentop.actor import Actor
+    from agentop.core.actor import Actor
     from agentop.plugins.attention.bridge import serve
-    from agentop.status_feed import socket_path
-    from agentop.tmux import CapturePane
+    from agentop.core.feed import socket_path
+    from agentop.core.tmux import CapturePane
 
     async def run():
         feed = StatusFeed()
         path = socket_path(tmp_path)
-        monkeypatch.setattr("agentop.actor.state_dir", lambda: tmp_path)
+        monkeypatch.setattr("agentop.core.actor.state_dir", lambda: tmp_path)
         monkeypatch.setattr(CapturePane, "scrollback", lambda session: "answer")
         bridge = asyncio.create_task(serve(feed, path))
         for _ in range(100):
@@ -135,7 +135,7 @@ def test_actor_reconnects_after_bridge_restart(tmp_path, monkeypatch):
 
 def test_latest_and_fetch_give_one_sessions_snapshot(tmp_path):
     from agentop.plugins.attention.bridge import serve
-    from agentop.status_feed import fetch, socket_path
+    from agentop.core.feed import fetch, socket_path
 
     feed = StatusFeed()
     assert feed.latest("one") is None and fetch(tmp_path, "one", timeout=0.2) is None

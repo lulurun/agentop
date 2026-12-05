@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from agentop import agentclis, conversation, ops, projects, registry
+from agentop import agentclis, ops, projects
+from agentop.core import conversation, records as registry
 from agentop.plugins.projects import pursuit, track, wake
 from agentop.results import OpsError
-from agentop.tmux import PasteError, Session
+from agentop.core.tmux import PasteError, Session
 
 from . import boundary, plans, relay, workers
 

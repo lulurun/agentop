@@ -13,7 +13,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 
 from agentop import agentclis
-from agentop.tmux import Session
+from agentop.core.tmux import Session
 
 from .. import API_VERSION, manager, update
 from ..models import (

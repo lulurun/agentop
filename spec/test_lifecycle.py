@@ -11,7 +11,8 @@ import lifecycle_support as support
 import psutil
 import pytest
 
-from agentop import agentclis, tmux
+from agentop import agentclis
+from agentop.core import tmux
 from agentop.paths import HOME_ENV
 
 

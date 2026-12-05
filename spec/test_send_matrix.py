@@ -13,7 +13,8 @@ import psutil
 import pytest
 import send_support
 
-from agentop import agentclis, tmux
+from agentop import agentclis
+from agentop.core import tmux
 from agentop.paths import HOME_ENV
 
 # For rerunning failed cases; unset, every case of the matrix runs.

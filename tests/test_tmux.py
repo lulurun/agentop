@@ -5,10 +5,11 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from agentop import agentclis, tmux
+from agentop import agentclis
+from agentop.core import tmux
 from agentop.agentclis.base import recent_owner_input, typing
 from agentop.service import terminal
-from agentop.tmux import CapturePane, PasteError, PromptDeferred, Session
+from agentop.core.tmux import CapturePane, PasteError, PromptDeferred, Session
 
 
 def _new(name):

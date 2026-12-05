@@ -14,12 +14,13 @@ from types import SimpleNamespace
 import pytest
 from test_request_usage import claude_message, codex_count
 
-from agentop import agentclis, cli, coordinator, ops, paths, projects, registry, signals
+from agentop import agentclis, cli, coordinator, ops, paths, projects
+from agentop.core import records as registry, hooks as signals
 from agentop.agentclis.base import AgentCli, QuotaWindow, typing
 from agentop.plugins.projects import progress, pursuit, track
 from agentop.results import OpsError, StartResult, StopResult
-from agentop.status_feed import SessionStatus
-from agentop.tmux import PromptPane, Session, StopPane
+from agentop.core.feed import SessionStatus
+from agentop.core.tmux import PromptPane, Session, StopPane
 
 Launch = namedtuple("Launch", "tool role model name resumed")
 
@@ -51,7 +52,7 @@ def local(tmp_path, monkeypatch, capsys):
             pytest.fail("Relay must never inspect clear effectiveness")
 
         def conversation_reader(self, path):
-            from agentop.conversation import Message
+            from agentop.core.conversation import Message
 
             def read(row, context):
                 if "id" in row and "text" in row:
@@ -157,7 +158,7 @@ def local(tmp_path, monkeypatch, capsys):
             if here.clear_mode == 'confirm':
                 confirm_clear(self.name)
             elif here.clear_mode == 'interrupt':
-                from agentop.tmux import PasteError
+                from agentop.core.tmux import PasteError
                 raise PasteError('simulated terminal write failure')
 
     def confirm_clear(name):
@@ -291,7 +292,7 @@ def test_default_off_and_legacy_isolation(local):
 def test_service_discovers_and_enables_the_cli_only_plugin(local, monkeypatch):
     from fastapi import FastAPI
 
-    from agentop import transcripts
+    from agentop.core import transcripts
     from agentop.plugin_manifest import DEFAULT_ROOT
     from agentop.service.plugins import PluginHost
     from agentop.service.store import SessionStore

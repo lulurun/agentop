@@ -12,8 +12,8 @@ from agentop.agentclis.claude import ClaudeAgentCli
 from agentop.agentclis.codex import CodexAgentCli
 from agentop.plugins.projects import cli, pursuit, track, wake
 from agentop.plugins.projects.checker import Checker
-from agentop.signals import event_path
-from agentop.status_feed import SessionStatus, StatusFeed
+from agentop.core.hooks import event_path
+from agentop.core.feed import SessionStatus, StatusFeed
 
 NEXT = "Wait for dev's report, then check it against the login criteria."
 RULE = "─" * 40

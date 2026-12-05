@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from agentop import registry
+from agentop.core import records as registry
 
 
 def _writer(home, prefix):

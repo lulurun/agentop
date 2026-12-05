@@ -4,10 +4,10 @@ import time
 
 import pytest
 
-from agentop import agent_instance, tmux
-from agentop.agent_instance import AgentInstance
+from agentop.core import control as agent_instance, tmux
+from agentop.core.control import AgentInstance
 from agentop.results import StopResult
-from agentop.tmux import PasteError, Session, StopPane
+from agentop.core.tmux import PasteError, Session, StopPane
 from tests.conftest import FakeAgent
 
 # Ignores Ctrl-C like a real agent CLI, logs each line it reads, and quits on /exit.

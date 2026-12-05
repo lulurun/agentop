@@ -15,7 +15,8 @@ from test_project_relay import (
     snapshot,
 )
 
-from agentop import ops, projects, registry
+from agentop import ops, projects
+from agentop.core import records as registry
 
 local = test_project_relay.local
 

@@ -18,9 +18,10 @@ from dataclasses import asdict
 
 import psutil
 
-from agentop import coordinator, ops, projects, registry, starting
+from agentop import coordinator, ops, projects, starting
+from agentop.core import records as registry
 from agentop.results import OpsError
-from agentop.tmux import Session
+from agentop.core.tmux import Session
 
 LOG = logging.getLogger(__name__)
 

@@ -32,7 +32,7 @@ Each invocation gets a fresh `run-*` directory inside the workspace for
 pytest's temporary files and cache, subprocess temporary files, and the
 private tmux socket location. Use `tmp_path` for scenario files and capture
 logs there so they remain available after failures. The runner sets
-`TMUX_TMPDIR` and `AGENTOP_TMUX_SOCKET`. Use `agentop.tmux.argv(...)` or
+`TMUX_TMPDIR` and `AGENTOP_TMUX_SOCKET`. Use `agentop.core.tmux.argv(...)` or
 `tmux -L "$AGENTOP_TMUX_SOCKET"` to select that server. For a scenario
 that starts a session, pass a workspace directory as its `--cwd`.
 

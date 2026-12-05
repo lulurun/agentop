@@ -18,9 +18,9 @@ import psutil
 from anyio import CancelScope
 from fastapi import WebSocket, WebSocketDisconnect
 
-from agentop import tmux
+from agentop.core import tmux
 from agentop.agentclis.base import TypingBusy, typing
-from agentop.tmux import Session
+from agentop.core.tmux import Session
 
 LOG = logging.getLogger(__name__)
 

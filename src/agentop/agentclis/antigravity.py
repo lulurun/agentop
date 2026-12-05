@@ -15,7 +15,7 @@ import psutil
 
 from agentop import oneshot
 from agentop.agentclis.base import AgentCli, CliRunner, Model, ModelList, infer_tier
-from agentop.conversation import TRANSCRIPT, Message, Reader, epoch, json_lines
+from agentop.core.conversation import TRANSCRIPT, Message, Reader, epoch, json_lines
 from agentop.results import SavedSession, saved_session
 
 _TOOL_DIR = "antigravity-cli"

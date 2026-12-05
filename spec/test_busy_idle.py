@@ -16,10 +16,11 @@ import pytest
 import send_support
 import status_support
 
-from agentop import agentclis, tmux
-from agentop.conversation import json_lines
+from agentop import agentclis
+from agentop.core import tmux
+from agentop.core.conversation import json_lines
 from agentop.paths import HOME_ENV
-from agentop.status_feed import socket_path
+from agentop.core.feed import socket_path
 
 # Long enough that a screen which stays still during the call is told from an idle one.
 COMMAND_SECONDS = 20

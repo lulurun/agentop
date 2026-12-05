@@ -11,7 +11,8 @@ import uuid
 from pathlib import Path
 from typing import Callable, Optional
 
-from agentop import agentclis, jsonfile, paths, projects, registry, tmux
+from agentop import agentclis, jsonfile, paths, projects
+from agentop.core import records as registry, tmux
 from agentop.agentclis.base import TIERS, AgentCli, normalize
 
 DEFAULTS = {"probe_tool": "antigravity", "probe_model": None, "default_models": {}, "idle_hours": 24}

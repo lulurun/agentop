@@ -10,7 +10,8 @@ from fastapi.testclient import TestClient
 
 from agentop import agentclis
 from agentop.agentclis.base import AgentCli
-from agentop import files, transcripts
+from agentop import files
+from agentop.core import transcripts
 from agentop.service.app import create_app
 from agentop.service.config import Settings
 from agentop.service.identity import Identity

@@ -260,7 +260,7 @@ def deliver(target: str, text: str, project: str):
 
 def cmd_send(args):
     text = sys.stdin.read() if args.prompt in (None, "-") else args.prompt
-    from agentop.tmux import Session
+    from agentop.core.tmux import Session
 
     here = _ops().current_session()
     sender = f"{here[1]}/{here[2]}" if here else Session.current()
@@ -381,7 +381,8 @@ def cmd_project_close(args):
 
 
 def cmd_project_show(args):
-    from agentop import projects, registry
+    from agentop import projects
+    from agentop.core import records as registry
 
     name = args.name or (_ops().current_session() or (None, "default"))[1]
     found = projects.get(name)

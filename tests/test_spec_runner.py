@@ -174,7 +174,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-from agentop import paths, tmux
+from agentop import paths
+from agentop.core import tmux
 
 def test_isolation(spec_workspace, agentop, tmp_path, pytestconfig, monkeypatch):
     workspace = spec_workspace

@@ -16,9 +16,9 @@ from agentop import projects
 from agentop.agentclis import get_agent
 from agentop.agentclis.base import AgentCli
 from agentop.paths import state_dir
-from agentop.signals import event_path
-from agentop.status_feed import SessionStatus, fetch
-from agentop.tmux import CapturePane
+from agentop.core.hooks import event_path
+from agentop.core.feed import SessionStatus, fetch
+from agentop.core.tmux import CapturePane
 
 from . import pursuit, track
 

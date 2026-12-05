@@ -9,10 +9,10 @@ from contextlib import nullcontext
 
 import psutil
 
-from agentop.actor import Actor
+from agentop.core.actor import Actor
 from agentop.agentclis.base import AgentCli
 from agentop.results import StopResult
-from agentop.tmux import Session, StopPane
+from agentop.core.tmux import Session, StopPane
 
 # Ctrl-C clears what's typed in the agent's input (and interrupts a running
 # turn), so /exit lands on an empty line instead of joining someone's draft.

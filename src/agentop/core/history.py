@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 import time
 
-from agentop import registry
+from agentop.core import records as registry
 from agentop.agentclis import get_agent
 
 _PID_SUFFIX = re.compile(r"-\d+$")

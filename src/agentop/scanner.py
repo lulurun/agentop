@@ -10,7 +10,7 @@ from typing import Optional
 import psutil
 
 from agentop import agentclis
-from agentop import tmux as tmux_cli
+from agentop.core import tmux as tmux_cli
 from agentop.agentclis import get_agent
 
 __all__ = [

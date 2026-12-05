@@ -514,7 +514,7 @@ def test_flags_that_cannot_be_read_are_not_written(tmp_path, monkeypatch):
 
 
 POLICY = """
-from agentop import registry
+from agentop.core import records as registry
 
 def register(api):
     registry.upsert_session("guarded-1", {"human_input": "locked", "human_input_notice": "Ask the planner"})
@@ -522,7 +522,7 @@ def register(api):
 
 
 def test_records_a_plugin_changes_while_registering_are_served_first(env, tmp_path, monkeypatch):
-    from agentop import registry
+    from agentop.core import records as registry
     from agentop.service import store as store_mod
 
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path / "agentop-home"))

@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 
 from agentop import projects
 from agentop.service.config import parse_duration
-from agentop.status_feed import SessionStatus
+from agentop.core.feed import SessionStatus
 
 from . import pursuit, wake
 

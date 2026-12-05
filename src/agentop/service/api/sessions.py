@@ -8,7 +8,8 @@ import asyncio
 
 from fastapi import APIRouter, HTTPException
 
-from agentop import files, ops, transcripts
+from agentop import files, ops
+from agentop.core import transcripts
 from agentop.results import OpsError
 
 from ..models import (

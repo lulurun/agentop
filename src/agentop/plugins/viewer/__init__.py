@@ -13,7 +13,8 @@ from typing import Literal
 
 from fastapi import HTTPException
 
-from agentop import conversation, files, projects, transcripts
+from agentop import files, projects
+from agentop.core import conversation, transcripts
 from agentop.agentclis import get_agent
 
 Source = Literal["workdir", "memory", "transcript", "project"]

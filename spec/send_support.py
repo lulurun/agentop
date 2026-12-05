@@ -9,7 +9,7 @@ from pathlib import Path
 
 import lifecycle_support as support
 
-from agentop.conversation import json_lines
+from agentop.core.conversation import json_lines
 
 CASES = ("oneway", "reply")
 _PASTE_TAG = re.compile(r"</?pasted_content[^>]*>")

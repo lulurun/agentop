@@ -12,7 +12,7 @@ def register(api) -> None:
 
     from agentop import ops, projects
     from agentop.agentclis import get_agent
-    from agentop.tmux import PasteError
+    from agentop.core.tmux import PasteError
 
     from . import progress, pursuit, review, track, wake
     from .checker import Checker

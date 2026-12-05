@@ -59,7 +59,7 @@ def main() -> None:
 
     session = args.session or _start_session(args.tool, args.cwd)
     stop = threading.Event()
-    from agentop.agent_instance import AgentInstance
+    from agentop.core.control import AgentInstance
     from agentop.agentclis import get_agent
     instance = AgentInstance(get_agent(args.tool), session, _NAME)
     actor = instance.actor

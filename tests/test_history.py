@@ -5,7 +5,7 @@ import time
 import pytest
 from test_service_live import run_service
 
-from agentop import history, registry
+from agentop.core import history, records as registry
 from agentop.service.config import Settings
 from agentop.service.store import SessionStore, agent_fields
 

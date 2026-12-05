@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 
-from agentop import transcripts
+from agentop.core import transcripts
 from agentop.agentclis.usage import FIELDS
 
 COMMAND = 'agentop project-relay metrics'

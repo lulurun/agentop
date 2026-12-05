@@ -143,7 +143,7 @@ def stop(args) -> None:
 
 
 def remove(args) -> None:
-    from agentop.tmux import Session
+    from agentop.core.tmux import Session
 
     from . import ops
 

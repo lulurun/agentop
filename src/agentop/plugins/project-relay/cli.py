@@ -14,7 +14,7 @@ from agentop import agentclis, ops, projects, starting
 from agentop.agentclis.base import TIERS
 from agentop.plugins.projects import pursuit, review, track
 from agentop.results import OpsError
-from agentop.tmux import Session
+from agentop.core.tmux import Session
 
 from . import boundary, metrics, plans, recovery, relay, workers, workflow
 

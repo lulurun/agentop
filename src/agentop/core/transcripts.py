@@ -17,7 +17,7 @@ from pathlib import Path
 
 from zstandard import ZstdError
 
-from agentop import conversation
+from agentop.core import conversation
 from agentop.agentclis import get_agent
 from agentop.agentclis.base import AgentCli
 

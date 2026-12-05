@@ -7,7 +7,7 @@ import json
 import pytest
 import zstandard
 
-from agentop import transcripts
+from agentop.core import transcripts
 
 
 @pytest.fixture(autouse=True)

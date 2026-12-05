@@ -20,7 +20,7 @@ from pathlib import Path
 
 import zstandard
 
-from agentop import conversation
+from agentop.core import conversation
 from agentop.agentclis import get_agent
 
 SCHEMA = """

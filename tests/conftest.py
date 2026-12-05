@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from agentop import agentclis, tmux
+from agentop import agentclis
+from agentop.core import tmux
 from agentop.agentclis.base import AgentCli
 
 

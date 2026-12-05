@@ -10,8 +10,8 @@ import time
 from collections.abc import Callable
 
 from agentop.paths import state_dir
-from agentop.status_feed import socket_path
-from agentop.tmux import CapturePane
+from agentop.core.feed import socket_path
+from agentop.core.tmux import CapturePane
 
 LOG = logging.getLogger(__name__)
 

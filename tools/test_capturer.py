@@ -23,7 +23,7 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from agentop.tmux import CapturePane
+from agentop.core.tmux import CapturePane
 
 
 def _start_session(tool: str, cwd: str) -> str:
@@ -50,7 +50,7 @@ def main() -> None:
     session = args.session or _start_session(args.tool, args.cwd)
     stop = threading.Event()
 
-    from agentop.agent_instance import AgentInstance
+    from agentop.core.control import AgentInstance
     from agentop.agentclis import get_agent
     instance = AgentInstance(get_agent(args.tool), session, "Tester")
     actor = instance.actor

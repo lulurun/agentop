@@ -2,10 +2,11 @@
 
 import json
 
-from agentop import jsonfile, projects, registry
+from agentop import jsonfile, projects
+from agentop.core import records as registry
 from agentop.plugins.projects import pursuit, track
 from agentop.results import OpsError
-from agentop.tmux import Session
+from agentop.core.tmux import Session
 
 from . import relay
 

@@ -1,7 +1,7 @@
 import json
 from datetime import UTC, datetime
 
-from agentop import transcripts
+from agentop.core import transcripts
 from agentop.agentclis import get_agent
 
 

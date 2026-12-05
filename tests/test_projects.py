@@ -4,9 +4,10 @@ import time
 
 import pytest
 
-from agentop import coordinator, ops, projects, registry
+from agentop import coordinator, ops, projects
+from agentop.core import records as registry
 from agentop.coordinator_skill import PATH as COORDINATOR_SKILL_SOURCE
-from agentop.tmux import CapturePane, Session
+from agentop.core.tmux import CapturePane, Session
 from tests.test_service_live import run_service
 
 

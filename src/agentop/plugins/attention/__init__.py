@@ -9,8 +9,9 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from agentop import agentclis, signals, tmux
-from agentop.status_feed import SessionStatus
+from agentop import agentclis
+from agentop.core import hooks as signals, tmux
+from agentop.core.feed import SessionStatus
 
 QUIET_SECONDS = 4.0
 # Ticks after a resize whose changes are taken as the agent redrawing.

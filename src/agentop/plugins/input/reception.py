@@ -12,7 +12,8 @@ import time
 import uuid
 from pathlib import Path
 
-from agentop import agentclis, projects, transcripts
+from agentop import agentclis, projects
+from agentop.core import transcripts
 
 # A one-line prompt this short ("please continue", "yes", "2") follows what came before.
 SHORT_PROMPT = 40

@@ -18,7 +18,7 @@ pytest.importorskip("agentop.plugins.dialogue")
 from websockets.sync.client import connect  # noqa: E402
 
 from agentop import paths, projects  # noqa: E402
-from agentop.tmux import CapturePane, Session  # noqa: E402
+from agentop.core.tmux import CapturePane, Session  # noqa: E402
 from tests.test_service_live import run_service  # noqa: E402
 
 BASE = "/plugins/dialogue/dialogues"
@@ -321,7 +321,7 @@ def test_turns_of_an_older_dialogue_come_from_its_log(service):
 
 
 def test_dialogues_from_before_projects_move_into_projects_of_their_own(service):
-    from agentop import registry
+    from agentop.core import records as registry
 
     old = paths.plugins_dir() / "dialogue" / "dialogues" / "debate_old_abc12345"
     old.mkdir(parents=True)

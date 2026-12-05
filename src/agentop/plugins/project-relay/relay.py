@@ -8,19 +8,11 @@ import uuid
 from contextlib import contextmanager
 from dataclasses import asdict
 
-from agentop import (
-    agentclis,
-    cli_models,
-    jsonfile,
-    ops,
-    paths,
-    projects,
-    registry,
-    starting,
-)
+from agentop import agentclis, cli_models, jsonfile, ops, paths, projects, starting
+from agentop.core import records as registry
 from agentop.plugin_manifest import read_flags
 from agentop.results import OpsError
-from agentop.tmux import Session
+from agentop.core.tmux import Session
 
 from . import role_instructions
 

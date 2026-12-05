@@ -8,14 +8,14 @@ from fastapi.testclient import TestClient
 
 from agentop import agentclis
 from agentop.agentclis.base import AgentCli
-from agentop.conversation import Message
+from agentop.core.conversation import Message
 from agentop.plugin_manifest import read_manifest
 from agentop.plugins.input import reception
 from agentop.service.app import create_app
 from agentop.service.config import Settings
 from agentop.service.identity import Identity
 from agentop.service.plugins import DEFAULT_ROOT, PluginHost
-from agentop.tmux import CapturePane, Session
+from agentop.core.tmux import CapturePane, Session
 from tests.conftest import signed_in
 from tests.test_plugins import AUTH, TOKEN, QuietStore
 

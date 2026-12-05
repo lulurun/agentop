@@ -3,7 +3,8 @@ from importlib import import_module
 
 import pytest
 
-from agentop import coordinator, projects, registry
+from agentop import coordinator, projects
+from agentop.core import records as registry
 from agentop.plugins.projects import track
 from agentop.results import OpsError
 from test_project_relay import local, publish, relay_command

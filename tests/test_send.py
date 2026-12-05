@@ -6,7 +6,7 @@ import pytest
 
 from agentop import ops
 from agentop.results import OpsError, Sent
-from agentop.tmux import CapturePane, PasteError, Session
+from agentop.core.tmux import CapturePane, PasteError, Session
 
 
 def session(name, managed=True, **fields):

@@ -242,7 +242,7 @@ def _wake(project: str, text: str, source: str) -> bool:
     from agentop.cli import _service_api
     from agentop.results import OpsError
     from agentop.service import config
-    from agentop.tmux import PasteError
+    from agentop.core.tmux import PasteError
 
     body = {"text": text, "source": source}
     answer = _service_api(config.load(), "POST", f"/plugins/projects/projects/{project}/wake", body, timeout=90)
@@ -428,9 +428,9 @@ def _ago(at: float) -> str:
 
 def _feed_state(project: str, session: str) -> str:
     """A task session's state in the status feed and how long it has held, as `input 4m`, else `unknown`."""
-    from agentop import registry
+    from agentop.core import records as registry
     from agentop.paths import state_dir
-    from agentop.status_feed import fetch
+    from agentop.core.feed import fetch
 
     names = [name for name, r in registry.load().get("sessions", {}).items()
              if r.get("managed") and r.get("project") == project and (r.get("display_name") or "").lower() == session.lower()]

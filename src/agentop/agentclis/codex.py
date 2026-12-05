@@ -13,7 +13,7 @@ from typing import Optional
 
 import psutil
 
-from agentop import tmux
+from agentop.core import tmux
 from agentop.agentclis import usage
 from agentop.agentclis.base import (
     AgentCli,
@@ -25,9 +25,9 @@ from agentop.agentclis.base import (
     infer_tier,
     tail_records,
 )
-from agentop.conversation import TRANSCRIPT, Message, Reader, epoch, json_lines, texts
+from agentop.core.conversation import TRANSCRIPT, Message, Reader, epoch, json_lines, texts
 from agentop.results import SavedSession, StartResult, saved_session
-from agentop.tmux import CapturePane
+from agentop.core.tmux import CapturePane
 
 
 def _usage_delta(total, previous, last):

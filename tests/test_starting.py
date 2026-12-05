@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from agentop import agentclis, registry, starting
+from agentop import agentclis, starting
+from agentop.core import records as registry
 from agentop.agentclis.antigravity import AntigravityAgentCli
 from agentop.agentclis.claude import ClaudeAgentCli
 from agentop.agentclis.codex import CodexAgentCli

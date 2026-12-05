@@ -6,7 +6,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from agentop import tmux
+from agentop.core import tmux
 from agentop.plugins import attention
 from agentop.plugins.attention import Watcher
 from agentop.service.app import create_app

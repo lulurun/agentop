@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from websockets.sync.client import connect
 
-from agentop import tmux
+from agentop.core import tmux
 from tests.test_service_live import run_service
 
 

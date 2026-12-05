@@ -9,7 +9,7 @@ import pytest
 from agentop import coordinator, projects
 from agentop.plugins.projects import cli, pursuit, review, track
 from agentop.plugins.projects.checker import Checker
-from agentop.status_feed import SessionStatus, StatusFeed
+from agentop.core.feed import SessionStatus, StatusFeed
 
 
 @pytest.fixture
@@ -300,7 +300,7 @@ def test_a_notice_while_a_wake_runs_waits_for_the_next_tick(alpha):
 def test_task_list_and_status_show_each_open_tasks_feed_state_and_age(alpha, monkeypatch, capsys):
     from types import SimpleNamespace
 
-    from agentop import registry
+    from agentop.core import records as registry
 
     pursuit.open_task(alpha, "dev", "fakeagent", "/x", "Add login", ["tests pass"], "results/dev.md")
     pursuit.open_task(alpha, "api", "fakeagent", "/x", "Add API", ["tests pass"], "results/api.md")
@@ -315,7 +315,7 @@ def test_task_list_and_status_show_each_open_tasks_feed_state_and_age(alpha, mon
     feed = {"dev-1": SessionStatus("dev-1", "input", now - 250, "hook", "PermissionRequest"),
             "api-1": SessionStatus("api-1", "working", now - 5, "hook", "PreToolUse"),
             "ui-1": SessionStatus("ui-1", "done", now - 10, "screen")}
-    monkeypatch.setattr("agentop.status_feed.fetch", lambda state, sid, timeout=1.0: feed.get(sid))
+    monkeypatch.setattr("agentop.core.feed.fetch", lambda state, sid, timeout=1.0: feed.get(sid))
     cli.task_list(SimpleNamespace(all=False, json=False), alpha)
     out = capsys.readouterr().out
     assert "feed input 4m" in out and "feed working 5s" in out and "feed unknown" in out

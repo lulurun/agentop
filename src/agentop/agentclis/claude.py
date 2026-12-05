@@ -14,7 +14,7 @@ import psutil
 
 from agentop.agentclis import usage
 from agentop.agentclis.base import AgentCli, CliRunner, Model, ModelList, files_under, infer_tier, tail_records
-from agentop.conversation import TRANSCRIPT, Message, Reader, epoch, json_lines, texts
+from agentop.core.conversation import TRANSCRIPT, Message, Reader, epoch, json_lines, texts
 from agentop.results import SavedSession, saved_session
 
 # ---------------------------------------------------------------- transcripts as conversations
@@ -320,7 +320,7 @@ class ClaudeAgentCli(AgentCli):
         The ready marker is checked first, because a resumed conversation can
         have the word "trust" on screen.
         """
-        from agentop.tmux import CapturePane, Session
+        from agentop.core.tmux import CapturePane, Session
 
         moved = False
         for tick in range(40):

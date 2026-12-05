@@ -7,9 +7,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from agentop import ops, registry
+from agentop import ops
+from agentop.core import records as registry
 from agentop.results import OpsError, StartFailed
-from agentop.tmux import CapturePane, Session
+from agentop.core.tmux import CapturePane, Session
 
 
 @pytest.fixture
@@ -63,7 +64,7 @@ def test_start_uses_the_same_name_throughout(fake_agents, cwd):
 
 @pytest.mark.parametrize(("tool", "hook_count"), [("claude", 9), ("codex", 7)])
 def test_hooks_are_loaded_by_the_pane_shell(tool, hook_count, monkeypatch, tmp_path):
-    from agentop import launcher, signals
+    from agentop.core import launch as launcher, hooks as signals
     from agentop.agentclis.base import AgentCli
 
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
@@ -118,7 +119,7 @@ def test_no_agent_process_is_a_timeout_not_a_success(fake_agents, cwd):
 
 
 def test_mouse_is_set_on_the_session(fake_agents, cwd):
-    from agentop import tmux
+    from agentop.core import tmux
 
     name = ops.start("fakeagent", cwd, "demo").name
     assert b"mouse on" in tmux.run("show-options", "-t", f"={name}:", "mouse").stdout

@@ -8,8 +8,9 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from agentop import paths, projects, registry
-from agentop.agent_instance import AgentInstance
+from agentop import paths, projects
+from agentop.core import records as registry
+from agentop.core.control import AgentInstance
 from agentop.agentclis import get_agent
 
 from .scenarios.reader import load as load_scenario

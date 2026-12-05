@@ -10,8 +10,9 @@ from contextlib import nullcontext
 
 import psutil
 
-from agentop import agentclis, projects, registry, scanner
-from agentop.agent_instance import AgentInstance, foreground
+from agentop import agentclis, projects, scanner
+from agentop.core import records as registry
+from agentop.core.control import AgentInstance, foreground
 from agentop.agentclis import get_agent
 from agentop.agentclis.base import AgentCli
 from agentop.results import (
@@ -22,7 +23,7 @@ from agentop.results import (
     StartResult,
     StopResult,
 )
-from agentop.tmux import PasteError, StopPane
+from agentop.core.tmux import PasteError, StopPane
 
 # Goes into a tmux session name, where "." and ":" separate target parts.
 LOG = logging.getLogger(__name__)
@@ -53,7 +54,7 @@ def get_sessions(with_meta: bool = True) -> list[dict]:
 
 def current_session() -> tuple[str, str, str] | None:
     """The agentop session this process runs in, as (tmux name, project, name), or None outside one."""
-    from agentop.tmux import Session
+    from agentop.core.tmux import Session
 
     tmux_name = Session.current()
     if not tmux_name:

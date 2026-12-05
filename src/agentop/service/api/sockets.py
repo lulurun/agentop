@@ -11,7 +11,7 @@ from anyio import CancelScope
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
-from agentop.tmux import Session
+from agentop.core.tmux import Session
 
 from .. import auth, terminal
 from .context import Context, Ctx
