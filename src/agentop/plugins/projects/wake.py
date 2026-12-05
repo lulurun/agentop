@@ -18,6 +18,7 @@ from agentop.agentclis.base import AgentCli
 from agentop.paths import state_dir
 from agentop.core.hooks import event_path
 from agentop.core.feed import SessionStatus, fetch
+from agentop.core.monitor import IDLE
 from agentop.core.tmux import CapturePane
 
 from . import pursuit, track
@@ -85,7 +86,7 @@ def _one_at_a_time(project: str):
 
 def known(status: SessionStatus | None) -> SessionStatus | None:
     """The status if it comes from the tool's own lifecycle events; a screen guess or no status is unknown."""
-    if status is None or status.source != "hook" or status.state == "unknown":
+    if status is None or status.source != "hook" or status.detail == "unknown":
         return None
     return status
 
@@ -97,9 +98,9 @@ def turn_blocker(pane: Pane, wait: float = TURN_END_WAIT) -> str | None:
         status = known(pane.status())
         if status is None:
             return UNKNOWN
-        if status.state == "input":
+        if status.detail == "input":
             return "the Coordinator is waiting for input"
-        if status.state != "working":
+        if status.state == IDLE:
             settled = status.since + pane.agent.turn_end_settle - _now()
             if settled > 0:
                 _sleep(settled)

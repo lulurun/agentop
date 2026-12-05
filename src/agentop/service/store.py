@@ -19,7 +19,9 @@ from dataclasses import asdict
 import psutil
 
 from agentop import coordinator, ops, projects, starting
-from agentop.core import records as registry
+from agentop import paths
+from agentop.core import feed as status_feed, records as registry
+from agentop.core.monitor import Monitor
 from agentop.results import OpsError
 from agentop.core.tmux import Session
 
@@ -217,6 +219,9 @@ class SessionStore:
         self._start_tasks: set[asyncio.Task] = set()
         self._ticks = 0
         self._listeners: list = []
+        self.feed = status_feed.StatusFeed()
+        self.monitor = Monitor(self.feed)
+        self._feed_task: asyncio.Task | None = None
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -224,11 +229,22 @@ class SessionStore:
         await self.refresh(with_meta=True)
         await self._reconcile_interrupted_starts()
         self._tick_task = asyncio.create_task(self._tick_loop())
+        self._feed_task = asyncio.create_task(self._serve_feed())
+
+    async def _serve_feed(self) -> None:
+        """Status for processes outside the service: the CLI's waits, dialogue runners."""
+        try:
+            await status_feed.serve(self.feed, status_feed.socket_path(paths.state_dir()))
+        except Exception:
+            LOG.exception("The status feed socket stopped")
+        finally:
+            self.feed.clear()
 
     async def shutdown(self) -> None:
-        if self._tick_task:
-            self._tick_task.cancel()
-            await asyncio.gather(self._tick_task, return_exceptions=True)
+        for task in (self._tick_task, self._feed_task):
+            if task:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
         if self._start_tasks:
             await asyncio.gather(*self._start_tasks, return_exceptions=True)
 
@@ -340,6 +356,7 @@ class SessionStore:
                 await asyncio.to_thread(registry.upsert_session, name, fields)
         self._publish_changes(rows, include_volatile=with_meta)
         old, self._sessions = self._sessions, rows
+        await asyncio.to_thread(self.monitor.tick, self.list())
         self._notify_listeners(old, rows)
 
         if self._ticks % PRUNE_EVERY_TICKS == 0:

@@ -101,7 +101,7 @@ def test_busy_idle(tool, problem, spec_workspace, agentop, tmp_path, monkeypatch
     def held(states, seconds):
         def check():
             latest = recorder.latest()
-            return latest if latest and latest["state"] in states and time.time() - latest["at"] >= seconds else None
+            return latest if latest and status_support.detail(latest) in states and time.time() - latest["at"] >= seconds else None
 
         return check
 

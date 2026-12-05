@@ -168,7 +168,7 @@ def rows():
 
 
 def hook(sid, state, since):
-    return SessionStatus(sid, state, since, "hook", "Stop" if state == "done" else "PostToolUse")
+    return SessionStatus.of(sid, state, since, "hook", "Stop" if state == "done" else "PostToolUse")
 
 
 def watching(project="alpha", **limits):
@@ -191,7 +191,7 @@ def kinds(project, kind):
 def test_a_task_session_at_a_question_is_brought_to_the_coordinator_once_per_episode(alpha):
     checker, feed, sent = watching()
     now = time.time()
-    feed.publish(SessionStatus("dev-1", "input", now, "hook", "PermissionRequest"))
+    feed.publish(SessionStatus.of("dev-1", "input", now, "hook", "PermissionRequest"))
     checker.tick(rows(), now + 119)
     assert sent == []
     checker.tick(rows(), now + 120)
@@ -200,7 +200,7 @@ def test_a_task_session_at_a_question_is_brought_to_the_coordinator_once_per_epi
     assert "[task t1] dev has waited for input for 2m" in sent[0][1] and "Inspect its recent session output" in sent[0][1]
     feed.publish(hook("dev-1", "working", now + 600))
     checker.tick(rows(), now + 601)
-    feed.publish(SessionStatus("dev-1", "input", now + 700, "hook", "Notification"))
+    feed.publish(SessionStatus.of("dev-1", "input", now + 700, "hook", "Notification"))
     checker.tick(rows(), now + 820)
     assert [to for to, _ in sent] == ["Coordinator", "Coordinator"]
     assert [e["session"] for e in kinds(alpha, "task.input")] == ["dev", "dev"]
@@ -208,7 +208,7 @@ def test_a_task_session_at_a_question_is_brought_to_the_coordinator_once_per_epi
 
 def test_the_thresholds_come_from_project_json_and_zero_turns_one_off(alpha):
     checker, feed, sent = watching(task_input_after="30s", task_working_after=0)
-    feed.publish(SessionStatus("dev-1", "input", 100, "hook", "PermissionRequest"))
+    feed.publish(SessionStatus.of("dev-1", "input", 100, "hook", "PermissionRequest"))
     checker.tick(rows(), 130)
     assert len(sent) == 1
     feed.publish(hook("dev-1", "working", 200))
@@ -218,7 +218,7 @@ def test_the_thresholds_come_from_project_json_and_zero_turns_one_off(alpha):
 
 def test_codexs_approval_prompt_seen_on_screen_counts_as_input(alpha):
     checker, feed, sent = watching()
-    feed.publish(SessionStatus("dev-1", "input", 100, "screen", "PermissionRequest"))
+    feed.publish(SessionStatus.of("dev-1", "input", 100, "screen", "PermissionRequest"))
     checker.tick(rows(), 220)
     assert len(sent) == 1 and "waited for input" in sent[0][1]
 
@@ -241,7 +241,7 @@ def test_a_task_session_working_with_no_new_event_is_brought_to_the_coordinator_
 
 def test_a_lost_stop_the_screen_guessed_counts_as_working_silently(alpha):
     checker, feed, sent = watching()
-    feed.publish(SessionStatus("dev-1", "done", 1000, "screen", "screen"))
+    feed.publish(SessionStatus.of("dev-1", "done", 1000, "screen", "screen"))
     checker.tick(rows(), 1000 + 30 * 60)
     assert len(sent) == 1 and "(its screen looks idle)" in sent[0][1]
 
@@ -269,9 +269,9 @@ def test_a_reported_task_is_not_reminded(alpha):
 
 
 @pytest.mark.parametrize("status", [
-    SessionStatus("dev-1", "done", 0.0, "screen"),
-    SessionStatus("dev-1", "working", 0.0, "screen"),
-    SessionStatus("dev-1", "unknown", 0.0, "unavailable"),
+    SessionStatus.of("dev-1", "done", 0.0, "screen"),
+    SessionStatus.of("dev-1", "working", 0.0, "screen"),
+    SessionStatus.of("dev-1", "unknown", 0.0, "unavailable"),
 ])
 def test_a_task_session_without_hook_status_gets_no_notice(alpha, status):
     checker, feed, sent = watching()
@@ -291,7 +291,7 @@ def test_a_notice_while_a_wake_runs_waits_for_the_next_tick(alpha):
                       run=lambda project, fn: ran.append(project) or next(accept))
     pursuit.open_task(alpha, "dev", "fakeagent", "/x", "Add login", ["tests pass"], "results/dev.md")
     feed.publish(hook("coord-1", "working", 100))
-    feed.publish(SessionStatus("dev-1", "input", 100, "hook", "PermissionRequest"))
+    feed.publish(SessionStatus.of("dev-1", "input", 100, "hook", "PermissionRequest"))
     for at in (300, 302, 304):
         checker.tick(rows(), at)
     assert ran == ["alpha", "alpha"] and len(kinds(alpha, "task.input")) == 1
@@ -312,9 +312,9 @@ def test_task_list_and_status_show_each_open_tasks_feed_state_and_age(alpha, mon
         "dev-2": {"managed": True, "project": "other", "display_name": "dev"},
     }})
     now = time.time()
-    feed = {"dev-1": SessionStatus("dev-1", "input", now - 250, "hook", "PermissionRequest"),
-            "api-1": SessionStatus("api-1", "working", now - 5, "hook", "PreToolUse"),
-            "ui-1": SessionStatus("ui-1", "done", now - 10, "screen")}
+    feed = {"dev-1": SessionStatus.of("dev-1", "input", now - 250, "hook", "PermissionRequest"),
+            "api-1": SessionStatus.of("api-1", "working", now - 5, "hook", "PreToolUse"),
+            "ui-1": SessionStatus.of("ui-1", "done", now - 10, "screen")}
     monkeypatch.setattr("agentop.core.feed.fetch", lambda state, sid, timeout=1.0: feed.get(sid))
     cli.task_list(SimpleNamespace(all=False, json=False), alpha)
     out = capsys.readouterr().out
@@ -382,10 +382,10 @@ def test_coordinator_clear_waits_until_input_prompt_finishes(alpha, monkeypatch)
     checker = Checker(lambda *args: None, status_feed=feed)
     cleared = []
     monkeypatch.setattr(checker, "_net", lambda row, status: cleared.append(row["id"]))
-    feed.publish(SessionStatus("coord-1", "input", 100, "hook", "PermissionRequest"))
+    feed.publish(SessionStatus.of("coord-1", "input", 100, "hook", "PermissionRequest"))
     checker.tick(rows(), 110)
     assert cleared == []
-    feed.publish(SessionStatus("coord-1", "done", 100, "hook", "Stop"))
+    feed.publish(SessionStatus.of("coord-1", "done", 100, "hook", "Stop"))
     checker.tick(rows(), 111)
     assert cleared == ["coord-1"]
 
@@ -397,7 +397,7 @@ def test_checker_subscribes_to_project_sessions_and_stops_on_feed_clear(alpha, m
     monkeypatch.setattr(checker, "_net", lambda row, status: cleared.append(row["id"]))
     checker.tick(rows(), 100)
     assert set(checker.subscriptions) == {"coord-1", "dev-1"}
-    feed.publish(SessionStatus("coord-1", "done", 101, "hook", "Stop"))
+    feed.publish(SessionStatus.of("coord-1", "done", 101, "hook", "Stop"))
     checker.tick(rows(), 110)
     assert cleared == ["coord-1"]
     feed.clear()

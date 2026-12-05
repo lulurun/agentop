@@ -95,7 +95,7 @@ class Actor:
                                 status = json.loads(line)
                             except ValueError:
                                 continue
-                            if status.get("state") == "done" and status.get("since", 0) >= self._before_send:
+                            if status.get("state") == "idle" and status.get("since", 0) >= self._before_send:
                                 return CapturePane.scrollback(self.session)
                     if time.monotonic() >= deadline:
                         return None

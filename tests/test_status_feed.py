@@ -9,21 +9,22 @@ def test_subscribers_receive_only_their_session_and_latest_value():
     first = feed.subscribe("one")
     second = feed.subscribe("one")
     other = feed.subscribe("two")
-    feed.publish(SessionStatus("one", "working", 1, "hook"))
-    feed.publish(SessionStatus("one", "done", 2, "hook", "Stop"))
-    assert first.get_nowait().state == "done"
-    assert second.get_nowait().state == "done"
+    feed.publish(SessionStatus.of("one", "working", 1, "hook"))
+    feed.publish(SessionStatus.of("one", "done", 2, "hook", "Stop"))
+    assert first.get_nowait().state == "idle"
+    assert second.get_nowait().detail == "done"
     assert other.empty()
     late = feed.subscribe("one")
-    assert late.get_nowait().state == "done"
+    assert late.get_nowait().detail == "done"
     feed.unsubscribe("one", late)
     feed.clear()
-    assert first.get_nowait().state == "unknown"
+    cleared = first.get_nowait()
+    assert (cleared.state, cleared.detail) == ("non_idle", "unknown")
     assert feed.subscribe("one").empty()
 
 
 def test_local_bridge_streams_subscribed_session(tmp_path):
-    from agentop.plugins.attention.bridge import serve
+    from agentop.core.feed import serve
 
     async def run():
         feed = StatusFeed()
@@ -37,11 +38,11 @@ def test_local_bridge_streams_subscribed_session(tmp_path):
             reader, writer = await asyncio.open_unix_connection(str(path))
             writer.write(b'{"session_id":"one"}\n')
             await writer.drain()
-            feed.publish(SessionStatus("two", "done", 1, "hook"))
-            feed.publish(SessionStatus("one", "input", 2, "hook", "PermissionRequest"))
+            feed.publish(SessionStatus.of("two", "done", 1, "hook"))
+            feed.publish(SessionStatus.of("one", "input", 2, "hook", "PermissionRequest"))
             item = json.loads(await asyncio.wait_for(reader.readline(), 3))
             assert item["session_id"] == "one"
-            assert item["state"] == "input"
+            assert (item["state"], item["detail"]) == ("non_idle", "input")
             assert path.stat().st_mode & 0o777 == 0o600
             writer.close()
             await writer.wait_closed()
@@ -58,7 +59,7 @@ def test_dialogue_actor_waits_for_its_feed_and_ignores_input(tmp_path, monkeypat
     import time
 
     from agentop.core.actor import Actor
-    from agentop.plugins.attention.bridge import serve
+    from agentop.core.feed import serve
     from agentop.core.tmux import CapturePane
 
     async def run():
@@ -78,11 +79,11 @@ def test_dialogue_actor_waits_for_its_feed_and_ignores_input(tmp_path, monkeypat
             actor.send("question")
             receiving = asyncio.create_task(asyncio.to_thread(actor.receive))
             await asyncio.sleep(0.1)
-            feed.publish(SessionStatus("two", "done", time.time(), "hook"))
-            feed.publish(SessionStatus("one", "input", time.time(), "hook"))
+            feed.publish(SessionStatus.of("two", "done", time.time(), "hook"))
+            feed.publish(SessionStatus.of("one", "input", time.time(), "hook"))
             await asyncio.sleep(0.1)
             assert not receiving.done()
-            feed.publish(SessionStatus("one", "done", time.time(), "hook", "Stop"))
+            feed.publish(SessionStatus.of("one", "done", time.time(), "hook", "Stop"))
             assert await asyncio.wait_for(receiving, 3) == "answer"
         finally:
             bridge.cancel()
@@ -96,7 +97,7 @@ def test_actor_reconnects_after_bridge_restart(tmp_path, monkeypatch):
     import time
 
     from agentop.core.actor import Actor
-    from agentop.plugins.attention.bridge import serve
+    from agentop.core.feed import serve
     from agentop.core.feed import socket_path
     from agentop.core.tmux import CapturePane
 
@@ -123,7 +124,7 @@ def test_actor_reconnects_after_bridge_restart(tmp_path, monkeypatch):
                 if path.exists():
                     break
                 await asyncio.sleep(0.01)
-            feed.publish(SessionStatus("one", "done", time.time(), "hook", "Stop"))
+            feed.publish(SessionStatus.of("one", "done", time.time(), "hook", "Stop"))
             assert await asyncio.wait_for(receiving, 4) == "answer"
         finally:
             stop.set()
@@ -134,13 +135,13 @@ def test_actor_reconnects_after_bridge_restart(tmp_path, monkeypatch):
 
 
 def test_latest_and_fetch_give_one_sessions_snapshot(tmp_path):
-    from agentop.plugins.attention.bridge import serve
+    from agentop.core.feed import serve
     from agentop.core.feed import fetch, socket_path
 
     feed = StatusFeed()
     assert feed.latest("one") is None and fetch(tmp_path, "one", timeout=0.2) is None
-    feed.publish(SessionStatus("one", "done", 2, "hook", "Stop"))
-    assert feed.latest("one").state == "done"
+    feed.publish(SessionStatus.of("one", "done", 2, "hook", "Stop"))
+    assert feed.latest("one").state == "idle"
 
     async def run():
         path = socket_path(tmp_path)
@@ -158,4 +159,4 @@ def test_latest_and_fetch_give_one_sessions_snapshot(tmp_path):
         return found, missing
 
     found, missing = asyncio.run(run())
-    assert found == SessionStatus("one", "done", 2, "hook", "Stop") and missing is None
+    assert found == SessionStatus.of("one", "done", 2, "hook", "Stop") and missing is None

@@ -124,7 +124,7 @@ def local(tmp_path, monkeypatch, capsys):
             stream.write(json.dumps({'event': event, 'at': time.time(), 'conversation': conversations[name],
                                      'tool': registry.load()['sessions'][name]['tool'], **fields}) + '\n')
         if event == 'Stop':
-            status[name] = SessionStatus(name, 'done', time.time(), 'hook')
+            status[name] = SessionStatus.of(name, 'done', time.time(), 'hook')
 
     class Terminal:
         id = '%1'
@@ -221,7 +221,7 @@ def local(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli, 'deliver', send)
     monkeypatch.setattr(ops, 'stop', stop)
     monkeypatch.setattr(wake.Pane, 'screen', lambda pane, escapes=False: drafts.get(pane.sid, cleared.get(pane.sid, '')))
-    monkeypatch.setattr(wake, 'fetch', lambda _state, sid: status.get(sid, SessionStatus(sid, 'idle', 1, 'hook')))
+    monkeypatch.setattr(wake, 'fetch', lambda _state, sid: status.get(sid, SessionStatus.of(sid, 'idle', 1, 'hook')))
 
     def run(*args, code=0):
         monkeypatch.setattr(sys, "argv", ["agentop", *args])
@@ -887,7 +887,7 @@ def test_checkpoint_recovery_after_acceptance_and_before_passive_ping(local, mon
     track, pursuit = local.boundary.track, local.boundary.pursuit
     p = pilot(local, count=1)
     local.drafts[p.paxton] = 'The owner is still writing this prompt'
-    local.status[p.paxton] = SessionStatus(p.paxton, 'working', time.time(), 'hook')
+    local.status[p.paxton] = SessionStatus.of(p.paxton, 'working', time.time(), 'hook')
     paxton_prompts = list(local.messages[p.paxton])
     paxton_thread = registry.load()['sessions'][p.paxton]['agent_session_id']
     local.here.session = p.fox
@@ -959,7 +959,7 @@ def test_waiting_owner_blocked_clear_and_run_controls(local):
     p = pilot(local)
     local.here.session = p.fox
     task = dispatch(local, p)
-    local.status[p.fox] = SessionStatus(p.fox, 'working', time.time(), 'hook')
+    local.status[p.fox] = SessionStatus.of(p.fox, 'working', time.time(), 'hook')
     args = ('yield', 'waiting', '--revision', 'P1R1', '--next', 'Check the Worker report when it arrives.',
             '--request-id', 'waiting', '--clear')
     relay_command(local, *args)
@@ -967,7 +967,7 @@ def test_waiting_owner_blocked_clear_and_run_controls(local):
     local.signal(p.fox, 'Stop')
     relay_command(local, 'reconcile')
     assert not local.clears and not local.restores
-    local.status[p.fox] = SessionStatus(p.fox, 'done', time.time(), 'hook')
+    local.status[p.fox] = SessionStatus.of(p.fox, 'done', time.time(), 'hook')
 
     ask = ('yield', 'owner', '--revision', 'P1R1', '--action', 'M1A2', '--question', 'Do we need a second sample?',
            '--recommend', 'Run it', '--default', 'Wait', '--next', 'Check pending reports while the owner decides.',
@@ -1422,7 +1422,7 @@ def test_automatic_clear_skips_unsafe_or_unverifiable_panes(local, monkeypatch, 
         local.here.session = p.fox
     local.signal(p.fox, 'Stop')
     if obstacle == 'busy':
-        local.status[p.fox] = SessionStatus(p.fox, 'input', time.time(), 'hook')
+        local.status[p.fox] = SessionStatus.of(p.fox, 'input', time.time(), 'hook')
     if obstacle == 'owner-input':
         with typing(p.fox, owner_input=True):
             local.boundary.try_clear('pilot', snapshot_state(), local.live)
@@ -1459,7 +1459,7 @@ def test_accepted_progress_clears_only_fox_after_the_turn_ends(local):
 def test_automatic_clear_and_pursuit_are_independent(local, monkeypatch, tool, mode):
     p = pilot(local, count=3, fox_args=('--fox-tool', tool))
     local.here.session = p.fox
-    local.status[p.fox] = SessionStatus(p.fox, 'working', time.time(), 'hook')
+    local.status[p.fox] = SessionStatus.of(p.fox, 'working', time.time(), 'hook')
     result = direct_completion(local, p)
     assert snapshot_state()['clear_after'] == result['reset_id']
     assert not local.clears

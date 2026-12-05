@@ -437,9 +437,9 @@ def _feed_state(project: str, session: str) -> str:
     for name in names:
         status = checker.feed_state(fetch(state_dir(), name, timeout=0.5))
         if status is not None:
-            if status.state == "idle":
+            if status.detail == "idle":
                 return "idle"
-            return f"{status.state} {checker.age(time.time() - status.since)}"
+            return f"{status.detail or status.state} {checker.age(time.time() - status.since)}"
     return "unknown"
 
 

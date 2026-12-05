@@ -55,8 +55,8 @@ def feed_state(status: SessionStatus | None) -> SessionStatus | None:
     if wake.known(status) is not None:
         return status
     if status is not None and status.source == "screen" and status.event:
-        return SessionStatus(status.session_id, "input" if status.state == "input" else "working", status.since,
-                             status.source, status.event)
+        return SessionStatus.of(status.session_id, "input" if status.detail == "input" else "working", status.since,
+                                status.source, status.event)
     return None
 
 
@@ -147,26 +147,26 @@ class Checker:
                 turn.unknown = True
                 continue
             turn.unknown = False
-            if status.state == "done" and now - status.since >= CLEAR_SECONDS and turn.netted != status.since:
+            if status.detail == "done" and now - status.since >= CLEAR_SECONDS and turn.netted != status.since:
                 turn.netted = status.since
                 self._net(row, status)
 
     def _task_session(self, row: dict, turn: Turn, limits: dict, now: float) -> None:
         """At most one notice per episode: a state, from the `since` of the event that began it."""
         status = feed_state(self.statuses.get(row["id"]))
-        if status is None or status.state not in ("input", "working", "done"):
+        if status is None or status.detail not in ("input", "working", "done"):
             return
         waited = now - status.since
-        episode = (status.state, status.since)
-        due = [key for key in (("task_input_after",) if status.state == "input" else
-                               ("task_working_after",) if status.state == "working" else
+        episode = (status.detail, status.since)
+        due = [key for key in (("task_input_after",) if status.detail == "input" else
+                               ("task_working_after",) if status.detail == "working" else
                                ("task_unreported_after",))
                if limits[key] is not None and waited >= limits[key] and (key, *episode) not in turn.told]
         if not due:
             return
         task = pursuit.task_for(row["project"], row.get("display_name") or "")
         for key in due:
-            if task is None or (status.state == "done" and not pursuit.awaiting_report(task)) \
+            if task is None or (status.detail == "done" and not pursuit.awaiting_report(task)) \
                     or self._notice(key, row, task, status, waited):
                 turn.told.add((key, *episode))
 

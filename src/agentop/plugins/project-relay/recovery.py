@@ -58,7 +58,7 @@ def safe_to_type(session, *, after=None):
         return 'Session status is unavailable'
     if after is not None:
         status = wake.known(pane.status())
-        if not status or status.since <= after or status.state in ('working', 'input'):
+        if not status or status.since <= after or status.state != 'idle':
             return 'Fox has not reached a prompt after recording progress'
     return wake.session_blocker(pane)
 

@@ -188,7 +188,7 @@ def target(project, data, origin):
 def _safe(current, hooks, origin):
     pane = current.pane
     status = wake.known(pane.status())
-    return (status is not None and status.state not in ('working', 'input')
+    return (status is not None and status.state == 'idle'
             and _hooks(pane) == hooks and _conversation(pane, hooks) == origin['conversation']
             and not recent_owner_input(pane.sid, BROWSER_INPUT_SETTLE)
             and pane.agent.draft(current.terminal.screen(escapes=True)) is False)

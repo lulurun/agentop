@@ -39,10 +39,10 @@ def feed_status(state, since=0.0):
     if state is None:
         return None
     if state == "screen":
-        return SessionStatus("coord-1", "done", since, "screen")
+        return SessionStatus.of("coord-1", "done", since, "screen")
     if state == "unknown":
-        return SessionStatus("coord-1", "unknown", since, "unavailable")
-    return SessionStatus("coord-1", state, since, "hook", "Stop" if state == "done" else "PostToolUse")
+        return SessionStatus.of("coord-1", "unknown", since, "unavailable")
+    return SessionStatus.of("coord-1", state, since, "hook", "Stop" if state == "done" else "PostToolUse")
 
 
 class FakePane(wake.Pane):

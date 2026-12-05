@@ -7,8 +7,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from agentop.core import tmux
-from agentop.plugins import attention
-from agentop.plugins.attention import Watcher
+from agentop.core import monitor as attention
+from agentop.core.monitor import Watcher
 from agentop.service.app import create_app
 from agentop.service.config import Settings
 from agentop.service.identity import Identity

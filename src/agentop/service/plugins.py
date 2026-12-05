@@ -131,6 +131,10 @@ class PluginAPI:
         return self._host.status_feed
 
     @property
+    def status_monitor(self):
+        return self._host.store.monitor
+
+    @property
     def status_socket_path(self):
         from agentop.core.feed import socket_path
 
@@ -242,7 +246,7 @@ class PluginHost:
         self.store = store
         from agentop.core.feed import StatusFeed
 
-        self.status_feed = StatusFeed()
+        self.status_feed = getattr(store, "feed", None) or StatusFeed()
         # Tests pass their own roots; the service always searches the built-in folder first.
         self.roots = roots if roots is not None else plugin_roots()
         base = data_dir or paths.data_dir()
@@ -294,6 +298,8 @@ class PluginHost:
 
     async def shutdown(self) -> None:
         self.store.remove_listener(self._on_store_event)
+        # Wakes plugin threads waiting on a session's status, so none outlives the service.
+        self.status_feed.clear()
         for plugin in self.plugins.values():
             await self._cancel_tasks(plugin)
         for task in list(self._running):
