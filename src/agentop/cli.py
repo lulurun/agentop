@@ -182,29 +182,30 @@ def cmd_start(args):
 
 
 def cmd_history(args):
+    from dataclasses import asdict
     from datetime import datetime
 
-    sessions = _ops().get_saved_sessions(tool=args.tool or None, limit=args.limit)
+    from agentop import core
+
+    sessions = core.history_list(project=args.project or None, tool=args.tool or None)[: args.limit]
 
     if args.json:
-        print(json.dumps(sessions, indent=2, default=str))
+        print(json.dumps([asdict(s) for s in sessions], indent=2, default=str))
         return
 
     if not sessions:
-        print("No saved sessions found.")
+        print("No ended sessions.")
         return
 
-    col = "{:<12} {:<46} {:<18} {}"
-    print(col.format("TOOL", "TITLE", "LAST ACTIVE", "CWD"))
-    print("─" * 110)
+    col = "{:<24} {:<12} {:<40} {:<18} {}"
+    print(col.format("NAME", "TOOL", "TITLE", "LAST ACTIVE", "WORK DIR"))
+    print("─" * 120)
     for s in sessions:
-        tool = s.get("tool", "?")
-        raw_title = s.get("title") or ""
-        title = raw_title[:45] + ("…" if len(raw_title) > 45 else "") if raw_title else "—"
-        ts = s.get("last_active", 0)
-        last = datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M") if ts else "—"
-        cwd = _shorten(s.get("cwd", ""))
-        print(col.format(tool, title, last, cwd))
+        title = s.title or "—"
+        title = title[:39] + ("…" if len(title) > 39 else "")
+        name = s.display_name if s.project == "default" else f"{s.project}/{s.display_name}"
+        last = datetime.fromtimestamp(s.last_active).strftime("%Y-%m-%d %H:%M") if s.last_active else "—"
+        print(col.format(name[:24], s.tool, title, last, _shorten(s.work_dir)))
 
 
 def cmd_stop(args):
@@ -734,14 +735,14 @@ def main():
     # history
     p_history = sub.add_parser(
         "history",
-        help="Show saved/historical sessions",
+        help="Show the sessions agentop started that have ended",
         description=(
-            "List saved sessions from Claude, Codex, and Antigravity.\n"
-            "Currently active sessions are excluded.\n"
+            "List the sessions agentop started that have ended, newest first, as History in the app does.\n"
             "Use --json for full machine-readable output."
         ),
     )
     p_history.add_argument("--json", action="store_true", help="Output as JSON array")
+    p_history.add_argument("--project", help="Only this project's sessions")
     p_history.add_argument("--tool", choices=agentclis.names(), help="Filter by tool")
     p_history.add_argument("--limit", type=int, default=50, help="Maximum number of results (default: 50)")
 

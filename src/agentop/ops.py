@@ -9,14 +9,13 @@ import time
 from contextlib import nullcontext
 
 
-from agentop import agentclis, core, projects
+from agentop import core, projects
 from agentop.core import live, records as registry
 from agentop.core.control import AgentInstance
 from agentop.agentclis import get_agent
 from agentop.agentclis.base import AgentCli
 from agentop.results import (
     OpsError,
-    SavedSession,
     Sent,
     StartFailed,
     StartResult,
@@ -214,49 +213,6 @@ def stop_detached(name: str, sessions: list[dict] | None = None) -> None:
 
 def _stop_now(tool: str, tmux_name: str) -> None:
     AgentInstance(_agent(tool), tmux_name).stop()
-
-
-def get_saved_sessions(
-    tool: str | None = None,
-    limit: int = 50,
-    _live_sessions: list[dict] | None = None,
-) -> list[SavedSession]:
-    """Return saved/historical sessions across all (or one) agent tool, excluding active ones.
-
-    Pass _live_sessions to avoid a redundant process scan when the caller already has them.
-    """
-    live = _live_sessions if _live_sessions is not None else get_sessions()
-    # Prefer session_id matching (accurate); fall back to (tool, cwd) for agents
-    # that don't expose session_id in live session metadata.
-    active_session_ids = {s["session_id"] for s in live if s.get("session_id")}
-    agents_with_id = {s["tool"] for s in live if s.get("session_id")}
-    active_keys = {
-        (s["tool"], s.get("cwd", ""))
-        for s in live
-        if s.get("tool") and s.get("cwd") and s["tool"] not in agents_with_id
-    }
-
-    agents = [get_agent(tool)] if tool else agentclis.AGENTS
-    results = []
-    for agent in agents:
-        if agent is None:
-            continue
-        try:
-            per_agent = limit if tool else max(limit // len(agentclis.AGENTS), 10)
-            sessions = agent.get_saved_sessions(limit=per_agent)
-            for s in sessions:
-                if s.get("session_id") in active_session_ids:
-                    continue
-                if (s.get("tool"), s.get("cwd", "")) in active_keys:
-                    continue
-                s["resume_cmd"] = agent.get_resume_cmd(s["session_id"]) or ""
-                results.append(s)
-        except Exception:
-            # One tool's unreadable store mustn't hide the others' sessions.
-            LOG.exception("%s: listing saved sessions failed", agent.name)
-            continue
-    results.sort(key=lambda x: x["last_active"], reverse=True)
-    return results[:limit]
 
 
 def resume_session(

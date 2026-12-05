@@ -134,3 +134,22 @@ def test_ask_returns_the_reply_once_the_turn_it_started_ends(fake_agents, tmp_pa
     threading.Thread(target=turn_ends, daemon=True).start()
     reply = ops.ask("core-dev", "what now", sender="tests", timeout=5)
     assert "[agentop send from tests]" in reply and "got: what now" in reply
+
+
+def test_agentop_history_lists_only_agentops_ended_sessions(fake_agents, tmp_path, monkeypatch, capsys):
+    import argparse
+    import json
+
+    from agentop import cli
+
+    agent = started(tmp_path)
+    records.upsert_session(agent.id, {"agent_session_id": "conv-1", "ai_title": "Tries the core"})
+    monkeypatch.setattr(api.history, "last_active", lambda tool, conversation: 1000.0)
+    core.stop(agent.id)
+    args = argparse.Namespace(json=False, project=None, tool=None, limit=50)
+    cli.cmd_history(args)
+    out = capsys.readouterr().out
+    assert "dev" in out and "Tries the core" in out
+    cli.cmd_history(argparse.Namespace(**{**vars(args), "json": True}))
+    [item] = json.loads(capsys.readouterr().out)
+    assert (item["id"], item["conversation_id"]) == ("core-dev", "conv-1")
