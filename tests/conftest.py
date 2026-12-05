@@ -56,6 +56,12 @@ class SlowAgent(FakeAgent):
 
 
 @pytest.fixture(autouse=True)
+def private_agentop_home(tmp_path_factory, monkeypatch):
+    """No test reads or writes the machine's own ~/.agentop: a loaded plugin would act on real projects and sessions."""
+    monkeypatch.setenv("AGENTOP_HOME", str(tmp_path_factory.mktemp("agentop-home")))
+
+
+@pytest.fixture(autouse=True)
 def drivers_follow_agents(monkeypatch):
     """Tests swap agentclis.AGENTS for fakes; the core looks tools up in drivers, so it must see the same ones."""
     monkeypatch.setattr(drivers, "get", agentclis.get_agent)
