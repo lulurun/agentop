@@ -61,10 +61,8 @@ def migrate(name: str, selections: dict) -> dict:
                 live = Session.list_all()
                 if live is None:
                     raise OpsError("Could not check tmux sessions; retry once tmux is available")
-                try:
-                    records = registry._parse(registry.registry_path(name).read_text())["sessions"]
-                except FileNotFoundError:
-                    records = {}
+                records = {session: row for session, row in registry.load(closed=True)["sessions"].items()
+                           if row["project"] == name}
                 if any(row.get("managed") and session in live for session, row in records.items()):
                     raise relay.Conflict("Stop the legacy project's running sessions before migrating")
                 meta = projects.meta_dir(name)

@@ -200,12 +200,10 @@ def _resumed_input_policy(tool: str, agent_session_id: str, project: str) -> dic
 
 class SessionStore:
     def __init__(
-        self, tick_seconds: float = TICK_SECONDS, max_active: int = DEFAULT_MAX_ACTIVE, retention_seconds: float | None = None
+        self, tick_seconds: float = TICK_SECONDS, max_active: int = DEFAULT_MAX_ACTIVE
     ):
         self.tick_seconds = tick_seconds
         self.max_active = max_active
-        # How long an ended session's record is kept: History's window.
-        self.retention_seconds = retention_seconds
         self.last_scan: list[dict] = []
         self.last_updated = 0.0
         self._sessions: dict[str, dict] = {}
@@ -360,7 +358,7 @@ class SessionStore:
         self._notify_listeners(old, rows)
 
         if self._ticks % PRUNE_EVERY_TICKS == 0:
-            await asyncio.to_thread(registry.mark_ended_and_prune, set(tmux_sessions), None, self.retention_seconds)
+            await asyncio.to_thread(registry.mark_ended_and_prune, set(tmux_sessions))
 
     # ------------------------------------------------------------------ events
 

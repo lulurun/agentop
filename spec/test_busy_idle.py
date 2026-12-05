@@ -169,7 +169,7 @@ def test_busy_idle(tool, problem, spec_workspace, agentop, tmp_path, monkeypatch
         recorder = status_support.Recorder(feed, session["name"])
         recorder.start()
         support.wait("an input-ready screen", ready(), max(0.0, deadline - time.monotonic()))
-        record = json.loads((data / "projects" / "default" / ".project" / "sessions.json").read_text())["sessions"][session["name"]]
+        record = json.loads((data / "state" / "sessions.json").read_text())["sessions"][session["name"]]
         agent_id = support.identity(record["agent_pid"])
         # The agent shares the service's view: nothing outside the workspace is writable to it.
         assert os.readlink(f"/proc/{agent_id[0]}/ns/mnt") != os.readlink("/proc/self/ns/mnt")

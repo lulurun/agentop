@@ -80,11 +80,18 @@ def test_the_agent_session_id_is_recorded_for_managed_sessions_only():
     assert agent_fields(rows, records) == {"m-1": {"agent_session_id": "S1", "ai_title": "Fix auth"}}
 
 
-def test_records_are_kept_at_least_as_long_as_the_window(tmp_path, monkeypatch):
+def test_each_project_keeps_its_newest_ended_records(tmp_path, monkeypatch):
+    from agentop import projects
+
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
-    registry.upsert_session("old", {"managed": True, "ended_at": NOW - 40 * DAY})
-    assert registry.mark_ended_and_prune(set(), now=NOW, retention=60 * DAY) == []
-    assert registry.mark_ended_and_prune(set(), now=NOW, retention=1) == ["old"]
+    projects.create("alpha", "projects")
+    for i in range(102):
+        registry.upsert_session(f"d-{i}", {"managed": True, "ended_at": NOW - DAY + i})
+    for i in range(52):
+        registry.upsert_session(f"a-{i}", {"managed": True, "project": "alpha", "ended_at": NOW - DAY + i})
+    registry.upsert_session("live", {"managed": True, "ended_at": NOW - 400 * DAY})
+    assert sorted(registry.mark_ended_and_prune({"live"}, now=NOW)) == ["a-0", "a-1", "d-0", "d-1"]
+    assert "live" in registry.load()["sessions"]
 
 
 def test_removing_an_agent_session_drops_all_its_records(tmp_path, monkeypatch):

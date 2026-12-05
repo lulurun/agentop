@@ -44,16 +44,15 @@ def test_prune_stamps_then_removes_dead_records(tmp_path, monkeypatch):
     assert sessions["dead"]["ended_at"] == 1000.0
     assert "ended_at" not in sessions["live"]
 
-    later = 1000.0 + registry.ENDED_RETENTION_SECONDS + 1
-    assert registry.mark_ended_and_prune({"live"}, now=later) == ["dead"]
-    assert set(registry.load()["sessions"]) == {"live", "failed"}
+    assert registry.mark_ended_and_prune({"live"}, now=2000.0) == []
+    assert registry.load()["sessions"]["dead"]["ended_at"] == 1000.0
 
 
 def test_a_corrupt_registry_is_moved_aside_not_saved_over(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
     registry.upsert_session("a", {"managed": True})
     registry.upsert_session("b", {"managed": True})
-    path = registry.registry_path()
+    path = registry.path()
     damaged = path.read_text()[:-10]
     path.write_text(damaged)
 
@@ -78,7 +77,7 @@ def test_a_registry_that_cannot_be_read_is_not_written(tmp_path, monkeypatch):
     monkeypatch.undo()
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
     assert registry.load()["sessions"] == {"a": {"managed": True, "project": "default"}}
-    assert not list(registry.registry_path().parent.glob("*.corrupt-*"))
+    assert not list(registry.path().parent.glob("*.corrupt-*"))
 
 
 def test_each_project_keeps_its_own_records(tmp_path, monkeypatch):
@@ -90,10 +89,28 @@ def test_each_project_keeps_its_own_records(tmp_path, monkeypatch):
     registry.upsert_session("d-1", {"managed": True})
     registry.upsert_session("a-1", {"display_name": "dev", "project": "default"})  # a record stays where it is
     assert registry.load()["sessions"]["a-1"] == {"managed": True, "display_name": "dev", "project": "alpha"}
-    assert "a-1" in registry.registry_path("alpha").read_text()
-    assert "d-1" in registry.registry_path().read_text()
     with pytest.raises(registry.RegistryError):
         registry.upsert_session("n-1", {"project": "nope"})
+    projects.close("alpha")
+    assert "a-1" not in registry.load()["sessions"]
+    assert registry.load(closed=True)["sessions"]["a-1"]["project"] == "alpha"
+
+
+def test_each_projects_own_file_moves_into_the_one_file(tmp_path, monkeypatch):
+    import json
+
+    from agentop import projects
+
+    monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
+    projects.create("alpha", "projects")
+    for project, name in (("alpha", "a-1"), ("default", "d-1")):
+        old = projects.meta_dir(project) / "sessions.json"
+        old.parent.mkdir(parents=True, exist_ok=True)
+        old.write_text(json.dumps({"sessions": {name: {"managed": True}}}))
+    sessions = registry.load()["sessions"]
+    assert sessions["a-1"]["project"] == "alpha" and sessions["d-1"]["project"] == "default"
+    assert (projects.meta_dir("alpha") / "sessions.json.migrated").exists()
+    assert json.loads(registry.path().read_text())["version"] == registry.VERSION
 
 
 def test_the_registry_from_before_projects_moves_into_the_default_project(tmp_path, monkeypatch):
@@ -110,4 +127,5 @@ def test_the_registry_from_before_projects_moves_into_the_default_project(tmp_pa
     sessions = registry.load()["sessions"]
     assert sessions["fix-1"]["display_name"] == "fix-auth"
     assert sessions["dia-a"] == {"managed": True, "readonly": True, "counted": False, "project": "default"}
-    assert not legacy.exists() and (legacy.parent / "sessions.json.migrated").exists()
+    assert (legacy.parent / "sessions.json.migrated").exists()
+    assert json.loads(legacy.read_text())["version"] == registry.VERSION

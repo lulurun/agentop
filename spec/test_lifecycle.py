@@ -102,7 +102,7 @@ def test_session_lifecycle(tool, problem, spec_workspace, agentop, tmp_path, mon
 
         rows = json.loads(cli("list", "--json", seconds=support.timeout("control")).stdout)
         row = next(r for r in rows if r["name"] == session["name"])
-        record = json.loads((data / "projects" / "default" / ".project" / "sessions.json").read_text())["sessions"][session["name"]]
+        record = json.loads((data / "state" / "sessions.json").read_text())["sessions"][session["name"]]
         pane_id, pane_pid, pane_cwd = pane()
         agent_id = support.identity(record["agent_pid"])
         process = psutil.Process(agent_id[0])

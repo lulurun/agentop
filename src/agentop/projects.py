@@ -1,6 +1,6 @@
 """Projects: a group of sessions and the folder they share, ~/.agentop/projects/<name>/. See docs/0_13_projects.md.
 
-agentop's own record of a project is in its `.project/` folder: project.json and layout.json here, sessions.json in registry.
+agentop's own record of a project is in its `.project/` folder: project.json and layout.json. Its sessions are in agentop.core.records.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from agentop.core import records
 from agentop.jsonfile import move_aside, write_json_atomic
 from agentop.paths import projects_dir
 
@@ -216,3 +217,14 @@ def split_target(target: str) -> tuple[str | None, str]:
     """`other/dev` is (other, dev); `dev` is (None, dev)."""
     head, sep, tail = target.partition("/")
     return (head, tail) if sep and head and tail else (None, target)
+
+
+def _check_project(name: str) -> None:
+    if name == DEFAULT:
+        ensure_default()
+    elif not exists(name):
+        raise records.RegistryError(f"No project called {name}")
+
+
+records.is_open = lambda name: name == DEFAULT or exists(name)
+records.check_project = _check_project

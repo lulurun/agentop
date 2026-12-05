@@ -7,7 +7,7 @@ from agentop import coordinator, projects
 from agentop.core import records as registry
 from agentop.plugins.projects import track
 from agentop.results import OpsError
-from test_project_relay import local, publish, relay_command
+from test_project_relay import local, publish, relay_command  # noqa: F401 (a fixture)
 
 migration = import_module('agentop.plugins.project-relay.migration')
 relay = import_module('agentop.plugins.project-relay.relay')
@@ -40,7 +40,7 @@ def test_migration_preserves_context_history_and_legacy_plans_and_opens_only_pax
     folder = closed_legacy(local)
     instructions = (folder / 'AGENTS.md').read_bytes()
     plan = (folder / 'track/1/PLAN.md').read_bytes()
-    old_record = json.loads(registry.registry_path('pilot').read_text())['sessions']['old-coordinator']
+    old_record = registry.load(closed=True)['sessions']['old-coordinator']
     before = len(local.launches)
     assert [p['name'] for p in migration.closed_projects()] == ['pilot']
     assert len(local.launches) == before

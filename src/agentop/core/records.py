@@ -1,8 +1,7 @@
-"""Managed-session registry: each project's .project/sessions.json, keyed by tmux session name.
+"""The record of every session agentop started, running or ended: ~/.agentop/state/sessions.json, keyed by tmux session name.
 
-Both the CLI and the service write these files, so every read-modify-write holds
-one lock on a separate file. Locking a JSON file itself would not work: writes
-replace it, so two processes would hold locks on different inodes.
+Both the CLI and the service write it, so every read-modify-write holds a lock on
+a separate file: the JSON file itself is replaced on each write.
 """
 
 from __future__ import annotations
@@ -13,34 +12,42 @@ import logging
 import re
 import threading
 import time
+from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
 
-from agentop import projects
 from agentop.jsonfile import move_aside, write_json_atomic
 from agentop.paths import projects_dir, state_dir
 
 LOG = logging.getLogger(__name__)
 
-# The least time an ended session's record is kept: History lists it from here.
-ENDED_RETENTION_SECONDS = 30 * 24 * 3600
+DEFAULT_PROJECT = "default"
+VERSION = 2
+# Ended sessions kept for each project, newest first: History lists them from here.
+KEEP_ENDED = {DEFAULT_PROJECT: 100}
+KEEP_ENDED_OTHER = 50
 
 _lock = threading.Lock()
 # The date and time agentop used to add to a resumed session's name.
 _RESUMED_AT = re.compile(r"\s+\d{4}-\d{2}-\d{2} \d{2}:\d{2}$")
 
+# Set by agentop.projects, which knows what a project is: whether one is open (a closed one's
+# records are kept but not listed), and a check before a record goes into one.
+is_open: Callable[[str], bool] = lambda project: True
+check_project: Callable[[str], None] = lambda project: None
 
-def registry_path(project: str = projects.DEFAULT) -> Path:
-    return projects.meta_dir(project) / "sessions.json"
+
+class RegistryError(RuntimeError):
+    """The record file can't be read, so it isn't written: a write would replace every record with nothing."""
 
 
-def _legacy_path() -> Path:
+def path() -> Path:
     return state_dir() / "sessions.json"
 
 
 @contextmanager
 def _exclusive():
-    """Hold the registry lock, across threads and across processes."""
+    """Hold the record lock, across threads and across processes."""
     state_dir().mkdir(parents=True, exist_ok=True)
     with _lock, open(state_dir() / "sessions.lock", "w") as lock_file:
         fcntl.flock(lock_file, fcntl.LOCK_EX)
@@ -48,90 +55,70 @@ def _exclusive():
         yield
 
 
-class RegistryError(RuntimeError):
-    """The registry can't be read, so it isn't written: a write would replace every record with nothing."""
-
-
 def _parse(text: str) -> dict:
     data = json.loads(text)
     if not isinstance(data, dict) or not isinstance(data.setdefault("sessions", {}), dict):
-        raise TypeError("not a registry")
+        raise TypeError("not a session record file")
     return data
 
 
-def _project_names() -> list[str]:
-    root = projects_dir()
-    if not root.is_dir():
-        return []
-    meta = lambda d: d / projects.META_DIR  # noqa: E731
-    # A closed project keeps its sessions.json; without project.json its records are not listed.
-    return sorted(d.name for d in root.iterdir()
-                  if (meta(d) / "sessions.json").is_file() and (d.name == projects.DEFAULT or (meta(d) / "project.json").is_file()))
-
-
-def _read(project: str) -> dict:
-    path = registry_path(project)
+def _read() -> dict:
     try:
-        return _parse(path.read_text())["sessions"]
+        data = _parse(path().read_text())
     except FileNotFoundError:
         return {}
     except (OSError, ValueError, TypeError) as exc:
-        LOG.warning("%s can't be read (%s); listing no records", path, exc)
+        LOG.warning("%s can't be read (%s); listing no records", path(), exc)
         return {}
+    return data["sessions"] if data.get("version") == VERSION else {}
 
 
-def load() -> dict:
-    """Every project's records, each with its `project`. An unreadable file reads as empty; only a write moves it aside."""
-    if _legacy_path().exists():
+def load(*, closed: bool = False) -> dict:
+    """Every record, each with its `project`. Records of closed projects only with `closed`.
+
+    An unreadable file reads as empty; only a write moves it aside.
+    """
+    if _needs_migration():
         with _exclusive():
             pass
-    sessions = {}
-    for project in _project_names():
-        for name, record in _read(project).items():
-            sessions[name] = {**record, "project": project}
+    sessions = {name: {**record, "project": record.get("project") or DEFAULT_PROJECT} for name, record in _read().items()}
+    if not closed:
+        open_projects = {p for p in {r["project"] for r in sessions.values()} if is_open(p)}
+        sessions = {name: record for name, record in sessions.items() if record["project"] in open_projects}
     return {"sessions": sessions}
 
 
-def _load_for_update(project: str) -> dict:
-    """One project's file, to change and save. Call it holding the lock. Raises RegistryError rather than return an empty one.
+def _load_for_update() -> dict:
+    """The file, to change and save. Call it holding the lock. Raises RegistryError rather than return an empty one.
 
-    A file that isn't a registry is moved aside first, so it can be recovered by
+    A file that isn't a record file is moved aside first, so it can be recovered by
     hand and the next write starts a new one. A read that fails (a full disk, a
     permission) leaves the file where it is.
     """
-    path = registry_path(project)
     try:
-        text = path.read_text()
+        text = path().read_text()
     except FileNotFoundError:
-        return {"sessions": {}}
+        return {"version": VERSION, "sessions": {}}
     except OSError as exc:
-        raise RegistryError(f"{path} can't be read: {exc}") from exc
+        raise RegistryError(f"{path()} can't be read: {exc}") from exc
     try:
         return _parse(text)
     except (ValueError, TypeError) as exc:
-        aside = move_aside(path, f"isn't a valid registry ({exc})")
-        raise RegistryError(f"{path} wasn't a valid registry; it was moved to {aside}") from exc
+        aside = move_aside(path(), f"isn't a valid session record file ({exc})")
+        raise RegistryError(f"{path()} wasn't a valid session record file; it was moved to {aside}") from exc
 
 
-def _save(project: str, data: dict):
-    if project == projects.DEFAULT:
-        projects.ensure_default()
-    elif not projects.exists(project):
-        raise RegistryError(f"No project called {project}")
-    write_json_atomic(registry_path(project), data)
-
-
-def _project_of(name: str) -> str | None:
-    return next((p for p in _project_names() if name in _read(p)), None)
+def _save(data: dict) -> None:
+    data["version"] = VERSION
+    write_json_atomic(path(), data)
 
 
 @contextmanager
 def locked_session(name: str):
-    """Hold the registry assignment stable while applying one session operation."""
+    """Hold the records stable while applying one session operation."""
     with _exclusive():
-        rows = [{**row, "project": project} for project in _project_names()
-                if (row := _read(project).get(name)) is not None]
-        yield rows[0] if len(rows) == 1 else {}
+        record = _read().get(name)
+        yield {**record, "project": record.get("project") or DEFAULT_PROJECT} if record is not None else {}
 
 
 def upsert_session(name: str, fields: dict):
@@ -142,112 +129,141 @@ def upsert_session(name: str, fields: dict):
     fields = dict(fields)
     wanted = fields.pop("project", None)
     with _exclusive():
-        project = _project_of(name) or wanted or projects.DEFAULT
-        data = _load_for_update(project)
-        record = data["sessions"].setdefault(name, {})
+        data = _load_for_update()
+        record = data["sessions"].get(name)
+        if record is None:
+            project = wanted or DEFAULT_PROJECT
+            check_project(project)
+            record = data["sessions"][name] = {"project": project}
+        record.setdefault("project", DEFAULT_PROJECT)
         for key, value in fields.items():
             if value is None:
                 record.pop(key, None)
             else:
                 record[key] = value
-        _save(project, data)
+        _save(data)
 
 
 def move_session(name: str, project: str):
     """Move a record to another project, as when a plugin's older sessions move into their project."""
     with _exclusive():
-        source = _project_of(name)
-        if source is None or source == project:
+        data = _load_for_update()
+        record = data["sessions"].get(name)
+        if record is None or record.get("project") == project:
             return
-        data = _load_for_update(source)
-        record = data["sessions"].pop(name)
-        target = _load_for_update(project)
-        target["sessions"][name] = record
-        _save(project, target)
-        _save(source, data)
+        check_project(project)
+        record["project"] = project
+        _save(data)
 
 
 def remove_session(name: str):
     with _exclusive():
-        project = _project_of(name)
-        if project is None:
-            return
-        data = _load_for_update(project)
-        data["sessions"].pop(name, None)
-        _save(project, data)
+        data = _load_for_update()
+        if data["sessions"].pop(name, None) is not None:
+            _save(data)
 
 
-def mark_ended_and_prune(live_names: set[str], now: float | None = None, retention: float | None = None) -> list[str]:
-    """Stamp records whose tmux session is gone, and drop those that have been gone too long.
+def mark_ended_and_prune(live_names: set[str], now: float | None = None) -> list[str]:
+    """Stamp records whose tmux session is gone, then keep only each project's newest ended ones.
 
-    `retention` is how long that is, at least ENDED_RETENTION_SECONDS.
-    Failed starts are kept: they are the user's to dismiss.
-    Returns the names that were removed.
+    Failed starts are kept: they are the user's to dismiss. Returns the names that were removed.
     """
     now = time.time() if now is None else now
-    retention = max(retention or 0, ENDED_RETENTION_SECONDS)
     removed = []
     with _exclusive():
-        for project in _project_names():
-            data = _load_for_update(project)
-            changed = False
-            for name, record in list(data["sessions"].items()):
-                if name in live_names or record.get("status") in ("starting", "failed"):
-                    continue
-                ended_at = record.get("ended_at")
-                if ended_at is None:
-                    record["ended_at"] = now
-                    changed = True
-                elif now - ended_at > retention:
-                    del data["sessions"][name]
-                    removed.append(name)
-                    changed = True
-            if changed:
-                _save(project, data)
+        data = _load_for_update()
+        changed = False
+        ended: dict[str, list[tuple[float, str]]] = {}
+        for name, record in data["sessions"].items():
+            if name in live_names or record.get("status") in ("starting", "failed"):
+                continue
+            if record.get("ended_at") is None:
+                record["ended_at"] = now
+                changed = True
+            ended.setdefault(record.get("project") or DEFAULT_PROJECT, []).append((record["ended_at"], name))
+        for project, rows in ended.items():
+            rows.sort(reverse=True)
+            for _, name in rows[KEEP_ENDED.get(project, KEEP_ENDED_OTHER):]:
+                del data["sessions"][name]
+                removed.append(name)
+                changed = True
+        if changed:
+            _save(data)
     return removed
 
 
 def remove_agent_session(tool: str, agent_session_id: str) -> list[str]:
     """Drop every record of the agent session, as when its transcript is deleted. Returns their names."""
-    removed = []
     with _exclusive():
-        for project in _project_names():
-            data = _load_for_update(project)
-            names = [
-                name
-                for name, record in data["sessions"].items()
-                if record.get("tool") == tool and record.get("agent_session_id") == agent_session_id
-            ]
-            for name in names:
-                del data["sessions"][name]
-            if names:
-                _save(project, data)
-                removed += names
-    return removed
+        data = _load_for_update()
+        names = [name for name, record in data["sessions"].items()
+                 if record.get("tool") == tool and record.get("agent_session_id") == agent_session_id]
+        for name in names:
+            del data["sessions"][name]
+        if names:
+            _save(data)
+    return names
+
+
+# ------------------------------------------------------------------ from the files before this one
+
+
+def _project_files() -> list[Path]:
+    root = projects_dir()
+    return sorted(root.glob("*/.project/sessions.json")) if root.is_dir() else []
+
+
+def _needs_migration() -> bool:
+    if _project_files():
+        return True
+    try:
+        return json.loads(path().read_text()).get("version") != VERSION
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def _migrate() -> None:
-    """Move ~/.agentop/state/sessions.json, from before projects, into the default project. Call it holding the lock.
+    """Fold the older files into this one, once. Call it holding the lock.
 
-    A plugin's sessions (`owner`) become read-only and uncounted; the date a resume
-    added to a name goes.
+    Before this file there was one per project, `.project/sessions.json`, and before
+    projects, this path held the default project's records without a version. A
+    plugin's sessions there (`owner`) become read-only and uncounted; the date a
+    resume added to a name goes. Each file moved in is left as `sessions.json.migrated`.
     """
-    legacy = _legacy_path()
-    if not legacy.exists():
-        return
+    files = _project_files()
     try:
-        old = _parse(legacy.read_text())["sessions"]
+        current = _parse(path().read_text())
+    except FileNotFoundError:
+        current = None
     except (OSError, ValueError, TypeError) as exc:
-        aside = move_aside(legacy, f"isn't a valid registry ({exc})")
-        LOG.warning("%s was moved to %s, not into the default project", legacy, aside)
+        if not files:
+            return
+        aside = move_aside(path(), f"isn't a valid session record file ({exc})")
+        LOG.warning("%s was moved to %s", path(), aside)
+        current = None
+    if current is not None and current.get("version") == VERSION and not files:
         return
-    for record in old.values():
-        if record.pop("owner", None):
-            record.update(readonly=True, counted=False)
-        if record.get("display_name"):
-            record["display_name"] = _RESUMED_AT.sub("", record["display_name"]).strip() or record["display_name"]
-    data = _load_for_update(projects.DEFAULT)
-    data["sessions"] = {**old, **data["sessions"]}
-    _save(projects.DEFAULT, data)
-    legacy.rename(legacy.with_name("sessions.json.migrated"))
-    LOG.info("Moved %d session records into the default project", len(old))
+    sessions: dict[str, dict] = {}
+    if current is not None and current.get("version") != VERSION:
+        for name, record in current["sessions"].items():
+            if record.pop("owner", None):
+                record.update(readonly=True, counted=False)
+            if record.get("display_name"):
+                record["display_name"] = _RESUMED_AT.sub("", record["display_name"]).strip() or record["display_name"]
+            sessions[name] = {**record, "project": DEFAULT_PROJECT}
+        path().replace(path().with_name("sessions.json.migrated"))
+        current = None
+    for file in files:
+        project = file.parent.parent.name
+        try:
+            records = _parse(file.read_text())["sessions"]
+        except (OSError, ValueError, TypeError) as exc:
+            LOG.warning("%s can't be read (%s); its records are not moved", file, exc)
+            continue
+        for name, record in records.items():
+            sessions[name] = {**record, "project": project}
+        file.replace(file.with_name("sessions.json.migrated"))
+    data = current or {"sessions": {}}
+    data["sessions"] = {**sessions, **data["sessions"]}
+    _save(data)
+    LOG.info("Moved %d session records into %s", len(sessions), path())
