@@ -21,6 +21,7 @@ import psutil
 from agentop import coordinator, ops, projects, starting
 from agentop import paths
 from agentop.core import feed as status_feed, records as registry
+from agentop.core import api as core_api, events as core_events
 from agentop.core.monitor import Monitor
 from agentop.results import OpsError
 from agentop.core.tmux import Session
@@ -198,6 +199,10 @@ def _resumed_input_policy(tool: str, agent_session_id: str, project: str) -> dic
     return {"human_input": strictest["human_input"], "human_input_notice": strictest.get("human_input_notice", "")}
 
 
+def _status_changed(session_id: str, old, new) -> None:
+    core_events.emit("change", session_id, old=core_api.Status.of(old) if old else None, new=core_api.Status.of(new))
+
+
 class SessionStore:
     def __init__(
         self, tick_seconds: float = TICK_SECONDS, max_active: int = DEFAULT_MAX_ACTIVE
@@ -218,12 +223,13 @@ class SessionStore:
         self._ticks = 0
         self._listeners: list = []
         self.feed = status_feed.StatusFeed()
-        self.monitor = Monitor(self.feed)
+        self.monitor = Monitor(self.feed, on_change=_status_changed)
         self._feed_task: asyncio.Task | None = None
 
     # ------------------------------------------------------------------ lifecycle
 
     async def startup(self) -> None:
+        core_api.use_feed(self.feed)
         await self.refresh(with_meta=True)
         await self._reconcile_interrupted_starts()
         self._tick_task = asyncio.create_task(self._tick_loop())
@@ -239,6 +245,8 @@ class SessionStore:
             self.feed.clear()
 
     async def shutdown(self) -> None:
+        if core_api._local_feed is self.feed:
+            core_api.use_feed(None)
         for task in (self._tick_task, self._feed_task):
             if task:
                 task.cancel()
@@ -395,6 +403,8 @@ class SessionStore:
         events = []
         for session_id in old.keys() - rows.keys():
             events.append(("session.closed", copy.deepcopy(old[session_id])))
+            if old[session_id].get("status") == "running":
+                core_events.emit("stop", session_id, row=copy.deepcopy(old[session_id]))
         for session_id, row in rows.items():
             was = (old.get(session_id) or {}).get("status")
             if row["status"] == "running" and was != "running":
