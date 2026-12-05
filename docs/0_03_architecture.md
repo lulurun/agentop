@@ -21,8 +21,8 @@ agentop has two parts: the core, which detects and manages agent sessions and se
  │  WS   events, terminal  │
  │  static web app         │
  │  SessionStore, plugins  │
- │    ops / scanner /      │
- │    AgentCli / registry  │
+ │    ops / projects /     │
+ │    agentop.core         │
  └──────┬──────────────────┘
         │ tmux new-session / attach-session
  ┌──────▼──────────────────┐        ┌─────────────────────┐
@@ -37,24 +37,31 @@ agentop has two parts: the core, which detects and manages agent sessions and se
 src/agentop/
   cli.py                 CLI entry point (the `agentop` command)
   agentclis/             One module per agent tool: everything that differs between tools
-  conversation.py        What every transcript reader shares (Message, JSONL, .zst)
-  actor.py               Sends/receives over tmux
-  agent_instance.py      Wires AgentCli + Actor into one runtime object
-  launcher.py            Starts an agent in its own tmux session, the same way for every tool
+  core/                  The sessions' core (docs/0_02_core.md): agents in tmux, their status and records. Only its
+                         interface, agentop.core (api.py), is for the rest of agentop
+    api.py               start, stop, clear, send, get, list, history_list, update, on; Agent, PastSession, Status
+    drivers/             One Driver per tool: what differs between tools while one runs, and how each keeps its conversations
+    launch.py            Starts an agent in its own tmux session, the same way for every tool
+    control.py           Stops one: Ctrl-C, /exit, then its tmux session
+    live.py              The agent processes running in agentop's tmux sessions
+    records.py           The record of every session agentop started: state/sessions.json
+    history.py           Ended sessions, to list, resume or delete
+    hooks.py             The tools' lifecycle hooks, read back as a status; signal_hook.py is the hook itself
+    monitor.py           Ticks hooks and screens into each session's status, idle or non_idle
+    feed.py              Publishes status, in the service and on its socket for other processes
+    events.py            The core's hooks: start, stop, clear, send_message, change
+    transcripts.py       A session's transcript files, from the tool or a plugin's archive, and History's stats
+    conversation.py      What every transcript reader shares (Message, JSONL, .zst)
+    tmux.py              tmux subprocess wrappers
   oneshot.py             Runs a tool's one-shot command (ask), with no tmux
   starting.py            Sessions' start from a prompt: the probe, routing to a tool and model, tidying, its record (docs/0_04_start.md)
   cli_models.py          Which agent CLIs are installed and the models each lists, in ~/.agentop/cli_models.json (docs/0_04_start.md 4.1)
-  transcripts.py         A session's transcript files, from the tool or a plugin's archive, and History's stats
   files.py               A session folder's files and git changes
-  scanner.py             Process detection and session building
-  ops.py                 Business logic used by both the service and the CLI
+  ops.py                 Operations the CLI and the service share, each a few core and projects calls, with their policy
   results.py             What ops returns (StartResult, StopResult, Sent, SavedSession), and OpsError
   jsonfile.py            Atomic JSON writes; an unreadable state file is moved aside
-  history.py             The app's History: past sessions agentop started, used within the window
-  registry.py            Persistent managed-session registry, one file per project
-  projects.py            Projects: a group of sessions and their shared folder (docs/0_13_projects.md)
+  projects.py            Projects: a name, a folder, and its sessions (docs/0_13_projects.md); Project objects
   coordinator.py         A project's Coordinator: its instructions, welcome, and start or resume
-  tmux.py                tmux subprocess wrappers
   paths.py               Where agentop keeps its files (~/.agentop)
   skills/                Skills `agentop serve` installs for the agent tools
   plugin_manifest.py     What the core reads from a plugin.toml, without running the plugin
@@ -82,11 +89,11 @@ scripts/                 Build and release: build-ui.sh, build-app.sh, release.s
 
 ### Core and plugins
 
-Everything described here is the **core**: always loaded, never switched off. New service-side features are **plugins**, one folder each under `src/agentop/plugins/` (UI under `ui/src/plugins/`), loaded by the core plugin loader, `service/plugins.py` (`PluginHost`), which lists them at `/api/v2/plugins` and enables or disables them. A plugin can also add `agentop` commands, from a `cli.py` the CLI loads itself (`plugin_cli.py`), without the service; what both read from a plugin's `plugin.toml` is in `plugin_manifest.py`. A missing, failing, or disabled plugin hides its own feature; Projects and Dialogues also depend on the attention status feed for status-driven progress. Plugins hear about sessions through `SessionStore.add_listener`, which turns each refresh into `session.started`, `session.exited`, `session.closed`, and `scan` events. How plugins work is in [0_12_00_plugins.md](0_12_00_plugins.md). Dialogues (section 5 below) are a plugin, in `src/agentop/plugins/dialogue/`.
+Everything described here is the **core**: always loaded, never switched off. New service-side features are **plugins**, one folder each under `src/agentop/plugins/` (UI under `ui/src/plugins/`), loaded by the core plugin loader, `service/plugins.py` (`PluginHost`), which lists them at `/api/v2/plugins` and enables or disables them. A plugin can also add `agentop` commands, from a `cli.py` the CLI loads itself (`plugin_cli.py`), without the service; what both read from a plugin's `plugin.toml` is in `plugin_manifest.py`. A missing, failing, or disabled plugin hides its own feature; Whether a session is idle is the core's: the service runs its monitor whether or not any plugin is on. Plugins hear about sessions through `SessionStore.add_listener`, which turns each refresh into `session.started`, `session.exited`, `session.closed`, and `scan` events. How plugins work is in [0_12_00_plugins.md](0_12_00_plugins.md). Dialogues (section 5 below) are a plugin, in `src/agentop/plugins/dialogue/`.
 
 ## 2 Agent layer
 
-`agentclis/` is the one place for the differences between the agent tools. Each tool has one module there, with a subclass of `AgentCli`. The rest of agentop asks a tool's `AgentCli` (`get_agent(name)`) and never names a tool itself: a new tool is a new module, and a change in how a tool works is a change to its module only.
+`agentclis/` and `core/drivers/` are the one place for the differences between the agent tools. Each tool has a `Driver` in the core, for what differs while one runs (launching, typing, clearing, reading its status and transcripts), and a module in `agentclis/`, whose `AgentCli` subclass extends that Driver with the rest (models, one-shot prompts, quota, session metadata, the Memory archive). Both are the same object: `agentclis` registers its `AgentCli`s as the core's drivers. The rest of agentop asks a tool's `AgentCli` (`get_agent(name)`) and never names a tool itself: a new tool is a new module, and a change in how a tool works is a change to its module only.
 
 ### 2.1 AgentCli (`agentclis/base.py`)
 
@@ -96,7 +103,7 @@ The interface, with the default for each thing that differs:
 |------|---------|
 | Spotting its process | `matches(proc_name, cmdline)` |
 | Being installed | `binary` (the program `launch_cmd` runs), `skills_dir()` (where agentop installs its skills for it, or None) |
-| Launching and resuming | `launch_cmd`, `get_resume_cmd()`, `start_timeout`, `mouse`, `post_start_hook()`; `start_session()` and `resume_session()` hand these to `launcher.launch()` |
+| Launching and resuming | `launch_cmd`, `get_resume_cmd()`, `start_timeout`, `mouse`, `post_start_hook()`; `start_session()` and `resume_session()` hand these to `core/launch.py` |
 | Where its files are | `home` (the user's home unless one is given, as tests do): every path the tool reads is under it |
 | Its own session ID, for History | `new_session_id()` and `start_cmd(id)`, for a tool that takes an ID at launch (Claude's `--session-id`); `session_id_after(pid, started)`, the ID from the tool's own records once the process is gone (Codex's log, Antigravity's CLI log) |
 | Typing into it | `deliver(session, text)`, which every prompt goes through: it takes the pane out of copy mode, then calls `send_text(session, text)` (bracketed paste, then Enter; no Enter if the paste failed; Codex waits a moment before Enter), `idle_seconds` (how long the screen must stay still before a reply is finished), `boot_seconds` (how long a dialogue waits before its first prompt) |
@@ -120,43 +127,21 @@ The interface, with the default for each thing that differs:
 
 `agentop serve` calls `host.prepare()` before it listens. It finds the installed tools, and stops with an error when there are none. For each one with a `skills_dir()` (Claude Code and Codex) it installs or updates the skills that ship in `src/agentop/skills/`: each is copied with a `.agentop` marker file, and a copy with the marker is replaced when the skill changes. A folder or link of the user's own with the same name is left alone and logged; a broken link, such as one to where the repo used to keep the skills, is replaced. The installed tools' names go to `GET /api/v2/tools` (`installed`), and the start buffer chooses only among those.
 
-### 2.4 Lifecycle signals (`signals.py`)
+### 2.4 Lifecycle signals (`core/hooks.py`)
 
 At launch, Claude receives `--settings` hooks and Codex receives session-level hook flags. The hook writes only event name, tool name, kind and time to a session-specific file, never a decision or prompt content. Codex is launched with its hook-trust bypass, so the owner should only run agentop in environments where the hook sources are trusted. The reader maps events to idle, working, input and done; a screen check covers some interruptions and approvals. With no events it falls back to the previous screen detector. The hook settings and event sequences should be checked with `tools/test_status.py` after a CLI update.
 
-## 3 Actor layer
+## 3 The core's interface
 
-### 3.1 Actor (`actor.py`)
+`agentop.core` is how the rest of agentop starts, stops, clears, sends to and reads sessions, and hears what they do ([0_02_core.md](0_02_core.md)): `core.start(StartSpec)` returns an `Agent`, a handle with `status`, `send_message`, `screen`, `last_reply`, `wait(IDLE, after=)`, `clear` and `stop`; `core.list()` the running ones, `core.history_list()` the ended ones as `PastSession`s. A status is `IDLE` or `NON_IDLE`, with a `detail` (working, input, done, unknown) for people. `tests/test_boundaries.py` keeps the core from importing anything above it, and the rest from reaching into its modules, besides a list that only shrinks.
 
-Generic tmux send/receive. Knows nothing about the dialogue protocol or the tool.
-
-- `send(text)` — types text in with the tool's `AgentCli.deliver`. Each paste goes through a tmux buffer of its own, deleted after, so concurrent sends can't swap prompts. `send_text` uses bracketed paste (`Session.paste_text_bracketed()`, ESC[200~…ESC[201~), so multi-line prompts arrive intact: a plain tmux paste turns each line break into Enter, which submits (Claude Code too, for a short paste)
-- `receive() -> str | None` — waits for the attention feed to report completion, then returns full scrollback; its initial boot wait uses screen stability
-
-### 3.2 AgentInstance (`agent_instance.py`)
-
-Wires one `AgentCli` and one `Actor` together for a single running process.
-
-```python
-AgentInstance(agent, tmux_session_name, role_name)
-  .actor      # the Actor
-  .stop()     # /exit → wait 3s → kill tmux session
-  .send_command(text)
-  .attach(stop_event)
-```
-
-`AgentInstance` is the object `ops.py` creates when starting, stopping, or sending to a session.
+The Dialogue plugin's `Actor` (`plugins/dialogue/actor.py`) types a turn with the tool's `deliver`, waits for `core.status` to say the turn ended, and reads the scrollback.
 
 ## 4 Session management
 
-### 4.1 Scanner (`scanner.py`)
+### 4.1 Running sessions (`core/live.py`)
 
-Stateless — reads live process state and tmux pane list on every call.
-
-- `scan_processes()` — iterates psutil, matches against `AGENTS`
-- `scan_tmux()` — calls `tmux list-panes`
-- `map_process_to_tmux()` — matches a PID to its tmux session via ancestry
-- `build_sessions()` — combines process + tmux + agent metadata into session dicts
+Stateless: on every call it lists the panes of agentop's tmux sessions (the recorded ones, and any `agentop_` one) and finds the agent process under each with its Driver's `matches`. Agents agentop didn't start are not listed. Ops adds each tool's session metadata (`AgentCli.get_session_meta`).
 
 ### 4.1a Where agentop keeps its files (`paths.py`)
 
@@ -167,8 +152,8 @@ Everything agentop writes is under `~/.agentop` (`AGENTOP_HOME` moves it):
 | `config.toml` | Settings you edit |
 | `service.json` | The service's name and service token, mode `0600` |
 | `state/clients.json` | The signed-in clients, with a hash of each one's token, mode `0600` |
-| `state/` | What agentop rewrites as it runs: the sessions lock, `plugins.json`, `update-status.json`, `update.pid` |
-| `projects/{name}/` | Each project's folder ([0_13_projects.md](0_13_projects.md)), with agentop's record of it in `.project/`: `project.json` and the project's `sessions.json`, and for a Projects project the pursuit record `tasks.json` and `events.jsonl` (`plugins/projects/pursuit.py`). `default` is the Sessions feature's; each dialogue is one too |
+| `state/` | What agentop rewrites as it runs: `sessions.json` (every session agentop started, section 4.2) and its lock, `plugins.json`, `update-status.json`, `update.pid` |
+| `projects/{name}/` | Each project's folder ([0_13_projects.md](0_13_projects.md)), with agentop's record of it in `.project/`: `project.json`, and for a Projects project the pursuit record `tasks.json` and `events.jsonl` (`plugins/projects/pursuit.py`). `default` is the Sessions feature's; each dialogue is one too |
 | `logs/` | `serve.log` (a service started by hand), `update.log` |
 | `plugins/{id}/` | Each plugin's own files: `store.json` from `api.store`, and anything else under `api.data_dir`. The Memory archive is `plugins/memory/` |
 
@@ -178,11 +163,11 @@ New kinds of files go in one of these folders, not at the top.
 
 `transcripts.py` lists a session's transcript files, the ones its tool reports (`AgentCli.transcript_files`). When the tool has deleted them it looks in the archives enabled plugins offer (`api.offer_transcript_archive`; the Memory plugin's is one), which keep each tool's layout, so the same lookup works with the archive as its root. Each tool's `AgentCli.conversation_reader` reads one of those files as prompts and replies, with what every reader shares in `conversation.py`; the File viewer shows it and the Memory plugin's messages table is built from it. `transcript_stats` counts a past session's prompts, replies, tokens (`AgentCli.token_usage`) and bytes for History's right panel, and `read_conversation` gives its main conversation, oldest first across its files, for its tab (`GET /history/{id}/conversation`). A session's file routes (`/sessions/{id}/files`, `changes`, `memory`, `transcripts`, and the File viewer's) also take a past session's History ID (`Context.session_row`, `api.session`), so its right panel shows its Files as a live session's does.
 
-### 4.2 Registry (`registry.py`)
+### 4.2 Session records (`core/records.py`)
 
-One JSON file per project, `~/.agentop/projects/<project>/.project/sessions.json`, keyed by tmux session name, all under one lock (`state/sessions.lock`); `load()` merges them and gives each record its `project`, and a new record goes where `project` says. Tracks which sessions were started by agentop (managed) and stores user-set descriptions. A start records the agent's pid and start time, and the tool's session ID when it is known at launch; the store adds the ID and AI title once it sees them, so History (`history.py`) can list and resume it after it ends; ended records are kept for at least `history_window`. `ops.start(project=…, readonly=…, counted=…)` records the project and the starting plugin's flags before the agent starts. A `readonly` session, such as a dialogue's agent, has a terminal that is always read-only (section 6), and neither `agentop send` nor the input bar types into it (`ops.accepts_prompts`); one not `counted` takes no place in `max_active_sessions`. The file from before projects, `state/sessions.json`, is moved into `default` on first use (`sessions.json.migrated` is left), with `owner` becoming `readonly` and uncounted.
+One JSON file, `~/.agentop/state/sessions.json`, keyed by tmux session name, under one lock (`state/sessions.lock`). Every record has its `project` (`default` when none is given); a closed project's records are kept, and listed only with `load(closed=True)`. A start records the tool, the session's `work_dir`, the agent's pid and start time, and the tool's session ID when it is known at launch; the store adds the ID and AI title once it sees them, so History (`core/history.py`) can list and resume it after it ends. Ended sessions are kept by count: the newest 100 for `default` and 50 for each other project. `readonly` and `counted` are stored for ops, which acts on them: a `readonly` session, such as a dialogue's agent, has a terminal that is always read-only (section 6), and neither `agentop send` nor the input bar types into it (`ops.accepts_prompts`); one not `counted` takes no place in `max_active_sessions`. The files from before, each project's `.project/sessions.json` and the unversioned `state/sessions.json` from before projects, are moved in on first use (`sessions.json.migrated` is left), with `cwd` becoming `work_dir`.
 
-A write never saves over a registry it can't read: one that isn't valid JSON is moved aside to `sessions.json.corrupt-<time>` and the write fails once, so the next starts a new registry; a read error fails the write and leaves the file. `plugins.json` and Memory's `state.json` are moved aside the same way. All of them are written with `jsonfile.write_json_atomic` (fsync, then rename).
+A write never saves over a record file it can't read: one that isn't valid JSON is moved aside to `sessions.json.corrupt-<time>` and the write fails once, so the next starts a new one; a read error fails the write and leaves the file. `plugins.json` and Memory's `state.json` are moved aside the same way. All of them are written with `jsonfile.write_json_atomic` (fsync, then rename).
 
 ### 4.3 Ops (`ops.py`)
 
@@ -190,13 +175,14 @@ Business logic layer called by both the service and `agentop/cli.py`. It returns
 
 | Function | What it does |
 |----------|-------------|
-| `get_sessions()` | Merge scanner output with registry |
-| `start()` | Launch agent via `AgentCli.start_session()`, register |
-| `stop()` | Create `AgentInstance`, call `.stop()` |
+| `get_sessions()` | The running sessions (`core/live.py`) with their records and tool metadata |
+| `start()` | Launch an agent via its Driver's `start_session()`, and record it |
+| `stop()` | Ctrl-C, /exit, then the tmux session (`core/control.py`) |
 | `find_session()` | The one live session a name means, ignoring case and the `-<suffix>` (`deploy` is `Deploy-2953204`) |
-| `send()` | Type a prompt into a managed session with its tool's `send_text` (`agentop send`) |
-| `get_saved_sessions()` | Aggregate history from all agents |
-| `resume_session()` | Resume via `AgentCli.resume_session()` |
+| `send()` | Type a prompt into a managed session through `core.Agent.send_message` (`agentop send`, in its own process) |
+| `clear()` | A fresh conversation, through `core.Agent.clear` (`agentop clear`, `POST /sessions/{id}/clear`) |
+| `ask()`, `wait()`, `clear_and_send()` | Send and wait for the turn to end, then read the reply; wait for idle; clear, then the first prompt |
+| `resume_session()` | Resume via the Driver's `resume_session()` |
 
 ## 5 Dialogues (a plugin)
 

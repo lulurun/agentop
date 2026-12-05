@@ -184,14 +184,14 @@ UI                        Service                       tmux
 | Source | Provides |
 |--------|----------|
 | tmux | Whether a session exists |
-| `scanner` | Agent process, PID, memory, runtime |
-| Registry | Managed flag, project, tool, cwd, display name, description, status, flags, created time |
+| `core/live.py` | The agent process in each of agentop's tmux sessions: PID, memory, runtime |
+| Session records | Managed flag, project, tool, work dir, display name, description, status, flags, created time |
 
 A background tick (2s; a scan of a dozen sessions costs about 0.12s) reconciles the sources and emits change events. `POST /sessions` writes to the store immediately, so a new session is attachable the moment it exists. The terminal endpoint checks tmux directly and never trusts a cached list. Sessions started by the CLI or a dialogue appear on the next tick. `AgentCli` metadata (token usage, AI title) is refreshed on a slower 10s tick.
 
-### 4.4 Registry
+### 4.4 Session records
 
-One JSON file per project, `~/.agentop/projects/<project>/.project/sessions.json`, keyed by tmux session name, under one lock file, because the CLI and the service both write. Fields beyond the basics: `display_name`, `status`, `step`, `error`, `created_at`, `ended_at`, the agent's own session ID, and the plugin flags. The details are in [0_03_architecture.md 4.2](0_03_architecture.md#42-registry-registrypy).
+One JSON file, `~/.agentop/state/sessions.json`, keyed by tmux session name, under one lock file, because the CLI and the service both write. Every record names its project. Fields beyond the basics: `work_dir`, `display_name`, `status`, `step`, `error`, `created_at`, `ended_at`, the agent's own session ID, and the plugin flags. Ended sessions are kept by count: the newest 100 for `default`, 50 for each other project. The details are in [0_03_architecture.md 4.2](0_03_architecture.md#42-session-records-corerecordspy).
 
 ### 4.5 History
 
@@ -199,12 +199,12 @@ The app's History lists only what is worth reopening: sessions agentop started, 
 
 - **What is listed.** A past session is a managed one, not `readonly`, no longer live, whose tool still has its transcript, last written within `history_window` (`config.toml`, default `"30d"`). The tools' own files don't say who started a session, so agentop's registry marks a session as agentop's, with the tool's own session ID (`agent_session_id`):
   - Claude is started with an ID agentop picks (`--session-id <uuid>`), recorded at launch.
-  - Codex and Antigravity take no ID at launch. agentop records the agent's pid and start time; while it runs the scanner reports its ID, and if it ended unseen (the service was down), History finds it from the tool's own records, which outlive the process: Codex's `logs_2.sqlite`, and the Antigravity CLI log of that run.
-  - A resume records the ID it resumes. The record keeps the latest ID the scanner reports, so `/clear` is followed.
+  - Codex and Antigravity take no ID at launch. agentop records the agent's pid and start time; while it runs the store reads its ID from the tool, and if it ended unseen (the service was down), History finds it from the tool's own records, which outlive the process: Codex's `logs_2.sqlite`, and the Antigravity CLI log of that run.
+  - A resume records the ID it resumes. The record keeps the latest ID the tool reports, so `/clear` is followed.
 - **Resuming keeps the name**: the session comes back under the same record and name. If a live session in the project has taken the name meanwhile, Resume asks for another.
 - **What a transcript holds** (`GET /history/{id}/stats`): the prompts and replies of the main conversation, tokens summed over every file the tool keeps for it, subagents included, and the files' size on disk, from the Memory archive when the tool has deleted them. Each tool's `AgentCli.token_usage` reads its own records.
 - **The active-session limit.** At most `max_active_sessions` (default 20) counted sessions agentop started are active at once, in every state until closed. The service refuses a start or resume past it (409), and the app disables Resume. A start from Sessions' start buffer first closes the `default` session idle longest ([4.7](#47-starting-from-a-prompt)).
-- `agentop history` (the CLI) still lists every saved session of every tool; only the app narrows.
+- `agentop history` (the CLI) lists the same sessions, from `core.history_list`, without the `history_window` limit: the record file keeps only the newest ended sessions anyway.
 
 How History looks in the app is in [0_10_ui.md](0_10_ui.md#sessions).
 
