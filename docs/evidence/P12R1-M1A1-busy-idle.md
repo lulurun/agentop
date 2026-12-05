@@ -1,4 +1,87 @@
-# P12_M1A1-1 round 1: busy/idle detection specs
+# P12_M1A1-1 round 2: contained busy/idle specs
+
+## Result
+All three CLIs passed idle -> busy -> idle in one run (`b2/r3`, 163.56 s) with the normal production
+`agentop serve` (catalogue refresh included) under kernel-enforced containment. Not self-accepted.
+Source: `6768d56` on local `spec`, on top of round 1's `3256097` and `0fb2982`. No push, release, restart,
+rollback, extra worktree, delegation or role clear. `b2` = `~/.agentop/.spec/b2`.
+
+## Changes for the round 1 review
+- `AntigravityAgentCli.list_models` passes `--gemini_dir` when AGENTOP_GEMINI_DIR is set.
+- `--version` needed no change: probed in a sandbox with an empty tmpfs over `~/.gemini`, `agy --version`
+  (with and without the flag) wrote no file there, in `~/.cache/antigravity` or in the moved folder.
+  `agy models` with the flag wrote only the moved folder, and spawned the updater.
+- The monkeypatched `SERVE` is gone.
+- `spec/containment.py` (bwrap): `serve` and the private tmux server (hence every pane) see `/` read-only;
+  only the spec workspace is writable; `/tmp` is a workspace folder; `/dev` is private;
+  DBUS_SESSION_BUS_ADDRESS is unset; a workspace copy of `agy` is bind-mounted over `~/.local/bin/agy`, so
+  discovery and launch run the copy. HOME is unchanged. The `agentop start/send/list/stop` client
+  processes run uncontained; they only talk to that tmux server and service.
+- Each case before launch: writes to HOME, `~/.gemini`, `~/.cache`, `/usr/local`, `~/.local/bin` refused,
+  and the host path resolves to the copy's inode. After launch: the agent is in another mount namespace;
+  Antigravity's `/proc/<pid>/exe` is the copy. At teardown: host binary inode/mtime/size/sha256 unchanged.
+  (evidence.json redacts the long sha; the comparison is on the raw values.)
+- Agy's own updater, in the contained sessions' logs: `Directory /home/lulurun/.local/bin is not fully
+  accessible (readable: true, writable: false), skipping update`.
+- A real replacement could not be forced (AGY_CLI_VERSION_OVERRIDE did not make the updater download), so
+  containment rests on the read-only mounts and the tests below, not on an observed blocked download.
+- Second Claude defect, found by the first contained run: the NO_COLOR placeholder can also appear with the
+  terminal's own cursor, i.e. with no styling at all. `claude.py` now accepts `Try "..."` unstyled only when
+  the capture has no colour codes. Why Claude switched cursor style is not established. Under NO_COLOR a
+  typed draft of exactly that form reads as empty.
+
+## r3 proof (seconds from the command's start marker; command end = 20.0)
+| CLI / model / version | sent | feed (state source/event @ s) | assistant record | tool call / token | longest still screen in command |
+|---|---|---|---|---|---|
+| claude / claude-haiku-5-5 / 2.1.337 | -1.9 | idle hook SessionStart @-5.2; working UserPromptSubmit @-0.8; working PreToolUse @1.3; working PostToolUse @20.4; done Stop @22.5 | 20.8 | toolu_019q7X5GtBt9H9LvSsqYg3yy / DONE-336f4023bb | 0.6 s |
+| codex / gpt-6-luna / 0.174.0 | -4.5 | done screen @-7.5 (initial); working screen @-3.2; working UserPromptSubmit @-1.1; PreToolUse @1.0; PostToolUse @20.2; done Stop @24.4 | 22.8 | call_f3e1f0a9ff4f4801bdcdf8b4896ea297 / DONE-8d094b198e | 1.0 s |
+| antigravity / gemini-4-hydrogen-low / 1.5.25 (catalogue input says 1.5.24) | -5.2 | done screen @-8.3 (initial); working screen @-4.0; done screen @32.2 | 19.1 (whole-second timestamp; token on screen 6.9 s after end) | 1:0 / DONE-9b8f4beaa6 | 7.8 s, with `task(s)` footer; feed stayed working |
+
+Production feed, no gap in `working` through each command; same agent PID alive and input empty at the end.
+Service refresh: the tool under test `ok` in each case. In the claude and codex cases antigravity is
+`error: Please sign in` (their isolated Gemini folder has no token), which is expected.
+Evidence: `b2/r3/run-tc5s_ixi/pytest/test_busy_idle_{claude,codex,antigravity}_0/`.
+
+## Retained runs (round 2)
+- `b2/r1/run-gzgasft3`: antigravity and codex passed; claude failed on the unstyled placeholder.
+- `b2/r2/run-3bq5ei4t` (+ `b2/samples-r2.txt`): targeted claude rerun, same failure, input line sampled.
+- `b2/l1/run-89celc74`: lifecycle spec, claude only, passed. Codex/antigravity lifecycle and the send matrix
+  were not rerun.
+- Round 1 runs under `b1` are retained; its r2 antigravity pass stays invalid.
+
+## Commands and regressions
+- `sh b2/run.sh <abs workspace> ["-k claude"]`: `spec_runner._run_pytest` on `spec/test_busy_idle.py`,
+  NO_COLOR=1, TMPDIR in b2. Lifecycle: `sh b2/run-life.sh <abs workspace> "-k claude"`.
+- Full `tests/`: 964 passed, 1 failed (known baseline `test_track.py` closed.json case).
+- New: model discovery uses the moved folder; containment test with a fake tool (in-place write and rename
+  over the binary cannot change it); both placeholder forms and the colour-mode draft. Ruff clean on new files.
+
+## Cleanup and production state
+All cases `cleanup: clean`; no b2 processes, copied auth or binary copies remain. Stale tmux socket files remain.
+Empty `/tmp/agentop-1000-*` folders created by unit tests' long-path fallback were removed.
+Hashes in `b2/prod-before.sha256` all unchanged after the runs: agy binary
+(f3eb9b40b736feb411c086e41f2bb314af91470c60d4fe1973125482f983e449), real updater status, gemini
+settings/token, outer catalogue, agentop config, codex and claude files. The only real `~/.gemini` file
+written during the runs was the log of the host's long-running agy process.
+
+## Remaining
+- Historical, not reverted: the host agy 1.5.24 -> 1.5.25 update at 15:35:40 during round 1, and logs/cache
+  written to the real `~/.gemini` then. Owner decides on any rollback.
+- **The lifecycle and send specs are not contained**: their agy sessions can still update the host binary
+  (also true of round 1's lifecycle run). Suggest applying `containment.py` to them.
+- The running host service still has the old `list_models` until it is restarted by the owner.
+- Linux and bwrap only. Round 1's Antigravity limitation stands: a background task left running reads busy.
+
+## Source hashes
+    20b25282b24af00493084587e42f1e811ebb721bc3871369f755bea577de4c35  spec/containment.py
+    1119a539cd563df777d52268316bcb31e0d22ff0790808b7251d72f31e3cdf65  spec/test_busy_idle.py
+    58411ebd325c9ba451304cbe6002df31abc7bb833eb4922046099f00028f6bde  src/agentop/agentclis/antigravity.py
+    5c2c543ffd75375f64b211f492e9ff9f9dc997105ea8d45fe81cd40f262e4567  src/agentop/agentclis/claude.py
+    947936e2cd2e078d82e3cef106388b5e2956b1d2c6cedd8b38924c9f01c1af4c  src/agentop/plugins/attention/__init__.py
+
+---
+
+# Round 1 (superseded where round 2 differs; kept as history)
 
 ## Result
 All three installed CLIs passed idle -> busy -> idle in one run (r3, 149.54 s) on the final production
