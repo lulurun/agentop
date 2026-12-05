@@ -65,3 +65,39 @@ Afterwards: no leftover processes, tmux servers or copied auth; no remote-contro
 
 Not rerun on `00351ba`: Claude → Codex reply (Fox interrupted it), both Codex → Claude cases (Fox didn't reach them), and the other
 cases Fox or round 1 had passed. Their latest passes are from earlier source. There is still no single 12/12 run on one commit.
+
+## Round 3: the reply source's prompt
+
+Fox's run of `00351ba` under `NO_COLOR=1` (`~/.agentop/.spec/fox11r2/live/run-7w6vcd1d/`, kept): 10 passed, 1 failed.
+Claude → Codex reply (`pytest/test_send_claude_to_codex_repl0/`) timed out waiting for `source-send-call`. The retained transcript shows
+Claude answered only `OK`, with no tool call: the prompt opened with advice to answer a later message with OK and run nothing.
+A harness prompt fault, not a transport failure.
+
+Fix, source `c12868f`: the source gets only the immediate command (`send_support.instruction`), with a regression test.
+The target's literal return command is unchanged. No retry was added. This also rewords the one-way prompt slightly.
+
+Live rerun on `c12868f`: all six reply cases, `NO_COLOR=1`, `agentop spec --target core --work-dir ~/.agentop/.spec/p11r3` with
+`AGENTOP_SPEC_SEND_ONLY` naming them (`rerun-reply.log`, run `run-lwvov0j3`): 9 passed (6 send, 3 lifecycle).
+Case folders are under `~/.agentop/.spec/p11r3/run-lwvov0j3/pytest/`, each with `evidence.json`.
+
+| Case | Result | Message / reply token | send calls src/dst | Cleanup | Case folder |
+|---|---|---|---|---|---|
+| antigravity→claude reply | passed, 33.0 s | MSG-4759a030b7 / RPL-468c6383c9 | 1/1 | clean | `test_send_antigravity_to_claud0` |
+| antigravity→codex reply | passed, 29.7 s | MSG-43e890da5e / RPL-adf2aab665 | 1/1 | clean | `test_send_antigravity_to_codex0` |
+| claude→antigravity reply | passed, 28.5 s | MSG-45dd90afb1 / RPL-15fd92b0e7 | 1/1 | clean | `test_send_claude_to_antigravit0` |
+| claude→codex reply | passed, 28.2 s | MSG-49aab0db1c / RPL-9e3d9b58fc | 1/1 | clean | `test_send_claude_to_codex_repl0` |
+| codex→antigravity reply | passed, 30.7 s | MSG-4589917943 / RPL-9085b132f9 | 1/1 | clean | `test_send_codex_to_antigravity0` |
+| codex→claude reply | passed, 28.7 s | MSG-40ad8f0126 / RPL-82827eba92 | 1/1 | clean | `test_send_codex_to_claude_repl0` |
+
+The call counts, from the retained transcripts, show one send by each agent: no retry and no recursive reply.
+They are checked here, not asserted by the spec.
+
+One-way cases were not rerun on `c12868f`. Their latest passes: Fox's round 2 run on `00351ba` for Antigravity → Claude,
+Antigravity → Codex, Claude → Antigravity, Codex → Antigravity and Codex → Claude; Claude → Codex on `fb13b69`-era source
+(round 1, and Fox's round 1 run). There is still no single 12/12 run on one commit.
+
+Regressions on this source: 189 passed (`regression.log`), `ruff check spec tests/test_spec_send.py` clean.
+Afterwards: no leftover processes, tmux servers or copied auth; no remote-control records.
+Outer hashes (`outer-before.sha256`): unchanged except `~/.agentop/cli_models.json`, rewritten at 14:27:15 during the run.
+It differs from round 2's copy only in timestamps. The spec's processes use the isolated data folder; the likely writer is the running
+service, which refreshes the catalogue on client loads, but this was not observed.
