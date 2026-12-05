@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import sqlite3
 import time
@@ -111,7 +112,10 @@ class CodexAgentCli(AgentCli):
     _HELPERS = ("app-server", "codex-code-mode-host")
     # The status line under the prompt: "<model> · <folder> · <thread name, or its first message cut with …>".
     _FOOTER_RE = re.compile(r"^\s*\S[^·\n]* · (?P<cwd>[~/][^·\n]*?) · (?P<name>[^·\n]+?)\s*$", re.MULTILINE)
+    clear_command = "/clear"
     prompt_mark = "›"
+    # The input line is closed by a rule above the status line.
+    input_tail = re.compile(r"[─━]+|\S[^·]* · [~/][^·]*(?: · .*)?")
     prompt_tail = re.compile(r"\S[^·]* · [~/][^·]*(?: · .*)?")
     banner = ">_ OpenAI Codex"
     _RESUME_RE = re.compile(r"\bresume\s+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b")
@@ -229,6 +233,10 @@ class CodexAgentCli(AgentCli):
     def settle_paste(self, text: str) -> None:
         time.sleep(_BASE_SETTLE_SECONDS + _SETTLE_SECONDS_PER_KB * (len(text) / 1024))
 
+    def settle_command(self) -> None:
+        # Let the TUI switch composers before the next paste.
+        time.sleep(_BASE_SETTLE_SECONDS)
+
     def start_session(self, cwd: str, short_name: str = "", params: dict | None = None, **kwargs) -> StartResult:
         """Pre-trust cwd before launching, otherwise codex's first-run 'Do you
         trust the contents of this directory?' prompt eats whatever gets typed
@@ -239,7 +247,8 @@ class CodexAgentCli(AgentCli):
 
     @property
     def dir(self) -> Path:
-        return self.home / ".codex"
+        moved = os.environ.get("CODEX_HOME") if self._home is None else None
+        return Path(moved).expanduser() if moved else self.home / ".codex"
 
     def _pretrust_dir(self, cwd: str) -> None:
         """Mark cwd trusted in ~/.codex/config.toml, so codex starts without asking.

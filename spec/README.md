@@ -36,9 +36,34 @@ logs there so they remain available after failures. The runner sets
 `tmux -L "$AGENTOP_TMUX_SOCKET"` to select that server. For a scenario
 that starts a session, pass a workspace directory as its `--cwd`.
 
+## The session lifecycle spec
+
+`test_lifecycle.py` runs one case per CLI marked `installed` in your
+`cli_models.json` (read only; run `agentop cli-models refresh` yourself first):
+`start`, a prompt and the assistant's reply, `clear`, a second reply in a new
+conversation with the first still saved, then `stop`. A missing or invalid
+catalogue, or one with no installed CLI, fails.
+
+It needs each CLI signed in, Antigravity's first-run setup done, and it sends
+two real prompts per CLI to the catalogue's first light model. Set
+`AGENTOP_SPEC_MODEL_<TOOL>` to choose another, and
+`AGENTOP_SPEC_STARTUP_TIMEOUT` (60 s), `AGENTOP_SPEC_RESPONSE_TIMEOUT`
+(120 s) or `AGENTOP_SPEC_CONTROL_TIMEOUT` (30 s) to change the waits.
+
+Each case moves the CLI's state into its temporary folder
+(`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, and `AGENTOP_GEMINI_DIR`, which Agentop
+passes as `agy --gemini_dir`), runs the pane in `/bin/sh`, and leaves `HOME`
+alone. Sign-in files are copied there and removed afterwards. Claude's and
+Codex's copies have no refresh token, so an expired sign-in fails until you
+use the CLI once. Antigravity's keeps it, since its access token lasts an hour.
+
+`evidence.json` in the case folder records the steps and cleanup; a failure
+also leaves the redacted pane text. The harness is in `lifecycle_support.py`,
+tested without live CLIs by `tests/test_spec_lifecycle.py`.
+
 ## Writing scenarios
 
-The scaffold contains no live scenarios. When adding a scenario:
+When adding a scenario:
 
 - Launch the real agent CLI through tmux and exercise Agentop through its
   normal entry points. Declare the required CLI, authentication and any

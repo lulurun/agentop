@@ -89,6 +89,8 @@ def _run_pytest(root: Path, config: Path, selection: Path, options: list[str], w
         python_path.append(inherited)
     env.update({
         HOME_ENV: str(state),
+        # The caller's own data folder, which specs only read.
+        "AGENTOP_SPEC_OUTER": str(outer),
         "PYTHONPATH": os.pathsep.join(python_path),
         "PYTHONDONTWRITEBYTECODE": "1",
         "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",

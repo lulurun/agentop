@@ -228,6 +228,19 @@ def cmd_stop(args):
     print("Done.")
 
 
+def cmd_clear(args):
+    from agentop.results import OpsError
+
+    try:
+        cleared = _ops().clear(args.name, project=_own_project(args))
+    except OpsError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        if not exc.matches and "don't see" in str(exc):
+            print("Run 'agentop list' to see the active sessions.", file=sys.stderr)
+        sys.exit(1)
+    print(f"Sent the clear command to {cleared.name}.")
+
+
 def deliver(target: str, text: str, project: str):
     """Send a prompt as `agentop send` does, through the service when it runs. Raises OpsError."""
     from agentop.results import OpsError, Sent
@@ -761,6 +774,19 @@ def main():
     p_stop.add_argument("name", help="Session name in this project, or <project>/<name>")
     p_stop.add_argument("--project", help="The project to look the name up in (default: this session's, else default)")
 
+    # clear
+    p_clear = sub.add_parser(
+        "clear",
+        help="Start a fresh conversation in a managed session",
+        description=(
+            "Type the tool's own clear command into an idle managed session. The agent and its tmux\n"
+            "session keep running, and the earlier conversation stays saved. Refused while a turn runs,\n"
+            "or when unsent text or a dialog is on screen."
+        ),
+    )
+    p_clear.add_argument("name", help="Session name in this project, or <project>/<name>")
+    p_clear.add_argument("--project", help="The project to look the name up in (default: this session's, else default)")
+
     # send
     p_send = sub.add_parser(
         "send",
@@ -912,6 +938,7 @@ def main():
         "history": cmd_history,
         "start": cmd_start,
         "stop": cmd_stop,
+        "clear": cmd_clear,
         "send": cmd_send,
         "serve": cmd_serve,
         "open": cmd_open,
