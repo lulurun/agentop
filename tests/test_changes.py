@@ -226,3 +226,28 @@ def test_the_viewer_diffs_a_file_in_a_nested_repository(client):
     assert diff(path="other/app/a.txt", repo="code/app", stage="unstaged").status_code == 403
     assert diff(path="code/app/a.txt", repo="code/app", stage="bogus").status_code == 422
     assert diff(path="code/app/a.txt", repo="code/app", stage="staged").status_code == 404
+
+
+def test_a_project_folder_work_dir_hides_its_records(tmp_path, monkeypatch):
+    from agentop import projects
+    from agentop.service.plugins import PluginAPI
+
+    monkeypatch.setenv("AGENTOP_HOME", str(tmp_path / "home"))
+    folder = projects.create("alpha", "projects").dir()
+    (folder / "notes.md").write_text("hi")
+    assert PluginAPI.inside(folder, "notes.md") == (folder / "notes.md").resolve()
+    with pytest.raises(files.OutsideRoot):
+        PluginAPI.inside(folder, ".project/project.json")
+    with pytest.raises(files.OutsideRoot):
+        PluginAPI.inside(folder, "../other")
+    outside = tmp_path / "repo"
+    (outside / ".project").mkdir(parents=True)
+    assert PluginAPI.inside(outside, ".project/x") == (outside / ".project/x").resolve()
+
+
+def test_an_ended_sessions_work_dir_is_still_found(client, project, monkeypatch):
+    from agentop.core import history
+
+    monkeypatch.setattr(history, "record", lambda name: {"id": name, "tool": "fake", "session_id": "s9", "cwd": str(project)} if name == "past" else None)
+    body = client.get("/api/v2/plugins/changes/changes", params={"session": "past"}, headers=AUTH).json()
+    assert {r["path"] for r in body["repos"]} == {"code/app", "other/app"}

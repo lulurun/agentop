@@ -77,12 +77,12 @@ def register(api):
             return transcripts.resolve_transcript(row.get("tool"), row.get("session_id"), path)
         if source == "memory":
             root = session_files.memory_folder(row.get("tool"), row.get("session_id"), row.get("cwd"))
-        else:
-            root = row.get("cwd")
-        if not root:
+            if not root:
+                raise FileNotFoundError(path)
+            return files.resolve_inside(str(root), path)[1]
+        if not row.get("cwd"):
             raise FileNotFoundError(path)
-        _, target = files.resolve_inside(str(root), path)
-        return target
+        return api.inside(Path(row["cwd"]), path)
 
     def readable(row: dict, source: str, target: Path) -> bool:
         agent = get_agent(row.get("tool") or "")
@@ -140,30 +140,14 @@ def register(api):
         target, result = await located(where(session, project, source), path, read_image)
         return {"path": path, "absolute": str(target), **result}
 
-    @api.router.get("/diff")
-    async def read_diff(
-        session: str,
-        path: str,
-        repo: str = "",
-        stage: files.Stage | None = None,
-        old: str | None = None,
-    ):
+    @api.work_dir_route("/diff")
+    async def read_diff(root: Path, path: str, repo: str = "", stage: files.Stage | None = None, old: str | None = None):
         """A changed file's diff, for a file from a changes list; the file may be deleted.
 
         `path` and `old` are from the session's directory, `repo` the repository's folder in it.
         """
-        row = session_row(session)
-        if not row.get("cwd"):
-            raise HTTPException(404, "No such file")
-        try:
-            result = await asyncio.to_thread(files.git_diff, row["cwd"], path, repo=repo, stage=stage, old=old)
-            _, target = files.resolve_inside(row["cwd"], path)
-        except files.OutsideRoot:
-            raise HTTPException(403, "That path is outside the session's directory") from None
-        except FileNotFoundError:
-            raise HTTPException(404, "This file has no changes") from None
-        except PermissionError:
-            raise HTTPException(403, "Permission denied") from None
+        target = api.inside(root, path)
+        result = await asyncio.to_thread(files.git_diff, str(root), path, repo=repo, stage=stage, old=old)
         return {"path": path, "absolute": str(target), **result}
 
     @api.router.get("/conversation")

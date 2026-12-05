@@ -150,6 +150,57 @@ class PluginAPI:
 
         return self._host.store.get(session_id) or history.record(session_id)
 
+    def work_dir(self, session_id: str) -> Path:
+        """The folder a session, running or ended, works in. Raises HTTPException 404."""
+        row = self.session(session_id)
+        if row is None:
+            raise HTTPException(404, "Session not found")
+        if not row.get("cwd"):
+            raise HTTPException(404, "This session has no directory")
+        return Path(row["cwd"])
+
+    @staticmethod
+    def inside(root: Path, relative: str) -> Path:
+        """A path in a work dir, refusing one outside it, or in a project's own records when the work dir is a project's folder."""
+        from agentop import files, projects
+
+        real_root, target = files.resolve_inside(str(root), relative)
+        if (target != real_root and real_root.parent == Path(paths.projects_dir()).resolve()
+                and projects.META_DIR in target.relative_to(real_root).parts):
+            raise files.OutsideRoot(relative)
+        return target
+
+    def work_dir_route(self, path: str, **route):
+        """A GET route given the folder `?session=` works in as `root`, and never a path from the client.
+
+        A missing folder or file is 404, one outside it or unreadable 403.
+        """
+        from agentop import files
+
+        def decorate(handler):
+            signature = inspect.signature(handler, eval_str=True)
+            rest = [p.replace(kind=inspect.Parameter.KEYWORD_ONLY) for name, p in signature.parameters.items() if name != "root"]
+
+            async def endpoint(session: str, **kwargs):
+                root = self.work_dir(session)
+                try:
+                    return await handler(root, **kwargs)
+                except files.OutsideRoot:
+                    raise HTTPException(403, "That path is outside the session's directory") from None
+                except FileNotFoundError:
+                    raise HTTPException(404, "No such file or directory") from None
+                except PermissionError:
+                    raise HTTPException(403, "Permission denied") from None
+
+            session = inspect.Parameter("session", inspect.Parameter.KEYWORD_ONLY, annotation=str)
+            endpoint.__signature__ = signature.replace(parameters=[session, *rest])
+            endpoint.__name__ = handler.__name__
+            endpoint.__doc__ = handler.__doc__
+            self.router.get(path, **route)(endpoint)
+            return handler
+
+        return decorate
+
     async def installed_tools(self) -> list[str]:
         from agentop import agentclis
 
