@@ -31,7 +31,7 @@ from agentop import launcher, oneshot
 from agentop.conversation import Reader
 from agentop.paths import state_dir
 from agentop.results import SavedSession, StartFailed, StartResult
-from agentop.tmux import PromptPane, Session
+from agentop.tmux import PasteError, PromptPane, Session
 
 ProgressCallback = Callable[[str], None]
 
@@ -177,11 +177,48 @@ class AgentCli:
         pass
 
     # ------------------------------------------------------------------ clearing its context
+    # The tool's own command for a fresh conversation that keeps the saved one; None when it has none.
     clear_command: str | None = None
     turn_end_settle: float = 0
+    # Shown near the bottom of the screen while a turn runs.
+    busy_marker = "esc to interrupt"
+    input_tail: re.Pattern[str] | None = None
 
-    def clear_context(self, pane: PromptPane) -> None:
-        """Submit the tool’s local clear command to the pinned pane."""
+    @property
+    def input_mark(self) -> str | None:
+        return self.prompt_mark
+
+    def busy(self, screen: str) -> bool:
+        """Whether a plain capture shows work still under way, even if the screen has stopped changing."""
+        lines = [line for line in screen.splitlines() if line.strip()]
+        return any(self.busy_marker in line.lower() for line in lines[-6:])
+
+    def input_problem(self, screen: str) -> str | None:
+        """Why a capture with escapes doesn't show an idle, empty input line, or None when it does."""
+        lines = [line for line in _plain(screen).splitlines() if line.strip()]
+        if AgentCli.busy(self, "\n".join(lines)):
+            return "it is busy with a turn"
+        draft = _draft(screen, self.input_mark, self.input_tail or self.prompt_tail)
+        if draft is None:
+            return "its input line isn't on screen"
+        return "its input line holds unsent text, or a dialog is open" if draft else None
+
+    def clear_context(self, session: str, pid: int, live: Callable[[], bool]) -> None:
+        """Submit clear_command to the idle agent `pid` in `session`. Raises PasteError, typing nothing if unsafe."""
+        if self.clear_command is None:
+            raise PasteError(f"{self.name} has no clear command")
+        with typing(session):
+            Session.leave_mode(session)
+            pane = PromptPane.active(session, live)
+            if pane is None or not pane.runs(pid):
+                raise PasteError("the agent's pane can't take input")
+            if problem := self.input_problem(pane.screen(escapes=True)):
+                raise PasteError(problem)
+            pane.submit(self.clear_command)
+            self.settle_command()
+
+    def clear_pane(self, pane: PromptPane) -> None:
+        """Submit clear_command to a pane the caller has already pinned and checked."""
         if self.clear_command is not None:
             pane.submit(self.clear_command)
             self.settle_command()
@@ -198,24 +235,7 @@ class AgentCli:
 
     def draft(self, screen: str) -> bool | None:
         """Whether text sits in the input line, from a capture with escapes (placeholders are dim); None if unknown."""
-        if not self.prompt_mark:
-            return None
-        lines = screen.splitlines()
-        for index in range(len(lines) - 1, -1, -1):
-            raw = lines[index]
-            if not _plain(raw).lstrip().startswith(self.prompt_mark):
-                continue
-            if _undimmed(raw[raw.index(self.prompt_mark) + len(self.prompt_mark):]).strip():
-                return True
-            if self.prompt_tail is not None:
-                for line in lines[index + 1:]:
-                    plain = _plain(line).strip()
-                    if self.prompt_tail.fullmatch(plain):
-                        break
-                    if plain:
-                        return True
-            return False
-        return None
+        return _draft(screen, self.prompt_mark, self.prompt_tail)
 
     def cleared(self, screen: str) -> bool:
         """Whether a plain capture shows a new conversation: the banner, and no earlier prompt but /clear."""
@@ -522,6 +542,27 @@ def _undimmed(line: str) -> str:
     if not dim:
         out.append(_plain(line[at:]))
     return "".join(out)
+
+
+def _draft(screen: str, mark: str | None, tail: re.Pattern[str] | None) -> bool | None:
+    if not mark:
+        return None
+    lines = screen.splitlines()
+    for index in range(len(lines) - 1, -1, -1):
+        raw = lines[index]
+        if not _plain(raw).lstrip().startswith(mark):
+            continue
+        if _undimmed(raw[raw.index(mark) + len(mark):]).strip():
+            return True
+        if tail is not None:
+            for line in lines[index + 1:]:
+                plain = _plain(line).strip()
+                if tail.fullmatch(plain):
+                    break
+                if plain:
+                    return True
+        return False
+    return None
 
 
 def tail_records(path: Path, size: int = 512 * 1024) -> list[dict]:

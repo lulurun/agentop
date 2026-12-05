@@ -174,3 +174,25 @@ def test_watches_the_first_pane_of_the_first_window(tmux_server):
     assert activity > time.time() - 10
     assert "agent" in attention.capture(pane_id)
     assert "agent" not in tmux.CapturePane.screen(name)  # the active pane is the new window
+
+
+def test_a_still_screen_that_shows_work_is_not_waiting(fake):
+    watcher = Watcher(fake.list_panes, fake.capture, quiet_seconds=4)
+    rows = [{**ROWS[0], "tool": "antigravity"}]
+    watcher.tick(rows, now=100)
+    fake.print("t1", "● sh probe.sh running\n? for shortcuts   Gemini · 1 task(s) · /tasks", at=101)
+    for now in range(102, 130, 2):
+        assert not watcher.tick(rows, now=now)
+        assert watcher.screens["s1"].state == "working"
+    fake.print("t1", "DONE\n? for shortcuts   Gemini", at=131)
+    watcher.tick(rows, now=132)
+    assert watcher.tick(rows, now=136)
+    assert watcher.screens["s1"].state == "done"
+
+
+def test_work_already_on_the_first_look_is_working(fake):
+    watcher = Watcher(fake.list_panes, fake.capture, quiet_seconds=4)
+    fake.screens["t1"] = "Running\nesc to cancel"
+    for now in (100, 110):
+        watcher.tick([{**ROWS[0], "tool": "antigravity"}], now=now)
+    assert watcher.screens["s1"].state == "working"

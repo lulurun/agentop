@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import sqlite3
 import time
@@ -115,6 +116,8 @@ class CodexAgentCli(AgentCli):
     # The composer can still reject a command immediately after Stop.
     turn_end_settle = 1.0
     prompt_mark = "›"
+    # The input line is closed by a rule above the status line.
+    input_tail = re.compile(r"[─━]+|\S[^·]* · [~/][^·]*(?: · .*)?")
     prompt_tail = re.compile(r"\S[^·]* · [~/][^·]*(?: · .*)?")
     banner = ">_ OpenAI Codex"
     _RESUME_RE = re.compile(r"\bresume\s+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b")
@@ -246,7 +249,8 @@ class CodexAgentCli(AgentCli):
 
     @property
     def dir(self) -> Path:
-        return self.home / ".codex"
+        moved = os.environ.get("CODEX_HOME") if self._home is None else None
+        return Path(moved).expanduser() if moved else self.home / ".codex"
 
     def _pretrust_dir(self, cwd: str) -> None:
         """Mark cwd trusted in ~/.codex/config.toml, so codex starts without asking.

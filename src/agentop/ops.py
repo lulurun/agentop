@@ -8,8 +8,10 @@ import re
 import time
 from contextlib import nullcontext
 
+import psutil
+
 from agentop import agentclis, projects, registry, scanner
-from agentop.agent_instance import AgentInstance
+from agentop.agent_instance import AgentInstance, foreground
 from agentop.agentclis import get_agent
 from agentop.agentclis.base import AgentCli
 from agentop.results import (
@@ -88,7 +90,7 @@ def _launch_params(params: dict | None, cwd: str, project: str) -> dict:
     """Sessions outside a non-default project's folder get access to that folder."""
     params = dict(params or {})
     if project == projects.DEFAULT:
-        params["remote_control"] = True
+        params.setdefault("remote_control", True)
         return params
     folder = os.path.realpath(projects.folder(project))
     working = os.path.realpath(cwd)
@@ -315,6 +317,33 @@ def find_session(target: str, sessions: list[dict] | None = None, project: str |
         raise OpsError(f"I don't see an active session called '{target}'{where}")
     names = [s["name"] for s in found]
     raise OpsError(f"Several active sessions are called '{target}': {', '.join(names)}", matches=names)
+
+
+def clear(target: str, sessions: list[dict] | None = None, project: str | None = None) -> Sent:
+    """Start a fresh conversation in a live managed session, keeping the agent and the saved one. Raises OpsError."""
+    s = find_session(target, sessions, project)
+    if not s.get("managed"):
+        raise OpsError(f"{s['name']} was not started by agentop, so it can't be cleared")
+    if not accepts_prompts(s):
+        raise OpsError(f"{s['name']} is read-only, so it can't be cleared")
+    agent = _agent(s["tool"])
+    tmux_name = (s.get("tmux") or {}).get("session")
+    if not tmux_name:
+        raise OpsError(f"{s['name']} has no tmux session")
+    try:
+        process = psutil.Process(s["pid"])
+
+        def live() -> bool:
+            return process.is_running() and process.status() != psutil.STATUS_ZOMBIE and foreground(process)
+
+        if not live():
+            raise OpsError(f"{s['name']}'s agent isn't running in the foreground, so it can't be cleared")
+        agent.clear_context(tmux_name, process.pid, live)
+    except psutil.Error as exc:
+        raise OpsError(f"{s['name']}'s agent has exited") from exc
+    except PasteError as exc:
+        raise OpsError(f"{s['name']} wasn't cleared: {exc}") from exc
+    return Sent(s["name"], tmux_name)
 
 
 def send(target: str, text: str, sessions: list[dict] | None = None, project: str | None = None) -> Sent:

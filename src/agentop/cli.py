@@ -6,8 +6,7 @@ import json
 import os
 import sys
 import time
-
-from agentop import agentclis
+from pathlib import Path
 
 
 def _ops():
@@ -118,6 +117,8 @@ def _tracked_coordinator(project: str) -> bool:
 
 
 def cmd_start(args):
+    from agentop import agentclis
+
     cwd = os.path.expanduser(args.cwd)
     project = _own_project(args)
     if _tracked_coordinator(project):
@@ -225,6 +226,19 @@ def cmd_stop(args):
     elif result.tmux_killed:
         print("  Tmux session killed.")
     print("Done.")
+
+
+def cmd_clear(args):
+    from agentop.results import OpsError
+
+    try:
+        cleared = _ops().clear(args.name, project=_own_project(args))
+    except OpsError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        if not exc.matches and "don't see" in str(exc):
+            print("Run 'agentop list' to see the active sessions.", file=sys.stderr)
+        sys.exit(1)
+    print(f"Sent the clear command to {cleared.name}.")
 
 
 def deliver(target: str, text: str, project: str):
@@ -660,8 +674,32 @@ def cmd_service_connect_info(args):
 
 
 def main():
+    global_options = argparse.ArgumentParser(prog="agentop", add_help=False)
+    global_options.add_argument(
+        "--data-dir", type=Path, metavar="PATH", help="Agentop data folder (default: AGENTOP_HOME or ~/.agentop)"
+    )
+
+    # Stop at the command so its options can't influence plugin discovery.
+    bootstrap = argparse.ArgumentParser(prog="agentop", parents=[global_options], add_help=False)
+    bootstrap.add_argument("command_args", nargs=argparse.REMAINDER)
+    early, unknown = bootstrap.parse_known_args()
+    is_spec = not unknown and early.command_args[:1] == ["spec"]
+    if is_spec:
+        sys.dont_write_bytecode = True
+
+    from agentop.paths import HOME_ENV
+
+    if data_dir := early.data_dir or os.environ.get(HOME_ENV):
+        try:
+            os.environ[HOME_ENV] = str(Path(data_dir).expanduser().resolve())
+        except (OSError, RuntimeError, ValueError) as exc:
+            bootstrap.error(f"invalid Agentop data directory: {exc}")
+
+    from agentop import agentclis
+
     parser = argparse.ArgumentParser(
         prog="agentop",
+        parents=[global_options],
         description="Manage AI agent sessions (Claude, Codex, Antigravity) in tmux.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="Run 'agentop <command> --help' for a command's options. Exits 1 on an error.",
@@ -735,6 +773,19 @@ def main():
     )
     p_stop.add_argument("name", help="Session name in this project, or <project>/<name>")
     p_stop.add_argument("--project", help="The project to look the name up in (default: this session's, else default)")
+
+    # clear
+    p_clear = sub.add_parser(
+        "clear",
+        help="Start a fresh conversation in a managed session",
+        description=(
+            "Type the tool's own clear command into an idle managed session. The agent and its tmux\n"
+            "session keep running, and the earlier conversation stays saved. Refused while a turn runs,\n"
+            "or when unsent text or a dialog is on screen."
+        ),
+    )
+    p_clear.add_argument("name", help="Session name in this project, or <project>/<name>")
+    p_clear.add_argument("--project", help="The project to look the name up in (default: this session's, else default)")
 
     # send
     p_send = sub.add_parser(
@@ -818,10 +869,16 @@ def main():
     p_call.add_argument("--service", help="Own source service loopback URL")
     p_call.add_argument("--json", action="store_true")
 
-    # Last, so a plugin can't take a core command's name.
-    from agentop import plugin_cli
+    p_spec = sub.add_parser("spec", help="Run behavior specs from the source checkout")
+    p_spec.add_argument("--target", metavar="TARGET", help="Run only core or one bundled plugin ID (default: all specs)")
+    p_spec.add_argument("--work-dir", metavar="PATH", help="Spec workspace (default: .spec inside the Agentop data folder)")
 
-    plugin_commands = plugin_cli.add_commands(sub, reserved=set(sub.choices))
+    plugin_commands = {}
+    if not is_spec:
+        # Reserve the core names before importing plugin commands.
+        from agentop import plugin_cli
+
+        plugin_commands = plugin_cli.add_commands(sub, reserved=set(sub.choices))
 
     args = parser.parse_args()
     if not args.command:
@@ -871,11 +928,17 @@ def main():
         command(args)
         return
 
+    if args.command == "spec":
+        from agentop.spec_runner import run_specs
+
+        sys.exit(run_specs(args.target, args.work_dir))
+
     {
         "list": cmd_list,
         "history": cmd_history,
         "start": cmd_start,
         "stop": cmd_stop,
+        "clear": cmd_clear,
         "send": cmd_send,
         "serve": cmd_serve,
         "open": cmd_open,

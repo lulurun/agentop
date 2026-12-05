@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import shlex
 import shutil
+import time
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
@@ -15,7 +18,17 @@ from agentop.agentclis.base import AgentCli, CliRunner, Model, ModelList, infer_
 from agentop.conversation import TRANSCRIPT, Message, Reader, epoch, json_lines
 from agentop.results import SavedSession, saved_session
 
-_TOOL_DIR = Path(".gemini") / "antigravity-cli"
+_TOOL_DIR = "antigravity-cli"
+# Moves agy's whole state folder (its --gemini_dir), which has no variable of its own.
+GEMINI_DIR_ENV = "AGENTOP_GEMINI_DIR"
+_RULE = re.compile(r"[─━]+")
+_RUNNING_TASKS = re.compile(r"· [1-9]\d* task\(s\)")
+# Under NO_COLOR agy draws the input line's mode placeholders unstyled, like typed text.
+_MODE_PLACEHOLDER = re.compile(
+    r"^((?:\x1b\[[0-9;]*m)*>(?:\x1b\[[0-9;]*m)*) (?:Auto mode: edits & safe commands auto-approved"
+    r"|Plan mode: research & plan only|Accept-edits mode: file edits auto-approved) \(shift\+tab to cycle\)[ \t]*$",
+    re.MULTILINE,
+)
 # brain/ has one folder per conversation. Conversations from before the rename to
 # Antigravity are only in its binary store, conversations/, and aren't read.
 _TRANSCRIPT = Path(".system_generated/logs/transcript.jsonl")
@@ -65,6 +78,33 @@ def messages(record: dict, context: dict) -> Iterator[Message]:
 class AntigravityAgentCli(AgentCli):
     name = "antigravity"
     idle_seconds = 15.0
+    clear_command = "/clear"
+    busy_marker = "esc to cancel"
+    # prompt_mark stays None: agentop never clears agy on its own.
+    input_mark = ">"
+    input_tail = _RULE
+
+    def busy(self, screen: str) -> bool:
+        # agy backgrounds a long command and shows an idle footer and a still screen until it ends.
+        lines = [line for line in screen.splitlines() if line.strip()]
+        return super().busy(screen) or bool(lines and _RUNNING_TASKS.search(lines[-1]))
+
+    def input_problem(self, screen: str) -> str | None:
+        # agy draws its placeholder grey rather than dim.
+        screen = _MODE_PLACEHOLDER.sub(r"\1", screen)
+        return super().input_problem(screen.replace("\x1b[90m", "\x1b[2m"))
+
+    def settle_command(self) -> None:
+        time.sleep(0.5)
+
+    @property
+    def gemini_dir(self) -> Path:
+        moved = os.environ.get(GEMINI_DIR_ENV) if self._home is None else None
+        return Path(moved).expanduser() if moved else self.home / ".gemini"
+
+    def _dir_flag(self) -> str:
+        moved = self._home is None and os.environ.get(GEMINI_DIR_ENV)
+        return f" --gemini_dir={shlex.quote(str(self.gemini_dir.resolve()))}" if moved else ""
 
     builtin_models = (
         Model("Gemini 3.8 Flash (Low)", "gemini-3.8-flash-low", "light"),
@@ -75,7 +115,8 @@ class AntigravityAgentCli(AgentCli):
     def list_models(self, run: CliRunner) -> ModelList:
         """`agy models`: one "<id>\\t<label>" line per model the account can use."""
         models = []
-        for line in run(["models"], None).splitlines():
+        # Without the moved folder it would write the real one and start agy's updater there.
+        for line in run([*shlex.split(self._dir_flag()), "models"], None).splitlines():
             model_id, tab, label = line.strip().partition("\t")
             if tab and re.fullmatch(r"[A-Za-z0-9._:/-]+", model_id):
                 label = label.strip() or model_id
@@ -94,6 +135,8 @@ class AntigravityAgentCli(AgentCli):
     def ask(self, prompt, system, cwd, timeout=180, stop=lambda: False, model=None) -> str:
         cmd = self.ask_cmd(system, model)
         cmd[0] = self.executable or shutil.which(cmd[0]) or cmd[0]
+        if flag := self._dir_flag():
+            cmd.extend(shlex.split(flag))
         cmd.append(f"-p={system}\n\n{prompt}")
         return self.ask_answer(oneshot.run(self.name, cmd, "", cwd, timeout, stop))
 
@@ -127,11 +170,11 @@ class AntigravityAgentCli(AgentCli):
 
     @property
     def launch_cmd(self) -> str:
-        return "agy --dangerously-skip-permissions"
+        return f"agy --dangerously-skip-permissions{self._dir_flag()}"
 
     def _find_log_file(self, pid: int, proc_start: Optional[float] = None) -> Optional[Path]:
         """Find the log file for this process by matching the filename timestamp to the process start time."""
-        log_dir = self.home / _TOOL_DIR / "log"
+        log_dir = self.gemini_dir / _TOOL_DIR / "log"
         if not log_dir.exists():
             return None
         if proc_start is None:
@@ -177,12 +220,12 @@ class AntigravityAgentCli(AgentCli):
         return self._conversation_in(self._find_log_file(pid, started))
 
     def get_resume_cmd(self, session_id: str) -> str:
-        return f"agy --conversation {session_id} --dangerously-skip-permissions"
+        return f"agy --conversation {session_id} --dangerously-skip-permissions{self._dir_flag()}"
 
     def _conv_to_cwd_map(self) -> dict[str, str]:
         """Scan log files to build a conversation_id → cwd mapping."""
-        log_dir = self.home / _TOOL_DIR / "log"
-        projects_dir = self.home / ".gemini" / "config" / "projects"
+        log_dir = self.gemini_dir / _TOOL_DIR / "log"
+        projects_dir = self.gemini_dir / "config" / "projects"
         conv_to_proj: dict[str, str] = {}
         proj_to_cwd: dict[str, str] = {}
         _proj_re = re.compile(r"Conversation using project ID: (\S+)")
@@ -215,7 +258,7 @@ class AntigravityAgentCli(AgentCli):
     # ------------------------------------------------------------------ transcripts
 
     def transcripts_root(self) -> Path:
-        return self.home / _TOOL_DIR / "brain"
+        return self.gemini_dir / _TOOL_DIR / "brain"
 
     def conversation_reader(self, path: Path) -> tuple[Reader, dict] | None:
         """`<conversation>/.system_generated/logs/transcript.jsonl`; the conversation ID is its folder's name."""

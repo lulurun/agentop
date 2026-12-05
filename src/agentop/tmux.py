@@ -161,6 +161,13 @@ class PromptPane:
         with Session._buffer(self.id, text.encode()) as body, Session._buffer(self.id, b"\r") as enter:
             self._run(f"paste-buffer -dpr -b {body} -t {self.id} ; paste-buffer -dr -b {enter} -t {self.id}")
 
+    def runs(self, pid: int) -> bool:
+        """Whether `pid` is this pane's process or one of its descendants."""
+        try:
+            return self.pane_pid in (pid, *(parent.pid for parent in psutil.Process(pid).parents()))
+        except psutil.Error:
+            return False
+
     def screen(self, escapes: bool = False) -> str:
         return CapturePane.screen(self.id, escapes, pinned=True)
 

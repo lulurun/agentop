@@ -227,7 +227,7 @@ def try_clear(project, data, live):
                         data.pop('clear_after')
                         relay.save(project, data)
                         if relay.enabled() and _safe(current, hooks, origin):
-                            current.pane.agent.clear_context(terminal)
+                            current.pane.agent.clear_pane(terminal)
     except (TypingBusy, OSError, ValueError, PasteError, psutil.Error, subprocess.SubprocessError):
         pass
     data.pop('clear_after', None)

@@ -219,6 +219,8 @@ How History looks in the app is in [0_10_ui.md](0_10_ui.md#sessions).
 - Billing, login, and permissions stay exactly as they are for interactive use. Calling an LLM API needs a separate API key, and headless runs follow their own rules: on Claude plans, `claude -p` usage is billed to a separate monthly Agent SDK credit ([16](#16-sources)).
 - A new agent CLI works with no new integration, because it is just another terminal program.
 
+`agentop clear <session>` starts a fresh conversation in the same running agent ([0_08_cli.md 1.3b](0_08_cli.md#13b-clear)). Each tool's adapter holds its command, how it is submitted, and how an idle, empty input line looks; nothing is typed otherwise.
+
 **One queue.** `agentop send` goes through the service, `POST /api/v2/send` (it types the prompt itself only when no service answers), so it and the Input bar type in one process, where a lock per tmux session makes a prompt wait for the one before it and never land between another's paste and its Enter.
 
 A prompt sent to a busy session is queued by the tool itself. Delivery only when the target is idle was considered and is on hold ([backlog](9_backlog.md#declined-or-on-hold)); a draft the user is typing is kept apart by the Input bar ([0_12_04_input.md](0_12_04_input.md)).

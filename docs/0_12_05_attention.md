@@ -29,6 +29,7 @@ The watcher reconstructs the latest state from the event file when it first sees
 
 The screen is still used in these cases:
 
+- A screen that shows work under way (`AgentCli.busy`: the busy footer, or Antigravity's count of running background tasks) stays working in the change-and-quiet rule, however still it is. A background task left running, such as a server, keeps an Antigravity session working.
 - Unmanaged sessions, Antigravity, and sessions with no recorded hooks use the original change-and-quiet rule. This includes sessions whose hooks are disabled or unavailable, although the interface does not currently say which method is in use.
 - During an event-based working turn, the watcher checks for `esc to interrupt`. If it has seen that footer and then misses it on two scans, it infers that the turn ended. This can cover some Claude interrupts or Codex errors, but is a heuristic and can be wrong or miss a stop.
 - For a Codex `PermissionRequest`, it checks the visible screen for approval wording before reporting input. Changes in the CLI's text or layout can defeat this check.

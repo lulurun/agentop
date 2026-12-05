@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import socket
 import time
@@ -111,6 +112,12 @@ def _initialize_models(stdout: str) -> tuple[tuple[Model, ...], Optional[str]]:
     raise RuntimeError("claude gave no initialize response")
 
 
+_CURSOR_ON_PLACEHOLDER = re.compile(r"\x1b\[7m.\x1b\[0;2m")
+# Under NO_COLOR the placeholder isn't dim at all, with a drawn cursor or the terminal's own.
+_UNCOLOURED_PLACEHOLDER = re.compile(r'^(❯\xa0)(?:\x1b\[7mT\x1b\[0m|T)ry "[^\n]*"[ \t]*$', re.MULTILINE)
+_COLOUR = re.compile(r"\x1b\[(?:\d+;)*(?:[349][0-7]|[34]8)[;m]")
+
+
 class ClaudeAgentCli(AgentCli):
     name = "claude"
     add_dir_flag = "--add-dir"
@@ -136,6 +143,13 @@ class ClaudeAgentCli(AgentCli):
     # Shown under the input box, and not on the trust prompt.
     READY_MARKER = "shift+tab to cycle"
     clear_command = "/clear"
+
+    def input_problem(self, screen: str) -> str | None:
+        # An empty input draws the cursor over the placeholder's first letter, which alone isn't dim.
+        if not _COLOUR.search(screen):
+            screen = _UNCOLOURED_PLACEHOLDER.sub(r"\1", screen)
+        return super().input_problem(_CURSOR_ON_PLACEHOLDER.sub("\x1b[2m", screen))
+
     prompt_mark = "❯"
     prompt_tail = re.compile(r"[─━]+")
     banner = "Claude Code v"
@@ -148,6 +162,12 @@ class ClaudeAgentCli(AgentCli):
         time.sleep(0.5)
 
     @property
+    def config_dir(self) -> Path:
+        """CLAUDE_CONFIG_DIR, as Claude Code itself reads it, else ~/.claude."""
+        moved = os.environ.get("CLAUDE_CONFIG_DIR") if self._home is None else None
+        return Path(moved).expanduser() if moved else self.home / ".claude"
+
+    @property
     def launch_cmd(self) -> str:
         return "claude --dangerously-skip-permissions"
 
@@ -158,7 +178,7 @@ class ClaudeAgentCli(AgentCli):
         return cmd
 
     def skills_dir(self) -> Path:
-        return self.home / ".claude" / "skills"
+        return self.config_dir / "skills"
 
     def matches(self, proc_name: str, cmdline: str) -> bool:
         # Print mode answers one prompt and exits: a script's, or agentop's own
@@ -212,7 +232,7 @@ class ClaudeAgentCli(AgentCli):
     # ------------------------------------------------------------------ transcripts
 
     def transcripts_root(self) -> Path:
-        return self.home / ".claude" / "projects"
+        return self.config_dir / "projects"
 
     def archive_files(self, root: Path) -> Iterator[Path]:
         """Every session log and the folders beside them. Not Claude Code's own memory notes."""
@@ -374,7 +394,7 @@ class ClaudeAgentCli(AgentCli):
             chain = [pid]
         for candidate in chain:
             try:
-                meta = json.loads((self.home / ".claude" / "sessions" / f"{candidate}.json").read_text())
+                meta = json.loads((self.config_dir / "sessions" / f"{candidate}.json").read_text())
             except (OSError, ValueError):
                 continue
             if isinstance(meta, dict) and meta.get("sessionId"):
@@ -396,7 +416,7 @@ class ClaudeAgentCli(AgentCli):
     def get_session_meta(self, pid: int, cwd: str) -> dict:
         """From ~/.claude/sessions/<pid>.json (session ID, remote control) and one read of the transcript (title, usage)."""
         try:
-            meta = json.loads((self.home / ".claude" / "sessions" / f"{pid}.json").read_text())
+            meta = json.loads((self.config_dir / "sessions" / f"{pid}.json").read_text())
         except (OSError, ValueError):
             return {}
         if not isinstance(meta, dict):

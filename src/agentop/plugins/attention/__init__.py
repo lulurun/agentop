@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from agentop import signals, tmux
+from agentop import agentclis, signals, tmux
 from agentop.status_feed import SessionStatus
 
 QUIET_SECONDS = 4.0
@@ -51,6 +51,11 @@ def capture(pane_id: str) -> str:
     return r.stdout if r.returncode == 0 else ""
 
 
+def shows_work(tool: str, text: str) -> bool:
+    agent = agentclis.get_agent(tool)
+    return agent is not None and agent.busy(text)
+
+
 def digest(text: str) -> str:
     return hashlib.blake2b(text.encode(), digest_size=16).hexdigest()
 
@@ -61,6 +66,8 @@ class Screen:
     size: str
     captured_at: float
     busy: bool = False
+    # The tool says work is under way, so a still screen isn't a finished turn.
+    marked: bool = False
     changed_at: float = 0.0
     waiting_since: float | None = None
     state: str | None = None
@@ -79,7 +86,9 @@ class Watcher:
         list_panes: Callable[[], dict | None] = list_panes,
         capture: Callable[[str], str] = capture,
         quiet_seconds: float = QUIET_SECONDS,
+        shows_work: Callable[[str, str], bool] = shows_work,
     ):
+        self._shows_work = shows_work
         self._list_panes = list_panes
         self._capture = capture
         self.quiet_seconds = quiet_seconds
@@ -124,6 +133,7 @@ class Watcher:
         for sid in self.readers.keys() - targets.keys():
             del self.readers[sid]
 
+        tools = {row["id"]: row.get("tool") or "" for row in sessions}
         panes = self._list_panes()
         captured = 0
         if panes is not None:
@@ -135,7 +145,9 @@ class Watcher:
                 screen = self.screens.get(sid)
                 if screen is None:
                     # The first look is only a baseline, so a restart marks nothing.
-                    self.screens[sid] = Screen(digest(self._capture(pane_id)), size, now)
+                    text = self._capture(pane_id)
+                    marked = self._shows_work(tools[sid], text)
+                    self.screens[sid] = Screen(digest(text), size, now, busy=marked, marked=marked, changed_at=now)
                     captured += 1
                     continue
                 if size != screen.size:
@@ -144,7 +156,9 @@ class Watcher:
                 # tmux keeps the last output to the second, so output in the second
                 # of the last capture may have come after it: look once more then.
                 if activity >= int(screen.captured_at) or screen.settle:
-                    text_digest = digest(self._capture(pane_id))
+                    text = self._capture(pane_id)
+                    text_digest = digest(text)
+                    screen.marked = self._shows_work(tools[sid], text)
                     captured += 1
                     screen.captured_at = now
                     if screen.settle:
@@ -155,7 +169,10 @@ class Watcher:
                         screen.busy = True
                         screen.changed_at = now
                         screen.waiting_since = None
-                if screen.busy and now - screen.changed_at >= self.quiet_seconds:
+                if screen.marked:
+                    screen.busy = True
+                    screen.waiting_since = None
+                elif screen.busy and now - screen.changed_at >= self.quiet_seconds:
                     screen.busy = False
                     screen.waiting_since = now
                 status = None

@@ -193,9 +193,9 @@ def test_pinned_clear_submits_literal_slash_and_enter_only_to_ready_pane(tmux_se
     assert pane is not None
     tmux.run("copy-mode", "-t", pane.id)
     with pytest.raises(PasteError):
-        agentclis.get_agent("claude").clear_context(pane)
+        agentclis.get_agent("claude").clear_pane(pane)
     pane.leave_mode()
-    agentclis.get_agent("claude").clear_context(pane)
+    agentclis.get_agent("claude").clear_pane(pane)
     Session.send_keys("fox", "done")
     for _ in range(100):
         if out.exists():
@@ -254,7 +254,7 @@ def test_relay_terminal_writes_with_viewers_and_serializes_browser_keys(tmux_ser
                     try:
                         await eventually(lambda: Session.list_all()["fox"] == 3)
                         with pytest.raises(PromptDeferred, match="attachments changed"):
-                            agentclis.get_agent(tool).clear_context(guarded)
+                            agentclis.get_agent(tool).clear_pane(guarded)
                         with pytest.raises(PromptDeferred, match="outside Agentop"):
                             pane.for_relay("fox")
                     finally:
@@ -270,7 +270,7 @@ def test_relay_terminal_writes_with_viewers_and_serializes_browser_keys(tmux_ser
                 assert not recent_owner_input("fox", 5)
                 assert not out.exists()
                 guarded = pane.for_relay("fox")
-                agentclis.get_agent(tool).clear_context(guarded)
+                agentclis.get_agent(tool).clear_pane(guarded)
                 agentclis.get_agent(tool).send_text("fox", "recover\nnext")
             await eventually(out.exists)
             assert recent_owner_input("fox", 5)
