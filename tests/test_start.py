@@ -98,7 +98,7 @@ def test_start_registers_the_session(fake_agents, cwd):
     name = ops.start("fakeagent", cwd, "demo").name
     record = registry.load()["sessions"][name]
     assert record["managed"] and record["status"] == "running"
-    assert record["tool"] == "fakeagent" and record["cwd"] == cwd
+    assert record["tool"] == "fakeagent" and record["work_dir"] == cwd
     assert record["display_name"] == "demo"
     assert time.time() - record["created_at"] < 10
 

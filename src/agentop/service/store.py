@@ -72,7 +72,7 @@ def _base_row(session_id: str, record: dict, tmux_sessions: dict[str, int]) -> d
         "human_input_notice": record.get("human_input_notice", ""),
         "counted": record.get("counted", True) is not False,
         "attachable": attached is not None,
-        "cwd": record.get("cwd") or "",
+        "cwd": record.get("work_dir") or "",
         "created_at": record.get("created_at"),
         "pid": None,
         "runtime_seconds": None,
@@ -172,8 +172,8 @@ def agent_fields(rows: dict[str, dict], records: dict[str, dict]) -> dict[str, d
             fields["ai_title"] = row["ai_title"]
         if row.get("tool") and not record.get("tool"):
             fields["tool"] = row["tool"]
-        if row.get("cwd") and not record.get("cwd"):
-            fields["cwd"] = row["cwd"]
+        if row.get("cwd") and not record.get("work_dir"):
+            fields["work_dir"] = row["cwd"]
         if row.get("pid") and row["pid"] != record.get("agent_pid"):
             started = _process_started(row["pid"])
             if started:
@@ -496,7 +496,7 @@ class SessionStore:
             "project": project,
             "managed": True,
             "tool": tool,
-            "cwd": cwd,
+            "work_dir": cwd,
             "display_name": shown,
             "created_at": time.time(),
             "status": "starting",

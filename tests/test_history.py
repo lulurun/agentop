@@ -14,7 +14,7 @@ NOW = 1_800_000_000.0
 
 
 def record(**fields):
-    return {"managed": True, "tool": "fakeagent", "cwd": "/tmp", "created_at": NOW - 5 * DAY, **fields}
+    return {"managed": True, "tool": "fakeagent", "work_dir": "/tmp", "created_at": NOW - 5 * DAY, **fields}
 
 
 @pytest.fixture
@@ -295,7 +295,7 @@ def test_a_running_session_records_its_directory_and_process_for_later():
     fields = agent_fields(rows, records)["old-1"]
     assert fields == {
         "tool": "antigravity",
-        "cwd": "/w",
+        "work_dir": "/w",
         "agent_pid": os.getpid(),
         "agent_started": psutil.Process(os.getpid()).create_time(),
     }

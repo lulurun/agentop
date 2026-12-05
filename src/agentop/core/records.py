@@ -228,7 +228,8 @@ def _migrate() -> None:
     Before this file there was one per project, `.project/sessions.json`, and before
     projects, this path held the default project's records without a version. A
     plugin's sessions there (`owner`) become read-only and uncounted; the date a
-    resume added to a name goes. Each file moved in is left as `sessions.json.migrated`.
+    resume added to a name goes. A record's `cwd` becomes `work_dir`. Each file moved in is left as
+    `sessions.json.migrated`.
     """
     files = _project_files()
     try:
@@ -250,6 +251,8 @@ def _migrate() -> None:
                 record.update(readonly=True, counted=False)
             if record.get("display_name"):
                 record["display_name"] = _RESUMED_AT.sub("", record["display_name"]).strip() or record["display_name"]
+            if "cwd" in record:
+                record["work_dir"] = record.pop("cwd")
             sessions[name] = {**record, "project": DEFAULT_PROJECT}
         path().replace(path().with_name("sessions.json.migrated"))
         current = None
@@ -261,6 +264,8 @@ def _migrate() -> None:
             LOG.warning("%s can't be read (%s); its records are not moved", file, exc)
             continue
         for name, record in records.items():
+            if "cwd" in record:
+                record["work_dir"] = record.pop("cwd")
             sessions[name] = {**record, "project": project}
         file.replace(file.with_name("sessions.json.migrated"))
     data = current or {"sessions": {}}

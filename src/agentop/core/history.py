@@ -96,7 +96,7 @@ def list_history(
             "name": base_name(name, record),
             "title": record.get("ai_title"),
             "description": record.get("description") or "",
-            "cwd": record.get("cwd") or "",
+            "cwd": record.get("work_dir") or "",
             "created_at": record.get("created_at"),
             "ended_at": record.get("ended_at"),
         }
@@ -116,7 +116,7 @@ def record(name: str) -> dict | None:
     found = registry.load()["sessions"].get(name)
     if not found or not (found.get("managed") and found.get("tool") and found.get("agent_session_id")) or found.get("readonly"):
         return None
-    return {"id": name, "tool": found["tool"], "session_id": found["agent_session_id"], "cwd": found.get("cwd") or ""}
+    return {"id": name, "tool": found["tool"], "session_id": found["agent_session_id"], "cwd": found.get("work_dir") or ""}
 
 
 def past_sessions(rows: list[dict], window_seconds: float) -> list[dict]:

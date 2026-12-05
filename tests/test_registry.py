@@ -106,9 +106,10 @@ def test_each_projects_own_file_moves_into_the_one_file(tmp_path, monkeypatch):
     for project, name in (("alpha", "a-1"), ("default", "d-1")):
         old = projects.meta_dir(project) / "sessions.json"
         old.parent.mkdir(parents=True, exist_ok=True)
-        old.write_text(json.dumps({"sessions": {name: {"managed": True}}}))
+        old.write_text(json.dumps({"sessions": {name: {"managed": True, "cwd": "/w"}}}))
     sessions = registry.load()["sessions"]
     assert sessions["a-1"]["project"] == "alpha" and sessions["d-1"]["project"] == "default"
+    assert sessions["a-1"]["work_dir"] == "/w" and "cwd" not in sessions["a-1"]
     assert (projects.meta_dir("alpha") / "sessions.json.migrated").exists()
     assert json.loads(registry.path().read_text())["version"] == registry.VERSION
 

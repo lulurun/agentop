@@ -194,7 +194,7 @@ def candidates(home: Optional[Path] = None, now: Optional[float] = None) -> list
     records = registry.load()["sessions"].values()
     for rec in sorted(records, key=lambda r: r.get("created_at") or 0, reverse=True):
         if (rec.get("created_at") or 0) >= now - RECENT_DAYS * 86400:
-            add(rec.get("cwd") or "")
+            add(rec.get("work_dir") or "")
     for root in ROOTS:
         try:
             children = sorted((home / root).iterdir())

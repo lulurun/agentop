@@ -133,7 +133,7 @@ def _record_start(tool: str, cwd: str, short_name: str, run) -> StartResult:
     the tool's own records give the ID later, even after it exits
     (history.resolve_agent_ids).
     """
-    record = {"managed": True, "tool": tool, "cwd": cwd, "created_at": time.time(), "step": None}
+    record = {"managed": True, "tool": tool, "work_dir": cwd, "created_at": time.time(), "step": None}
     try:
         result: StartResult = run()
     except StartFailed as exc:

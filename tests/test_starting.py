@@ -126,8 +126,8 @@ def test_candidates_are_recent_folders_then_repositories(home):
         folder.mkdir(parents=True)
     (home / "workspace" / "notes").mkdir()
     now = time.time()
-    registry.upsert_session("a-111111", {"project": "default", "cwd": str(recent), "created_at": now - 60})
-    registry.upsert_session("b-222222", {"project": "default", "cwd": str(old), "created_at": now - 90 * 86400})
+    registry.upsert_session("a-111111", {"project": "default", "work_dir": str(recent), "created_at": now - 60})
+    registry.upsert_session("b-222222", {"project": "default", "work_dir": str(old), "created_at": now - 90 * 86400})
     assert starting.candidates(home, now) == [str(recent), str(repo)]
 
 
