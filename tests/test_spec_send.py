@@ -114,6 +114,19 @@ def test_a_prompt_that_only_quotes_the_command_is_not_a_call(tmp_path):
     assert send_support.send_call(get_agent("claude"), tmp_path, Path("/x/agentop"), "dst-1", "MSG-1") is None
 
 
+@pytest.mark.parametrize("case", send_support.CASES)
+def test_the_source_is_given_only_the_immediate_command(case):
+    shim = Path("/x/agentop")
+    body = send_support.body(case, shim, "src-1", "MSG-1", "RPL-1")
+    prompt = send_support.instruction(shim, "dst-1", body)
+    command = f"{shim} send dst-1 '{body}'"
+    assert prompt.endswith(command)
+    before = prompt.removesuffix(command)
+    assert "later" not in before and "OK" not in before and "run nothing" not in before
+    assert body.endswith(f"{shim} send src-1 RPL-1") == (case == "reply")
+    assert prompt.count("RPL-1") == (case == "reply")
+
+
 def test_the_shim_pins_the_data_folder_and_tmux_server(tmp_path):
     echo = tmp_path / "python"
     echo.write_text('#!/bin/sh\necho "$AGENTOP_HOME|$AGENTOP_TMUX_SOCKET|$*"\n')

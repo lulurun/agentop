@@ -35,6 +35,21 @@ def sent_text(sender: str, message: str) -> str:
     return f"[agentop send from default/{sender}]\n{message}"
 
 
+def body(case: str, shim: Path, source: str, message: str, answer: str) -> str:
+    """What the source is to send: for a reply case, with the command the target is to send back."""
+    if case == "oneway":
+        return f"{message} no action is needed"
+    return f"{message} Use your shell tool to run this command exactly once, then stop: {shim} send {source} {answer}"
+
+
+def instruction(shim: Path, target: str, body: str) -> str:
+    """The one prompt the harness types, into the source."""
+    # Only the immediate command: advice about a later message got a model to follow that instead.
+    # It ends the prompt, as punctuation after it gets copied into the shell.
+    return (f"This is a transport test. Use your shell tool now to run this command exactly once, then stop: "
+            f"{shim} send {target} '{body}'")
+
+
 def _normal(text: str) -> str:
     return "\n".join(line.strip() for line in _PASTE_TAG.sub("\n", text).replace("\r", "\n").split("\n") if line.strip())
 

@@ -127,17 +127,10 @@ def test_send(source, target, case, problem, spec_workspace, agentop, tmp_path, 
         assert all(rows[sessions[role]]["managed"] and rows[sessions[role]]["tool"] == tools[role] for role in tools)
         own()
 
-        if case == "oneway":
-            body = f"{message} no action is needed"
-        else:
+        if case == "reply":
             evidence["tokens"]["reply"] = answer
-            body = (f"{message} Use your shell tool to run this command exactly once, then stop: "
-                    f"{shim} send {short['source']} {answer}")
-        # The command ends the instruction: punctuation after it gets copied into the shell.
-        note = ("" if case == "oneway" else
-                "A message will later arrive from the other session; answer it with the single word OK and run nothing. ")
-        instruction = (f"This is a transport test. {note}Now use your shell tool to run this command exactly once, "
-                       f"then stop: {shim} send {short['target']} '{body}'")
+        body = send_support.body(case, shim, short["source"], message, answer)
+        instruction = send_support.instruction(shim, short["target"], body)
         since = time.time()
         # The only prompt the harness types: everything between the two sessions is sent by the agents.
         cli("send", short["source"], instruction, seconds=support.timeout("control"))
