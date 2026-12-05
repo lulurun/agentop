@@ -818,6 +818,9 @@ def main():
     p_call.add_argument("--service", help="Own source service loopback URL")
     p_call.add_argument("--json", action="store_true")
 
+    p_spec = sub.add_parser("spec", help="Run behavior specs from the source checkout")
+    p_spec.add_argument("--target", metavar="TARGET", help="Run only core or one bundled plugin ID (default: all specs)")
+
     # Last, so a plugin can't take a core command's name.
     from agentop import plugin_cli
 
@@ -870,6 +873,11 @@ def main():
         from agentop.client_call import command
         command(args)
         return
+
+    if args.command == "spec":
+        from agentop.spec_runner import run_specs
+
+        sys.exit(run_specs(args.target))
 
     {
         "list": cmd_list,
