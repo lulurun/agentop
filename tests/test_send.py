@@ -157,31 +157,25 @@ def _send_args(**fields):
     return argparse.Namespace(**{"target": "coordinator", "prompt": "done", "no_header": True, "project": "alpha", **fields})
 
 
-def test_agentop_send_goes_through_the_service(monkeypatch, capsys):
+def test_agentop_send_types_directly_not_through_the_service(monkeypatch, capsys):
     from agentop import cli
 
-    asked = []
-    monkeypatch.setattr(cli, "_service_api", lambda *a, **k: asked.append(a[1:]) or (200, {"name": "C-1", "tmux": "C-1"}))
-    monkeypatch.setattr(ops, "send", lambda *a, **k: pytest.fail("typed directly while the service answers"))
+    monkeypatch.setattr(cli, "_service_api", lambda *a, **k: pytest.fail("asked the service"))
+    sent = []
+    monkeypatch.setattr(ops, "send", lambda target, text, project=None, sender=None: sent.append((target, text, project, sender)) or Sent("C-1", "C-1"))
     cli.cmd_send(_send_args())
-    assert asked == [("POST", "/send", {"target": "coordinator", "text": "done", "project": "alpha"})]
+    assert sent == [("coordinator", "done", "alpha", None)]
     assert "Sent to C-1." in capsys.readouterr().out
 
 
-def test_agentop_send_types_directly_when_no_service_answers(monkeypatch, capsys):
+def test_agentop_send_reports_a_name_that_means_several(monkeypatch, capsys):
     from agentop import cli
+    from agentop.results import OpsError
 
-    monkeypatch.setattr(cli, "_service_api", lambda *a, **k: None)
-    monkeypatch.setattr(ops, "send", lambda target, text, project=None: Sent("C-1", "C-1"))
-    cli.cmd_send(_send_args())
-    assert "Sent to C-1." in capsys.readouterr().out
+    def several(*a, **k):
+        raise OpsError("Several active sessions are called 'dev': dev-1, dev-2", matches=["dev-1", "dev-2"])
 
-
-def test_agentop_send_reports_the_services_refusal(monkeypatch, capsys):
-    from agentop import cli
-
-    detail = {"message": "Several active sessions are called 'dev': dev-1, dev-2", "matches": ["dev-1", "dev-2"]}
-    monkeypatch.setattr(cli, "_service_api", lambda *a, **k: (409, {"detail": detail}))
+    monkeypatch.setattr(ops, "send", several)
     with pytest.raises(SystemExit):
         cli.cmd_send(_send_args())
     err = capsys.readouterr().err

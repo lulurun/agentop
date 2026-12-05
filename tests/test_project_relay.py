@@ -197,7 +197,7 @@ def local(tmp_path, monkeypatch, capsys):
         with (tmp_path / f'{sid}.jsonl').open('a') as handle:
             handle.write(json.dumps({'id': str(len(messages[name])), 'text': text}) + '\n')
 
-    def send(target, text, project):
+    def send(target, text, project=None, **kwargs):
         assert project == 'pilot' and target in live
         wakes.append((target, text, project))
         if not here.drop_wake:
@@ -218,7 +218,7 @@ def local(tmp_path, monkeypatch, capsys):
         del live[name]
         return StopResult(True, True, False, True)
 
-    monkeypatch.setattr(cli, 'deliver', send)
+    monkeypatch.setattr(ops, 'send', send)
     monkeypatch.setattr(ops, 'stop', stop)
     monkeypatch.setattr(wake.Pane, 'screen', lambda pane, escapes=False: drafts.get(pane.sid, cleared.get(pane.sid, '')))
     monkeypatch.setattr(wake, 'fetch', lambda _state, sid: status.get(sid, SessionStatus.of(sid, 'idle', 1, 'hook')))

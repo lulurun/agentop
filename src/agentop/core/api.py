@@ -220,7 +220,9 @@ class Agent:
     def clear(self) -> ClearResult:
         """A new conversation in the same process, by the tool's clear command. Raises NotReady."""
         if not self._alive():
-            raise NotReady(f"{self.display_name}'s agent isn't running in the foreground, so it can't be cleared")
+            exited = self.pid is None or not psutil.pid_exists(self.pid)
+            raise NotReady(f"{self.display_name}'s agent has exited" if exited
+                           else f"{self.display_name}'s agent isn't running in the foreground, so it can't be cleared")
         old = self.conversation_id
         try:
             self.driver.clear_context(self.tmux, self.pid, self._alive)

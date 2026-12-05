@@ -34,7 +34,7 @@ def sessions(monkeypatch):
     monkeypatch.setattr(ops, "first_prompt", lambda name, prompt, *a: prompts.append(prompt))
     monkeypatch.setattr(ops, "find_session", lambda name, project=None: {"name": f"{name}-1"})
     monkeypatch.setattr(ops, "stop", lambda name: None)
-    monkeypatch.setattr("agentop.cli.deliver", lambda target, text, project: sent.append((target, text)))
+    monkeypatch.setattr("agentop.ops.send", lambda target, text, project=None, **k: sent.append((target, text)))
     as_coordinator(monkeypatch)
     return SimpleNamespace(started=started, prompts=prompts, sent=sent)
 

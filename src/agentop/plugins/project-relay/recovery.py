@@ -64,7 +64,6 @@ def safe_to_type(session, *, after=None):
 
 
 def _deliver(project, data, item, target, live):
-    from agentop.cli import deliver
 
     eid = item['event_id']
     marker = f'[Project Relay delivery {eid}]'
@@ -133,7 +132,7 @@ def _deliver(project, data, item, target, live):
     if (first_brief or first_fox) and not item.get('retried'):
         ops.first_prompt(target, prompt, project)
     else:
-        deliver(target, prompt, project)
+        ops.send(target, prompt, project=project)
     if fox_start:
         fox['oriented'] = True
     confirmed = prompt_seen(target, marker)

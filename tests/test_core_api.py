@@ -117,3 +117,20 @@ def test_the_core_exports_what_its_api_does():
     from agentop.core import _API
 
     assert _API == set(api.__all__)
+
+
+def test_ask_returns_the_reply_once_the_turn_it_started_ends(fake_agents, tmp_path, local_feed):
+    import threading
+
+    from agentop import ops
+
+    started(tmp_path)
+    local_feed.publish(feed.SessionStatus.of("core-dev", "done", time.time() - 60, "hook", "Stop"))
+
+    def turn_ends():
+        wait_for_screen("core-dev", "got: what now")
+        local_feed.publish(feed.SessionStatus.of("core-dev", "done", time.time(), "hook", "Stop"))
+
+    threading.Thread(target=turn_ends, daemon=True).start()
+    reply = ops.ask("core-dev", "what now", sender="tests", timeout=5)
+    assert "[agentop send from tests]" in reply and "got: what now" in reply

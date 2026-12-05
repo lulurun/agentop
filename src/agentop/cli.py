@@ -241,31 +241,12 @@ def cmd_clear(args):
     print(f"Sent the clear command to {cleared.name}.")
 
 
-def deliver(target: str, text: str, project: str):
-    """Send a prompt as `agentop send` does, through the service when it runs. Raises OpsError."""
-    from agentop.results import OpsError, Sent
-    from agentop.service import config
-
-    # Through the service, where it queues with the Input bar's prompts; without one, nothing else is typing.
-    answer = _service_api(config.load(), "POST", "/send", {"target": target, "text": text, "project": project}, timeout=60)
-    if answer is None:
-        return _ops().send(target, text, project=project)
-    if answer[0] >= 400:
-        detail = answer[1].get("detail")
-        if isinstance(detail, dict):
-            raise OpsError(detail.get("message", ""), matches=detail.get("matches") or [])
-        raise OpsError(f"the service refused: {detail or answer[0]}")
-    return Sent(answer[1]["name"], answer[1]["tmux"])
-
-
 def cmd_send(args):
     text = sys.stdin.read() if args.prompt in (None, "-") else args.prompt
     from agentop.core.tmux import Session
 
     here = _ops().current_session()
-    sender = f"{here[1]}/{here[2]}" if here else Session.current()
-    if sender and not args.no_header:
-        text = f"[agentop send from {sender}]\n{text.strip()}"
+    sender = None if args.no_header else (f"{here[1]}/{here[2]}" if here else Session.current())
     from agentop import projects
     from agentop.results import OpsError
 
@@ -276,7 +257,8 @@ def cmd_send(args):
 
         text = pursuit.wake_note(project) + text
     try:
-        sent = deliver(args.target, text, project)
+        # Not through the service: the typing lock already keeps this from interleaving with the Input bar's prompts.
+        sent = _ops().send(args.target, text, project=project, sender=sender)
     except OpsError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         if not exc.matches:

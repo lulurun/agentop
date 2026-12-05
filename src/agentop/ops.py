@@ -8,11 +8,10 @@ import re
 import time
 from contextlib import nullcontext
 
-import psutil
 
-from agentop import agentclis, projects
+from agentop import agentclis, core, projects
 from agentop.core import live, records as registry
-from agentop.core.control import AgentInstance, foreground
+from agentop.core.control import AgentInstance
 from agentop.agentclis import get_agent
 from agentop.agentclis.base import AgentCli
 from agentop.results import (
@@ -323,51 +322,63 @@ def find_session(target: str, sessions: list[dict] | None = None, project: str |
     raise OpsError(f"Several active sessions are called '{target}': {', '.join(names)}", matches=names)
 
 
+def _core_agent(s: dict, doing: str) -> core.Agent:
+    """The core's handle on a live row from find_session, once it may be `doing` (sent prompts, cleared). Raises OpsError."""
+    if not s.get("managed"):
+        raise OpsError(f"{s['name']} was not started by agentop, so it can't be {doing}")
+    if not accepts_prompts(s):
+        raise OpsError(f"{s['name']} is read-only, so it can't be {doing}")
+    if not (s.get("tmux") or {}).get("session"):
+        raise OpsError(f"{s['name']} has no tmux session")
+    return _handle(s)
+
+
+def _handle(s: dict) -> core.Agent:
+    return core.Agent(registry.load()["sessions"].get(s["name"]) or {}, s)
+
+
 def clear(target: str, sessions: list[dict] | None = None, project: str | None = None) -> Sent:
     """Start a fresh conversation in a live managed session, keeping the agent and the saved one. Raises OpsError."""
-    s = find_session(target, sessions, project)
-    if not s.get("managed"):
-        raise OpsError(f"{s['name']} was not started by agentop, so it can't be cleared")
-    if not accepts_prompts(s):
-        raise OpsError(f"{s['name']} is read-only, so it can't be cleared")
-    agent = _agent(s["tool"])
-    tmux_name = (s.get("tmux") or {}).get("session")
-    if not tmux_name:
-        raise OpsError(f"{s['name']} has no tmux session")
-    try:
-        process = psutil.Process(s["pid"])
-
-        def live() -> bool:
-            return process.is_running() and process.status() != psutil.STATUS_ZOMBIE and foreground(process)
-
-        if not live():
-            raise OpsError(f"{s['name']}'s agent isn't running in the foreground, so it can't be cleared")
-        agent.clear_context(tmux_name, process.pid, live)
-    except psutil.Error as exc:
-        raise OpsError(f"{s['name']}'s agent has exited") from exc
-    except PasteError as exc:
-        raise OpsError(f"{s['name']} wasn't cleared: {exc}") from exc
-    return Sent(s["name"], tmux_name)
+    agent = _core_agent(find_session(target, sessions, project), "cleared")
+    agent.clear()
+    return Sent(agent.id, agent.tmux)
 
 
-def send(target: str, text: str, sessions: list[dict] | None = None, project: str | None = None) -> Sent:
+def send(target: str, text: str, sessions: list[dict] | None = None, project: str | None = None,
+         *, sender: str | None = None) -> Sent:
     """Type a prompt into a live managed session and submit it, the way its tool takes a paste. Raises OpsError.
 
-    target is matched by find_session, in `project`.
+    target is matched by find_session, in `project`. With `sender`, the prompt says who it is from.
     """
-    s = find_session(target, sessions, project)
-    if not s.get("managed"):
-        raise OpsError(f"{s['name']} was not started by agentop, so it can't be sent prompts")
-    if not accepts_prompts(s):
-        raise OpsError(f"{s['name']} is read-only, so it can't be sent prompts")
-    agent = _agent(s["tool"])
-    tmux_name = (s.get("tmux") or {}).get("session")
-    if not tmux_name:
-        raise OpsError(f"{s['name']} has no tmux session")
+    agent = _core_agent(find_session(target, sessions, project), "sent prompts")
     if not text.strip():
         raise OpsError("The prompt is empty")
-    try:
-        agent.deliver(tmux_name, text)
-    except PasteError as exc:
-        raise OpsError(f"The prompt didn't reach {s['name']}: {exc}") from exc
-    return Sent(s["name"], tmux_name)
+    if sender:
+        text = f"[agentop send from {sender}]\n{text.strip()}"
+    agent.send_message(text)
+    return Sent(agent.id, agent.tmux)
+
+
+def wait(target: str, *, project: str | None = None, after: float | None = None, timeout: float | None = None) -> core.Status:
+    """Wait until a session is idle, after `after` when given. Raises OpsError, or TimeoutError."""
+    return _handle(find_session(target, project=project)).wait(core.State.IDLE, after=after, timeout=timeout)
+
+
+def ask(target: str, text: str, *, project: str | None = None, sender: str | None = None,
+        timeout: float | None = None) -> str | None:
+    """Send a prompt and return the reply once its turn ends: from the transcript, else the screen. Raises OpsError, or TimeoutError."""
+    sent_at = time.time()
+    sent = send(target, text, project=project, sender=sender)
+    agent = _handle(find_session(sent.name))
+    agent.wait(core.State.IDLE, after=sent_at, timeout=timeout)
+    return agent.last_reply()
+
+
+def clear_and_send(target: str, text: str, *, project: str | None = None, timeout: float = 60) -> Sent:
+    """A fresh conversation, then its first prompt once it is idle. Raises OpsError, or TimeoutError."""
+    agent = _core_agent(find_session(target, project=project), "cleared")
+    cleared_at = time.time()
+    agent.clear()
+    agent.wait(core.State.IDLE, after=cleared_at, timeout=timeout)
+    agent.send_message(text)
+    return Sent(agent.id, agent.tmux)

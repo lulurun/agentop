@@ -225,11 +225,11 @@ def _read(text: str | None) -> str:
 
 
 def _send(target: str, text: str, project: str) -> bool:
-    from agentop.cli import deliver
+    from agentop import ops
     from agentop.results import OpsError
 
     try:
-        deliver(target, text, project)
+        ops.send(target, text, project=project)
         return True
     except OpsError as exc:
         print(f"Warning: it didn't reach {target}: {exc}", file=sys.stderr)

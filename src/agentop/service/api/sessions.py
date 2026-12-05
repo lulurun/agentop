@@ -41,7 +41,7 @@ async def create_session(body: CreateSession, ctx: Ctx):
 
 @router.post("/send", response_model=SentPrompt)
 async def send_prompt(body: SendPrompt):
-    """agentop send, here so its prompts queue with the Input bar's in the one process (AgentCli.deliver)."""
+    """Type a prompt into a session found by name, as `agentop send` does."""
     try:
         sent = await asyncio.to_thread(ops.send, body.target, body.text, project=body.project)
     except OpsError as exc:
@@ -65,6 +65,19 @@ async def patch_session(session_id: str, body: PatchSession, ctx: Ctx):
 @router.post("/sessions/{session_id}/stop")
 async def stop_session(session_id: str, ctx: Ctx):
     return await ctx.store.stop(session_id)
+
+
+@router.post("/sessions/{session_id}/clear", response_model=SentPrompt)
+async def clear_session(session_id: str, ctx: Ctx):
+    """A fresh conversation in the session, by its tool's clear command; refused unless its input line is idle."""
+    row = ctx.store.get(session_id)
+    if row is None:
+        raise HTTPException(404, "Session not found")
+    try:
+        sent = await asyncio.to_thread(ops.clear, row["id"])
+    except OpsError as exc:
+        raise HTTPException(409, {"message": str(exc), "matches": exc.matches}) from exc
+    return {"name": sent.name, "tmux": sent.tmux}
 
 
 @router.delete("/sessions/{session_id}")
