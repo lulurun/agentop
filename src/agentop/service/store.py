@@ -1,6 +1,6 @@
 """SessionStore: the service's live view of sessions.
 
-tmux says what exists, the scanner says what is running, and the registry says
+tmux says what exists, agentop.core.live what runs in it, and the registry says
 what agentop knows about it. The store merges those on a tick and publishes the
 differences. It also runs starts: the request returns at once, and the session
 moves from `starting` to `running` or `failed` in the background.
@@ -156,7 +156,7 @@ def _process_started(pid: int) -> float | None:
 def agent_fields(rows: dict[str, dict], records: dict[str, dict]) -> dict[str, dict]:
     """What to add to each managed session's record so History can list and resume it once it ends.
 
-    The tool's own session ID when the scanner has it; else the agent's pid and
+    The tool's own session ID when the listing has it; else the agent's pid and
     start time, from which the tool's records give it later (history.resolve_agent_ids).
     A record from before agentop kept the directory gets it from the running session.
     """

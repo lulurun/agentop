@@ -10,8 +10,8 @@ from contextlib import nullcontext
 
 import psutil
 
-from agentop import agentclis, projects, scanner
-from agentop.core import records as registry
+from agentop import agentclis, projects
+from agentop.core import live, records as registry
 from agentop.core.control import AgentInstance, foreground
 from agentop.agentclis import get_agent
 from agentop.agentclis.base import AgentCli
@@ -36,12 +36,15 @@ def is_valid_short_name(name: str) -> bool:
 
 
 def get_sessions(with_meta: bool = True) -> list[dict]:
-    """Return all live agent sessions enriched with managed-session registry data."""
+    """Every running session agentop started, with its record's fields."""
     reg = registry.load()
     reg_sessions = reg.get("sessions", {})
     managed_names = {k for k, v in reg_sessions.items() if v.get("managed")}
-    sessions = scanner.build_sessions(managed_names, with_meta=with_meta)
+    sessions = live.sessions(managed_names)
     for s in sessions:
+        agent = get_agent(s["tool"])
+        if with_meta and agent and s["cwd"]:
+            s.update(agent.get_session_meta(s["pid"], s["cwd"]))
         reg_data = reg_sessions.get(s["name"], {})
         if reg_data.get("description"):
             s["description"] = reg_data["description"]
