@@ -15,6 +15,7 @@ from fastapi import HTTPException
 
 from agentop import files, projects
 from agentop.core import conversation, transcripts
+from agentop.agentclis import session_files
 from agentop.agentclis import get_agent
 
 Source = Literal["workdir", "memory", "transcript", "project"]
@@ -75,7 +76,7 @@ def register(api):
         if source == "transcript":
             return transcripts.resolve_transcript(row.get("tool"), row.get("session_id"), path)
         if source == "memory":
-            root = transcripts.memory_folder(row.get("tool"), row.get("session_id"), row.get("cwd"))
+            root = session_files.memory_folder(row.get("tool"), row.get("session_id"), row.get("cwd"))
         else:
             root = row.get("cwd")
         if not root:

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from agentop import coordinator, ops, projects
-from agentop.agentclis.base import _plain as plain
+from agentop.core.drivers.base import _plain as plain
 from agentop.agentclis.claude import ClaudeAgentCli
 from agentop.agentclis.codex import CodexAgentCli
 from agentop.plugins.projects import cli, pursuit, track, wake

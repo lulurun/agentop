@@ -28,7 +28,7 @@ class Actor:
         *,
         send_text: Callable[[str, str], None],
     ):
-        """`send_text(session, text)` types into the tool: its AgentCli.deliver, since each tool takes a paste its own way."""
+        """`send_text(session, text)` types into the tool: its Driver.deliver, since each tool takes a paste its own way."""
         self.session = session
         self.name = name
         self.idle_seconds = idle_seconds

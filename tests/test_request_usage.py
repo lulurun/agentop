@@ -1,7 +1,7 @@
 import json
 from datetime import UTC, datetime
 
-from agentop.core import transcripts
+from agentop.agentclis import session_files
 from agentop.agentclis import get_agent
 
 
@@ -73,4 +73,4 @@ def test_claude_request_ids_and_additive_cache_fields(tmp_path):
     assert two['total_input_tokens'] is None and two['cache_read_input_tokens'] is None
     assert missing['kind'] == 'unavailable' and missing['total_input_tokens'] is None
     assert 'fixture private text' not in json.dumps([one, two])
-    assert transcripts.request_usage('antigravity', 'unsupported-conversation') == ('unsupported_tool', [])
+    assert session_files.request_usage('antigravity', 'unsupported-conversation') == ('unsupported_tool', [])

@@ -231,7 +231,7 @@ def test_an_ended_session_without_an_id_gets_it_from_the_tools_records(monkeypat
         def session_id_after(self, pid, started):
             return {(11, 100.0): "T-11"}.get((pid, started))
 
-    monkeypatch.setattr(history, "get_agent", lambda tool: Agent() if tool == "codex" else None)
+    monkeypatch.setattr(history.drivers, "get", lambda tool: Agent() if tool == "codex" else None)
     records = {
         "ended-1": record(tool="codex", agent_pid=11, agent_started=100.0),
         "unknown-2": record(tool="codex", agent_pid=12, agent_started=100.0),

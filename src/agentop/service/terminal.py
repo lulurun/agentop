@@ -19,7 +19,7 @@ from anyio import CancelScope
 from fastapi import WebSocket, WebSocketDisconnect
 
 from agentop.core import tmux
-from agentop.agentclis.base import TypingBusy, typing
+from agentop.core.drivers.base import TypingBusy, typing
 from agentop.core.tmux import Session
 
 LOG = logging.getLogger(__name__)

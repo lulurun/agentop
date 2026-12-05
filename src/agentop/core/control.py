@@ -10,7 +10,7 @@ from contextlib import nullcontext
 import psutil
 
 from agentop.core.actor import Actor
-from agentop.agentclis.base import AgentCli
+from agentop.core.drivers.base import Driver
 from agentop.results import StopResult
 from agentop.core.tmux import Session, StopPane
 
@@ -23,7 +23,7 @@ _POLL = 0.2
 
 
 class AgentInstance:
-    def __init__(self, agent: AgentCli, session: str, name: str = ""):
+    def __init__(self, agent: Driver, session: str, name: str = ""):
         self.agent = agent
         self.session = session
         self.actor = Actor(

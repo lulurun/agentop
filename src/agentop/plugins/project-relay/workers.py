@@ -12,7 +12,7 @@ import psutil
 from agentop import ops
 from agentop.core import records as registry
 from agentop.core.control import foreground
-from agentop.agentclis.base import typing
+from agentop.core.drivers.base import typing
 from agentop.results import OpsError
 from agentop.core.tmux import PasteError, Session, StopPane
 

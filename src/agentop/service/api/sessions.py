@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException
 
 from agentop import files, ops
 from agentop.core import transcripts
+from agentop.agentclis import session_files as tool_files
 from agentop.results import OpsError
 
 from ..models import (
@@ -102,7 +103,7 @@ async def session_memory(session_id: str, ctx: Ctx, path: str = ""):
     row = await asyncio.to_thread(ctx.session_row, session_id)
     if row is None:
         raise HTTPException(404, "Session not found")
-    root = await asyncio.to_thread(transcripts.memory_folder, row.get("tool"), row.get("session_id"), row.get("cwd"))
+    root = await asyncio.to_thread(tool_files.memory_folder, row.get("tool"), row.get("session_id"), row.get("cwd"))
     # Empty rather than 404: having no notes is the usual answer, and a browser logs every 404 as an error.
     if root is None or not root.is_dir():
         return {"root": "", "path": path, "entries": [], "truncated": False}

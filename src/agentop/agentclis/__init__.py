@@ -10,6 +10,7 @@ from collections.abc import Iterable
 from typing import Optional
 
 from agentop.agentclis.antigravity import AntigravityAgentCli
+from agentop.core import drivers
 from agentop.agentclis.base import AgentCli
 from agentop.agentclis.claude import ClaudeAgentCli
 from agentop.agentclis.codex import CodexAgentCli
@@ -23,6 +24,7 @@ AGENTS: list[AgentCli] = [
     CodexAgentCli(),
     AntigravityAgentCli(),
 ]
+drivers.use(AGENTS)
 
 
 def get_agent(name: str) -> Optional[AgentCli]:

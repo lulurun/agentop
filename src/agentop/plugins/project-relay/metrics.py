@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 
-from agentop.core import transcripts
+from agentop.agentclis import session_files
 from agentop.agentclis.usage import FIELDS
 
 COMMAND = 'agentop project-relay metrics'
@@ -17,7 +17,7 @@ def _slot(data, item):
 def _capture(previous, tool, conversation, start, end, phase):
     if previous.get('conversation_id') != conversation or previous.get('tool') != tool:
         previous = {}
-    status, rows = transcripts.request_usage(tool, conversation)
+    status, rows = session_files.request_usage(tool, conversation)
     samples = {row['id']: row for row in previous.get('samples', ())
                if start is not None and start <= row['at'] <= end}
     unplaced = previous.get('unplaced_samples', 0)

@@ -16,7 +16,8 @@ from test_request_usage import claude_message, codex_count
 
 from agentop import agentclis, cli, coordinator, ops, paths, projects
 from agentop.core import records as registry, hooks as signals
-from agentop.agentclis.base import AgentCli, QuotaWindow, typing
+from agentop.agentclis.base import AgentCli, QuotaWindow
+from agentop.core.drivers.base import typing
 from agentop.plugins.projects import progress, pursuit, track
 from agentop.results import OpsError, StartResult, StopResult
 from agentop.core.feed import SessionStatus

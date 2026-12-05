@@ -13,7 +13,7 @@ import re
 import time
 
 from agentop.core import records as registry
-from agentop.agentclis import get_agent
+from agentop.core import drivers
 
 _PID_SUFFIX = re.compile(r"-\d+$")
 # The date and time agentop used to add to a resumed session's name.
@@ -30,7 +30,7 @@ def resolve_agent_ids(records: dict[str, dict], listed: set[str]) -> dict[str, d
         if name in listed or record.get("agent_session_id") or not record.get("managed"):
             continue
         pid, started = record.get("agent_pid"), record.get("agent_started")
-        agent = get_agent(record.get("tool") or "")
+        agent = drivers.get(record.get("tool") or "")
         if agent is None or not pid or not started:
             continue
         try:
@@ -44,7 +44,7 @@ def resolve_agent_ids(records: dict[str, dict], listed: set[str]) -> dict[str, d
 
 def last_active(tool: str, agent_session_id: str) -> float | None:
     """When the tool last wrote the session's transcript, or None when it has none."""
-    agent = get_agent(tool)
+    agent = drivers.get(tool)
     if agent is None:
         return None
     try:
