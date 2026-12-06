@@ -1,6 +1,9 @@
-"""Tidying the default project: which sessions idle long enough are closed, or closed to make room."""
+"""Tidying the default project: which sessions idle long enough are closed."""
+
+import json
 
 from agentop import ops
+from agentop.harnesses import catalogue
 
 
 def row(name, last, status="running", project="default", counted=True):
@@ -16,8 +19,9 @@ def test_tidying_closes_only_idle_default_sessions():
     assert ops.idle_to_close(rows, activity, 0, now) == []
 
 
-def test_room_is_made_from_the_session_idle_longest_if_idle_long_enough():
-    now = 1_000_000.0
-    rows = [row("a", 0), row("b", 0)]
-    assert ops.room_to_make(rows, {"a": now - 700, "b": now - 3000}, now)["id"] == "b"
-    assert ops.room_to_make(rows, {"a": now - 60, "b": now - 120}, now) is None
+def test_idle_hours_are_the_hosts_setting_or_a_day(monkeypatch):
+    assert ops.idle_hours() == 24
+    catalogue.settings_path().parent.mkdir(parents=True, exist_ok=True)
+    for saved, hours in ((12, 12), (0, 0), (-1, 24), ("x", 24), (True, 24)):
+        catalogue.settings_path().write_text(json.dumps({"idle_hours": saved}))
+        assert ops.idle_hours() == hours

@@ -31,8 +31,6 @@ export type TabContent =
   | { kind: "session"; sessionId: string }
   | { kind: "file"; file: FileRef }
   | { kind: "status" }
-  /** Sessions' start buffer: a session from its first prompt (docs/0_04_start.md). */
-  | { kind: "start" }
   /** A past session from the History list, by its ID there (`HistoryItem.id`), to resume or delete. */
   | { kind: "past"; historyId: string }
   /** One of a plugin's views, named by the plugin's feature (`UiPlugin.feature.views`). */
@@ -147,7 +145,7 @@ export function sameContent(a: TabContent, b: TabContent): boolean {
     return a.plugin === b.plugin && a.view === b.view && (a.key ?? null) === (b.key ?? null);
   }
   if (a.kind === "past" && b.kind === "past") return a.historyId === b.historyId;
-  return a.kind === b.kind && (a.kind === "status" || a.kind === "start");
+  return a.kind === b.kind && a.kind === "status";
 }
 
 /**
@@ -165,10 +163,8 @@ export function canSplit(content: TabContent): boolean {
   return content.kind === "session" || content.kind === "file";
 }
 
-export const START_TAB: Tab = { id: "start", content: { kind: "start" } };
-
-/** The layout with a feature's pinned tab in it (Sessions' start buffer): first in the left area, unless it was moved. The same layout when it is. */
-export function withPinnedTab(layout: Layout, pinned: Tab = START_TAB): Layout {
+/** The layout with a feature's pinned tab in it: first in the left area, unless it was moved. The same layout when it is. */
+export function withPinnedTab(layout: Layout, pinned: Tab): Layout {
   if (findOpen(layout, pinned.content)) return layout;
   const left = layout.left;
   if (!left) return { ...layout, left: { tabs: [pinned], active: pinned.id }, focused: layout.right ? layout.focused : "left" };
@@ -256,7 +252,6 @@ export function open(layout: Layout, content: TabContent, area: Area, mode: Open
   const also = mode === "also" && canSplit(content);
   const found = also ? findOpen({ ...layout, [other(area)]: null }, content) : findOpen(layout, content);
   if (found) {
-    if (content.kind === "start" && found[0] !== area) return moveToOther(layout, found[0], found[1].id);
     return activate(layout, found[0], found[1].id);
   }
   const shut = layout[area];
@@ -371,7 +366,6 @@ export function isTabContent(content: unknown): content is TabContent {
     case "file":
       return !!c.file && typeof (c.file as FileRef).path === "string" && typeof (c.file as FileRef).sessionId === "string";
     case "status":
-    case "start":
       return true;
     case "past":
       return typeof c.historyId === "string";
@@ -396,8 +390,18 @@ export function parseLayout(value: unknown): Layout | null {
     if (!groups.every(validGroup)) return null;
     return parseLayout({ left: groups[0] ?? null, right: groups[1] ?? null, focused: saved.focused === 1 ? "right" : "left" });
   }
-  const { left, right, focused } = saved;
+  const left = withoutStart(saved.left);
+  const right = withoutStart(saved.right);
+  const { focused } = saved;
   if ((left !== null && !validGroup(left)) || (right !== null && !validGroup(right)) || (focused !== "left" && focused !== "right")) return null;
-  const unpinStart = (group: Group | null) => group && ({ ...group, tabs: group.tabs.map((tab) => tab.content.kind === "start" ? { ...tab, pinned: false } : tab) });
-  return compact({ left: unpinStart(left as Group | null), right: unpinStart(right as Group | null), focused });
+  return compact({ left: left as Group | null, right: right as Group | null, focused });
+}
+
+/** A saved group without Sessions' old start tab, so a layout saved with one keeps its other tabs. */
+function withoutStart(value: unknown): unknown {
+  const group = value as Group | null;
+  if (!group || !Array.isArray(group.tabs)) return value;
+  const tabs = group.tabs.filter((t) => (t?.content as { kind?: unknown } | undefined)?.kind !== "start");
+  if (tabs.length === group.tabs.length) return group;
+  return { ...group, tabs, active: tabs.some((t) => t.id === group.active) ? group.active : (tabs[0]?.id ?? null) };
 }

@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
-import type { ServiceClient, StartTool } from "../api/client";
+import type { ServiceClient, StartModel, StartTool } from "../api/client";
 import { useStartSettings } from "../startSettings";
-import { ModelOptions } from "./StartView";
 
 interface Catalogue {
   client: ServiceClient;
@@ -41,7 +40,7 @@ export function ModelDefaults({ client, host }: { client: ServiceClient; host: s
   if (error) {
     body = (
       <>
-        <p className="start-error" role="alert">Couldn't load default models: {error}</p>
+        <p className="defaults-error" role="alert">Couldn't load default models: {error}</p>
         <button type="button" onClick={retry}>Retry</button>
       </>
     );
@@ -76,7 +75,18 @@ export function ModelDefaults({ client, host }: { client: ServiceClient; host: s
       <p className="field-hint">Used when a new session has no explicit model choice.</p>
       {body}
       {saving && <p className="settings-note" role="status">Saving…</p>}
-      {saveError && <p className="start-error" role="alert">Couldn't save: {saveError}</p>}
+      {saveError && <p className="defaults-error" role="alert">Couldn't save: {saveError}</p>}
     </section>
+  );
+}
+
+export function ModelOptions({ models, value, ids = false }: { models: StartModel[]; value: string | null; ids?: boolean }) {
+  return (
+    <>
+      {value && !models.some((m) => m.id === value) && <option value={value}>{value} (unavailable)</option>}
+      {models.map((m) => (
+        <option key={m.id} value={m.id}>{ids && m.label !== m.id ? `${m.label} (${m.id})` : m.label}</option>
+      ))}
+    </>
   );
 }

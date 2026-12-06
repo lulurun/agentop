@@ -13,7 +13,6 @@ from contextlib import nullcontext
 from dataclasses import asdict
 from pathlib import Path
 
-from agentop import starting
 from agentop.core import (
     OpsError,
     PastSession,
@@ -33,7 +32,7 @@ from agentop.core import records as registry
 from agentop.core.session import stop_agent
 from agentop.core.tmux import PasteError, StopPane
 from agentop.core.tmux import Session as TmuxSession
-from agentop.harnesses import get_agent
+from agentop.harnesses import catalogue, get_agent
 from agentop.harnesses.base import Harness
 
 # Goes into a tmux session name, where "." and ":" separate target parts.
@@ -371,8 +370,14 @@ def close_project(name: str) -> dict:
     return {**project_info(project), "state": "CLOSED", "stopped": stopped}
 
 
-# A session idle less than this is still in use, and never closed to make room.
-MIN_IDLE_FOR_ROOM = 600
+IDLE_HOURS = 24
+
+
+def idle_hours() -> float:
+    """How long a default session may sit idle before tidying closes it; 0 turns tidying off."""
+    hours = catalogue.settings().get("idle_hours", IDLE_HOURS)
+    valid = isinstance(hours, (int, float)) and not isinstance(hours, bool) and hours >= 0
+    return hours if valid else IDLE_HOURS
 
 
 def last_activity() -> dict[str, int]:
@@ -415,17 +420,9 @@ def idle_to_close(rows: list[dict], activity: dict[str, int], hours: float, now:
     return [row for last, row in tidy_candidates(rows, activity) if now - last >= hours * 3600]
 
 
-def room_to_make(rows: list[dict], activity: dict[str, int], now: float | None = None) -> dict | None:
-    """The session to close for a start at the limit: the one idle longest, if idle long enough."""
-    now = now or time.time()
-    for last, row in tidy_candidates(rows, activity):
-        return row if now - last >= MIN_IDLE_FOR_ROOM else None
-    return None
-
-
 def close_idle(rows: list[dict], scan: list[dict] | None = None) -> list[str]:
-    """Stop the default project's sessions idle for the start settings' idle_hours (docs/0_04_start.md 5); answers their ids."""
-    hours = starting.settings()["idle_hours"]
+    """Stop the default project's sessions idle for idle_hours (docs/0_04_sessions.md); answers their ids."""
+    hours = idle_hours()
     if not hours:
         return []
     closed = []
@@ -437,7 +434,6 @@ def close_idle(rows: list[dict], scan: list[dict] | None = None) -> list[str]:
             LOG.warning("Could not close %s (%s): %s", row["id"], why, exc)
             continue
         LOG.info("Closed %s: %s", row["id"], why)
-        starting.record({"event": "closed", "session": row["id"], "name": row.get("display_name"), "why": why})
         closed.append(row["id"])
     return closed
 

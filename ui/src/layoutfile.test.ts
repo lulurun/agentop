@@ -5,7 +5,7 @@ const view: ProjectView = {
   layout: {
     left: {
       tabs: [
-        { id: "start", content: { kind: "start" } },
+        { id: "st", content: { kind: "status" } },
         { id: "t1", content: { kind: "session", sessionId: "dev-a1" } },
       ],
       active: "t1",

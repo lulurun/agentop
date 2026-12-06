@@ -12,7 +12,7 @@ A project is a group of sessions that share one root folder. That is all the cor
 
 All types run on the same core: one session store, registry, start, resume and stop, and the same API, keyed by project. A type adds its own commands, instructions, prompts and UI on top; it never forks the core's session handling. The project's `owner` (in `.project/project.json`) says which type it is.
 
-**Sessions is the manual type.** It is the owner's own way of working: on-demand, occasional, unsure development or investigation, random tasks the owner drives themselves ([design 12.1](0_00_design.md#121-core-and-plugins)). The owner starts each session from its first prompt in the start buffer ([0_04_start.md](0_04_start.md)), reads what it did, and decides what comes next. Nothing routes between sessions on its own.
+**Sessions is the manual type.** It is the owner's own way of working: on-demand, occasional, unsure development or investigation, random tasks the owner drives themselves ([design 12.1](0_00_design.md#121-core-and-plugins)). The owner starts each session (`agentop start`), reads what it did, and decides what comes next. Nothing routes between sessions on its own.
 
 **Relay is the planned, agent-driven type.** It is an experiment in orchestrating several agents over a larger scope of work, so that agents run longer and make more of the decisions, and the owner is asked only for what only they can decide. The owner agrees a direction and a plan with Paxton; Fox then pursues that plan, dispatching Worker sessions and checking each result against its acceptance criteria, until the work is done or the owner is really needed (section 6).
 
@@ -117,7 +117,7 @@ Answering a decision does not resume a blocked run: Paxton resumes it when the o
 
 ### 6.4 Tasks and Workers
 
-- `task recommend --tier T` ranks the installed tools and models by quota ([0_04_start.md 4.3](0_04_start.md#43-relays-recommend)); `agents` lists them.
+- `task recommend --tier T` ranks the installed tools and models by quota ([0_04_sessions.md 4](0_04_sessions.md#4-relays-recommend)); `agents` lists them.
 - `task start` dispatches one eligible action of `executing_revision`, once its dependencies and the run controls allow it. The Worker's brief holds the goal, the acceptance criteria, the artifact's absolute path, and how to report. Fox sequences tasks that edit the same shared checkout rather than overlapping their writes.
 - **Result names.** Results are named for their action, `P{N}_M{m}A{a}_` (`results/P7_M1A4_action-results.md`), so they can be found under it later; a retry never writes over an earlier result.
 - The Worker ends with `task report --task TASK --round N --summary TEXT --request-id ID`, refused while the artifact is missing.
@@ -186,7 +186,7 @@ Initialization, reopening and service startup compare `.project/relay-instructio
 
 ### 6.9 Creating, closing and reopening
 
-- **Creating.** `agentop relay create NAME --paxton-tool TOOL [--paxton-model M] --fox-tool TOOL [--fox-model M]`, or New project in the app (`POST /projects`). Relay writes the project with the chosen tools and models as its `settings`, installs the guidance, and starts Paxton only. Fox starts with the first `run start`. The models come from the same catalogue as Sessions ([0_04_start.md 4.1](0_04_start.md#41-the-catalogue)): only the models each CLI listed, or the configured default. Creating again with the same settings recovers Paxton.
+- **Creating.** `agentop relay create NAME --paxton-tool TOOL [--paxton-model M] --fox-tool TOOL [--fox-model M]`, or New project in the app (`POST /projects`). Relay writes the project with the chosen tools and models as its `settings`, installs the guidance, and starts Paxton only. Fox starts with the first `run start`. The models come from the same catalogue as Sessions ([0_04_sessions.md 2](0_04_sessions.md#2-the-catalogue)): only the models each CLI listed, or the configured default. Creating again with the same settings recovers Paxton.
 - **Closing** is the run's close (6.3): once drained, the project's run state is `closed` and it leaves the open list. Files, records and sessions' history are kept.
 - **Reopening.** The New project page lists closed Relay projects with Reopen (`POST /projects/{name}/reopen`). It uses the saved selections, resumes Paxton when it can, and returns the run to idle: Fox and execution start again only through the run controls. Files, plans, task records, conversations and uncertain Fox boundaries are kept; pending messages from the closed run are superseded. A still-running Paxton gets one recovery prompt carrying its skill, through the normal draft and busy guards; a stopped one gets its normal resume orientation.
 

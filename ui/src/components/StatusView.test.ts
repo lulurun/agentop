@@ -1,12 +1,10 @@
 import { act, createElement, Fragment } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ServiceClient, ServiceInfo, StartLaunch, StartSettings, StartSettingsPatch, StartTool } from "../api/client";
-import { useStart } from "../start";
-import { loadStartSettings, useStartSettingsStore } from "../startSettings";
+import type { ServiceClient, ServiceInfo, StartSettings, StartSettingsPatch, StartTool } from "../api/client";
+import { loadStartSettings, saveStartSettings, useStartSettingsStore } from "../startSettings";
 import { connectionClient, useApp } from "../store";
 import { SettingsDialog } from "./SettingsDialog";
-import { StartView } from "./StartView";
 import { StatusView } from "./StatusView";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -79,8 +77,8 @@ async function choose(s: HTMLSelectElement, value: string) {
   await act(async () => { s.value = value; s.dispatchEvent(new Event("change", { bubbles: true })); });
   await flush();
 }
-async function open(withStart = false) {
-  await act(async () => root.render(createElement(Fragment, null, withStart ? createElement(StartView) : null, createElement(StatusView, { onClose: () => undefined }))));
+async function open() {
+  await act(async () => root.render(createElement(StatusView, { onClose: () => undefined })));
   await flush();
 }
 async function close() {
@@ -138,29 +136,6 @@ describe("Status default models", () => {
     expect(host.settings).toMatchObject({ default_models: { claude: null, codex: "dog-1" }, idle_hours: 7, probe_tool: "claude" });
   });
 
-  it("shares defaults with Start and launches with the explicit session choice", async () => {
-    const client = connect("sd-a", fakeHost(hostA));
-    const launchStart = vi.fn(async (_body: StartLaunch) => ({ id: "test-session" }));
-    Object.assign(client, {
-      probeStart: async () => ({ id: "probe", title: "Test", name: "test", task: "test", tool: "claude", model: "cat-2", cwd: "/work", candidates: [] }),
-      launchStart,
-    });
-    await open(true);
-    await act(async () => container.querySelector<HTMLButtonElement>("button.start-gear")!.click());
-    await choose(select("claude")!, "cat-2");
-    expect(select("claude", ".start-view")!.value).toBe("cat-2");
-    await choose(select("codex", ".start-view")!, "dog-1");
-    expect(select("codex")!.value).toBe("dog-1");
-
-    await act(async () => useStart.getState().send(client, "test"));
-    const button = (label: string) => [...container.querySelectorAll<HTMLButtonElement>(".start-actions button")].find((b) => b.textContent === label)!;
-    await act(async () => button("Change").click());
-    await choose(container.querySelector('.start-editor option[value="cat-1"]')!.closest("select")!, "cat-1");
-    await act(async () => button("Launch").click());
-    expect(launchStart).toHaveBeenCalledWith(expect.objectContaining({ tool: "claude", model: "cat-1", changed: ["model"] }));
-    expect(select("claude")!.value).toBe("cat-2");
-  });
-
   it("sends rapid changes one at a time, showing every choice and ignoring a read made meanwhile", async () => {
     const host = fakeHost(hostA);
     const sent: { patch: StartSettingsPatch; reply: ReturnType<typeof deferred<StartSettings>> }[] = [];
@@ -192,13 +167,13 @@ describe("Status default models", () => {
   it("drops a read that a later save has overtaken", async () => {
     const host = fakeHost(hostA);
     const client = connect("sd-a", host);
-    await open(true);
-    await act(async () => container.querySelector<HTMLButtonElement>("button.start-gear")!.click());
+    await open();
     const old = structuredClone(host.settings);
     const slow = deferred<StartSettings>();
     Object.assign(client, { startSettings: () => slow.promise });
     act(() => loadStartSettings(client));
-    await choose(select("claude", ".start-view")!, "cat-2");
+    await act(async () => saveStartSettings(client, { default_models: { claude: "cat-2" } }));
+    await flush();
     await act(async () => slow.resolve(old));
     await flush();
     expect(select("claude")!.value).toBe("cat-2");

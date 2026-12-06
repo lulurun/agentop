@@ -37,7 +37,7 @@ agentop has two parts: the core, which detects and manages agent sessions and se
 src/agentop/
   cli.py                 CLI entry point (the `agentop` command)
   harnesses/             One module per agent tool: everything that differs between tools; catalogue.py, which tools
-                         this host has and the models each lists, in ~/.agentop/harness_catalogue.json (docs/0_04_start.md 4.1)
+                         this host has and the models each lists, in ~/.agentop/harness_catalogue.json (docs/0_04_sessions.md 2)
                          oneshot.py runs a tool's one-shot command (ask), with no tmux
   core/                  The sessions' core (docs/0_02_core.md): agents in tmux, their status and records. Only its
                          interface, agentop.core, is for the rest of agentop
@@ -60,7 +60,6 @@ src/agentop/
     transcripts.py       A session's transcript files, from the tool or a plugin's archive, and History's stats
     conversation.py      What every transcript reader shares (Message, JSONL, .zst)
     tmux.py              tmux subprocess wrappers
-  starting.py            Sessions' start from a prompt: its settings, the probe, routing to a tool and model, its record (docs/0_04_start.md)
   files.py               A session folder's files and git changes
   ops.py                 Operations the CLI and the service share, each a few core and projects calls, with their policy
   jsonfile.py            Atomic JSON writes; an unreadable state file is moved aside
@@ -120,7 +119,7 @@ The interface, with the default for each thing that differs:
 | Typing into it | `deliver(session, text)`, which every prompt goes through: it takes the pane out of copy mode, then calls `send_text(session, text)` (bracketed paste, then Enter; no Enter if the paste failed; Codex waits a moment before Enter), `idle_seconds` (how long the screen must stay still before a reply is finished), `boot_seconds` (how long a dialogue waits before its first prompt) |
 | Saved sessions | `get_saved_sessions()`, `delete_session()` |
 | What it's doing | `get_session_meta()`: session ID, AI title, token usage, bridge URL, from one read of the tool's files |
-| One-shot prompts | `ask_cmd(system)`, `ask(prompt, system, cwd, model)` (run by `harnesses/oneshot.py`), `ask_model`, `light_model()` (the light model it would answer on, or None): one prompt in, one answer out, no tools and no session saved; the Memory plugin's summaries, reception, the start probe. Claude (`claude --print`), Codex (`codex exec`) and Antigravity (`agy -p`, its conversation deleted after) have it |
+| One-shot prompts | `ask_cmd(system)`, `ask(prompt, system, cwd, model)` (run by `harnesses/oneshot.py`), `ask_model`: one prompt in, one answer out, no tools and no session saved; the Memory plugin's summaries, reception, the start probe. Claude (`claude --print`), Codex (`codex exec`) and Antigravity (`agy -p`, its conversation deleted after) have it |
 | Models and quota | `list_models(run)`, how the installed program says which models it supports without a prompt (Claude's `initialize` control request, `codex debug models`, `agy models`), and `configured_model()`; `listed_models()`, what it last listed (the catalogue), the only models Sessions and Relay offer; `models`, that or else the `builtin_models` roster, what older callers' `--model` takes; `find_model()`/`model_id()` match a label, ID or alias ignoring case and punctuation; `quota()`, the tool's own record of its usage limits, or None (Codex's rollouts have one) |
 | Its transcripts | `transcripts_root()` (the tool's own folder), `archive_files(root)` (what the Memory archive copies), `transcript_files(session_id, root)` (one session's files), `conversation_reader(path)` (how to read one as prompts and replies), `side_conversation(path)` (a subagent's, left out of History's message counts), `token_usage(path)` (the tokens one file records), `searchable(relative)` (whether it goes in the Memory search table) |
 

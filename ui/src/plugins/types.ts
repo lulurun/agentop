@@ -74,7 +74,7 @@ export interface PluginView {
 export interface PluginFeature {
   label: string;
   views: Record<string, PluginView>;
-  /** The view of its default tab, pinned first in the left area as Sessions' start buffer is. */
+  /** The view of its default tab, pinned first in the left area. */
   home?: string;
   /**
    * Its tabs and panels are per project, as Relay's and Dialogues' are: the core keeps one

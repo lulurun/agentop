@@ -166,17 +166,6 @@ class Harness(core.Harness):
         cmd[0] = self.executable or shutil.which(cmd[0]) or cmd[0]
         return self.ask_answer(oneshot.run(self.name, cmd, prompt, cwd, timeout, stop))
 
-    def light_model(self) -> Optional[str]:
-        """The preferred listed light model, or None when the CLI lists none."""
-        listed = self.listed_models()
-        if not listed:
-            return None
-        found = self.find_model(self.ask_model, listed) if self.ask_model else None
-        if found is not None and found.tier == "light":
-            return found.id
-        light = next((m for m in listed if m.tier == "light"), None)
-        return light.id if light else None
-
     def ask_answer(self, stdout: str) -> str:
         """The answer, from what ask_cmd printed."""
         return stdout.strip()

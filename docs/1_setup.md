@@ -18,7 +18,7 @@ agentop open                         # opens the app, signed in
 
 As it starts, `agentop serve` checks the host:
 
-- The first time, before it listens, it makes the harness catalogue, `~/.agentop/harness_catalogue.json`: it looks for each agent tool's program (`claude`, `codex`, `agy`) on the PATH of the user's login shell, where sessions run, and on its own, and asks each one found which models it supports ([0_04_start.md 4.1](0_04_start.md#41-the-catalogue)). Later starts read the saved one. After installing or updating a tool, run `agentop harness-catalogue refresh`.
+- The first time, before it listens, it makes the harness catalogue, `~/.agentop/harness_catalogue.json`: it looks for each agent tool's program (`claude`, `codex`, `agy`) on the PATH of the user's login shell, where sessions run, and on its own, and asks each one found which models it supports ([0_04_sessions.md 2](0_04_sessions.md#2-the-catalogue)). Later starts read the saved one. After installing or updating a tool, run `agentop harness-catalogue refresh`.
 - It refuses to start when the catalogue has no tool. Sessions starts sessions only with the tools it lists.
 - It installs or updates agentop's skills ([src/agentop/skills/](../src/agentop/skills/README.md)) for each tool found that takes them: Claude Code in `~/.claude/skills/`, and Codex in `~/.codex/skills/`.
 

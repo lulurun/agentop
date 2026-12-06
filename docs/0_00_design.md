@@ -6,7 +6,7 @@ The first doc to read. Each section says what a part of agentop is and why; wher
 |---------|-----------|
 | [1 Summary](#1-summary), [2 Goals and non-goals](#2-goals-and-non-goals) | |
 | [3 Architecture](#3-architecture) | [0_03_architecture.md](0_03_architecture.md) |
-| [4 Sessions](#4-sessions) | [0_04_start.md](0_04_start.md) (starting from a prompt) |
+| [4 Sessions](#4-sessions) | [0_04_sessions.md](0_04_sessions.md) (models and tidying) |
 | [5 Terminal](#5-terminal) | |
 | [6 Security](#6-security) | [0_06_security.md](0_06_security.md) |
 | [7 Service lifecycle](#7-service-lifecycle) | [1_setup.md](1_setup.md) |
@@ -225,9 +225,9 @@ How History looks in the app is in [0_10_ui.md](0_10_ui.md#sessions).
 
 A prompt sent to a busy session is queued by the tool itself. Delivery only when the target is idle was considered and is on hold ([backlog](9_backlog.md#declined-or-on-hold)); a draft the user is typing is kept apart by the Input bar ([0_12_04_input.md](0_12_04_input.md)).
 
-### 4.7 Starting from a prompt
+### 4.7 Models and tidying
 
-Sessions starts a session from its first prompt. The owner types it in the **start buffer**, the pinned first tab of Sessions' left area (there is no New session), and a one-shot cheap-model call, the **probe**, gives a title and name, how hard the task is (a tier), the first prompt (the prompt less any words that only ask for the session), and the working directory, from the folders of recent sessions and the repositories under the usual roots. The probe also picks the tool best suited to the prompt; the model is the one the prompt names, else the owner's default for that tool, else the tool's own (tier and quota decide nothing). The models are each installed tool's own list, asked without a prompt and kept in the harness catalogue, `~/.agentop/harness_catalogue.json`. The row shows the choice for 3 seconds, to be changed before an agent starts working, then the session starts with the prompt and opens in a tab beside the buffer. On a timer, a `default` session idle for 24 hours is closed, and a start at the limit closes the one idle longest. Projects are untouched. It is also a trial of choosing a tool and model per task, for the Coordinator later, so every choice and the owner's changes to it are recorded. The detail is in [0_04_start.md](0_04_start.md).
+The models agentop offers are each installed tool's own list, asked without a prompt and kept in the harness catalogue, `~/.agentop/harness_catalogue.json`. The owner can set a default model per tool on a connection's Status tab, and Relay's recommend picks a tool and model for a tier by quota. On a timer, a `default` session idle for `idle_hours` (24) is closed; projects are untouched. Sessions no longer starts a session from a prompt: the probe and its start buffer were removed. The detail is in [0_04_sessions.md](0_04_sessions.md).
 
 ## 5 Terminal
 
@@ -520,7 +520,7 @@ The choices that shape agentop, with what was chosen and what it was weighed aga
 | D10 | Busy and idle state | Lifecycle hooks for managed Claude Code and Codex sessions, with screen fallback | Screen changes alone cannot reliably distinguish a turn from typing or redraws; hooks and their fallback need live checks after CLI updates |
 | D11 | Desktop app (2026-11-16) | A thin wrapper that runs this computer's service and shows its page | A client with its own bundled UI, which fell behind the service after every update |
 | D12 | Releases (2026-11-20) | One `v*` series; a GitHub release only for a new major version, which is a new wrapper | A release per tag, with the app replacing itself on each |
-| D13 | Starting a Sessions session (2026-11-24) | From its first prompt: a one-shot probe judges the task (tier, folder, title), code picks the tool and model by tier and quota ([0_04_start.md](0_04_start.md)) | A long-running reception session every prompt goes to, which piles up unrelated context; or the probe naming the model itself, which weighs quota badly |
+| D13 | Starting a Sessions session (2026-11-24; removed 2026-12-08) | From its first prompt: a one-shot probe judged the task, code picked the tool and model. Removed once its `/api/v2` routes were gone and nothing called it; the chooser remains as Relay's recommend ([0_04_sessions.md](0_04_sessions.md)) | A long-running reception session every prompt goes to, which piles up unrelated context |
 
 ## 16 Sources
 

@@ -436,7 +436,7 @@ describe("a plugin's action that waits lands only in the view it began in", () =
     release();
     await selecting;
     await until(() => tabsIn(id, DIALOGUES, "d-slow").length === 2);
-    expect(tabsIn(id, "sessions", "default")).toEqual(["start"]);
+    expect(tabsIn(id, "sessions", "default")).toEqual([]);
     expect(currentFeature(app())).toBe("sessions");
     expect(tabsIn(id, DIALOGUES, "d-slow")).toEqual(["agent:d-slow:a", "agent:d-slow:b"]);
   });
@@ -488,7 +488,7 @@ describe("a plugin's action that waits lands only in the view it began in", () =
     await opening;
     await until(() => tabsIn(id, DIALOGUES, "d-file").length === 1);
     expect(tabsIn(id, DIALOGUES, "d-file")).toEqual(["file:d-file:deliverables/plan.md"]);
-    expect(tabsIn(id, "sessions", "default")).toEqual(["start"]);
+    expect(tabsIn(id, "sessions", "default")).toEqual([]);
     expect(currentFeature(app())).toBe("sessions");
   });
 
@@ -526,7 +526,7 @@ describe("a plugin's action that waits lands only in the view it began in", () =
     await opening;
     expect(tabsIn(id, RELAY, "alpha")).toEqual(["paxton:alpha", "file", "progress:alpha"]);
     expect(activeIn(id, "alpha")).toBe("paxton:alpha");
-    expect(tabsIn(id, "sessions", "default")).toEqual(["start"]);
+    expect(tabsIn(id, "sessions", "default")).toEqual([]);
     expect(currentFeature(app())).toBe("sessions");
   });
 
@@ -573,7 +573,7 @@ describe("a plugin's action that waits lands only in the view it began in", () =
     useApp.setState({ sessions: { "s-x": { id: "s-x", project: "alpha" } as never } });
     useApp.getState().select("s-x");
     useApp.getState().openTab({ kind: "session", sessionId: "s-x" }, "left", "tab");
-    expect(tabsIn(id, "sessions", "default")).toEqual(["start"]);
+    expect(tabsIn(id, "sessions", "default")).toEqual([]);
     expect(currentFeature(useApp.getState())).toBe("sessions");
   });
 });

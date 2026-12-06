@@ -30,7 +30,6 @@ STILL_REACHING_IN = {
     "agentop/plugins/relay/workers.py": {'harness', 'records', 'session', 'tmux'},
     "agentop/plugins/viewer/__init__.py": {'conversation', 'transcripts'},
     "agentop/service/v3/common/plugins.py": {'history', 'status.feed', 'transcripts'},
-    "agentop/starting.py": {'records'},
 }
 
 

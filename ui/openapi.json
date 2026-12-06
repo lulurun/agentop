@@ -1825,21 +1825,6 @@
       },
       "StartTool": {
         "properties": {
-          "ask_model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ask Model"
-          },
-          "can_probe": {
-            "title": "Can Probe",
-            "type": "boolean"
-          },
           "discovery": {
             "anyOf": [
               {
@@ -1883,8 +1868,6 @@
         "required": [
           "name",
           "installed",
-          "can_probe",
-          "ask_model",
           "models",
           "quota"
         ],

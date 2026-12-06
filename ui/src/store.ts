@@ -405,7 +405,7 @@ type LayoutState = Pick<AppState, "layouts" | "selected" | "activeId" | "feature
 
 /** A saved layout, or its default, with a plugin's required tabs restored. */
 function withFeaturePinned(saved: Layout | undefined, feature: FeatureId, project?: string): Layout {
-  if (feature === "sessions") return saved ?? withPinned(EMPTY_LAYOUT, tabs.START_TAB);
+  if (feature === "sessions") return saved ?? EMPTY_LAYOUT;
   const layout = saved ?? EMPTY_LAYOUT;
   const home = homeTab(feature);
   let next = home ? withPinned(layout, home) : layout;
@@ -759,7 +759,6 @@ export const useApp = create<AppState>((set, get) => {
     const existing = get().projectViews[connection]?.[project];
     const client = clientFor(connection);
     const defaults = defaultView();
-    if (project === DEFAULT_PROJECT) defaults.layout = withPinned(defaults.layout, tabs.START_TAB);
     if (!existing) setView(connection, project, { ...defaults, ready: false }, false);
     const run = (async () => {
       // Edits made while the file couldn't be read were made on the defaults, not on it: the file wins.

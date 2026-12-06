@@ -4,6 +4,7 @@ import json
 import os
 import stat
 import sys
+import threading
 import time
 from importlib import import_module
 from types import SimpleNamespace
@@ -234,8 +235,78 @@ def test_relay_offers_and_accepts_the_discovered_models(tools):
     assert chosen["model"] in {"claude-haiku-9", "gpt-9-luna", "gemini-9-low"}
 
 
-def test_a_cli_without_any_listed_models_cannot_probe(private_harness_catalogue):
-    from agentop import starting
+def _relist(listed, name, models):
+    data = json.loads(listed.read_text())
+    data["tools"][name]["models"] = models
+    listed.write_text(json.dumps(data))
 
-    private_harness_catalogue.write_text(json.dumps({"tools": {"claude": {"status": "error", "models": []}}}))
-    assert not starting.can_probe(ClaudeHarness())
+
+def test_default_models_are_per_tool_and_null_is_the_tools_own(listed):
+    assert catalogue.default_models() == {}
+    assert catalogue.save_default_models({"codex": "GPT-6.2-Sol", "claude": None}) == {"codex": "gpt-6.2-sol", "claude": None}
+    assert catalogue.save_default_models({"claude": "sonnet 5.5"}) == {"codex": "gpt-6.2-sol", "claude": "claude-sonnet-5-5"}
+    for bad in ({"codex": "Opus 5.5"}, {"cursor": None}, ["codex"]):
+        with pytest.raises(ValueError):
+            catalogue.save_default_models(bad)
+    assert catalogue.default_models()["codex"] == "gpt-6.2-sol"
+
+
+def test_saving_default_models_keeps_the_other_settings(listed):
+    catalogue.settings_path().parent.mkdir(parents=True, exist_ok=True)
+    catalogue.settings_path().write_text(json.dumps({"idle_hours": 12, "probe_tool": "claude"}))
+    catalogue.save_default_models({"codex": "gpt-6.2-sol"})
+    assert catalogue.settings() == {"idle_hours": 12, "probe_tool": "claude", "default_models": {"codex": "gpt-6.2-sol"}}
+
+
+def test_saves_made_at_once_keep_each_others_defaults(listed, monkeypatch):
+    write = catalogue.jsonfile.write_json_atomic
+
+    def slow(path, data):
+        time.sleep(0.05)
+        write(path, data)
+
+    monkeypatch.setattr(catalogue.jsonfile, "write_json_atomic", slow)
+    threads = [threading.Thread(target=catalogue.save_default_models, args=({tool: model},))
+               for tool, model in (("codex", "gpt-6.2-sol"), ("claude", "sonnet 5.5"))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert catalogue.default_models() == {"codex": "gpt-6.2-sol", "claude": "claude-sonnet-5-5"}
+
+
+def test_default_models_are_only_listed_ones(listed):
+    _relist(listed, "codex", [{"id": "gpt-7-nova", "label": "GPT-7-Nova", "tier": "complex"}])
+    codex = harnesses.get_agent("codex")
+    assert catalogue.save_default_models({"codex": "gpt 7 nova"})["codex"] == "gpt-7-nova"
+    with pytest.raises(ValueError):
+        catalogue.save_default_models({"codex": "gpt-6.2-sol"})
+    # The legacy roster is still what Projects validates against when a tool lists nothing.
+    data = json.loads(listed.read_text())
+    del data["tools"]["codex"]
+    listed.write_text(json.dumps(data))
+    assert codex.listed_models() == () and codex.model_id("gpt-6.2-sol") == "gpt-6.2-sol"
+
+
+def test_codex_quota_comes_from_its_newest_rollout(tmp_path):
+    day = tmp_path / ".codex/sessions/2026/11/24"
+    day.mkdir(parents=True)
+    future = time.time() + 3600
+    limits = {"primary": {"used_percent": 40.0, "window_minutes": 300, "resets_at": future},
+              "secondary": {"used_percent": 90.0, "window_minutes": 10080, "resets_at": 1}}
+    lines = [{"type": "event_msg", "payload": {"type": "token_count", "rate_limits": limits}},
+             {"type": "event_msg", "payload": {"type": "token_count", "rate_limits": {"limit_id": "premium", "primary": None}}}]
+    (day / "rollout-x.jsonl").write_text("\n".join(json.dumps(line) for line in lines))
+    windows = CodexHarness(home=tmp_path).quota()
+    assert [(w.name, w.used_percent) for w in windows] == [("5h", 40.0), ("weekly", 0.0)]
+    assert ClaudeHarness(home=tmp_path).quota() is None
+
+
+def test_agy_answers_through_its_print_flag_and_its_conversation_goes(tmp_path):
+    agy = AntigravityHarness(home=tmp_path)
+    brain = tmp_path / ".gemini/antigravity-cli/brain/0f0e7a6c-1111-4222-8333-444455556666"
+    brain.mkdir(parents=True)
+    out = json.dumps({"conversation_id": brain.name, "status": "SUCCESS", "response": '{"ok": true}\n'})
+    assert agy.ask_answer(out) == '{"ok": true}' and not brain.exists()
+    assert agy.matches("agy", "agy --model m --output-format json -p=hi") is False
+    assert agy.matches("agy", "agy --dangerously-skip-permissions") is True

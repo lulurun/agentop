@@ -22,8 +22,6 @@ export type PluginInfo = components["schemas"]["PluginInfo"];
 export type ClientToken = components["schemas"]["ClientToken"];
 export type ClientInfo = components["schemas"]["ClientInfo"];
 export type LoginMethod = components["schemas"]["LoginMethod"];
-export type StartDecision = components["schemas"]["StartDecision"];
-export type StartLaunch = components["schemas"]["StartLaunch"];
 export type StartTool = components["schemas"]["StartTool"];
 export type StartSettings = components["schemas"]["StartSettings"];
 export type StartSettingsPatch = components["schemas"]["StartSettingsPatch"];
@@ -162,8 +160,6 @@ export class ServiceClient {
   close = (id: string) => this.request("DELETE", `/sessions/${encodeURIComponent(id)}`);
   patch = (id: string, body: PatchSession) =>
     this.request<Session>("PATCH", `/sessions/${encodeURIComponent(id)}`, body);
-  probeStart = (prompt: string) => this.request<StartDecision>("POST", "/start/probe", { prompt });
-  launchStart = (body: StartLaunch) => this.request<Session>("POST", "/start/launch", body);
   startModels = async () => {
     await this.catalogueReady();
     return this.get<StartTool[]>("/start/models");

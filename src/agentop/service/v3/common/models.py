@@ -115,8 +115,6 @@ class CliDiscovery(BaseModel):
 class StartTool(BaseModel):
     name: str
     installed: bool
-    can_probe: bool
-    ask_model: str | None
     models: list[StartModel]
     # Shown only: it doesn't pick the tool or model for Sessions.
     quota: list[QuotaWindowModel] | None

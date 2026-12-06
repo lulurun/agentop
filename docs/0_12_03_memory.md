@@ -76,7 +76,7 @@ A title, a few sentences, and keywords for each session, written by a model and 
 
 Search in the app, laid out as [0_10_ui.md](0_10_ui.md) says, with no left panel:
 
-- **Left area**: the **Search** tab, pinned first, as Sessions' start buffer is. The search box (on Enter, not as you type, so the recall log isn't filled with partial words), the CLI and how far back. With no search, the sessions newest first by their last message (`GET /sessions`), 50 at a time, each with its title, or its first prompt until it is summarized. After a search, the results under **All**, **Sessions** and **Mentions**, as a web search has All, Images and Maps:
+- **Left area**: the **Search** tab, pinned first. The search box (on Enter, not as you type, so the recall log isn't filled with partial words), the CLI and how far back. With no search, the sessions newest first by their last message (`GET /sessions`), 50 at a time, each with its title, or its first prompt until it is summarized. After a search, the results under **All**, **Sessions** and **Mentions**, as a web search has All, Images and Maps:
   - **Sessions**: those whose summary matches (title, snippet, matching keywords), then those with matching messages, most matches first, each with its count of mentions.
   - **Mentions**: the matching messages, best first: the snippet, the prompt it answered, tool, date, project, and its session.
   - **All**: the first 3 sessions, then the mentions.

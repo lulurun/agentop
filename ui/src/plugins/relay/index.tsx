@@ -68,7 +68,7 @@ function Left({ plugin }: { plugin: PluginContext }) {
           {projects && projects.length === 0 && <p className="session-empty">No projects yet.</p>}
         </nav>
       </Section>
-      {chosen && <SessionSections project={chosen} canStart={false} />}
+      {chosen && <SessionSections project={chosen} />}
     </>
   );
 }

@@ -80,16 +80,10 @@ const SessionRow = memo(function SessionRow({ session, selected }: { session: Se
 export const Sidebar = memo(function Sidebar() {
   return (
     <div className="sidebar-scroll">
-      <NewSessionButton />
       <SessionSections project="default" />
     </div>
   );
 });
-
-function NewSessionButton() {
-  const openTab = useApp((s) => s.openTab);
-  return <CreateSection id="new-session" title="New session" label="New session" onClick={() => openTab({ kind: "start" }, "left")} />;
-}
 
 /** A left panel's section with one New button, full width. */
 export function CreateSection({ id, title, label, onClick }: { id: string; title: string; label: string; onClick(): void }) {
@@ -105,10 +99,9 @@ export function CreateSection({ id, title, label, onClick }: { id: string; title
 }
 
 /** A project's Active sessions and History, as Sessions shows them; a project's own feature shows them too. */
-export const SessionSections = memo(function SessionSections({ project, canStart = true }: { project: string; canStart?: boolean }) {
+export const SessionSections = memo(function SessionSections({ project }: { project: string }) {
   const sessions = useApp((s) => s.sessions);
   const selected = useApp(selectedId);
-  const openTab = useApp((s) => s.openTab);
   const linked = useApp((s) => s.link.state === "connected" || s.link.state === "reconnecting");
   const maxActive = useApp((s) => s.history.maxActive);
   const pastOpen = useApp(focusedPastId);
@@ -140,14 +133,6 @@ export const SessionSections = memo(function SessionSections({ project, canStart
               {managed.length === 0 && (
                 <p className="session-empty">
                   No sessions yet.
-                  {canStart && (
-                    <>
-                      {" "}
-                      <button type="button" className="link" onClick={() => openTab({ kind: "start" }, "left")}>
-                        Start one
-                      </button>
-                    </>
-                  )}
                 </p>
               )}
             </nav>

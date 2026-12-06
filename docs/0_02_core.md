@@ -54,7 +54,7 @@ The core drives only the agents it started. Agents run by hand, in a terminal ag
  harnesses    agentop.harnesses: one Harness per agent CLI (claude.py, codex.py, antigravity.py), registered with the core
 ```
 
-Helpers beside ops that aren't about running agents (`starting.py`'s probe and routing, `files.py`) stay where they are and are called by ops or the callers. Each tool's harness is one object, which the core and the rest of agentop share: `harnesses/base.py`'s `Harness` extends the core's with what the core doesn't need (models, quota, one-shot prompts, the Memory archive).
+Helpers beside ops that aren't about running agents (`files.py`) stay where they are and are called by ops or the callers. Each tool's harness is one object, which the core and the rest of agentop share: `harnesses/base.py`'s `Harness` extends the core's with what the core doesn't need (models, quota, one-shot prompts, the Memory archive).
 
 ### 1.2 Modules
 
@@ -337,7 +337,6 @@ A collection of convenient operations. Each is a short series of `agentop.core` 
 | `ops.list_sessions(project=None)` | `Sessions.list(project=...)` |
 | `ops.find_session(target, project=None) -> Agent` | `Projects.split_target` → `project.get_session(name)`; else a tmux name in any project, with or without its `-<suffix>` |
 | `ops.start(tool, work_dir, *, project="default", name="", model=None, prompt=None, readonly=False, counted=True, on_progress=None)` | check `max_active_sessions` (`ops.make_room` if it should) → `project.start_session(Sessions.start(...))` → if `prompt`: `session.wait(IDLE)` → `session.send(prompt)` |
-| `ops.start_from_prompt(prompt, *, project="default")` | `starting.probe` (tool, model, work dir, name) → `ops.start(..., prompt=prompt)` |
 | `ops.stop(target, project=None)` | `find_session` → `Sessions.stop(id)` (`detached=True` when it is `Sessions.current_id()`) |
 | `ops.send(target, text, *, sender=None, header=True)` | `find_session` → not read-only → add `[agentop send from <sender>]` → `session.send(text)` |
 | `ops.clear(target)` | `find_session` → not read-only → `session.clear()` |
@@ -378,7 +377,7 @@ A collection of convenient operations. Each is a short series of `agentop.core` 
 | `send(...)` | `send` |
 | `clear(...)` (`spec` branch) | `clear` |
 | `get_saved_sessions`, `delete_saved_session` | `history`, `delete_history` |
-| `SessionStore.close_idle`, `make_room`, `ops.idle_to_close`, `room_to_make` | `close_idle`, `make_room` |
+| `SessionStore.close_idle`, `make_room`, `ops.idle_to_close` | `close_idle`, `make_room` |
 
 ## 7 What changes for today's callers
 
@@ -602,7 +601,7 @@ Where it differs from the sections above:
 
 Left to do:
 
-- Port the files in `STILL_REACHING_IN` (`tests/test_boundaries.py`) onto `agentop.core`: the CLI, the service's terminal, `starting.py`, the Input bar and Relay (boundary, workers, recovery, wake). Relay's pinned-pane typing and stopping is the largest; it should become the guarded `Agent.send_message` and `Agent.stop` of 3.2.
+- Port the files in `STILL_REACHING_IN` (`tests/test_boundaries.py`) onto `agentop.core`: the CLI, the service's terminal, the Input bar and Relay (boundary, workers, recovery, wake). Relay's pinned-pane typing and stopping is the largest; it should become the guarded `Agent.send_message` and `Agent.stop` of 3.2.
 - Move the app onto `/api/v3` (8.2); `/api/v2` is gone.
 - The rest of section 6: `ops.resume` on `PastSession.resume`, `ops.stop` on `Sessions.stop`, `max_active_sessions` applied to `/api/v3` starts.
 - Session rows and the API still call a session's folder `cwd`; renaming it `work_dir` reaches the UI and the API schema.

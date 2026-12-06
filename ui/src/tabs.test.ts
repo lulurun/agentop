@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as tabs from "./tabs";
-import type { Area, FileRef, Layout, TabContent } from "./tabs";
+import type { Area, FileRef, Layout, Tab, TabContent } from "./tabs";
 
 const session = (sessionId: string): TabContent => ({ kind: "session", sessionId });
 const file = (path: string, sessionId = "a"): TabContent => ({ kind: "file", file: { sessionId, source: "workdir", path } });
@@ -250,26 +250,28 @@ describe("every feature's tabs", () => {
   });
 });
 
-describe("Sessions' start buffer", () => {
-  it("opens first in the left area and can be closed", () => {
-    const layout = tabs.withPinnedTab(tabs.emptyLayout());
-    expect(layout.left?.tabs.map((t) => t.id)).toEqual(["start"]);
-    expect(layout.left?.tabs[0].pinned).toBeFalsy();
-    const opened = tabs.open(layout, session("a"), "left", "tab", "ta");
-    expect(opened.left?.tabs.map((t) => t.id)).toEqual(["start", "ta"]);
-    expect(tabs.close(opened, "left", "start").left?.tabs.map((t) => t.id)).toEqual(["ta"]);
-  });
+describe("a feature's pinned tab", () => {
+  const home: Tab = { id: "home", content: { kind: "plugin", plugin: "p", view: "home" }, pinned: true };
 
   it("is added to a saved layout once, and left where it was moved", () => {
     const saved = tabs.open(tabs.emptyLayout(), session("a"), "left", "replace", "ta");
-    const withStart = tabs.withPinnedTab(saved);
-    expect(withStart.left?.tabs.map((t) => t.id)).toEqual(["start", "ta"]);
-    expect(withStart.left?.active).toBe("ta");
-    expect(tabs.withPinnedTab(withStart)).toBe(withStart);
-    const moved = tabs.moveToOther(withStart, "left", "start");
-    expect(tabs.withPinnedTab(moved)).toBe(moved);
+    const withHome = tabs.withPinnedTab(saved, home);
+    expect(withHome.left?.tabs.map((t) => t.id)).toEqual(["home", "ta"]);
+    expect(withHome.left?.active).toBe("ta");
+    expect(tabs.withPinnedTab(withHome, home)).toBe(withHome);
+    const moved = tabs.moveToOther(withHome, "left", "home");
+    expect(tabs.withPinnedTab(moved, home)).toBe(moved);
   });
 });
+
+describe("a layout saved with Sessions' old start tab", () => {
+  it("keeps its other tabs", () => {
+    const saved = { left: { tabs: [{ id: "start", content: { kind: "start" }, pinned: true }, { id: "ta", content: session("a") }], active: "start" }, right: null, focused: "left" };
+    expect(tabs.parseLayout(saved)).toEqual({ left: { tabs: [{ id: "ta", content: session("a") }], active: "ta" }, right: null, focused: "left" });
+    expect(tabs.parseLayout({ left: { tabs: [{ id: "start", content: { kind: "start" } }], active: "start" }, right: null, focused: "left" })).toEqual(tabs.emptyLayout());
+  });
+});
+
 
 describe("a project's file", () => {
   it("belongs to no session, and is told apart from a session's file of the same path", () => {

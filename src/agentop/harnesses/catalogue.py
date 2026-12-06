@@ -1,6 +1,6 @@
 """The harness catalogue, ~/.agentop/harness_catalogue.json: which tools this host has, where, and the models each lists.
 
-`agentop serve` makes it when there is none; `agentop harness-catalogue refresh` asks again. docs/0_04_start.md section 4.
+`agentop serve` makes it when there is none; `agentop harness-catalogue refresh` asks again. docs/0_04_sessions.md section 2.
 """
 
 from __future__ import annotations
@@ -40,6 +40,7 @@ OK, ERROR, MISSING, UNSUPPORTED = "ok", "error", "missing", "unsupported"
 _cache: tuple[Optional[tuple[str, int, int]], dict] = (None, {})
 _cache_lock = threading.Lock()
 _refreshing = threading.Lock()
+_settings_lock = threading.Lock()
 # Prefixes each found program in the shell's output, which also holds whatever the user's rc files print.
 _FOUND = "__agentop_found__ "
 
@@ -55,6 +56,41 @@ class NotSetUp(OpsError):
 
 def path() -> Path:
     return paths.data_dir() / "harness_catalogue.json"
+
+
+def settings_path() -> Path:
+    return paths.state_dir() / "start.json"
+
+
+def settings() -> dict:
+    """This host's start settings: `default_models`, and `idle_hours` for tidying."""
+    try:
+        saved = json.loads(settings_path().read_text())
+    except (OSError, ValueError):
+        return {}
+    return saved if isinstance(saved, dict) else {}
+
+
+def default_models() -> dict[str, Optional[str]]:
+    saved = settings().get("default_models")
+    return dict(saved) if isinstance(saved, dict) else {}
+
+
+def save_default_models(chosen: dict) -> dict[str, Optional[str]]:
+    """Merged per tool; None leaves a tool on its own default. Raises ValueError for an unknown tool or model."""
+    if not isinstance(chosen, dict):
+        raise ValueError("default_models maps a tool to a model, or to null for the tool's own default")
+    # Saves run in threads: without the lock two of them merge into the same old file and one is lost.
+    with _settings_lock:
+        saved = settings()
+        found = default_models()
+        for tool, model in chosen.items():
+            agent = harnesses.get_agent(tool)
+            if agent is None:
+                raise ValueError(f"Unknown tool: {tool}")
+            found[tool] = agent.model_id(str(model), agent.listed_models()) if model else None
+        jsonfile.write_json_atomic(settings_path(), {**saved, "default_models": found})
+        return found
 
 
 def redact(text: str, limit: int = 300) -> str:
