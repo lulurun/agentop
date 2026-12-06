@@ -1,10 +1,9 @@
 # Plugins
 
-Optional features built on the agentop core. Where the line between core and plugins is drawn, and why, is in [0_00_design.md section 12](0_00_design.md#12-plugins). This page says how plugins work, then what each one does. Each plugin has a number; a plugin with a doc of its own has it as `0_12_<number>_<id>.md`. Projects (01) is also a core mechanism, so its doc is design section 13's, [0_13_projects.md](0_13_projects.md).
+Optional features built on the agentop core. Where the line between core and plugins is drawn, and why, is in [0_00_design.md section 12](0_00_design.md#12-plugins). This page says how plugins work, then what each one does. Each plugin has a number; a plugin with a doc of its own has it as `0_12_<number>_<id>.md`. Relay (09) is a project type, so its doc is the projects doc, design section 13's, [0_13_projects.md](0_13_projects.md#6-relay).
 
 | # | Plugin | What it does | On by default | Doc |
 |---|--------|--------------|---------------|-----|
-| 01 | Projects (`projects`) | The owner's own projects: each a goal, pursued by a Coordinator session the owner talks to, which drives the project's other sessions | Yes | [0_13_projects.md](0_13_projects.md) |
 | 02 | Dialogues (`dialogue`) | Two agents work together on one task; an orchestrator passes messages between them, following a scenario | Yes | [0_12_02_dialogue.md](0_12_02_dialogue.md) |
 | 03 | Memory (`memory`) | agentop's own copy of every transcript on the host, with search, session summaries, and `agentop recall` | Yes | [0_12_03_memory.md](0_12_03_memory.md) |
 | 04 | Input bar (`input`) | A box below a session's terminal to type prompts in, with key buttons; it keeps the draft out of tmux | Yes | [0_12_04_input.md](0_12_04_input.md) |
@@ -12,6 +11,7 @@ Optional features built on the agentop core. Where the line between core and plu
 | 06 | File viewer (`viewer`) | Opens files, diffs, Markdown, images and transcripts from the right panel in a tab | Yes | [below](#file-viewer-viewer) |
 | 07 | Email code (`email_code`) | Sign in with a one-time code sent by email | No | [below](#email-code-email_code) |
 | 08 | Changes (`changes`) | Lists the git repositories in a session's directory and two folders down that have uncommitted changes, each file opening as its diff | Yes | [below](#changes-changes) |
+| 09 | Relay (`relay`) | Projects planned with Paxton and carried out by Fox through Worker sessions | No | [0_13_projects.md](0_13_projects.md#6-relay) |
 | 11 | Files (`files`) | Lists a session's or project's folders and reads its files, over `/api/v3` | Yes | [below](#files-files) |
 
 Handoff is not a plugin: `agentop send` and the `handoff` skill pass a side task to another session ([design 4.6](0_00_design.md#46-sending-between-sessions)). Plugins not built yet are in [9_backlog.md](9_backlog.md).
@@ -58,7 +58,7 @@ The loader (`service/v3/common/plugins.py`, `PluginHost`) is part of the core. A
 4. Reads the saved enabled flag, falling back to `default_enabled`.
 5. For each enabled plugin, imports it and calls `register(api)`, each inside its own `try`, with a time limit (5s). An exception or timeout gives `failed`, and the error is logged and kept for the API.
 6. Builds the **plugin list**: every plugin found, with its state.
-7. Reads the sessions again before the service answers, so session records a plugin changed while registering (as Project Relay's input policy) are in the first list and events snapshot. Enabling a plugin later does the same before the request returns.
+7. Reads the sessions again before the service answers, so session records a plugin changed while registering (as Relay's input policy) are in the first list and events snapshot. Enabling a plugin later does the same before the request returns.
 
 States: `enabled`, `disabled`, `failed`, `incompatible`. A plugin that fails never stops the loader, the remaining plugins, or the service from starting. With no `plugins` folder at all, the service runs exactly as the core alone.
 
@@ -79,7 +79,6 @@ A narrow object, not the service internals:
 | `api.on_disable(fn)` | Called, in a thread, when the user turns the plugin off, to wind down work it started. Not called when the service stops, so work that outlives the service (a process the plugin started) keeps running then |
 | `api.sessions()` | A read-only snapshot of the session list |
 | `api.session(id)` | One live session's row, or else a past one's (tool, agent session ID, directory) by its History ID, for reading its files |
-| `api.create_project(name, welcome, instructions, tool=None)`, `api.check_coordinator_tool(name, tool)`, `api.start_coordinator(name)` | Projects the plugin owns, and their Coordinators ([0_13_projects.md 6](0_13_projects.md#6-for-plugins)) |
 | `api.store` | A JSON file at `~/.agentop/plugins/{id}/store.json` for the plugin's own data |
 | `api.data_dir` | The plugin's own folder, `~/.agentop/plugins/{id}/`, made when first written to. A renamed plugin's old folder is moved there once (`plugin_manifest.RENAMED`), and its saved flag follows it |
 | `api.offer_transcript_archive(root)` | Offers a copy of the tools' transcripts, a folder per tool in each tool's own layout. While the plugin is on, the app finds a transcript there when the tool has deleted its own |
@@ -163,25 +162,11 @@ The web and desktop builds are static, and the desktop app has a strict script C
 
 ## The plugins
 
-### Projects (`projects`)
+### Relay (`relay`)
 
-The owner's own projects. Each has a goal and a Coordinator session the owner talks to, which pursues it by starting the project's other sessions and routing work between them; the sessions share a folder in `~/.agentop/projects/` (a core mechanism). The Projects feature has the New project button (its New project buffer takes a name and the Coordinator's tool), the project list, and for the chosen project Sessions' own sections and right panel. Each project always has two fixed tabs, **Coordinator: <name>** in the left area, which shows its Coordinator's terminal whichever session that is by now, and **Progress: <name>** in the right area ([0_10_ui.md](0_10_ui.md#tabs)). Browsing never starts a Coordinator; the owner asks the Coordinator to close. `agentop coordinator create | close-project` make and close its projects and need it on. Its own commands, `agentop coordinator …` (with `agentop coordinator task report` for a task's session), hold its Coordinators to their pursuit, and on the scan tick it logs a Coordinator turn that ended without a reason, and tells a Coordinator that cleared its context to carry on ([0_13_projects.md 4.3](0_13_projects.md#43-pursuit-tools-projects-plugin)). Turning it off stops its projects' sessions and keeps their folders. Everything else is in [0_13_projects.md](0_13_projects.md).
+Off by default. A project type: the owner plans with **Paxton**, and once a plan is approved, **Fox** carries it out through Worker sessions and checks each result. The Relay feature has the New project button (its buffer takes a name and Paxton's and Fox's tools and models, and lists closed Relay projects to reopen), the project list, and for the chosen project Sessions' own sections. Each project always has **Paxton: <name>** in the left area and **Progress: <name>** in the right ([0_10_ui.md](0_10_ui.md#tabs)); the right panel adds the run state, unread inbox and each role's tool and model. Creating starts only Paxton; browsing never starts a role, and Fox starts with `agentop relay run start`. Plans, approvals, run controls and decisions are Relay commands in the role terminals, not UI controls. Its commands are `agentop relay …` ([0_08_cli.md 2c](0_08_cli.md#2c-relay-commands-opt-in-relay-plugin)); on a two-second loop it reconciles pending deliveries, Worker cleanups and projections. Turning it off stops its projects' sessions and keeps their folders.
 
-Routes: `GET`, `POST /projects`, `DELETE /projects/{name}`, `POST /projects/{name}/coordinator`, `GET /projects/{name}/pursuit`.
-
-### Project Relay (`project-relay`)
-
-Off by default. When enabled, **Project Relay** appears beside Projects in the feature nav. It shares Projects' layout and visual components, with its own project list, creation draft, scopes and tabs. A Relay project always has **Paxton: <name>** in the left area and **Progress: <name>** in the right. Its session sidebar, terminals, details, history and result files use the existing components. Projects does not list Relay projects.
-
-New project takes independent Paxton and Fox tool/model selections from Relay's installed-agent catalog, including **Configured default** for each model. Creation validates both pairs, saves the selections and creates only Paxton. Browsing, switching projects and opening Progress Viewer never starts a role. Paxton starts Fox with the existing approved-plan `agentop project-relay run start` command; Fox then appears as an ordinary project session. Details also shows saved role selections, run state and a passive unread-inbox count, refreshed every five seconds.
-
-Authenticated plugin routes use the same operations as the Relay commands, without a shell dispatcher. `POST /projects` takes `{name, paxton: {tool, model}, fox: {tool, model}}`. Its caller is the signed-in external owner even if the service inherited a managed shell; CLI creation still rejects managed-session callers. Invalid selections answer 400, lifecycle conflicts 409, launch or filesystem errors 502, and malformed request bodies 422. Read routes check Relay ownership; a missing or foreign project answers 404. Plugin disable gates every route with 404 and removes the UI.
-
-Routes: `GET /agents`, `GET`, `POST /projects`, `GET /projects/{name}/status`, `GET /projects/{name}/progress?generation=<n>`. Progress reads the existing Projects progress model through Relay's own ownership check. The core project-layout and file-viewer mechanisms remain shared; each project has one owner and its own folder.
-
-This UI does not implement a plan editor, approval controls, execution controls or decision/inbox management. Those remain Relay commands in the role terminals. Input Reception keeps its generic behavior; Relay-specific planning-context restoration and a complete real-agent lifecycle pilot are not verified by this UI slice. The passive count does not acknowledge inbox entries or answer decisions.
-
-See [Project Relay execution and recovery](0_12_09_project_relay.md) for the execution lifecycle.
+Routes: `GET /agents`, `GET /projects`, `GET /projects/closed`, `POST /projects`, `POST /projects/{name}/reopen`, `GET /projects/{name}/status`, `GET /projects/{name}/progress[?generation=N]`. `POST /projects` takes `{name, paxton: {tool, model}, fox: {tool, model}}`; its caller is the signed-in owner. Invalid selections answer 400, lifecycle conflicts 409, launch or filesystem errors 502, malformed bodies 422; a missing or foreign project answers 404. Everything else is in [0_13_projects.md section 6](0_13_projects.md#6-relay).
 
 ### Dialogues (`dialogue`)
 
@@ -220,7 +205,7 @@ Only files in the session's working directory, its memory folder, or its transcr
 
 ### Changes (`changes`)
 
-Fills the `right-panel` slot with **Changes**, above Files, for every session with a directory: a Sessions session, a project's Coordinator or other session, a past one. It lists the git repositories with uncommitted changes in the session's directory (a Coordinator's is its project folder) and two folder levels below it, so a project's `code/<repo>` is found. `GET /changes?session=<id>` answers `{root, repos, clean, unreadable, truncated}`.
+Fills the `right-panel` slot with **Changes**, above Files, for every session with a directory: a Sessions session, a project's session, a past one. It lists the git repositories with uncommitted changes in the session's directory (a Coordinator's is its project folder) and two folder levels below it, so a project's `code/<repo>` is found. `GET /changes?session=<id>` answers `{root, repos, clean, unreadable, truncated}`.
 
 - **Finding repositories** (`changes/repos.py`). The directory counts when it is anywhere inside a work tree, and then only its own part of that repository is listed, with paths from the directory. A folder below it counts when it holds `.git`; a repository inside another is listed on its own. Links are never entered, nor hidden folders (`.git`, `.venv`, a project's `.project`) or `node_modules`, `__pycache__`, `site-packages`, `venv` and `bower_components`. The walk stops after 2000 folders or 50 repositories (`truncated`), counts folders it can't read (`unreadable`), and runs git only where a repository starts, with the same guard as Files (no fsmonitor).
 - **Each repository** is `git status --porcelain=v2 --untracked-files=all`: branch, ahead and behind, and each file's staged and unstaged state, a rename's former path, conflicts and untracked files, up to 500 files. Only repositories with changes are listed, or ones git couldn't read, with git's message. `clean` counts the others.

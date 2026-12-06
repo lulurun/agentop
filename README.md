@@ -42,7 +42,7 @@ My own first version of this was manual: one agent per tmux session, named after
 - **Service.** `agentop serve` runs on each machine that runs agents. It keeps the session list, bridges terminals over WebSocket, and serves the `/api/v3` API and the app at `/`. The service token signs a browser or app in; each one then gets its own token, which by default runs out after 12 hours unused and after 30 days in all; the app renews it while in use.
 - **App.** One UI, served by the service, in a browser or in the Tauri desktop app, which runs this computer's service while it is open. Sessions sit on the left, the agent's live terminal in the middle, details (token usage, changed files) on the right. The terminal is a real `tmux attach`, so everything the agent's TUI does works as it does in your own terminal. The layout adapts to a phone-width screen.
 - **Connections.** The app can add any agentop service it can reach, on this machine or another, and switch between them. It shows the connected service's status and can restart or update it.
-- **Project.** A goal, with a Coordinator session pursuing it: you tell the Coordinator what you want, and it works out the approach and drives other agent sessions, starting them and routing work between them, until the project is done. Sessions is the `default` project, with no goal and no Coordinator, which you drive yourself for random tasks. Each project's sessions share a folder, and every managed session belongs to one project.
+- **Project.** A group of sessions that share one folder; every managed session belongs to one. How a project is driven depends on its type. Sessions, the `default` project, is the manual type: you start and drive each session yourself. Relay (a plugin) is the planned, agent-driven type: you agree a plan with Paxton, and Fox carries it out through Worker sessions, checking each result.
 - **History.** Past sessions agentop started, in Sessions' left panel: filtered by keyword and tool, and resumed under their own name.
 - **CLI.** The `agentop` command does the same from a shell: start, stop, list, send, history, and service control.
 
@@ -53,9 +53,9 @@ Everything above is the **core**. It is always loaded and cannot be switched off
 - Each plugin is one folder under `src/agentop/plugins/`, with its UI under `ui/src/plugins/`, and a `plugin.toml` manifest.
 - A core loader finds them at service start and loads each one on its own. A plugin gets a narrow API: its own routes under `/api/v3/plugin/<id>/`, core events, supervised background tasks, a hook for being turned off, its own data folder, and `agentop` commands of its own.
 - Plugin UI goes into fixed slots in the app, such as a badge on a session row, a feature in the header, or a section in the service's Status tab. Status → Plugins switches each plugin on or off for that service.
-- **Plugins can be disabled independently.** Sessions, terminals, and service control keep working; status-driven Projects checks and dialogue turn completion depend on the Waiting for input plugin.
+- **Plugins can be disabled independently.** Sessions, terminals, and service control keep working; status-driven Relay checks and dialogue turn completion depend on the Waiting for input plugin.
 
-The plugins that ship with agentop are Projects, Dialogues, Waiting for input, the File viewer, Memory, Email code, and the Input bar. How they work and what each one does is in [docs/0_12_00_plugins.md](docs/0_12_00_plugins.md).
+The plugins that ship with agentop are Relay, Dialogues, Waiting for input, the File viewer, Memory, Email code, and the Input bar. How they work and what each one does is in [docs/0_12_00_plugins.md](docs/0_12_00_plugins.md).
 
 ## Requirements
 
@@ -158,7 +158,7 @@ For a service reachable from the internet, such as one behind an HTTPS proxy:
 - [Setup](docs/1_setup.md): running the service and the app
 - [CLI reference](docs/0_08_cli.md): every command and option
 - [Architecture](docs/0_03_architecture.md): code structure and modules
-- [Projects](docs/0_13_projects.md): a goal, and a Coordinator session that drives other agents to reach it
+- [Projects](docs/0_13_projects.md): project types: Sessions, driven by hand, and Relay, planned and driven by agents
 - [Plugins](docs/0_12_00_plugins.md): how plugins work, and what each one does; the larger ones have their own `0_12_<number>_<id>.md`
 - [Agent status detection](docs/0_12_05_attention.md): lifecycle events, screen fallback, reliability, timing, and cost
 - [UI](docs/0_10_ui.md): the app's layout, where tabs open, and its keys

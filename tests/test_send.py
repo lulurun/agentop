@@ -106,7 +106,7 @@ def test_prompts_into_one_session_queue_so_none_lands_between_a_paste_and_its_en
 
     monkeypatch.setattr(Session, "leave_mode", staticmethod(lambda name: None))
     agent = Slow()
-    threads = [threading.Thread(target=agent.deliver, args=("coordinator", f"p{n}")) for n in range(4)]
+    threads = [threading.Thread(target=agent.deliver, args=("lead", f"p{n}")) for n in range(4)]
     for t in threads:
         t.start()
     for t in threads:
@@ -118,7 +118,7 @@ def test_prompts_into_one_session_queue_so_none_lands_between_a_paste_and_its_en
 def _send_args(**fields):
     import argparse
 
-    return argparse.Namespace(**{"target": "coordinator", "prompt": "done", "no_header": True, "project": "alpha",
+    return argparse.Namespace(**{"target": "lead", "prompt": "done", "no_header": True, "project": "alpha",
                                  "json": False, **fields})
 
 
@@ -130,7 +130,7 @@ def test_agentop_send_types_directly_not_through_the_service(monkeypatch, capsys
     monkeypatch.setattr(ops, "send_prompt", lambda target, text, project=None, sender=None:
                         sent.append((target, text, project, sender)) or {"id": "C-1", "project": project, "display_name": "c"})
     cli.cmd_send(_send_args())
-    assert sent == [("coordinator", "done", "alpha", None)]
+    assert sent == [("lead", "done", "alpha", None)]
     assert "Sent to C-1." in capsys.readouterr().out
 
 

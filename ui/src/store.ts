@@ -311,7 +311,7 @@ export function selectionKey(activeId: string, feature: FeatureId, project?: str
   return isProjectFeature(feature) ? `${activeId}|${feature}|` : `${activeId}|${feature}`;
 }
 
-/** The session a tab shows: its own, its file's, or the one a plugin's view stands for, as a project's Coordinator. */
+/** The session a tab shows: its own, its file's, or the one a plugin's view stands for, as a Relay project's Paxton. */
 export function tabSession(sessions: Record<string, Session>, content: TabContent): string | undefined {
   const own = tabs.sessionOf(content);
   if (own || content.kind !== "plugin" || !content.key) return own;
@@ -438,7 +438,7 @@ function fixedFor(owner: ViewOwner, sessions: Record<string, Session>, sessionId
   return fixedTabs(owner.feature, owner.project).find(([, tab]) => tabSession(sessions, tab.content) === sessionId);
 }
 
-/** A layout less the session tabs its fixed tabs stand for, such as a Coordinator's from before; the fixed tab takes their focus. */
+/** A layout less the session tabs its fixed tabs stand for, such as a Paxton's from before; the fixed tab takes their focus. */
 function foldIntoFixed(layout: Layout, owner: ViewOwner, sessions: Record<string, Session>): Layout {
   let next = layout;
   for (const [area, tab] of owner.project ? fixedTabs(owner.feature, owner.project) : []) {
@@ -830,7 +830,7 @@ export const useApp = create<AppState>((set, get) => {
   }
 
   /**
-   * Select the session a view's focused tab stands for, which may be new since, as a Coordinator that started:
+   * Select the session a view's focused tab stands for, which may be new since, as a Paxton that started:
    * the right panel keeps showing it after the focus moves to a tab of no session.
    */
   function followFocus(owner: ViewOwner) {

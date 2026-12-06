@@ -28,7 +28,7 @@ Agentop opens an agent in tmux, and the user works with it through that terminal
 - A **service** owns sessions and exposes an API. It runs independently of any UI.
 - A **web app** and a **Tauri desktop app** show one UI codebase, with the same look and features. Both show the UI that a service serves. The desktop app is a thin wrapper that runs this computer's service while it is open ([11](#11-desktop-app)).
 - Both connect to the local service by default, can add and switch to any agentop service they can reach, and can see and control the status of the connected service.
-- **Plugins** add features on top of the core ([12](#12-plugins)), and **projects** give a goal to a Coordinator session that drives other agents to reach it ([13](#13-projects)).
+- **Plugins** add features on top of the core ([12](#12-plugins)), and **projects** group sessions that share a folder; a project's type says who drives it: the owner by hand (Sessions) or agents pursuing an approved plan (Relay) ([13](#13-projects)).
 
 There is no agent-level streaming, chat view, or message parsing. The terminal is a real `tmux attach` client, so all interaction is whatever tmux and the terminal library already support.
 
@@ -375,9 +375,9 @@ Every command and option is in [0_08_cli.md](0_08_cli.md). The CLI is a peer of 
 
 - **Session commands** (`list`, `start`, `stop`, `send`, `history`) call the same `ops` functions the service does, and work with no service running. `send` goes through the service when one answers, so its prompts queue with the app's ([4.6](#46-sending-between-sessions)).
 - **Service commands** (`serve`, `open`, `service status | stop | restart | update | token | clients | connect-info`) run the service or ask it. They sign in with the service token from `service.json`, for 60 seconds per command ([0_06_security.md 2](0_06_security.md#2-how-each-client-signs-in)).
-- **Project commands** (`project list | show | create | close`): create and close act on the Projects plugin's projects, and need it on. Only a project's Coordinator closes it, once no task is open: it marks the track, drops the entry and ends its own session, keeping everything else, which create loads again; agentop never deletes a project's folder ([13](#13-projects)).
+- **Project commands** (`project list | show | sessions | create | close`): create and close act on core projects only; a typed project is made and closed through its plugin's commands. Closing stops the sessions and drops the record; agentop never deletes a project's folder ([13](#13-projects)).
 - **Plugin commands** (`dialogue`, `recall`, `email-code`) come from plugins and never start the service; a disabled plugin's command says so ([0_12_00_plugins.md](0_12_00_plugins.md#cli-commands)).
-- Agents are a main user of the CLI: a Coordinator starts and reaches its project's sessions with `agentop start` and `agentop send`, and the skills `agentop serve` installs (`handoff`, `recall`) run it ([src/agentop/skills/](../src/agentop/skills/README.md)).
+- Agents are a main user of the CLI: Relay's Paxton, Fox and Workers run the `agentop relay` commands, sessions reach each other with `agentop send`, and the skills `agentop serve` installs (`handoff`, `recall`) run it ([src/agentop/skills/](../src/agentop/skills/README.md)).
 
 ## 9 API
 
@@ -437,9 +437,9 @@ How plugins work (manifest, loader, the `register(api)` API, CLI commands, enabl
 
 **Where the line comes from.** The core is the owner's manual workflow from before agentop, automated. Back then they ran each agent CLI in a tmux window, Claude Code with `--remote-control` so the work could go on from a phone. `tmux ls` was the session list. Which session did which task was kept in their head. To hand work to another session, they copied the context and pasted it in. agentop's core does the same things: it starts agents in tmux (Claude with remote control in Sessions), lists them with names and summaries, attaches their terminals, resumes them from Past sessions, and delivers a prompt from one session to another (`agentop send`). Because that workflow is how the owner works, the core must always work: with no plugins, or with any plugin broken.
 
-Plugins are the features built on top that save effort beyond what the manual workflow did: having a Coordinator run a project, dialogues between agents, waiting-for-input marks, a searchable memory. None of them is needed to work the old way.
+Plugins are the features built on top that save effort beyond what the manual workflow did: agents running a planned project (Relay), dialogues between agents, waiting-for-input marks, a searchable memory. None of them is needed to work the old way.
 
-The two top features follow the same split. **Sessions** (the `default` project) is the old usage: on-demand, occasional, unsure development or investigation that the owner drives themselves. **Projects** is for work with a clear high-level goal that a Coordinator can pursue ([13](#13-projects)).
+The two top features follow the same split. **Sessions** (the `default` project) is the old usage: on-demand, occasional, unsure development or investigation that the owner drives themselves. **Relay** is for larger work with a clear goal, planned with the owner and pursued by agents ([13](#13-projects)).
 
 **Core**, always loaded with no off switch:
 
@@ -447,19 +447,18 @@ The two top features follow the same split. **Sessions** (the `default` project)
 - The terminal bridge and tmux integration.
 - The middle panel's tabs, and the right panel: details, token usage, changes (a plugin), files.
 - History, in Sessions' left panel.
-- Projects and their Coordinators, as a mechanism ([13](#13-projects)).
+- Projects, as a mechanism: a folder, its sessions and its layout ([13](#13-projects)).
 - Service status, stop, restart, update, and sign-in.
 - Connections and service switching, settings, and the plugin loader itself.
 
 **A plugin** is an optional, additive feature. It may add API routes, react to core events, add CLI commands, and add UI in defined slots. It may not change or remove core behaviour, and core code never imports a plugin.
 
-Plugins can fail, be removed, or be disabled without stopping sessions, terminals, or service control. Status-driven Projects checks and dialogue turn completion depend on the attention plugin; they pause when its feed is unavailable.
+Plugins can fail, be removed, or be disabled without stopping sessions, terminals, or service control. Status-driven Relay checks and dialogue turn completion depend on the attention plugin; they pause when its feed is unavailable.
 
 ### 12.2 The plugins
 
 | # | Plugin | What it does | Doc |
 |---|--------|--------------|-----|
-| 01 | Projects (`projects`) | The owner's own projects, each with a Coordinator | [0_13_projects.md](0_13_projects.md) |
 | 02 | Dialogues (`dialogue`) | Two agents work together on one task, relayed by an orchestrator | [0_12_02_dialogue.md](0_12_02_dialogue.md) |
 | 03 | Memory (`memory`) | agentop's own record of every conversation, with search and summaries | [0_12_03_memory.md](0_12_03_memory.md) |
 | 04 | Input bar (`input`) | A box below the terminal to type prompts in, for phones and for keeping drafts apart | [0_12_04_input.md](0_12_04_input.md) |
@@ -467,7 +466,7 @@ Plugins can fail, be removed, or be disabled without stopping sessions, terminal
 | 06 | File viewer (`viewer`) | Opens files, diffs, Markdown and transcripts in a tab | [0_12_00_plugins.md](0_12_00_plugins.md#file-viewer-viewer) |
 | 07 | Email code (`email_code`) | Sign in with a code sent by email | [0_12_00_plugins.md](0_12_00_plugins.md#email-code-email_code) |
 | 08 | Changes (`changes`) | The repositories in a session's directory, and two folders down, with uncommitted changes, each file opening as its diff | [0_12_00_plugins.md](0_12_00_plugins.md#changes-changes) |
-| 09 | Project Relay (`project-relay`) | Opt-in projects planned with Paxton and executed by Fox; independent role tools/models | [0_12_00_plugins.md](0_12_00_plugins.md#project-relay-project-relay) |
+| 09 | Relay (`relay`) | Projects planned with Paxton and executed by Fox through Worker sessions | [0_13_projects.md](0_13_projects.md#6-relay) |
 | 11 | Files (`files`) | Lists a session's or project's folders and reads its files, over `/api/v3` | [0_12_00_plugins.md](0_12_00_plugins.md#files-files) |
 
 Handoff is not a plugin: `agentop send` and the `handoff` skill are enough ([4.6](#46-sending-between-sessions)).
@@ -476,19 +475,15 @@ Handoff is not a plugin: `agentop send` and the `handoff` skill are enough ([4.6
 
 The full design is in [0_13_projects.md](0_13_projects.md).
 
-The goal of projects is an intelligent **Coordinator**: a session that listens to the owner's requirement, pursues the best approach, and drives agents through agentop's session operations (`agentop start`, `agentop send`, reading and stopping sessions) until the project is done. That goal is not reached yet; the mechanism around it is built.
+A project is a group of sessions that share one folder, `~/.agentop/projects/<name>/`. Every agentop session belongs to exactly one project, and projects are kept apart: a session sees and sends to its own project's sessions, and each project has its own Active sessions and History and its own layout. Projects are core; a project's **type** decides who drives its work, and types are plugins:
 
-A project holds a goal and starts a Coordinator on explicit creation or reopening; it may remain without one after the session stops. Browsing and refresh never recreate it. The owner asks the Coordinator to close: stop new work, drain existing executions and decide their reports normally, then remove the project entry and stop the Coordinator last, preserving files. Each project has its own topic, goal, or dream, and its Coordinator owns it: it decides what to do next, starts the sessions the work needs, routes tasks between them, and goes back to the owner only for what only the owner can decide. Its job is **pursuit**: choosing and taking the next best action until the goal is met or the owner is really needed ([0_13_projects.md 4.1](0_13_projects.md#41-pursuit-philosophy)). Written guidance alone gave uneven pursuit, so a Projects Coordinator's checkable duties are enforced by commands (`agentop coordinator`: a direction, plan and execution record in `track/` that the commands write, delegating tasks on the plan's actions, ending every turn with a checked `yield` and a `--next`, and clearing its context only after a `done` turn has ended, once a clear is safe and verified; a large context only warns at the Input bar), and `agentop coordinator review` measures the rest for it and the owner ([0_13_projects.md 4.3](0_13_projects.md#43-pursuit-tools-projects-plugin)). A task's result files are named for its action, `results/P{N}_M{m}A{a}_…`, and the Progress Viewer lists them beneath that action and opens them in file tabs. In the app every project keeps two tabs that can't be closed or moved: **Coordinator: <name>** on the left, keyed by the project rather than a session so it outlives a restarted or missing Coordinator without starting one, and **Progress: <name>** on the right ([0_10_ui.md](0_10_ui.md#tabs)).
+| Type | Owner | Shown in | Who drives it |
+|------|-------|----------|---------------|
+| Sessions (`default`) | core | Sessions | The owner, by hand: on-demand, occasional or unsure work |
+| Relay | `relay` plugin | Relay | Paxton plans with the owner; after approval Fox dispatches Worker sessions and verifies each result |
+| Dialogue | `dialogue` plugin | Dialogues | Two agents relayed by an orchestrator, with a minimal Host |
 
-Sessions is the `default` project, the one without a goal or a Coordinator: the owner drives it by hand, for random tasks, as before projects.
-
-What a project looks like: a group of sessions and a folder they share, `~/.agentop/projects/<name>/`. Every agentop session belongs to exactly one project, and projects are kept apart: a session sees and sends to its own project's sessions, and each project has its own Active sessions and History. Projects are core; plugins make and use their own:
-
-| Project | Owner | Shown in | Coordinator |
-|---------|-------|----------|-------------|
-| `default` | core | Sessions | None: the owner starts and runs its sessions |
-| One per project of the owner's | `projects` plugin | Projects | Pursues the project's goal: requirements, plan, routing work to sessions it starts |
-| One per dialogue | `dialogue` plugin | Dialogues | Designs a dialogue, starts and stops it, collects what it made |
+Relay is an experiment in orchestrating several agents over a larger scope, so that agents run longer and make more of the decisions. Its standard is **pursuit**: choosing and taking the next best action until the goal is met or the owner is really needed ([0_13_projects.md 6.1](0_13_projects.md#61-pursuit-philosophy)). Written guidance alone gave uneven pursuit, so Relay keeps the plan, tasks, decisions and run state in durable records its commands check (`agentop relay`), and measures the rest with `review`. In the app each Relay project keeps two tabs that can't be closed or moved: **Paxton: <name>** on the left and **Progress: <name>** on the right ([0_10_ui.md](0_10_ui.md#tabs)).
 
 ## 14 Risks
 

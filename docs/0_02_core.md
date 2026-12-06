@@ -45,7 +45,7 @@ The core drives only the agents it started. Agents run by hand, in a terminal ag
 ### 1.1 Layers
 
 ```
- callers      cli.py · service/ (API, WebSockets, SessionStream) · plugins (changes, viewer, dialogue, projects, project-relay, input, attention, memory, ...)
+ callers      cli.py · service/ (API, WebSockets, SessionStream) · plugins (changes, viewer, dialogue, relay, input, attention, memory, ...)
    │            call ops and the core; plugins also get the service's PluginAPI (routes, store, events)
  ops          agentop.ops: convenient operations, each a series of core calls; no state of its own
    │
@@ -89,7 +89,7 @@ Helpers beside ops that aren't about running agents (`starting.py`'s probe and r
 | Files and Changes: list a folder, find repositories under it, diff | `plugins/viewer`, `plugins/changes` | none: they take a folder and know nothing of sessions or projects (section 5.3) |
 | The Memory archive (copies of transcripts the tools delete) | `plugins/memory` | `Sessions.add_transcript_archive(roots)`; the core's transcript lookup falls back to it |
 | Attention ("waiting for you") | `plugins/attention` | a listener on `Sessions.on("change")` |
-| Dialogue, Projects wake, Project Relay, Input bar | plugins | `Session.send`, `Session.clear`, `Session.wait`, hooks |
+| Dialogue, Relay, Input bar | plugins | `Session.send`, `Session.clear`, `Session.wait`, hooks |
 | Projects' records as dicts, for the callers not moved yet | `agentop/projects.py` | re-exports `core/projects.py`'s functions |
 
 ## 3 Sessions
@@ -280,7 +280,7 @@ class Project:
     name: str
     info: ProjectInfo          # name, owner, dir, created_at, welcome, instructions, settings
     state: ProjectState        # OPEN or CLOSED
-    owner: str                 # who made it: "core" (default), "projects", "project-relay", "dialogue", ...
+    owner: str                 # who made it: "core" (default), "relay", "dialogue", ...
     created_at: float | None; welcome: str; instructions: str; settings: dict
     record: dict               # the record as stored
     dir: Path                  # ~/.agentop/projects/<name>/
@@ -309,7 +309,7 @@ A session's **work dir** is where its agent works, and the only folder Files and
 
 | Who starts it | Its work dir |
 |---------------|--------------|
-| Project Relay's Paxton and Fox, a Projects Coordinator | the project's folder, `project.dir`: Files and Changes then show everything in the project |
+| Relay's Paxton and Fox | the project's folder, `project.dir`: Files and Changes then show everything in the project |
 | A session from the Sessions feature (`default`), such as `agentop-dev` | the folder it was started in, often a repository |
 | A dialogue's agents | the dialogue project's folder |
 
@@ -385,7 +385,7 @@ A collection of convenient operations. Each is a short series of `agentop.core` 
 | `agentop send` → the CLI's `deliver()`, through the service when it runs | `ops.send` in the CLI's own process (8.3) |
 | Dialogue `Actor.send` / `receive` over the feed socket | Not yet: `session.send`, `session.wait(IDLE, after=sent, stop=...)`, `session.last_reply()` |
 | Projects `wake.Pane`, `fetch` of the feed, waiting on `done` | `session.state`, `session.on_change` to `IDLE`, `session.send` |
-| Project Relay `PromptPane`, `StopPane`, its own typing lock | `session.clear()`, `session.stop()`, `session.send()`; the pinned-pane checks are the core's default |
+| Relay `PromptPane`, `StopPane`, its own typing lock | `session.clear()`, `session.stop()`, `session.send()`; the pinned-pane checks are the core's default |
 | Input bar `Session.send_keys`, `CapturePane` | the service's `/send` and key routes → `ops.send`, `session.send_keys`, `session.read()` |
 | `SessionStore` rows' busy and waiting from the attention plugin | `session.state`; attention keeps only "needs you" |
 | `SessionStore` listing unmanaged agents from `scanner.py` | gone |
@@ -428,7 +428,7 @@ The CLI and the API offer the same operations, each one function in `ops` that r
 | Delete one's conversation | `agentop past-session delete <session>` | `DELETE /core/past_sessions/{session}` | `delete_past_session(session)` |
 
 - Errors: not found is exit 1 / 404; not now (`NotReady`: busy, a draft or dialog on screen) or a name that means several sessions is exit 1 / 409; anything else refused is exit 1 / 400.
-- A plugin's project (Projects, Project Relay, a dialogue) is created and closed by its plugin; these refuse it and say where. The Projects plugin's are `agentop coordinator create <name>` and `agentop coordinator close-project <name>`.
+- A plugin's project (Relay, a dialogue) is created and closed by its plugin; these refuse it and say where.
 - Without `--cwd` / `work_dir`, a session works in its project's folder. Its state comes from the service's monitor: without the service running, it is `NON_IDLE` (`unknown`).
 - The routes the app uses today (`/sessions`, `/projects`, `/send`) stay as they are until the app moves onto `/core`.
 
@@ -518,16 +518,16 @@ session.send(prompt)
 if session.wait(SessionState.IDLE, after=sent, timeout=1800, stop=stopping.is_set):
     reply = session.last_reply()
 
-# Projects wake: nudge the Coordinator when it goes idle with nothing typed
+# Relay: wake an idle Fox when it goes idle with nothing typed
 def on_change(event):
-    if event.payload["new"].state is SessionState.IDLE and not pursuit.done(project):
+    if event.payload["new"].state is SessionState.IDLE and has_progress(project):
         try:
-            coordinator.send(pursuit.wake_note(project) + text, when_idle=True)
+            fox.send(wake_prompt(project), when_idle=True)
         except NotReady:
             pass                                             # a draft or a dialog: try on the next change
-coordinator.on_change(on_change)
+fox.on_change(on_change)
 
-# Project Relay: start Fox in the project's folder; clear it between tasks
+# Relay: start Fox in the project's folder; clear it between tasks
 fox = Projects.get(name).start_session("codex", display_name="Fox")
 fox.clear()                                                  # NotReady → record and retry later
 
@@ -567,7 +567,7 @@ async def list_changes(root: Path): ...
 4. Move the records, history and transcripts into the core: the per-project `sessions.json` files into `state/sessions.json` with count retention (`core/records.py`), `history.py` and `transcripts.py` into `core/history.py` and `core/transcripts.py`; `core.history_list`, `PastSession`. The History API and `agentop history` move onto them. Drop the unmanaged-agent scan.
 5. Turn `projects.py` into `agentop.projects` (`Project`, `dir()`, `data_dir()`, `sessions()`, `history()`, `start_session`), with the old dict functions kept as wrappers until their callers are gone.
 6. Rewrite `ops.py` as section 6; `agentop send` calls `ops.send` directly; the CLI and the API routes call ops only.
-7. Give Files and Changes a folder (`api.work_dir_route`), and port the other plugins one at a time (Input bar, Dialogue, Projects wake, Project Relay), removing each from the allow-list. Done when the list is empty.
+7. Give Files and Changes a folder (`api.work_dir_route`), and port the other plugins one at a time (Input bar, Dialogue, Relay), removing each from the allow-list. Done when the list is empty.
 
 ## 11 Where the migration stands
 
@@ -584,8 +584,8 @@ Done on the `core-refactor` branch, a commit each, `tests/` at its baseline afte
 | 7, partly | `api.work_dir_route` and `api.inside`; Changes and the diff view take a folder. The Dialogue's `Actor` is the plugin's, on `Sessions.state_info` |
 | Objects | The interface of sections 3 and 5: `Sessions` (`core/sessions.py`, was `core/api.py`'s functions) and `Projects` (`core/projects.py`, was `agentop/projects.py`); `Session` (was `Agent`), `PastSession`, `Project`, `SessionInfo`, `ProjectInfo`, `SessionState` (was `State`), `StateInfo` (was `Status`) and `ProjectState` in `core/models.py`. `core/driver.py` is the `Driver` interface and registry (was `core/drivers/base.py`); each CLI's driver is in `agentop/drivers/`. `ops.start` and `ops.resume_session` start through `Sessions.start`. `agentop/projects.py` re-exports the record functions, as dicts, for the callers not moved yet |
 | Harnesses | `agentop/drivers/` and `agentclis/` are one package, `agentop/harnesses/`, one module per tool; `core/driver.py`'s `Driver` is `core/harness.py`'s `Harness`, and `Sessions.driver` is `Sessions.harness` |
-| CLI and API | The core operations of 8.2, in `ops`, behind both the CLI and `/api/v3/core` (`service/v3/core/routes.py`), with the same dicts; `agentop show`, `agentop state` and `agentop project sessions` are new; `agentop project create/close` are the core's, and the Projects plugin's are `agentop coordinator create/close-project` |
-| Tracker | `core/tracker.py`'s `SessionTracker` does the service's scan and publishes it as core events: `update`, `remove`, `scan`, and `start`/`stop` for sessions other processes start or end (`events.first_start` announces each start once). The service's `SessionStream` only listens and pushes. Plugins' Coordinator starts are `ops.ensure_coordinator`, idle closing is `ops.close_idle` |
+| CLI and API | The core operations of 8.2, in `ops`, behind both the CLI and `/api/v3/core` (`service/v3/core/routes.py`), with the same dicts; `agentop show`, `agentop state` and `agentop project sessions` are new; `agentop project create/close` are the core's; a typed project's are its plugin's (`agentop relay create`) |
+| Tracker | `core/tracker.py`'s `SessionTracker` does the service's scan and publishes it as core events: `update`, `remove`, `scan`, and `start`/`stop` for sessions other processes start or end (`events.first_start` announces each start once). The service's `SessionStream` only listens and pushes. Idle closing is `ops.close_idle` |
 
 Where it differs from the sections above:
 
@@ -596,7 +596,7 @@ Where it differs from the sections above:
 
 Left to do:
 
-- Port the files in `STILL_REACHING_IN` (`tests/test_boundaries.py`) onto `agentop.core`: the CLI, the service's terminal, `starting.py`, the Input bar, Projects (wake, checker, CLI) and Project Relay (boundary, workers, recovery, migration). Relay's pinned-pane typing and stopping is the largest; it should become the guarded `Agent.send_message` and `Agent.stop` of 3.2.
+- Port the files in `STILL_REACHING_IN` (`tests/test_boundaries.py`) onto `agentop.core`: the CLI, the service's terminal, `starting.py`, the Input bar and Relay (boundary, workers, recovery, wake). Relay's pinned-pane typing and stopping is the largest; it should become the guarded `Agent.send_message` and `Agent.stop` of 3.2.
 - Move the app onto `/api/v3` (8.2); `/api/v2` is gone.
 - Port the callers of `agentop/projects.py`'s dict functions to `Projects` and `Project`, then remove it.
 - The rest of section 6: `ops.resume` on `PastSession.resume`, `ops.stop` on `Sessions.stop`, `max_active_sessions` applied to `/api/v3` starts.

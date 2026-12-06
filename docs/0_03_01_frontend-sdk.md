@@ -8,12 +8,11 @@ The frontend owns host connections and a shared registry of tmux sessions shown 
 agentop.getHosts();
 agentop.getSession("hostX", "worker");
 agentop.getSession("hostX", "worker", { where: "Sessions" });
-agentop.getSession("hostX", "Coordinator", { where: "Projects", project: "xyz" });
-agentop.getSession("hostX", "Paxton", { where: "Project Relay", project: "xyz" });
+agentop.getSession("hostX", "Paxton", { where: "Relay", project: "xyz" });
 agentop.getSession("hostX", "Alice", { where: "Dialogue", project: "dialogue-id" });
 ```
 
-`getSession(host, name)` searches only `Sessions`. Names, prefixes and project names match exactly. Hosts accept stable connection IDs or exact UI aliases/service names; ambiguous aliases fail. There is no fallback to another scope, project, host, session, Coordinator or Paxton.
+`getSession(host, name)` searches only `Sessions`. Names, prefixes and project names match exactly. Hosts accept stable connection IDs or exact UI aliases/service names; ambiguous aliases fail. There is no fallback to another scope, project, host, session, Paxton or Host.
 
 A ready host with no matching registration returns `undefined`. Multiple different sessions with the same scoped name throw `SessionLookupError` with code `ambiguous`. A host whose snapshot is `not_loaded`, `stale` or `disconnected` throws with code `unavailable`. An unknown or ambiguous host throws `HostLookupError`.
 
@@ -43,7 +42,7 @@ Registration requires a ready host and an existing managed tmux session. Registr
 
 The Sessions UI registers its default-project tmux sessions under `Sessions`. Each plugin supplies a `registerSessions(hostId, sessions)` contribution from the same data its UI uses. The normal frontend lifecycle registers and disposes those contributions. The core registry has no project, dialogue or role resolver and needs no plugin-specific getter or extension loader.
 
-Projects contributes sessions belonging to its loaded project list under `Projects`; Project Relay contributes its own projects under `Project Relay`. The existing Coordinator and Paxton UI state keeps ownership of their roles. Dialogue registers its own tmux sessions, including its Coordinator, under `Dialogue` and its dialogue ID. Its two agents use their names from the dialogue UI. Dialogue permissions remain read-only; being discoverable never makes an orchestrated session writable.
+Relay contributes the sessions of its loaded projects under `Relay`; its Paxton UI state keeps ownership of the role. Dialogue registers its own tmux sessions, including its Host, under `Dialogue` and its dialogue ID. Its two agents use their names from the dialogue UI. Dialogue permissions remain read-only; being discoverable never makes an orchestrated session writable.
 
 A plugin that has not loaded its UI data contributes nothing. Disabled plugins contribute nothing; disabling removes previous contributions. One plugin's failure does not prevent other scopes from registering. Normal plugin data refreshes rebuild contributions without lookup-triggered requests. Changing the active view does not discard another connected host's known registrations.
 

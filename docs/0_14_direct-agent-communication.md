@@ -15,7 +15,7 @@ Today agentop starts each agent in tmux, displays its terminal, and sends prompt
 - **Prompts and handoffs.** Send a message as a message, without pasting into a prompt whose state must be inferred. The owner's draft and another agent's handoff stay separate.
 - **Session state.** Receive turn and tool events where the provider exposes them, reducing reliance on hooks and screen interpretation to tell whether an agent is working, finished or waiting.
 - **Conversation and permissions.** Show streamed replies, tool calls, questions and approval requests as structured content, with controls suited to desktop and phone.
-- **Coordinator and dialogues.** Let a Coordinator observe and direct sessions through explicit events and messages. Dialogues could collect replies without extracting them from a terminal screen.
+- **Relay and dialogues.** Let Fox observe and direct Worker sessions through explicit events and messages. Dialogues could collect replies without extracting them from a terminal screen.
 - **History and context.** Use provider session IDs and structured conversation data where available, reducing the need to discover the active conversation from process and screen state.
 - **Mobile use.** Text entry, scrolling and selection would no longer depend on a terminal emulator for directly integrated sessions.
 

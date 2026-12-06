@@ -147,7 +147,7 @@ The app runs this computer's service ([design 11](0_00_design.md#11-desktop-app)
 | I5 | With the bar, scroll the terminal back with a finger, then send a prompt | It scrolls; the prompt arrives and the screen returns to the bottom | Not run |
 | I6 | Ask Claude to do something that needs permission. Answer the menu with the 1–3 buttons, or ↑/↓ and ⏎; interrupt a reply with Esc | Each key acts as on a keyboard; the keyboard stays up between keys | Not run |
 | I7 | Press ⌨ in the bar, type in the terminal, press ⌨ Input bar again; reload | Typing works in the terminal while the bar is off; the choice survives the reload. On a PC that hasn't chosen, the bar starts on | Not run |
-| I9 | In a project, ask the Coordinator to hand a task to another session that sends a result back. While it works, type a long draft in the Coordinator's bar, without sending | The reply arrives in the Coordinator as its own prompt; the draft stays in the bar, untouched | Not run |
+| I9 | In a project, ask a session to hand a task to another session that sends a result back with `agentop send`. While it works, type a long draft in the first session's bar, without sending | The reply arrives in the first session as its own prompt; the draft stays in the bar, untouched | Not run |
 | I10 | On a PC, type in the bar with Japanese input: confirm a word with Enter, then press Enter again; press Shift+Enter in a line | The first Enter only confirms the word, the second sends; Shift+Enter makes a new line | Not run |
 | I8 | With the bar, press ^B, type `c`, send; then ^B and the `1` button | A new tmux window opens; then window 1 shows again | Not run |
 

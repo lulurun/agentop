@@ -1,6 +1,6 @@
 """A project's track: its directions, their plans, and what each task did, in `<project>/track/<N>/`.
 
-Written by agentop's commands only; generations older than the current one are never written. See docs/0_13_projects.md, section 4.3.
+Written by agentop's commands only; generations older than the current one are never written. See docs/0_13_projects.md, section 6.8.
 """
 
 from __future__ import annotations

@@ -305,7 +305,7 @@ describe("Progress Viewer", () => {
     const openTabIn = vi.fn();
     act(() => useApp.setState({ activeId: "relay-service", openTabIn }));
     try {
-      act(() => root.render(createElement(ProgressViewer, { plugin: { ...plugin, id: "project-relay" }, project: "pilot" })));
+      act(() => root.render(createElement(ProgressViewer, { plugin: { ...plugin, id: "relay" }, project: "pilot" })));
       calls[0].resolve(progress({ project: "pilot", actions: [{ ref: "M1A1", title: "Proof", status: "done", results: [
         { name: "proof.md", path: "results/proof.md", task: null, kind: "supporting", size: 10, problem: null },
       ] }] }));
@@ -313,7 +313,7 @@ describe("Progress Viewer", () => {
       act(() => useApp.setState({ activeId: "other-service" }));
       click(byText("button", "proof.md"));
       expect(openTabIn).toHaveBeenCalledWith(
-        { connection: "relay-service", feature: "plugin:project-relay", project: "pilot" },
+        { connection: "relay-service", feature: "plugin:relay", project: "pilot" },
         { kind: "file", file: { sessionId: "pilot", source: "project", path: "results/proof.md" } },
         expect.any(String), "replace",
       );

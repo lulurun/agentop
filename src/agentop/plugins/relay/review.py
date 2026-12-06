@@ -10,7 +10,7 @@ from . import pursuit
 OWNER_LIMIT = 0.4
 FIRST_ROUND_LIMIT = 0.5
 STALE_TASK_SECONDS = 2 * 3600
-# docs/0_13_projects.md 4.1, the fixed standard: keep the two in step.
+# docs/0_13_projects.md 6.1, the fixed standard: keep the two in step.
 CRITERIA = (
     "keep the objective in view?",
     "recognize the uncertainty?",
