@@ -220,16 +220,16 @@ def test_a_start_with_a_catalogue_asks_no_tool(monkeypatch):
     assert serve_once(monkeypatch, lambda: pytest.fail("the saved catalogue is enough")) == ["prepare", "listen"]
 
 
-def test_project_relay_offers_and_accepts_the_discovered_models(tools):
+def test_relay_offers_and_accepts_the_discovered_models(tools):
     catalogue.refresh()
-    relay = import_module("agentop.plugins.project-relay.relay")
+    relay = import_module("agentop.plugins.relay.relay")
     rows = {row["tool"]: row for row in relay.catalog(False)}
     assert [m["id"] for m in rows["codex"]["models"]] == ["gpt-9-astra", "gpt-9-sol", "gpt-9-luna"]
     assert rows["codex"]["discovery"]["source"] == "codex debug models"
     assert relay.pair("codex", "GPT-9-Luna") == {"tool": "codex", "model": "gpt-9-luna"}
     with pytest.raises(ValueError):
         relay.pair("codex", "gpt-6.2-sol")
-    relay_cli = import_module("agentop.plugins.project-relay.cli")
+    relay_cli = import_module("agentop.plugins.relay.cli")
     chosen = relay_cli.recommend(SimpleNamespace(tier="light"))
     assert chosen["model"] in {"claude-haiku-9", "gpt-9-luna", "gemini-9-low"}
 

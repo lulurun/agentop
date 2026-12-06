@@ -11,11 +11,10 @@ import psutil
 from agentop import harnesses, projects
 from agentop.core.control import foreground as _foreground
 from agentop.core.harness import TypingBusy, recent_owner_input, typing
-from agentop.plugins.projects import pursuit, track, wake
-from agentop.prompt import UNSAFE_CONTROL
 from agentop.core.tmux import PasteError, PromptPane
+from agentop.prompt import UNSAFE_CONTROL
 
-from . import metrics, plans, relay, workers
+from . import metrics, plans, pursuit, relay, track, wake, workers
 
 LIMIT = 6
 SIGNALS_IGNORED = {('Notification', 'idle_prompt')}

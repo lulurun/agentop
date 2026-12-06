@@ -79,7 +79,7 @@ def test_a_question_on_screen_is_not_idle(local_feed):
 def test_update_changes_the_fields_a_caller_owns(fake_agents, tmp_path):
     from agentop import projects
 
-    projects.create("alpha", "projects")
+    projects.create("alpha", "plugin")
     started(tmp_path)
     Sessions.update("core-dev", display_name="renamed", description="d", project="alpha")
     agent = Sessions.get("core-dev")

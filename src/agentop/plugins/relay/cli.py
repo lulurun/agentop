@@ -1,4 +1,4 @@
-"""Project Relay CLI commands and role routing."""
+"""Relay CLI commands and role routing."""
 
 from __future__ import annotations
 
@@ -11,16 +11,27 @@ from contextlib import nullcontext
 from pathlib import Path
 
 from agentop import harnesses, ops, projects, starting
-from agentop.harnesses.base import TIERS
-from agentop.plugins.projects import pursuit, review, track
-from agentop.results import OpsError
 from agentop.core.tmux import Session
+from agentop.harnesses.base import TIERS
+from agentop.results import OpsError
 
-from . import boundary, metrics, plans, recovery, relay, workers, workflow
+from . import (
+    boundary,
+    metrics,
+    plans,
+    pursuit,
+    recovery,
+    relay,
+    review,
+    track,
+    workers,
+    workflow,
+)
+from .names import OWNER
 
 
 def register_cli(cli) -> None:
-    root = cli.command("project-relay", run, help="Run the opt-in Project Relay lifecycle")
+    root = cli.command("relay", run, help="Run the opt-in Relay lifecycle")
     commands = root.add_subparsers(required=True)
     project = argparse.ArgumentParser(add_help=False)
     project.add_argument("--project", help="Project name (defaults to the current managed session's project)")
@@ -216,8 +227,8 @@ def _project(args) -> tuple[dict, tuple | None]:
     if here and here[1] != name:
         raise relay.Conflict(f"This session belongs to {here[1]}")
     project = projects.get(name)
-    if not project or project.get("owner") != projects.RELAY:
-        raise relay.Conflict(f"{name} is not a Project Relay project")
+    if not project or project.get("owner") != OWNER:
+        raise relay.Conflict(f"{name} is not a Relay project")
     return project, here
 
 
@@ -358,7 +369,7 @@ def plan_publish(args):
         if data['run_state'] == 'running':
             delivery = f'{eid}:publication'
             recovery.queue(data, delivery, 'instruction', 'fox',
-                           f'Paxton approved {revision}. Check `agentop project-relay status` before new dispatch.',
+                           f'Paxton approved {revision}. Check `agentop relay status` before new dispatch.',
                            revision=revision)
             result['delivery_id'] = delivery
         return result
@@ -428,7 +439,7 @@ def run_control(args):
                                    f'{relay.orientation(project, "fox")}', revision=args.revision)
                 elif data['run_state'] != 'closed':
                     recovery.queue(data, iid, 'instruction', 'fox',
-                                   f'Paxton recorded {kind}. Read `agentop project-relay status` and inspect the instruction {iid}.')
+                                   f'Paxton recorded {kind}. Read `agentop relay status` and inspect the instruction {iid}.')
                 if iid in data['deliveries']:
                     result['delivery_id'] = iid
             return result
@@ -631,7 +642,7 @@ def task_report(args):
         with path.open('rb') if path.is_file() else nullcontext() as artifact:
             digest = hashlib.file_digest(artifact, 'sha256').hexdigest() if artifact is not None else None
         return workflow.task_commit(name, data, eid, sig, lambda: pursuit.report(
-            name, task['session'], summary, args.blocked, task_id=args.task, relay_event=eid, artifact_sha256=digest))
+            name, args.task, summary, args.blocked, relay_event=eid, artifact_sha256=digest))
 
     return _write(args, 'worker', 'task.report', [args.task, args.round, summary, args.blocked], commit)
 
@@ -657,10 +668,10 @@ def task_decide(args):
         stop_affected = queued.get('stop_affected') and task['action'] in queued['affected_actions']
         if args.kind == 'reject' and (data['run_state'] == 'closing' or stop_affected):
             raise relay.Conflict('An owner instruction asks Fox to drain this task; accept or fail it and record partial effects')
-        mutate = getattr(pursuit, args.kind)
+        mutate = {'accept': pursuit.accept, 'reject': pursuit.reject, 'fail': pursuit.fail}[args.kind]
         origin = boundary.anchor(name, data) if args.kind == 'accept' else None
         return workflow.task_commit(name, data, eid, sig, lambda: mutate(
-            name, task['session'], text, task_id=args.task, relay_event=eid), origin=origin)
+            name, args.task, text, relay_event=eid), origin=origin)
 
     # Preserve the request signature for retries of decisions recorded without --keep.
     result = _write(args, 'fox', f'task.{args.kind}', [args.task, rid, text, False], commit)
@@ -705,7 +716,7 @@ def decision_answer(args):
         decision.update(answer=answer, answer_id=f'A-{eid}', answered_at=time.time())
         workflow.event(data, f'A-{eid}', 'decision.answer', revision=decision['revision'], action=decision['action'], question_id=args.question)
         recovery.queue(data, f'A-{eid}', 'decision', 'fox',
-                       f'The owner answered {args.question}. Run `agentop project-relay decision show {args.question}`.')
+                       f'The owner answered {args.question}. Run `agentop relay decision show {args.question}`.')
         return {'question_id': args.question, 'answer_id': f'A-{eid}', 'delivery_id': f'A-{eid}'}
 
     return _write(args, 'paxton', 'decision.answer', [args.question, answer], commit)
@@ -865,7 +876,7 @@ def execution_review(args):
         first = next((e['at'] for e in data['events'] if e['kind'] == 'plan.publish' and
                       plans.generation(e['revision']) == plans.generation(revision)), 0)
         since = first if args.all else data['reviews'].get(revision, {}).get('at', first)
-        body, _, metrics = review.run(name, since=since, write=False)
+        body, metrics = review.run(name, since=since)
         path = f'reviews/{time.strftime("%Y-%m-%d-%H%M%S")}-relay-{eid}.md'
         data['reviews'][revision] = {'path': path, 'at': metrics['until']}
         data['pending_record'] = {'kind': 'review', 'path': path,

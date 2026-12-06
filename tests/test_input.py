@@ -164,22 +164,16 @@ def test_the_answer_must_carry_a_verdict():
         reception.parse("no json")
 
 
-def test_state_gives_the_objective_and_next(tmp_path):
-    (tmp_path / "STATE.md").write_text("# State\n\n## Objective\n\nShip it.\n\n## Decisions\n\nLots.\n\n## Next\n\nTest it.\n")
-    assert reception.state_excerpt(tmp_path) == "Objective: Ship it. Next: Test it."
-    assert reception.state_excerpt(tmp_path / "none") == ""
-
-
 def test_on_by_default_for_all_sessions(monkeypatch):
-    monkeypatch.setattr(reception.projects, "get", lambda name: {"owner": "projects" if name == "p" else "dialogue"})
-    coordinator = {"id": "c", "project": "p", "display_name": "Coordinator"}
-    assert reception.enabled(None, coordinator)
+    monkeypatch.setattr(reception.projects, "get", lambda name: {"owner": "relay" if name == "p" else "dialogue"})
+    paxton = {"id": "c", "project": "p", "display_name": "Paxton"}
+    assert reception.enabled(None, paxton)
     assert reception.enabled(None, {"id": "d", "project": "p", "display_name": "dev"})
-    assert reception.enabled(None, {"id": "c", "project": "talk", "display_name": "Coordinator"})
-    saved = reception.set_enabled(None, coordinator, False)
-    assert saved == {"reception": {"p/Coordinator": False}}
-    assert not reception.enabled(saved, coordinator)
-    assert reception.set_enabled(saved, coordinator, True) == {"reception": {}}
+    assert reception.enabled(None, {"id": "c", "project": "talk", "display_name": "Host"})
+    saved = reception.set_enabled(None, paxton, False)
+    assert saved == {"reception": {"p/Paxton": False}}
+    assert not reception.enabled(saved, paxton)
+    assert reception.set_enabled(saved, paxton, True) == {"reception": {}}
 
 
 def test_a_check_needs_enough_context_before_asking(monkeypatch, tmp_path):
@@ -197,17 +191,6 @@ def test_a_check_needs_enough_context_before_asking(monkeypatch, tmp_path):
     assert "<new_message>" in asked[0] and "fix the login bug" in asked[0]
     failed = reception.check(row, long, tmp_path, ask=lambda p, s: "no idea")
     assert failed["verdict"] == "pass" and failed["reason"].startswith("the check failed")
-
-
-def test_a_cleared_coordinator_is_told_to_read_its_notes(monkeypatch, tmp_path):
-    monkeypatch.setattr(reception.projects, "get", lambda name: {"owner": "projects"})
-    for name in ("AGENTS.md", "STATE.md"):
-        (tmp_path / name).write_text("x")
-    row = {"id": "c", "project": "p", "display_name": "Coordinator", "cwd": str(tmp_path)}
-    assert reception.resume_note(row).startswith(
-        "[agentop] Your context was cleared before this message. Read AGENTS.md, run agentop coordinator status"
-    )
-    assert reception.resume_note({**row, "display_name": "dev"}) == ""
 
 
 def test_the_check_route_passes_while_reception_is_off(client, calls):

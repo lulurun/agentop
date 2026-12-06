@@ -16,7 +16,7 @@ from agentop.core import records as registry, tmux
 from agentop.harnesses.base import TIERS, Harness, normalize
 
 DEFAULTS = {"probe_tool": "antigravity", "probe_model": None, "default_models": {}, "idle_hours": 24}
-# Project Relay's recommend breaks near quota ties in this order; Sessions doesn't rank tools.
+# Relay's recommend breaks near quota ties in this order; Sessions doesn't rank tools.
 RELAY_ORDER = ("codex", "claude", "antigravity")
 KINDS = ("code", "writing", "research", "chat")
 ALIASES = {"agy": "antigravity", "gemini": "antigravity", "claude code": "claude", "anthropic": "claude", "openai": "codex", "gpt": "codex"}
@@ -422,7 +422,7 @@ def route(found: dict, prompt: str, installed: list[str], defaults: dict) -> dic
     return {"tool": tool, "tool_named": named, "model": None, "why": f"{how}; the tool's own default model{gone}"}
 
 
-# ------------------------------------------------------------------ Project Relay's recommend
+# ------------------------------------------------------------------ Relay's recommend
 
 
 def quotas(installed: list[str]) -> dict[str, Optional[list[dict]]]:
@@ -442,7 +442,7 @@ def _used(windows: Optional[list[dict]]) -> Optional[float]:
 
 
 def choose(tier: str, installed: list[str], seen: dict[str, Optional[list[dict]]], order=RELAY_ORDER, named_tool=None, named_model=None) -> dict:
-    """{tool, model, why}: the tier's model on the tool with the most quota left, `order` breaking near ties. Project Relay's recommend."""
+    """{tool, model, why}: the tier's model on the tool with the most quota left, `order` breaking near ties. Relay's recommend."""
     if named_tool and named_model:
         return {"tool": named_tool, "model": named_model, "why": "named in the prompt"}
     pool = [named_tool] if named_tool else [n for n in installed]

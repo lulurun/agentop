@@ -214,57 +214,6 @@ class PluginAPI:
 
         return [t.name for t in await asyncio.to_thread(harnesses.installed, harnesses.AGENTS)]
 
-    async def check_coordinator_tool(self, name: str, tool: str) -> None:
-        """Raise projects.ProjectError unless `tool` can start the project's Coordinator; changes nothing."""
-        from agentop import ops, projects
-        from agentop.results import OpsError
-
-        available = await self.installed_tools()
-        if tool not in available:
-            raise projects.ProjectError(f"{tool or 'No tool'} is not an installed agent tool")
-        # Creating an existing one fails anyway, saying why; only a kept folder may still have a Coordinator running.
-        if await asyncio.to_thread(projects.exists, name):
-            return
-        try:
-            ops.check_coordinator_tool(name, tool, available, self._host.stream.list())
-        except OpsError as exc:
-            raise projects.ProjectError(str(exc)) from None
-
-    async def create_project(self, name: str, welcome: str = "", instructions: str = "", tool: str | None = None) -> dict:
-        """Make a project the plugin owns and start its Coordinator, with `tool` when given; raises projects.ProjectError."""
-        from agentop import projects
-
-        available = await self.installed_tools()
-        if tool is not None:
-            await self.check_coordinator_tool(name, tool)
-        from agentop.results import StartFailed
-
-        found = await asyncio.to_thread(projects.create, name, self.id, welcome, instructions)
-        try:
-            await self._ensure_coordinator(name, available, creating=True, tool=tool)
-        except StartFailed as exc:
-            # The project stands; its Coordinator shows as failed, and can be started again.
-            self.log.warning("%s's Coordinator didn't start: %s", name, exc)
-            await self._host.stream.refresh()
-        return found
-
-    async def start_coordinator(self, name: str) -> dict | None:
-        """Return a Projects Coordinator if running; other owners may start or resume one."""
-        from agentop import harnesses
-
-        tools = await asyncio.to_thread(harnesses.installed, harnesses.AGENTS)
-        return await self._ensure_coordinator(name, [t.name for t in tools])
-
-    async def _ensure_coordinator(self, name: str, available: list[str], **how) -> dict | None:
-        """ops.ensure_coordinator, then its row once the stream has it. Raises OpsError or ProjectNotFound."""
-        from agentop import ops
-
-        session_id = await asyncio.to_thread(ops.ensure_coordinator, name, available, self._host.stream.list(), **how)
-        if session_id is None:
-            return None
-        await self._host.stream.refresh()
-        return self._host.stream.get(session_id) or {"id": session_id}
-
     def sign_in(self, name: str) -> dict:
         """Sign a new client in, as the service token does, and return its token.
 

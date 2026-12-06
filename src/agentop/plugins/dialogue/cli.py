@@ -86,13 +86,14 @@ def start(args) -> None:
         _fail(result["error"])
     from pathlib import Path
 
-    from agentop import harnesses, coordinator, projects
     from agentop.results import OpsError
 
+    from . import host
+
     try:
-        coordinator.start_now(projects.get(Path(result["cwd"]).name), [a.name for a in harnesses.installed(harnesses.AGENTS)])
+        host.ensure(Path(result["cwd"]).name, [])
     except OpsError as exc:
-        print(f"Its Coordinator didn't start: {exc}", file=sys.stderr)
+        print(f"Its Host didn't start: {exc}", file=sys.stderr)
     did = result["id"]
     sa, sb = result["session_a"], result["session_b"]
     watch_cmd = (

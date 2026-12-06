@@ -7,7 +7,7 @@ import time
 from agentop.harnesses import session_files
 from agentop.harnesses.usage import FIELDS
 
-COMMAND = 'agentop project-relay metrics'
+COMMAND = 'agentop relay metrics'
 
 
 def _slot(data, item):

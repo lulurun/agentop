@@ -1,0 +1,8 @@
+id = "relay"
+name = "Relay"
+version = "0.1.0"
+description = "A project run by two agents: Paxton plans with the owner, and Fox executes the approved plan through Worker sessions."
+plugin_api = 1
+default_enabled = false
+cli = ["relay"]
+ui = ["feature"]

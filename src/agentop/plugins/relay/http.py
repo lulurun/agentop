@@ -1,4 +1,4 @@
-"""Authenticated owner routes over Project Relay command operations."""
+"""Authenticated owner routes over Relay command operations."""
 
 
 def register_routes(api) -> None:
@@ -8,23 +8,20 @@ def register_routes(api) -> None:
     from pydantic import BaseModel, ConfigDict
 
     from agentop import projects
-    from agentop.plugins.projects import progress, track
     from agentop.results import OpsError
 
-    from . import cli, migration, relay
+    from . import cli, progress, relay, track
 
     class Selection(BaseModel):
         model_config = ConfigDict(extra="forbid")
         tool: str
         model: str | None = None
 
-    class MigrateProject(BaseModel):
+    class NewProject(BaseModel):
         model_config = ConfigDict(extra="forbid")
+        name: str
         paxton: Selection
         fox: Selection
-
-    class NewProject(MigrateProject):
-        name: str
 
     def own(name: str) -> dict:
         found = projects.get(name)
@@ -52,12 +49,7 @@ def register_routes(api) -> None:
 
     @api.routes.get("/projects/closed")
     async def closed_projects():
-        return await call(migration.closed_projects)
-
-    @api.routes.post("/projects/{name}/migrate")
-    async def migrate(name: str, body: MigrateProject):
-        return await call(migration.migrate, name,
-                          {role: getattr(body, role).model_dump() for role in relay.ROLE_NAMES})
+        return await call(lambda: relay.list_projects(closed=True))
 
     @api.routes.post("/projects/{name}/reopen")
     async def reopen(name: str):

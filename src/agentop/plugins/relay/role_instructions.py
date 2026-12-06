@@ -6,7 +6,9 @@ import os
 import tempfile
 from pathlib import Path
 
-from agentop import jsonfile, projects
+from agentop import jsonfile
+
+from .names import OWNER
 
 FILES = {"paxton": "PAXTON_SKILL.md", "fox": "FOX_SKILL.md"}
 BEGIN = "<!-- agentop:relay-rules begin: agentop rewrites this block -->"
@@ -23,13 +25,13 @@ verified facts from open questions. Do not scatter this memory into note files
 or generated guidance; omit transient thoughts and logs.
 Keep approved plans, task evidence and run controls in Relay records.
 """
-RULES = """## Project Relay roles
+RULES = """## Relay roles
 
 Before every request, including initialization, reopening, `/clear`, and context
 compaction, identify your role and follow only its conditional section below.
 Read `PROJECT_GUIDE.md` from the project root on every initialization, reopening,
 context clear or compaction, and before acting on a new request. Run
-`agentop project-relay status --json` and read `current_role`, which identifies
+`agentop relay status --json` and read `current_role`, which identifies
 the registered session. Resolve these relative files from the project root
 (`folder` in status), including when your current directory is elsewhere:
 
@@ -65,7 +67,7 @@ def body(role: str) -> str:
 
 def _with_rules(text: str) -> str:
     sections = '\n\n'.join(
-        f'<project-relay-skill when-current-role="{role}">\n{body(role)}\n</project-relay-skill>'
+        f'<relay-skill when-current-role="{role}">\n{body(role)}\n</relay-skill>'
         for role in FILES
     )
     block = f"{BEGIN}\n{RULES.strip()}\n\n{sections}\n{END}"
@@ -101,7 +103,7 @@ def _write(path: Path, text: str) -> None:
 
 
 def bundle() -> dict[str, str]:
-    return {"AGENTS.md": _with_rules("# Project Relay\n"), "CLAUDE.md": "@AGENTS.md\n",
+    return {"AGENTS.md": _with_rules("# Relay\n"), "CLAUDE.md": "@AGENTS.md\n",
             **{filename: body(role) + "\n" for role, filename in FILES.items()}}
 
 
@@ -126,7 +128,7 @@ def _memory_section(filename: str, owner: str) -> str:
 
 def write(project: dict) -> None:
     """Install a changed packaged bundle once, preserving project memory in the guide."""
-    if project.get("owner") != projects.RELAY:
+    if project.get("owner") != OWNER:
         return
     folder = Path(project["folder"])
     manifest = folder / '.project' / MANIFEST
@@ -152,7 +154,7 @@ def write(project: dict) -> None:
         if text == contents[filename]:
             continue
         owner = _owner_text(text, claude=filename == 'CLAUDE.md')
-        for heading in ('# Project Relay\n', f"# Project Relay: {project['name']}\n"):
+        for heading in ('# Relay\n', f"# Relay: {project['name']}\n"):
             if owner.startswith(heading):
                 owner = owner[len(heading):]
                 break

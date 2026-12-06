@@ -6,8 +6,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import test_project_relay
-from test_project_relay import (
+import test_relay
+from test_relay import (
     PAIR_ARGS,
     pilot,
     relay_command,
@@ -18,14 +18,14 @@ from test_project_relay import (
 from agentop import ops, projects
 from agentop.core import records as registry
 
-local = test_project_relay.local
+local = test_relay.local
 
-instructions = import_module('agentop.plugins.project-relay.role_instructions')
-relay = import_module('agentop.plugins.project-relay.relay')
+instructions = import_module('agentop.plugins.relay.role_instructions')
+relay = import_module('agentop.plugins.relay.relay')
 
 
 def create(local):
-    local.set_flags(**{'project-relay': True})
+    local.set_flags(**{'relay': True})
     return relay_command(local, 'create', 'pilot', *PAIR_ARGS)
 
 
@@ -198,7 +198,7 @@ def test_bundle_and_manifest_are_portable_with_editable_guide(local):
     copied = local.root / 'copied-project'
     shutil.copytree(folder, copied)
     before = snapshot(copied)
-    instructions.write({'owner': projects.RELAY, 'name': 'copied', 'folder': str(copied)})
+    instructions.write({'owner': 'relay', 'name': 'copied', 'folder': str(copied)})
     assert snapshot(copied) == before
     assert (copied / instructions.GUIDE).read_text() == memory
     for filename in instructions.bundle():
@@ -247,8 +247,8 @@ def test_corrupt_manifest_or_markers_preserve_all_files(local):
 
 def test_service_tick_does_not_install_or_edit_guidance(local, monkeypatch):
     create(local)
-    plugin = import_module('agentop.plugins.project-relay')
-    http = import_module('agentop.plugins.project-relay.http')
+    plugin = import_module('agentop.plugins.relay')
+    http = import_module('agentop.plugins.relay.http')
     monkeypatch.setattr(http, 'register_routes', lambda api: None)
     monkeypatch.setattr(plugin, 'role_instructions', instructions)
     installs = []
@@ -296,10 +296,10 @@ def test_fresh_context_has_full_conditional_skills_without_initial_prompt(local)
             assert instructions.body(role) in text
             assert 'Before every request' in text and 'compaction' in text
             assert 'only the section matching' in text and '`null`, neither section applies' in text
-            start = f'<project-relay-skill when-current-role="{role}">\n'
-            section = text.split(start)[1].split('</project-relay-skill>')[0]
+            start = f'<relay-skill when-current-role="{role}">\n'
+            section = text.split(start)[1].split('</relay-skill>')[0]
             assert section.strip() == (p.folder / instructions.FILES[role]).read_text().strip()
-            assert 'Run `agentop project-relay status --json`' in section
+            assert 'Run `agentop relay status --json`' in section
         assert relay_command(local, 'status')['current_role'] == role
     assert not local.restores
 
@@ -327,7 +327,7 @@ def test_reopen_live_paxton_delivers_recovery_once_without_touching_fox_clear(lo
     assert instructions.body('paxton') in local.wakes[-1][1]
     assert 'run is idle' in local.wakes[-1][1]
     count = len(local.messages[session])
-    recovery = import_module('agentop.plugins.project-relay.recovery')
+    recovery = import_module('agentop.plugins.relay.recovery')
     recovery.reconcile('pilot', data)
     assert len(local.messages[session]) == count
     assert not local.clears and not local.restores
@@ -338,7 +338,7 @@ def test_reopen_recovery_waits_for_owner_draft_and_does_not_retry_uncertain_subm
     local.drafts[session] = 'Owner draft'
     before = list(local.messages[session])
     relay.reopen_project('pilot')
-    recovery = import_module('agentop.plugins.project-relay.recovery')
+    recovery = import_module('agentop.plugins.relay.recovery')
     data = relay.state('pilot')
     item, = [d for d in data['deliveries'].values() if d['kind'] == 'role-recovery']
     assert item['delivery_state'] == 'queued'
@@ -371,6 +371,6 @@ def test_reopen_recovery_never_retargets_a_replacement_role(local):
     data = relay.state('pilot')
     item, = [d for d in data['deliveries'].values() if d['kind'] == 'role-recovery']
     data['roles']['paxton']['session'] = 'replacement'
-    recovery = import_module('agentop.plugins.project-relay.recovery')
+    recovery = import_module('agentop.plugins.relay.recovery')
     recovery.reconcile('pilot', data)
     assert item['delivery_state'] == 'superseded' and not local.wakes

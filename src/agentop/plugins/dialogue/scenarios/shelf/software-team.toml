@@ -6,7 +6,7 @@ max_turns = 80
 [agents.pm]
 name = "PM"
 prompt = """
-You are PM, the coordinator.
+You are PM, the lead.
 
 Shared progress file:
 {progress_file}
@@ -105,8 +105,8 @@ APPROVED
 """
 
 [routing]
-mode = "coordinator"
-coordinator = "pm"
+mode = "hub"
+hub = "pm"
 
 [opening]
 prompt = """

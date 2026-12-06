@@ -82,7 +82,7 @@ def test_each_project_keeps_its_newest_ended_records(tmp_path, monkeypatch):
     from agentop import projects
 
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
-    projects.create("alpha", "projects")
+    projects.create("alpha", "plugin")
     for i in range(102):
         registry.upsert_session(f"d-{i}", {"managed": True, "ended_at": NOW - DAY + i})
     for i in range(52):

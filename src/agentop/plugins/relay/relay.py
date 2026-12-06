@@ -1,4 +1,4 @@
-"""Project Relay role sessions and persisted state."""
+"""Relay role sessions and persisted state."""
 
 from __future__ import annotations
 
@@ -9,13 +9,14 @@ from contextlib import contextmanager
 from dataclasses import asdict
 
 from agentop import harnesses, jsonfile, ops, paths, projects, starting
-from agentop.harnesses import catalogue
 from agentop.core import records as registry
+from agentop.core.tmux import Session
+from agentop.harnesses import catalogue
 from agentop.plugin_manifest import read_flags
 from agentop.results import OpsError
-from agentop.core.tmux import Session
 
 from . import role_instructions
+from .names import OWNER
 
 ROLE_NAMES = {"paxton": "Paxton", "fox": "Fox"}
 
@@ -26,7 +27,7 @@ class Conflict(ValueError):
 
 def enabled() -> bool:
     flags = read_flags(paths.state_dir() / 'plugins.json') or {}
-    flag = flags.get(projects.RELAY)
+    flag = flags.get(OWNER)
     return isinstance(flag, dict) and flag.get('enabled') is True
 
 def catalog(include_absent: bool) -> list[dict]:
@@ -99,16 +100,9 @@ def orientation(project: dict, role: str) -> str:
         f"Read {folder}/{filename} completely at startup and after /clear or context compaction. "
         "AGENTS.md and CLAUDE.md contain the persistent role selector. "
         f"The same role skill is included here:\n\n"
-        f"<project-relay-skill role=\"{role}\">\n{role_instructions.body(role)}\n</project-relay-skill>"
+        f"<relay-skill role=\"{role}\">\n{role_instructions.body(role)}\n</relay-skill>"
     )
-    if project.get("migration") and role == "paxton":
-        instructions += (
-            " This project was migrated from Projects. Read the preserved project instructions in "
-            ".project/legacy-projects/ and the existing track, briefs and results. The old Coordinator's "
-            "conversation is available in session history. Discuss the next plan with the owner; "
-            "legacy plans do not authorize Relay execution."
-        )
-    return f"You are {ROLE_NAMES[role]} for the Project Relay project {name}. The project folder is {folder}.\n\n{instructions}"
+    return f"You are {ROLE_NAMES[role]} for the Relay project {name}. The project folder is {folder}.\n\n{instructions}"
 
 
 def ensure_role(project: dict, data: dict, role: str, *, defer_prompt: bool = False) -> dict:
@@ -152,7 +146,7 @@ def ensure_role(project: dict, data: dict, role: str, *, defer_prompt: bool = Fa
         else:
             ops.start(tool, project["folder"], label, params, name=session, project=name)
         if not defer_prompt:
-            ops.first_prompt(session, orientation(project, role), name, label)
+            ops.first_prompt(session, orientation(project, role), label)
     except (OpsError, OSError) as exc:
         entry["startup_error"] = str(exc)
         save(name, data)
@@ -203,8 +197,8 @@ def create_project(name: str, selections: dict, *, caller: tuple | None = None) 
         raise Conflict("Create or recover Paxton from outside a managed session")
     project = projects.get(name)
     if project is None:
-        project = projects.create(name, projects.RELAY, fresh=True, settings=settings)
-    if project.get("owner") != projects.RELAY or project.get("settings") != settings:
+        project = projects.create(name, OWNER, fresh=True, settings=settings)
+    if project.get("owner") != OWNER or project.get("settings") != settings:
         raise Conflict(f"{name} is already in use with different project settings")
     with locked(name):
         data = state(name)
@@ -216,17 +210,17 @@ def create_project(name: str, selections: dict, *, caller: tuple | None = None) 
 
 def list_projects(*, closed: bool = False) -> list[dict]:
     """List this plugin's projects by open or closed state without waking sessions."""
-    return [p for p in projects.list_projects(projects.RELAY)
+    return [p for p in projects.list_projects(OWNER)
             if (state(p["name"])["run_state"] == "closed") == closed]
 
 
 def reopen_project(name: str) -> dict:
     """Reopen a closed project with its saved selections and Paxton conversation."""
-    from agentop.plugins.projects import track
+    from . import track
 
     project = projects.get(name)
-    if project is None or project.get("owner") != projects.RELAY:
-        raise Conflict("No such Project Relay project")
+    if project is None or project.get("owner") != OWNER:
+        raise Conflict("No such Relay project")
     with locked(name):
         data = state(name)
         if data["run_state"] != "closed":

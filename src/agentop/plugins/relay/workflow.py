@@ -7,9 +7,7 @@ import json
 import time
 from uuid import uuid4
 
-from agentop.plugins.projects import pursuit, track
-
-from . import boundary, plans, recovery, relay
+from . import boundary, plans, pursuit, recovery, relay, track
 
 
 def revisions(project, data):
@@ -70,7 +68,7 @@ def recover_task(project, data):
     elif kind == 'report':
         rid = report_id(task)
         recovery.queue(data, rid, 'report', 'fox',
-                       f'Worker report {rid} is available. Inspect it with `agentop project-relay task show {tid}`.',
+                       f'Worker report {rid} is available. Inspect it with `agentop relay task show {tid}`.',
                        task_id=tid, round=round_n)
         result.update(report_id=rid, delivery_id=rid)
     elif kind in ('accept', 'fail'):
@@ -103,10 +101,10 @@ def brief(project, task):
     artifact = pursuit.resolve_artifact(project, task['artifact'])
     feedback = f"\nFox's feedback: {task['rounds'][-2]['feedback']}\n" if round_n > 1 else ''
     return (
-        f"You are the Worker for {task['id']} on {dispatch['revision']} in Project Relay project {project}.\n\n"
+        f"You are the Worker for {task['id']} on {dispatch['revision']} in Relay project {project}.\n\n"
         f"Goal: {task['goal']}\n\nAcceptance criteria:\n{criteria}\n{feedback}\n"
         f"Fox selected {task['tool']} / {task['model'] or 'configured default'} because {dispatch['selection_reason']}.\n"
-        f'Write evidence to {artifact}. Run `agentop project-relay task report --task {task["id"]} '
+        f'Write evidence to {artifact}. Run `agentop relay task report --task {task["id"]} '
         f'--round {round_n} --summary "what you did and verified" --request-id {task["id"]}-round-{round_n}`. '
         f'Use --blocked if you cannot complete the task.\n\n{dispatch["prompt"]}'
     ).strip()

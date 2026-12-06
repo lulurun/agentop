@@ -5,19 +5,20 @@ def register(api) -> None:
 
     from . import recovery, relay, role_instructions, workflow
     from .http import register_routes
+    from .names import OWNER
 
     register_routes(api)
 
-    for project in projects.list_projects(projects.RELAY):
+    for project in projects.list_projects(OWNER):
         try:
             with relay.locked(project['name'], wait=False):
                 relay.sync_input_policies(project['name'], relay.state(project['name']))
                 role_instructions.write(project)
         except (BlockingIOError, OSError, ValueError) as exc:
-            api.log.warning('Cannot initialize Project Relay %s: %s', project['name'], exc)
+            api.log.warning('Cannot initialize Relay %s: %s', project['name'], exc)
 
     def tick():
-        for project in projects.list_projects(projects.RELAY):
+        for project in projects.list_projects(OWNER):
             if not relay.enabled():
                 return
             name = project['name']
@@ -34,7 +35,7 @@ def register(api) -> None:
             except BlockingIOError:
                 continue
             except (OSError, ValueError) as exc:
-                api.log.warning('Cannot reconcile Project Relay %s: %s', name, exc)
+                api.log.warning('Cannot reconcile Relay %s: %s', name, exc)
 
     async def recover():
         while True:

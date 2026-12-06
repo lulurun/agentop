@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from agentop import harnesses, ops, projects
-from agentop.core import conversation, records as registry
-from agentop.plugins.projects import pursuit, track, wake
-from agentop.results import OpsError
+from agentop.core import conversation
+from agentop.core import records as registry
 from agentop.core.tmux import PasteError, Session
+from agentop.results import OpsError
 
-from . import boundary, plans, relay, workers
+from . import boundary, plans, pursuit, relay, track, wake, workers
 
 
 def project_task(project, data, task):
@@ -66,7 +66,7 @@ def safe_to_type(session, *, after=None):
 def _deliver(project, data, item, target, live):
 
     eid = item['event_id']
-    marker = f'[Project Relay delivery {eid}]'
+    marker = f'[Relay delivery {eid}]'
     state = item['delivery_state']
     if item['kind'] == 'role-recovery' and target != item['recovery_session']:
         item.update(delivery_state='superseded', error='The reopened role session was replaced')
@@ -126,11 +126,11 @@ def _deliver(project, data, item, target, live):
     prompt = f"{marker}\n{item['text']}"
     if item['target'] == 'fox':
         prompt += ("\n\nRead the project's FOX_SKILL.md completely. Recover the current plan, run controls, "
-                   "reports, tasks and next step with `agentop project-relay recovery` and `status`. "
+                   "reports, tasks and next step with `agentop relay recovery` and `status`. "
                    "Verify pending reports and record progress, then pursue eligible approved work until "
                    "the objective is complete or the remaining work requires owner authority or a real dependency.")
     if (first_brief or first_fox) and not item.get('retried'):
-        ops.first_prompt(target, prompt, project)
+        ops.first_prompt(target, prompt)
     else:
         ops.send(target, prompt, project=project)
     if fox_start:

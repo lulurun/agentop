@@ -83,14 +83,12 @@ class SessionInfo:
 
 @dataclass(frozen=True)
 class ProjectInfo:
-    """What a project is: its name, owner, folder and texts."""
+    """What a project is: its name, owner and folder."""
 
     name: str
     owner: str
     dir: Path
     created_at: float | None
-    welcome: str
-    instructions: str
     settings: dict
 
 
@@ -343,7 +341,7 @@ class Project:
 
     @property
     def info(self) -> ProjectInfo:
-        return ProjectInfo(self.name, self.owner, self.dir, self.created_at, self.welcome, self.instructions, self.settings)
+        return ProjectInfo(self.name, self.owner, self.dir, self.created_at, self.settings)
 
     @property
     def owner(self) -> str:
@@ -352,14 +350,6 @@ class Project:
     @property
     def created_at(self) -> float | None:
         return self.record.get("created_at")
-
-    @property
-    def welcome(self) -> str:
-        return self.record.get("welcome") or ""
-
-    @property
-    def instructions(self) -> str:
-        return self.record.get("instructions") or ""
 
     @property
     def settings(self) -> dict:
@@ -428,11 +418,10 @@ class Project:
 
     # ------------------------------------------------------------------ record
 
-    def save(self, *, welcome: str | None = None, instructions: str | None = None, settings: dict | None = None) -> None:
-        """Change the project's texts or settings."""
+    def save(self, *, settings: dict) -> None:
         from agentop.core import projects
 
-        self.record = projects.save(self.name, welcome=welcome, instructions=instructions, settings=settings)
+        self.record = projects.save(self.name, settings=settings)
 
     def close(self) -> None:
         """Drop the project's record, keeping its folder. Refuses while its sessions run."""

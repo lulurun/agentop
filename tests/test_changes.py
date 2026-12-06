@@ -232,7 +232,7 @@ def test_a_project_folder_work_dir_hides_its_records(tmp_path, monkeypatch):
     from agentop.service.v3.common.plugins import PluginAPI
 
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path / "home"))
-    folder = Projects.create("alpha", owner="projects").dir
+    folder = Projects.create("alpha", owner="plugin").dir
     (folder / "notes.md").write_text("hi")
     assert PluginAPI.inside(folder, "notes.md") == (folder / "notes.md").resolve()
     with pytest.raises(files.OutsideRoot):

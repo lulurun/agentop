@@ -1,10 +1,12 @@
 """The CLI and the API's /core routes are the same operations: `agentop … --json` prints what the route answers."""
 
 import json
+import sys
 
 import pytest
 from fastapi.testclient import TestClient
 
+from agentop.cli import main
 from agentop.core import Projects
 from agentop.api import create_app
 from agentop.service.v3.common.instance import Config, Identity
@@ -12,7 +14,23 @@ from agentop.service.v3.common.plugins import PluginHost
 from tests.conftest import signed_in
 from tests.test_plugins import AUTH, TOKEN, QuietStream
 from tests.test_projects import wait_for_screen
-from tests.test_track import ag
+
+
+def ag(capsys, *argv, code=0):
+    """Run `agentop …` in-process; returns (stdout, stderr) and checks the exit code."""
+    old = sys.argv
+    sys.argv = ["agentop", *argv]
+    try:
+        main()
+        got = 0
+    except SystemExit as exc:
+        got = exc.code or 0
+    finally:
+        sys.argv = old
+    out, err = capsys.readouterr()
+    assert got == code, (out, err)
+    return out, err
+
 
 
 @pytest.fixture
@@ -52,10 +70,10 @@ def test_projects_are_listed_shown_created_and_closed_the_same_way(api, capsys):
 
 
 def test_a_plugins_project_is_closed_and_made_again_by_its_plugin(api, capsys):
-    Projects.create("alpha", owner="projects").close()
+    Projects.create("alpha", owner="dialogue").close()
     refused = api("POST", "/projects", json={"name": "alpha"})
-    assert refused.status_code == 400 and "agentop coordinator create alpha" in refused.json()["detail"]["message"]
-    Projects.create("relay", owner="project-relay")
+    assert refused.status_code == 400 and "the dialogue plugin's project" in refused.json()["detail"]["message"]
+    Projects.create("relay", owner="relay")
     assert api("POST", "/projects/relay/close").status_code == 400
     ag(capsys, "project", "close", "relay", code=1)
 

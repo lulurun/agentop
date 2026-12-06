@@ -16,13 +16,10 @@ from pathlib import Path
 from agentop.core import records
 from agentop.core.models import Project, ProjectNotFound, ProjectState
 from agentop.jsonfile import move_aside, write_json_atomic
-from agentop.results import OpsError
 from agentop.paths import projects_dir
 
 DEFAULT = "default"
 CORE = "core"
-COORDINATOR = "Coordinator"
-RELAY = "project-relay"
 META_DIR = ".project"
 CODE_DIR = "code"
 LAYOUT_FILE = "layout.json"
@@ -89,7 +86,7 @@ def list_projects(owner: str | None = None) -> list[dict]:
 
 
 def list_closed(owner: str) -> list[dict]:
-    """Closed projects belonging to an owner, including folders from before close records."""
+    """Closed projects belonging to an owner."""
     root = projects_dir()
     if not root.is_dir():
         return []
@@ -102,12 +99,7 @@ def list_closed(owner: str) -> list[dict]:
             record = json.loads((meta_dir(name) / "closed.json").read_text())
         except (OSError, ValueError):
             record = None
-        if not isinstance(record, dict):
-            # Older Projects releases removed metadata; their skill identifies the owner.
-            if not (directory / "COORDINATOR_SKILL.md").is_file() or (meta_dir(name) / "relay.json").exists():
-                continue
-            record = {"owner": "projects", "created_at": None}
-        if record.get("owner") == owner:
+        if isinstance(record, dict) and record.get("owner") == owner:
             found.append({**record, "name": name, "folder": str(directory)})
     return sorted(found, key=lambda p: p["name"])
 
@@ -125,8 +117,7 @@ def locked():
         os.close(fd)
 
 
-def create(name: str, owner: str, welcome: str = "", instructions: str = "", *,
-           fresh: bool = False, settings: dict | None = None) -> dict:
+def create(name: str, owner: str, *, fresh: bool = False, settings: dict | None = None) -> dict:
     """Make the folder and its record, or the record only on a closed project's kept folder. Raises ProjectError."""
     if not is_valid_name(name):
         raise ProjectError("A project's name is 1-96 lowercase letters, digits, '-' or '_', starting with a letter or digit")
@@ -140,38 +131,21 @@ def create(name: str, owner: str, welcome: str = "", instructions: str = "", *,
                 raise ProjectError(f"There is already a folder for {name}") from None
         meta_dir(name).mkdir(parents=True, exist_ok=True)
         (folder(name) / CODE_DIR).mkdir(exist_ok=True)
-        record = {"owner": owner, "created_at": time.time(), "welcome": welcome, "instructions": instructions}
+        record = {"owner": owner, "created_at": time.time()}
         if settings is not None:
             record["settings"] = settings
         write_json_atomic(_meta_path(name), record)
         return get(name)
 
 
-def adopt(name: str, owner: str, welcome: str = "", instructions: str = "") -> dict:
+def adopt(name: str, owner: str) -> dict:
     """Make an existing folder a project, as when a plugin's older data moves in. Leaves its files alone."""
     if not exists(name):
         meta_dir(name).mkdir(parents=True, exist_ok=True)
-        record = {"owner": owner, "created_at": folder(name).stat().st_mtime, "welcome": welcome, "instructions": instructions}
+        record = {"owner": owner, "created_at": folder(name).stat().st_mtime}
         write_json_atomic(_meta_path(name), record)
     (folder(name) / CODE_DIR).mkdir(exist_ok=True)
     return get(name)
-
-
-def fill_in(name: str, welcome: str, instructions: str) -> dict:
-    """Give a project its owner's texts where it has none, as one adopted before it had them."""
-    found = get(name)
-    if found is None:
-        raise ProjectError(f"No project called {name}")
-    record = json.loads(_meta_path(name).read_text())
-    if not record.get("welcome") and not record.get("instructions"):
-        record.update(welcome=welcome, instructions=instructions)
-        write_json_atomic(_meta_path(name), record)
-    return get(name)
-
-
-def has_coordinator(name: str, record: dict | None = None) -> bool:
-    """Whether the project uses the legacy Coordinator."""
-    return name != DEFAULT and (record if record is not None else get(name) or {}).get("owner") != RELAY
 
 
 def ensure_default() -> dict:
@@ -179,13 +153,11 @@ def ensure_default() -> dict:
     return found or create(DEFAULT, CORE)
 
 
-def save(name: str, *, welcome: str | None = None, instructions: str | None = None, settings: dict | None = None) -> dict:
-    """Change a project's texts or settings, and return its record."""
+def save(name: str, *, settings: dict) -> dict:
+    """Change a project's settings, and return its record."""
     with locked():
         record = json.loads(_meta_path(name).read_text())
-        for key, value in (("welcome", welcome), ("instructions", instructions), ("settings", settings)):
-            if value is not None:
-                record[key] = value
+        record["settings"] = settings
         write_json_atomic(_meta_path(name), record)
     return get(name)
 
@@ -277,10 +249,10 @@ class Projects:
         return found
 
     @staticmethod
-    def create(name: str, *, owner: str = CORE, welcome: str = "", instructions: str = "",
+    def create(name: str, *, owner: str = CORE,
                settings: dict | None = None, fresh: bool = False) -> Project:
         """Make the project's folder and record, or the record only on a closed project's kept folder. Raises ProjectError."""
-        return Project(name, create(name, owner, welcome, instructions, fresh=fresh, settings=settings))
+        return Project(name, create(name, owner, fresh=fresh, settings=settings))
 
     @staticmethod
     def default() -> Project:

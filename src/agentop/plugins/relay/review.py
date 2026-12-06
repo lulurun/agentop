@@ -1,12 +1,9 @@
-"""`agentop coordinator review`: how well the Coordinator pursued, measured from the project's event log, as a report for it and the owner."""
+"""How well Fox pursued, measured from the project's event log, as a report for Fox and the owner."""
 
 from __future__ import annotations
 
 import statistics
 import time
-from pathlib import Path
-
-from agentop import projects
 
 from . import pursuit
 
@@ -72,13 +69,11 @@ def measure(project: str, since: float, now: float | None = None) -> dict:
         "report_minutes": round(statistics.median(report_minutes), 1) if report_minutes else None,
         "blocked_reports": sum(1 for e in window if e["kind"] == "task.report" and e.get("blocked")),
         "quiet": sum(1 for e in window if e["kind"] == "task.quiet"),
-        "untracked": [e["session"] for e in window if e["kind"] == "start.untracked"],
         "open": [t["id"] for t in tasks if t["status"] == "open"],
         "stale": [t["id"] for t in stale],
         "owner_asks": [e for e in yields if e.get("type") == "owner"],
         "blocks": [e for e in yields if e.get("type") == "blocked"],
         "closed_tasks": closed,
-        "state_problems": pursuit.problems(project),
     }
 
 
@@ -96,18 +91,13 @@ def findings(m: dict) -> list[tuple[str, str, str]]:
         found.append(("medium", f"Only {_pct(m['first_round_rate'])} of accepted tasks passed in round 1",
                       "Briefs are under-specified: sharpen the goal, criteria and what to verify before starting."))
     if m["failed"]:
-        found.append(("medium", f"{m['failed']} tasks failed", "Note in the plan why (agentop coordinator note), and whether the split or the tool choice was wrong."))
+        found.append(("medium", f"{m['failed']} tasks failed", "Note in the plan why (agentop relay note), and whether the split or the tool choice was wrong."))
     if m["quiet"]:
         found.append(("medium", f"{m['quiet']} times a session went quiet without reporting",
                       "Check its screen sooner (permission prompts, questions); say in briefs when to report blocked."))
     if m["stale"]:
         found.append(("medium", f"Tasks waiting over 2 hours for a report: {', '.join(m['stale'])}",
                       "Look at those sessions now; fail and replan if they are stuck."))
-    if m["untracked"]:
-        found.append(("low", f"Sessions started outside agentop coordinator task: {', '.join(m['untracked'])}",
-                      "Start delegated work with agentop coordinator task start so it has criteria, an artifact and rounds."))
-    for problem in m["state_problems"]:
-        found.append(("medium", problem, "The track is what a fresh context reads first; keep it current."))
     order = {"high": 0, "medium": 1, "low": 2}
     return sorted(found, key=lambda f: order[f[0]])
 
@@ -124,11 +114,11 @@ def _trend(m: dict, before: dict | None) -> list[str]:
 def render(project: str, m: dict, found: list, before: dict | None) -> str:
     y = m["yields"]
     lines = [
-        f"# Coordinator review of {project}, {_when(m['until'])}",
+        f"# Fox review of {project}, {_when(m['until'])}",
         "",
         f"Window: {_when(m['since']) if m['since'] else 'the start'} to {_when(m['until'])}.",
         "",
-        "This measures pursuit (did the Coordinator keep choosing and taking useful next actions), not how good the results are.",
+        "This measures pursuit (did Fox keep choosing and taking useful next actions), not how good the results are.",
         "",
         "## Numbers",
         "",
@@ -163,7 +153,7 @@ def render(project: str, m: dict, found: list, before: dict | None) -> str:
     ] or ["- None."]
     lines += [
         "",
-        "## Coordinator's reflection",
+        "## Fox's reflection",
         "",
         pursuit.REFLECTION_PLACEHOLDER,
         "",
@@ -178,21 +168,12 @@ def render(project: str, m: dict, found: list, before: dict | None) -> str:
     return "\n".join(lines)
 
 
-def run(project: str, since: float | None = None, write: bool = True) -> tuple[str, Path | None, dict]:
-    """Measure, render, and (with write) save the report and log the review. Returns (text, path, numbers)."""
+def run(project: str, since: float | None = None) -> tuple[str, dict]:
+    """Measure and render the report. Returns (text, numbers)."""
     previous = [e for e in pursuit.events(project) if e["kind"] == "review"]
     before = previous[-1].get("metrics") if previous else None
     if since is None:
         since = previous[-1]["at"] if previous else 0.0
     m = measure(project, since)
     found = findings(m)
-    text = render(project, m, found, before)
-    path = None
-    if write:
-        folder = projects.folder(project) / pursuit.REVIEWS_DIR
-        folder.mkdir(exist_ok=True)
-        path = folder / f"{time.strftime('%Y-%m-%d-%H%M%S', time.localtime(m['until']))}.md"
-        path.write_text(text)
-        keep = ("stops", "owner_rate", "first_round_rate", "accepted", "failed")
-        pursuit.log(project, "review", path=str(path), findings=len(found), metrics={k: m[k] for k in keep})
-    return text, path, m
+    return render(project, m, found, before), m
