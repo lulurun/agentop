@@ -201,7 +201,7 @@ def test_data_dir_is_set_before_plugin_registration(tmp_path):
         flags = {"p-paths": {"enabled": root != inherited}}
         (root / "state" / "plugins.json").write_text(json.dumps(flags))
         (root / "config.toml").write_text(f'name = "{root.name}"')
-        (root / "cli_models.json").write_text(json.dumps({"version": 1, "tools": {}, "root": root.name}))
+        (root / "harness_catalogue.json").write_text(json.dumps({"version": 1, "tools": {}, "root": root.name}))
 
     plugins = tmp_path / "plugins"
     plugin(plugins, "p-paths", """
@@ -217,7 +217,7 @@ def test_data_dir_is_set_before_plugin_registration(tmp_path):
 
         def probe(args):
             child = subprocess.run(
-                [sys.executable, "-m", "agentop.cli", "cli-models", "list", "--json"],
+                [sys.executable, "-m", "agentop.cli", "harnesses", "list", "--json"],
                 cwd=ROOT.parent.parent, capture_output=True, text=True, check=True,
             )
             print(json.dumps([str(ROOT), NAME, json.loads(child.stdout)["root"], args.data_dir]))

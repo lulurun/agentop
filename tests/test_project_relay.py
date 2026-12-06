@@ -12,6 +12,7 @@ from threading import local as thread_local
 from types import SimpleNamespace
 
 import pytest
+from tests.conftest import catalogue_from_path
 from test_request_usage import claude_message, codex_count
 
 from agentop import harnesses, cli, coordinator, ops, paths, projects
@@ -116,6 +117,7 @@ def local(tmp_path, monkeypatch, capsys):
             binary.write_text("#!/bin/sh\nexit 99\n")
             binary.chmod(0o755)
     monkeypatch.setattr(harnesses, "AGENTS", agents)
+    catalogue_from_path(agents)
 
     def signal(name, event, **fields):
         path = signals.event_path(name)
@@ -1360,6 +1362,7 @@ def install_fake_antigravity(local):
     binary = local.root / 'bin' / 'missing-antigravity-relay-test'
     binary.write_text('#!/bin/sh\nexit 99\n')
     binary.chmod(0o755)
+    catalogue_from_path()
 
 
 @pytest.mark.parametrize('tool', ['codex', 'claude', 'antigravity'])

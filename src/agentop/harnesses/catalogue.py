@@ -1,6 +1,6 @@
-"""Which agent CLIs are installed and the models each says it supports, kept in ~/.agentop/cli_models.json.
+"""The harness catalogue, ~/.agentop/harness_catalogue.json: which tools this host has, where, and the models each lists.
 
-docs/0_04_start.md section 4 says how each tool is asked; nothing here sends a prompt to a model.
+`agentop serve` makes it when there is none; `agentop harnesses refresh` asks again. docs/0_04_start.md section 4.
 """
 
 from __future__ import annotations
@@ -16,13 +16,14 @@ import signal
 import subprocess
 import threading
 import time
-from concurrent.futures import Future, ThreadPoolExecutor
-from concurrent.futures import TimeoutError as FutureTimeout
+from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
 from typing import Optional
 
 from agentop import harnesses, jsonfile, paths
+from agentop.results import OpsError
 from agentop.harnesses.base import TIERS, Harness, Model
 
 LOG = logging.getLogger(__name__)
@@ -30,22 +31,27 @@ LOG = logging.getLogger(__name__)
 VERSION = 1
 QUERY_TIMEOUT = 25.0
 VERSION_TIMEOUT = 10.0
-# How long a first read with no catalogue yet waits for the refresh it joins; the shell lookup alone may take 15s.
-FIRST_READ_WAIT = 45.0
+SHELL_TIMEOUT = 15.0
 OK, ERROR, MISSING, UNSUPPORTED = "ok", "error", "missing", "unsupported"
 
 _cache: tuple[Optional[tuple[str, int, int]], dict] = (None, {})
 _cache_lock = threading.Lock()
 _refreshing = threading.Lock()
-_shared: Optional[Future] = None
-_shared_lock = threading.Lock()
+# Prefixes each found program in the shell's output, which also holds whatever the user's rc files print.
+_FOUND = "__agentop_found__ "
 
 # What an error message may carry from a tool's output that is nobody else's business.
 _SECRET = re.compile(r"(?i)(bearer\s+\S+|sk-[a-z0-9_-]{8,}|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|[a-z0-9_\-]{32,})")
 
 
+class NotSetUp(OpsError):
+    def __init__(self):
+        super().__init__(f"agentop is not set up on this host: there is no {path().name}. "
+                         "Run `agentop serve` first, or `agentop harnesses refresh`.")
+
+
 def path() -> Path:
-    return paths.data_dir() / "cli_models.json"
+    return paths.data_dir() / "harness_catalogue.json"
 
 
 def redact(text: str, limit: int = 300) -> str:
@@ -56,7 +62,7 @@ def redact(text: str, limit: int = 300) -> str:
 
 
 def load() -> dict:
-    """The saved catalogue, {} when there is none; re-read only when the file changes."""
+    """The saved catalogue, {} when there is none; re-read only when the file changes, so reads are cheap."""
     global _cache
     target = path()
     try:
@@ -100,7 +106,7 @@ def models_for(name: str) -> tuple[Model, ...]:
 
 
 def describe(agent: Harness) -> dict:
-    """Where the tool's models in use come from, for the API and `agentop cli-models list`."""
+    """Where the tool's models in use come from, for the API and `agentop harnesses list`."""
     found = entry(agent.name)
     listed = bool(models_for(agent.name))
     return {
@@ -117,6 +123,41 @@ def describe(agent: Harness) -> dict:
 
 
 # ------------------------------------------------------------------ asking the tools
+
+
+def locate(agents: Iterable[Harness]) -> dict[str, str]:
+    """Where each tool's program is, by name, for the ones found.
+
+    Sessions are typed into the user's own shell, so that is where to look: the
+    service's PATH is often shorter (a systemd unit's is). A program found by either counts.
+    """
+    agents = list(agents)
+    binaries = {agent.binary for agent in agents}
+    found = {b: where for b in binaries if (where := shutil.which(b))}
+    # The shell's answer wins: it is the program a session would run.
+    found.update(_found_by_shell(binaries))
+    return {agent.name: found[agent.binary] for agent in agents if agent.binary in found}
+
+
+def _found_by_shell(binaries: Iterable[str]) -> dict[str, str]:
+    """The programs a login, interactive shell of the user's finds on its PATH, and where."""
+    shell = os.environ.get("SHELL") or "/bin/sh"
+    script = "; ".join(
+        f"p=$(command -v {shlex.quote(b)} 2>/dev/null) && echo {shlex.quote(_FOUND + b)} \"$p\""
+        for b in sorted(binaries)
+    )
+    try:
+        result = subprocess.run([shell, "-lic", script], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                errors="replace", timeout=SHELL_TIMEOUT, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    found = {}
+    for line in result.stdout.splitlines():
+        if line.startswith(_FOUND):
+            binary, _, where = line[len(_FOUND):].strip().partition(" ")
+            # An alias or a function prints its name, not a path: run it by name then.
+            found[binary] = where if where.startswith("/") else binary
+    return found
 
 
 def _shell_command(argv: list[str]) -> list[str]:
@@ -160,7 +201,7 @@ def run(cmd: list[str], stdin: Optional[str], timeout: float, cwd: Path) -> str:
 
 
 def _discover(agent: Harness, now: float, timeout: float) -> dict:
-    work = paths.state_dir() / "cli-models"
+    work = paths.state_dir() / "harness-catalogue"
     found = {"installed": True, "executable": agent.executable, "queried_at": now}
     try:
         version = run(_command(agent, ["--version"]), None, min(timeout, VERSION_TIMEOUT), work).strip().splitlines()
@@ -189,7 +230,10 @@ def refresh(agents: Optional[list[Harness]] = None, timeout: float = QUERY_TIMEO
     """Ask every tool again, now, and save the catalogue. Returns it. Never raises for a tool's failure."""
     agents = list(harnesses.AGENTS if agents is None else agents)
     with _refreshing:
-        present = {a.name for a in harnesses.installed(agents)}
+        present = locate(agents)
+        for agent in agents:
+            if agent.name in present:
+                agent.executable = present[agent.name]
         now = time.time()
         results: dict[str, dict] = {}
         asked = [a for a in agents if a.name in present]
@@ -202,7 +246,7 @@ def refresh(agents: Optional[list[Harness]] = None, timeout: float = QUERY_TIMEO
                 results[agent.name] = {"installed": False, "executable": None, "version": None, "queried_at": now,
                                        "status": MISSING, "source": None, "error": f"{agent.binary} is not on PATH",
                                        "models": []}
-        lock_path = path().with_name(".cli_models.lock")
+        lock_path = path().with_name(".harness_catalogue.lock")
         lock_path.parent.mkdir(parents=True, exist_ok=True)
         with lock_path.open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
@@ -216,46 +260,3 @@ def refresh(agents: Optional[list[Harness]] = None, timeout: float = QUERY_TIMEO
         if result["status"] == ERROR:
             LOG.warning("Could not list %s's models: %s", name, result["error"])
     return data
-
-
-def shared_refresh() -> Future:
-    """A refresh to wait on: the one in flight in this process, joined, or a new one in the background.
-
-    The service's start and each client's bootstrap ask this way, so they share one round of asking the tools.
-    `agentop cli-models refresh` calls refresh() and always asks anew.
-    """
-    global _shared
-    with _shared_lock:
-        if _shared is not None and not _shared.done():
-            return _shared
-        future: Future = Future()
-        _shared = future
-
-    def work():
-        try:
-            future.set_result(refresh())
-        except Exception as exc:
-            LOG.exception("Refreshing the CLI model catalogue failed")
-            future.set_exception(exc)
-
-    threading.Thread(target=work, name="cli-models-refresh", daemon=True).start()
-    return future
-
-
-def refresh_in_background() -> Future:
-    """Refresh without holding up the caller, as the service starts."""
-    return shared_refresh()
-
-
-def wait_shared(timeout: float) -> dict:
-    """Join or start the shared refresh and wait up to timeout; the saved catalogue either way."""
-    try:
-        return shared_refresh().result(timeout)
-    except (FutureTimeout, Exception):  # noqa: BLE001 - a slow or failed refresh leaves the last catalogue
-        return load()
-
-
-def ready(timeout: float = FIRST_READ_WAIT) -> dict:
-    """The catalogue for a read: at once when one is saved, else after the refresh it joins (bounded)."""
-    found = load()
-    return found if found else wait_shared(timeout)

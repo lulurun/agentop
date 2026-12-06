@@ -79,17 +79,34 @@ def no_real_model(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def private_cli_catalogue(tmp_path_factory, monkeypatch):
-    """No test reads or writes the machine's own ~/.agentop/cli_models.json, or waits on asking real tools.
+def private_harness_catalogue(tmp_path_factory, monkeypatch):
+    """No test reads or writes the machine's own ~/.agentop/harness_catalogue.json, or waits on asking real tools.
 
-    It starts saved and empty: tools list nothing, so the legacy `models` fall back to the builtin ones.
+    It starts with the shipped tools installed, as `agentop serve` would have found them, listing no models:
+    the legacy `models` fall back to the builtin ones.
     """
-    from agentop import cli_models
+    import json
 
-    target = tmp_path_factory.mktemp("cli-models") / "cli_models.json"
-    target.write_text('{"version": 1, "tools": {}}')
-    monkeypatch.setattr(cli_models, "path", lambda: target)
+    from agentop.harnesses import catalogue
+
+    target = tmp_path_factory.mktemp("harnesses") / "harness_catalogue.json"
+    target.write_text(json.dumps({"version": 1, "tools": {
+        name: {"tool": name, "installed": True, "status": "ok", "models": []} for name in ("claude", "codex", "antigravity")}}))
+    monkeypatch.setattr(catalogue, "path", lambda: target)
     return target
+
+
+def catalogue_from_path(agents=None):
+    """Save the harness catalogue as a refresh would find these tools on PATH, without asking them for models."""
+    import json
+
+    from agentop.harnesses import catalogue
+
+    agents = list(harnesses.AGENTS if agents is None else agents)
+    found = catalogue.locate(agents)
+    catalogue.path().write_text(json.dumps({"version": 1, "tools": {
+        a.name: {"tool": a.name, "installed": a.name in found, "executable": found.get(a.name), "status": "ok", "models": []}
+        for a in agents}}))
 
 
 @pytest.fixture
@@ -128,6 +145,7 @@ def kill_tmux_server(socket):
 def fake_agents(tmux_server, monkeypatch):
     agents = [FakeAgent(), BrokenAgent(), SlowAgent()]
     monkeypatch.setattr(harnesses, "AGENTS", agents)
+    catalogue_from_path(agents)
     return {a.name: a for a in agents}
 
 

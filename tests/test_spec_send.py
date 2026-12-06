@@ -21,7 +21,7 @@ TOOLS = ("claude", "codex", "antigravity")
 
 
 def collected(monkeypatch, outer, tools):
-    (outer / "cli_models.json").write_text(json.dumps({"tools": {t: {"installed": True} for t in tools}}))
+    (outer / "harness_catalogue.json").write_text(json.dumps({"tools": {t: {"installed": True} for t in tools}}))
     monkeypatch.setenv(support.OUTER_ENV, str(outer))
     found = []
     test_send_matrix.pytest_generate_tests(SimpleNamespace(parametrize=lambda names, params: found.extend(params)))

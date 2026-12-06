@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { PREFIX, wipe } from "./leftovers";
 
-// What the service's model discovery (cli_models) reads: Codex's `debug models` and Claude's initialize response.
+// What the service's harness catalogue reads: Codex's `debug models` and Claude's initialize response.
 const CODEX_MODELS = JSON.stringify({
   models: [
     { slug: "gpt-6-luna", display_name: "GPT-6-Luna", description: "Fastest and cheapest", priority: 3 },

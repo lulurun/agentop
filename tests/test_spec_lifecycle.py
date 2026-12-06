@@ -20,8 +20,8 @@ from agentop.harnesses import get_agent
 
 def catalogue(folder, tools):
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / "cli_models.json").write_text(json.dumps({"tools": tools}))
-    return folder / "cli_models.json"
+    (folder / "harness_catalogue.json").write_text(json.dumps({"tools": tools}))
+    return folder / "harness_catalogue.json"
 
 
 def collected(monkeypatch, outer):
@@ -45,7 +45,7 @@ def test_every_installed_entry_is_a_case_and_the_rest_are_not(tmp_path, monkeypa
 ])
 def test_an_unusable_catalogue_is_a_failing_case(tmp_path, monkeypatch, content, message):
     if content is not None:
-        (tmp_path / "cli_models.json").write_text(content)
+        (tmp_path / "harness_catalogue.json").write_text(content)
     [(case, (tool, problem))] = collected(monkeypatch, tmp_path)
     assert (case, tool) == ("no-catalogue", None) and message in problem
 

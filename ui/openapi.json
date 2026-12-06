@@ -2543,71 +2543,10 @@
         "summary": "Ticket"
       }
     },
-    "/conn/cli_models": {
-      "get": {
-        "description": "Each CLI with the models it lists; `refresh` asks the CLIs again first.",
-        "operationId": "cli_models_conn_cli_models_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "refresh",
-            "required": false,
-            "schema": {
-              "default": false,
-              "title": "Refresh",
-              "type": "boolean"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/StartTool"
-                  },
-                  "title": "Response Cli Models Conn Cli Models Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Cli Models"
-      }
-    },
-    "/conn/default_cli_models": {
+    "/conn/default_models": {
       "get": {
         "description": "The model each CLI starts with when none is named; null runs the CLI's own default.",
-        "operationId": "default_cli_models_conn_default_cli_models_get",
+        "operationId": "default_models_conn_default_models_get",
         "parameters": [
           {
             "in": "header",
@@ -2641,7 +2580,7 @@
                       }
                     ]
                   },
-                  "title": "Response Default Cli Models Conn Default Cli Models Get",
+                  "title": "Response Default Models Conn Default Models Get",
                   "type": "object"
                 }
               }
@@ -2659,11 +2598,11 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Default Cli Models"
+        "summary": "Default Models"
       },
       "post": {
         "description": "Merged per CLI: those not given keep theirs.",
-        "operationId": "set_default_cli_models_conn_default_cli_models_post",
+        "operationId": "set_default_models_conn_default_models_post",
         "parameters": [
           {
             "in": "header",
@@ -2718,7 +2657,7 @@
                       }
                     ]
                   },
-                  "title": "Response Set Default Cli Models Conn Default Cli Models Post",
+                  "title": "Response Set Default Models Conn Default Models Post",
                   "type": "object"
                 }
               }
@@ -2736,7 +2675,68 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Set Default Cli Models"
+        "summary": "Set Default Models"
+      }
+    },
+    "/conn/harnesses": {
+      "get": {
+        "description": "Each agent tool with the models it lists, from the harness catalogue; `refresh` asks the tools again first.",
+        "operationId": "harnesses_conn_harnesses_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/StartTool"
+                  },
+                  "title": "Response Harnesses Conn Harnesses Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Harnesses"
       }
     },
     "/conn/health": {

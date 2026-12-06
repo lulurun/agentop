@@ -8,7 +8,8 @@ import uuid
 from contextlib import contextmanager
 from dataclasses import asdict
 
-from agentop import harnesses, cli_models, jsonfile, ops, paths, projects, starting
+from agentop import harnesses, jsonfile, ops, paths, projects, starting
+from agentop.harnesses import catalogue
 from agentop.core import records as registry
 from agentop.plugin_manifest import read_flags
 from agentop.results import OpsError
@@ -31,12 +32,11 @@ def enabled() -> bool:
 def catalog(include_absent: bool) -> list[dict]:
     installed = [agent.name for agent in harnesses.installed()]
     quota = starting.quotas(installed)
-    cli_models.ready()
     return [
         {"tool": agent.name, "installed": agent.name in installed,
          "models": [asdict(model) for model in agent.listed_models()] or
                    [{"id": None, "label": "Configured default", "tier": None}],
-         "quota": quota.get(agent.name), "discovery": cli_models.describe(agent)}
+         "quota": quota.get(agent.name), "discovery": catalogue.describe(agent)}
         for agent in harnesses.AGENTS if include_absent or agent.name in installed
     ]
 

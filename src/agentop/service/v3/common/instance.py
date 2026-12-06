@@ -165,22 +165,20 @@ class Identity:
 class Instance:
     """The running service: its config and identity, when and from what it started, and the tools on its host."""
 
-    def __init__(self, config: Config, identity: Identity, *, identity_file: Path | None = None, tools: list[str] | None = None):
+    def __init__(self, config: Config, identity: Identity, *, identity_file: Path | None = None):
         self.config = config
         self._identity = identity
         # Set when the identity came from service.json: a token rotated by the CLI then works at once, and the old one stops.
         self._identity_file = identity_file
         self._identity_mtime: int | None = None
-        # The tools found on this host at start (host.prepare); None in tests, then found on first ask.
-        self._tools = tools
         self.started_at = time.time()
         self._started: dict[str, str | None] = {}
 
     @classmethod
-    def load(cls, config: Config | None = None, tools: list[str] | None = None) -> Instance:
+    def load(cls, config: Config | None = None) -> Instance:
         """This host's service, from config.toml and service.json (created on first run)."""
         config = config or Config.load()
-        return cls(config, Identity.load_or_create(config.name), identity_file=Identity.path(), tools=tools)
+        return cls(config, Identity.load_or_create(config.name), identity_file=Identity.path())
 
     @property
     def identity(self) -> Identity:
@@ -252,11 +250,8 @@ class Instance:
         return current, {"stop": current.can_control, "restart": current.can_control, "update": updatable}
 
     async def installed_tools(self) -> list[str]:
-        """The tools found on this host, looked for once."""
-        if self._tools is None:
-            found = await asyncio.to_thread(harnesses.installed, harnesses.AGENTS)
-            self._tools = [agent.name for agent in found]
-        return self._tools
+        """The tools the harness catalogue found on this host."""
+        return [agent.name for agent in await asyncio.to_thread(harnesses.installed)]
 
     async def tools(self) -> list[dict]:
         installed = await self.installed_tools()

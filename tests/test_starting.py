@@ -17,13 +17,13 @@ ORDER = ["codex", "claude", "antigravity"]
 
 
 @pytest.fixture(autouse=True)
-def listed(private_cli_catalogue):
+def listed(private_harness_catalogue):
     """Each tool lists what its builtin roster holds: Sessions offers only listed models."""
     tools = {agent.name: {"status": "ok", "models": [{"id": m.id, "label": m.label, "tier": m.tier}
                                                      for m in agent.builtin_models]}
              for agent in (ClaudeHarness(), CodexHarness(), AntigravityHarness())}
-    private_cli_catalogue.write_text(json.dumps({"version": 1, "tools": tools}))
-    return private_cli_catalogue
+    private_harness_catalogue.write_text(json.dumps({"version": 1, "tools": tools}))
+    return private_harness_catalogue
 
 
 @pytest.fixture

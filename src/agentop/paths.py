@@ -2,16 +2,16 @@
 
 Everything agentop writes lives under one folder, ~/.agentop:
 
-    config.toml        settings you edit
-    cli_models.json    the models each installed agent CLI lists (cli_models.py)
-    service.json       this service's name and token (mode 0600)
-    state/             what agentop rewrites as it runs: the sessions lock,
-                       plugins.json, update-status.json, update.pid
-    projects/<name>/   each project's folder; .project/ in it holds
-                       project.json and its sessions.json
-    logs/              serve.log, update.log
-    plugins/<id>/      each plugin's own files: store.json from `api.store`,
-                       and anything else under `api.data_dir`
+    config.toml             settings you edit
+    harness_catalogue.json  the agent tools on this host and their models (harnesses/catalogue.py)
+    service.json            this service's name and token (mode 0600)
+    state/                  what agentop rewrites as it runs: the sessions lock,
+                            plugins.json, update-status.json, update.pid
+    projects/<name>/        each project's folder; .project/ in it holds
+                            project.json and its sessions.json
+    logs/                   serve.log, update.log
+    plugins/<id>/           each plugin's own files: store.json from `api.store`,
+                            and anything else under `api.data_dir`
 
 New kinds of files go in one of these, not at the top.
 """

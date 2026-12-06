@@ -18,8 +18,8 @@ agentop open                         # opens the app, signed in
 
 As it starts, `agentop serve` checks the host:
 
-- It looks for each agent tool's program (`claude`, `codex`, `agy`) on the PATH of the user's login shell, where sessions run, and on its own. It refuses to start when it finds none. Sessions starts sessions only with the tools it found; restart the service after installing another.
-- In the background, it asks each tool found which models it supports and saves them in `~/.agentop/cli_models.json` (`agentop cli-models refresh` does it by hand; [0_04_start.md 4.1](0_04_start.md#41-the-catalogue)).
+- The first time, before it listens, it makes the harness catalogue, `~/.agentop/harness_catalogue.json`: it looks for each agent tool's program (`claude`, `codex`, `agy`) on the PATH of the user's login shell, where sessions run, and on its own, and asks each one found which models it supports ([0_04_start.md 4.1](0_04_start.md#41-the-catalogue)). Later starts read the saved one. After installing or updating a tool, run `agentop harnesses refresh`.
+- It refuses to start when the catalogue has no tool. Sessions starts sessions only with the tools it lists.
 - It installs or updates agentop's skills ([src/agentop/skills/](../src/agentop/skills/README.md)) for each tool found that takes them: Claude Code in `~/.claude/skills/`, and Codex in `~/.codex/skills/`.
 
 ## A devhost, behind a proxy host
@@ -108,7 +108,7 @@ follows `update_from` in `config.toml` (or `agentop serve --update-from`): `main
 default, fast-forwards the `main` branch and needs the checkout on it; `release` checks
 out the newest `vX.Y.Z` tag, only when it is newer. It writes
 progress to `~/.agentop/state/update-status.json` and detail to `~/.agentop/logs/update.log`.
-After installing it refreshes the CLI model catalogue (`agentop cli-models refresh`); a
+After installing it refreshes the harness catalogue (`agentop harnesses refresh`); a
 failure there is logged and doesn't fail the update.
 If the new version fails to install or start, it resets to the previous commit and
 says so. If a service

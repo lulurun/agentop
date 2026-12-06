@@ -36,7 +36,8 @@ agentop has two parts: the core, which detects and manages agent sessions and se
 ```
 src/agentop/
   cli.py                 CLI entry point (the `agentop` command)
-  harnesses/             One module per agent tool: everything that differs between tools
+  harnesses/             One module per agent tool: everything that differs between tools; catalogue.py, which tools
+                         this host has and the models each lists, in ~/.agentop/harness_catalogue.json (docs/0_04_start.md 4.1)
   core/                  The sessions' core (docs/0_02_core.md): agents in tmux, their status and records. Only its
                          interface, agentop.core (api.py), is for the rest of agentop
     api.py               start, stop, clear, send, get, list, history_list, update, on; Agent, PastSession, Status
@@ -54,7 +55,6 @@ src/agentop/
     tmux.py              tmux subprocess wrappers
   oneshot.py             Runs a tool's one-shot command (ask), with no tmux
   starting.py            Sessions' start from a prompt: the probe, routing to a tool and model, tidying, its record (docs/0_04_start.md)
-  cli_models.py          Which agent CLIs are installed and the models each lists, in ~/.agentop/cli_models.json (docs/0_04_start.md 4.1)
   files.py               A session folder's files and git changes
   ops.py                 Operations the CLI and the service share, each a few core and projects calls, with their policy
   results.py             What ops returns (StartResult, StopResult, Sent, SavedSession), and OpsError
@@ -67,14 +67,14 @@ src/agentop/
   plugin_cli.py          Plugin commands for the CLI
   api.py                 The service's FastAPI app: /api/v3, plugin routes, the web app; serve (`agentop serve`)
   service/v3/            /api/v3, one folder per area as its paths are, each with its routes.py; and
-                         tool_setup.py (agent tools and their skills at start), service_control.py (stop, restart),
+                         service_control.py (stop, restart),
                          self_update.py (runs scripts/self-update.sh), openapi_export.py (prints /api/v3's schema)
     common/              What the areas share: Context and its dependencies, models, the service's own facts, socket close codes
     auth/                /auth, sign in with the service token; /auth/ticket, a socket's one-use ticket
     core/                /core: the core operations, the CLI's; the sockets /core/events and /core/sessions/{id}/terminal (sockets.py, terminal.py)
     plugin/              /plugin/list, /plugin/{id}/enable, /disable; a plugin's own /plugin/{id}/… is its plugins/{id}/routes.py
     ops/                 /ops/update, /ops/restart, /ops/stop, /ops/signout
-    conn/                /conn/health (no token), /conn/info, /conn/cli_models, /conn/default_cli_models
+    conn/                /conn/health (no token), /conn/info, /conn/harnesses, /conn/default_models
   plugins/               attention/, changes/, dialogue/, email_code/, files/, input/, memory/, projects/, viewer/, ...: one folder per plugin
 ui/                      The app: React and TypeScript, built by Vite; ui/src/plugins/ holds plugin UIs
 webdist/                 The built app (ui/, by scripts/build-ui.sh), served at / (not committed)
@@ -117,7 +117,7 @@ The interface, with the default for each thing that differs:
 | Saved sessions | `get_saved_sessions()`, `delete_session()` |
 | What it's doing | `get_session_meta()`: session ID, AI title, token usage, bridge URL, from one read of the tool's files |
 | One-shot prompts | `ask_cmd(system)`, `ask(prompt, system, cwd, model)`, `ask_model`: one prompt in, one answer out, no tools and no session saved; the Memory plugin's summaries, reception, the start probe. Claude (`claude --print`), Codex (`codex exec`) and Antigravity (`agy -p`, its conversation deleted after) have it |
-| Models and quota | `list_models(run)`, how the installed program says which models it supports without a prompt (Claude's `initialize` control request, `codex debug models`, `agy models`), and `configured_model()`; `listed_models()`, what it last listed (`cli_models`), the only models Sessions and Project Relay offer; `models`, that or else the `builtin_models` roster, what older callers' `--model` takes; `find_model()`/`model_id()` match a label, ID or alias ignoring case and punctuation; `quota()`, the tool's own record of its usage limits, or None (Codex's rollouts have one) |
+| Models and quota | `list_models(run)`, how the installed program says which models it supports without a prompt (Claude's `initialize` control request, `codex debug models`, `agy models`), and `configured_model()`; `listed_models()`, what it last listed (the catalogue), the only models Sessions and Project Relay offer; `models`, that or else the `builtin_models` roster, what older callers' `--model` takes; `find_model()`/`model_id()` match a label, ID or alias ignoring case and punctuation; `quota()`, the tool's own record of its usage limits, or None (Codex's rollouts have one) |
 | Its transcripts | `transcripts_root()` (the tool's own folder), `archive_files(root)` (what the Memory archive copies), `transcript_files(session_id, root)` (one session's files), `conversation_reader(path)` (how to read one as prompts and replies), `side_conversation(path)` (a subagent's, left out of History's message counts), `token_usage(path)` (the tokens one file records), `searchable(relative)` (whether it goes in the Memory search table) |
 
 ### 2.2 The tools
@@ -128,11 +128,11 @@ The interface, with the default for each thing that differs:
 | `codex.py` | `CodexHarness` | Thread by PID from `~/.codex/logs_2.sqlite`, title from `state_5.sqlite`, tokens from the rollout; pre-trusts the folder. Bracketed paste and a settle delay; `boot_seconds = 20`. Archives `sessions/` and `archived_sessions/`, `.jsonl.zst` included |
 | `antigravity.py` | `AntigravityHarness` | Title from its CLI log; bracketed paste; `idle_seconds = 15`. Transcripts in `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`. Conversations from before the rename to Antigravity are only in its binary `conversations/` store, and are not read |
 
-`harnesses/__init__.py` exports `AGENTS`, `get_agent(name)`, `names()` (the CLI's `--tool` choices), `DEFAULT`, the tool used when none is named, and `installed()`, the tools whose program is on the PATH of the user's login shell (where sessions are typed) or of the service.
+`harnesses/__init__.py` exports `AGENTS`, `get_agent(name)`, `names()` (the CLI's `--tool` choices), `DEFAULT`, the tool used when none is named, `installed()`, the tools the harness catalogue found (`catalogue.py`: on the PATH of the user's login shell, where sessions are typed, or of the service), and `prepare()`.
 
-### 2.3 Getting the host ready (`service/v3/tool_setup.py`, `skills/`)
+### 2.3 Getting the host ready (`harnesses.prepare()`, `skills/`)
 
-`agentop serve` calls `host.prepare()` before it listens. It finds the installed tools, and stops with an error when there are none. For each one with a `skills_dir()` (Claude Code and Codex) it installs or updates the skills that ship in `src/agentop/skills/`: each is copied with a `.agentop` marker file, and a copy with the marker is replaced when the skill changes. A folder or link of the user's own with the same name is left alone and logged; a broken link, such as one to where the repo used to keep the skills, is replaced. The installed tools' names go to `GET /api/v3/conn/cli_models` (`installed`), and the start buffer chooses only among those.
+`agentop serve` makes the harness catalogue before it listens when there is none, then calls `harnesses.prepare()`. It reads the installed tools from the catalogue, and stops with an error when there are none. For each one with a `skills_dir()` (Claude Code and Codex) it installs or updates the skills that ship in `src/agentop/skills/`: each is copied with a `.agentop` marker file, and a copy with the marker is replaced when the skill changes. A folder or link of the user's own with the same name is left alone and logged; a broken link, such as one to where the repo used to keep the skills, is replaced. The installed tools' names go to `GET /api/v3/conn/harnesses` (`installed`), and the start buffer chooses only among those.
 
 ### 2.4 Lifecycle signals (`core/hooks.py`)
 

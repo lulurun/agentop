@@ -373,21 +373,21 @@ def cmd_project_close(args):
 # ---------------------------------------------------------------------------
 
 
-def cmd_cli_models(args):
-    from agentop import cli_models
+def cmd_harnesses(args):
+    from agentop.harnesses import catalogue
 
-    if args.cli_models_command == "refresh":
-        data = cli_models.refresh(timeout=args.timeout)
+    if args.harnesses_command == "refresh":
+        data = catalogue.refresh(timeout=args.timeout)
     else:
-        data = cli_models.load()
+        data = catalogue.load()
     if args.json:
         print(json.dumps(data, indent=2))
         return
     tools = data.get("tools") or {}
     if not tools:
-        print("No catalogue yet: run agentop cli-models refresh")
+        print("No harness catalogue yet: run agentop serve, or agentop harnesses refresh")
         return
-    print(f"{cli_models.path()}, refreshed {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(data.get('refreshed_at') or 0))}")
+    print(f"{catalogue.path()}, refreshed {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(data.get('refreshed_at') or 0))}")
     for name, found in tools.items():
         head = f"{name}: {found.get('status')}"
         if found.get("version"):
@@ -404,7 +404,7 @@ def cmd_cli_models(args):
         for model in found.get("models") or []:
             aliases = f" (also {', '.join(model['aliases'])})" if model.get("aliases") else ""
             print(f"  {model['id']:32} {model['tier']:9} {model['label']}{aliases}")
-    if args.cli_models_command == "refresh" and any(f.get("status") == cli_models.ERROR for f in tools.values()):
+    if args.harnesses_command == "refresh" and any(f.get("status") == catalogue.ERROR for f in tools.values()):
         sys.exit(1)
 
 
@@ -818,14 +818,14 @@ def main():
     p_pclose.add_argument("name")
     p_pclose.add_argument("--json", action="store_true")
 
-    # cli-models
-    p_cli_models = sub.add_parser("cli-models", help="The installed agent CLIs and the models each one lists")
-    cli_models_sub = p_cli_models.add_subparsers(dest="cli_models_command", metavar="<subcommand>")
-    p_cm_refresh = cli_models_sub.add_parser("refresh", help="Ask each installed CLI for its models now, and save them")
-    p_cm_refresh.add_argument("--timeout", type=float, default=25.0, help="Seconds to wait for each CLI (default: 25)")
-    p_cm_refresh.add_argument("--json", action="store_true")
-    p_cm_list = cli_models_sub.add_parser("list", help="Show the saved catalogue, without asking the CLIs")
-    p_cm_list.add_argument("--json", action="store_true")
+    # harnesses
+    p_harnesses = sub.add_parser("harnesses", help="The harness catalogue: the agent tools on this host and the models each lists")
+    harnesses_sub = p_harnesses.add_subparsers(dest="harnesses_command", metavar="<subcommand>")
+    p_h_refresh = harnesses_sub.add_parser("refresh", help="Find the agent tools and ask each for its models now, and save them")
+    p_h_refresh.add_argument("--timeout", type=float, default=25.0, help="Seconds to wait for each tool (default: 25)")
+    p_h_refresh.add_argument("--json", action="store_true")
+    p_h_list = harnesses_sub.add_parser("list", help="Show the saved catalogue, without asking the tools")
+    p_h_list.add_argument("--json", action="store_true")
 
     # serve
     p_serve = sub.add_parser("serve", help="Run the service in the foreground")
@@ -921,11 +921,11 @@ def main():
         }[args.service_command](args)
         return
 
-    if args.command == "cli-models":
-        if not args.cli_models_command:
-            p_cli_models.print_help()
+    if args.command == "harnesses":
+        if not args.harnesses_command:
+            p_harnesses.print_help()
             sys.exit(0)
-        cmd_cli_models(args)
+        cmd_harnesses(args)
         return
 
     if args.command == "spec":

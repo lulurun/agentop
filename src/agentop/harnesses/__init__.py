@@ -1,19 +1,22 @@
-"""Each agent tool's harness, one module per tool and the one place for its differences; registered as the core's."""
+"""Each agent tool's harness, one module per tool and the one place for its differences; registered as the core's.
+
+Which are installed, and the models each lists, is the catalogue's (catalogue.py), which `agentop serve` fills first.
+"""
 
 from __future__ import annotations
 
-import os
-import shlex
-import shutil
-import subprocess
+import logging
 from collections.abc import Iterable
 from typing import Optional
 
+from agentop import skills
 from agentop.core import harness as core_harness
 from agentop.harnesses.antigravity import AntigravityHarness
 from agentop.harnesses.base import Harness
 from agentop.harnesses.claude import ClaudeHarness
 from agentop.harnesses.codex import CodexHarness
+
+LOG = logging.getLogger(__name__)
 
 # The tool used when none is named.
 DEFAULT = "claude"
@@ -27,6 +30,10 @@ AGENTS: list[Harness] = [
 core_harness.register(*AGENTS)
 
 
+class NoAgentTools(RuntimeError):
+    pass
+
+
 def get_agent(name: str) -> Optional[Harness]:
     """Return the registered agent with the given name, or None."""
     return next((a for a in AGENTS if a.name == name), None)
@@ -37,55 +44,43 @@ def names() -> list[str]:
     return [a.name for a in AGENTS]
 
 
-# Prefixes each found program in the shell's output, which also holds whatever
-# the user's rc files print.
-_FOUND = "__agentop_found__ "
-_SHELL_TIMEOUT = 15
-
-
 def installed(agents: Iterable[Harness] | None = None) -> list[Harness]:
-    """The tools whose program can be run on this host.
+    """The tools the catalogue found on this host, each with its `executable`. Raises catalogue.NotSetUp without one."""
+    from agentop.harnesses import catalogue
 
-    Sessions are typed into the user's own shell, so that is where to look: the
-    service's PATH is often shorter (a systemd unit's is). A program found by
-    either counts.
-
-    Each one found remembers where, in `executable`, for running it outside tmux.
-    """
-    agents = list(AGENTS if agents is None else agents)
-    binaries = {agent.binary for agent in agents}
-    found = {b: path for b in binaries if (path := shutil.which(b))}
-    # The shell's answer wins: it is the program a session would run.
-    found.update(_found_by_shell(binaries))
-    for agent in agents:
-        if agent.binary in found:
-            agent.executable = found[agent.binary]
-    return [agent for agent in agents if agent.binary in found]
-
-
-def _found_by_shell(binaries: Iterable[str]) -> dict[str, str]:
-    """The programs a login, interactive shell of the user's finds on its PATH, and where."""
-    shell = os.environ.get("SHELL") or "/bin/sh"
-    script = "; ".join(
-        f"p=$(command -v {shlex.quote(b)} 2>/dev/null) && echo {shlex.quote(_FOUND + b)} \"$p\""
-        for b in sorted(binaries)
-    )
-    try:
-        result = subprocess.run(
-            [shell, "-lic", script],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=_SHELL_TIMEOUT,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return {}
-    found = {}
-    for line in result.stdout.splitlines():
-        if line.startswith(_FOUND):
-            binary, _, path = line[len(_FOUND) :].strip().partition(" ")
-            # An alias or a function prints its name, not a path: run it by name then.
-            found[binary] = path if path.startswith("/") else binary
+    tools = catalogue.load().get("tools")
+    if tools is None:
+        raise catalogue.NotSetUp()
+    found = []
+    for agent in AGENTS if agents is None else agents:
+        entry = tools.get(agent.name)
+        if isinstance(entry, dict) and entry.get("installed"):
+            agent.executable = entry.get("executable") or agent.executable
+            found.append(agent)
     return found
+
+
+def prepare() -> list[Harness]:
+    """The installed tools, after installing or updating agentop's skills for each. Raises NoAgentTools for none."""
+    tools = installed()
+    if not tools:
+        wanted = ", ".join(f"{a.name} ({a.binary})" for a in AGENTS)
+        raise NoAgentTools(f"No agent tool found on this host's PATH. Install at least one of: {wanted}, "
+                           "then run `agentop harnesses refresh`.")
+    LOG.info("Agent tools: %s", ", ".join(a.name for a in tools))
+    for agent in tools:
+        root = agent.skills_dir()
+        if root is None:
+            continue
+        try:
+            results = skills.install(root)
+        except OSError as e:
+            # Sessions still work without the skills.
+            LOG.warning("Could not install skills for %s in %s: %s", agent.name, root, e)
+            continue
+        for r in results:
+            if r.action == skills.SKIPPED:
+                LOG.warning("Skill %s not installed for %s: %s is not agentop's copy", r.name, agent.name, r.path)
+            elif r.action in (skills.INSTALLED, skills.UPDATED):
+                LOG.info("Skill %s %s for %s in %s", r.name, r.action, agent.name, r.path)
+    return tools

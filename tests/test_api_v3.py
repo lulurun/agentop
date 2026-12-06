@@ -42,7 +42,7 @@ def client(tmp_path, work):
 
 
 def test_every_area_needs_a_client_token(client):
-    for path in ("/plugin/list", "/conn/info", "/conn/default_cli_models", "/ops/update", "/core/projects", "/plugin/files/list?session=one"):
+    for path in ("/plugin/list", "/conn/info", "/conn/default_models", "/ops/update", "/core/projects", "/plugin/files/list?session=one"):
         assert client.get(V3 + path).status_code == 401, path
     assert client.post(V3 + "/ops/signout").status_code == 401
 
@@ -73,19 +73,19 @@ def test_the_service_token_signs_a_client_in_and_signout_revokes_it(client):
     assert client.get(V3 + "/plugin/list", headers=AUTH).status_code == 200
 
 
-def test_conn_tells_the_host_and_keeps_default_cli_models(client, private_cli_catalogue):
-    private_cli_catalogue.write_text(json.dumps({"version": 1, "tools": {"claude": {"status": "ok", "models": [{"id": "claude-opus-5-5", "label": "Opus"}]}}}))
+def test_conn_tells_the_host_and_keeps_default_models(client, private_harness_catalogue):
+    private_harness_catalogue.write_text(json.dumps({"version": 1, "tools": {"claude": {"status": "ok", "models": [{"id": "claude-opus-5-5", "label": "Opus"}]}}}))
     info = client.get(V3 + "/conn/info", headers=AUTH).json()
     assert info["name"] == "test" and {t["name"] for t in info["tools"]} >= {"claude", "codex"}
-    assert {t["name"] for t in client.get(V3 + "/conn/cli_models", headers=AUTH).json()} >= {"claude", "codex"}
+    assert {t["name"] for t in client.get(V3 + "/conn/harnesses", headers=AUTH).json()} >= {"claude", "codex"}
 
-    defaults = client.get(V3 + "/conn/default_cli_models", headers=AUTH).json()
+    defaults = client.get(V3 + "/conn/default_models", headers=AUTH).json()
     assert defaults["claude"] is None
-    saved = client.post(V3 + "/conn/default_cli_models", json={"claude": "opus"}, headers=AUTH).json()
+    saved = client.post(V3 + "/conn/default_models", json={"claude": "opus"}, headers=AUTH).json()
     assert saved["claude"] == "claude-opus-5-5" and saved["codex"] is None
-    assert client.get(V3 + "/conn/default_cli_models", headers=AUTH).json() == saved
-    assert client.post(V3 + "/conn/default_cli_models", json={"nope": "x"}, headers=AUTH).status_code == 400
-    assert client.post(V3 + "/conn/default_cli_models", json={"claude": "nope"}, headers=AUTH).status_code == 400
+    assert client.get(V3 + "/conn/default_models", headers=AUTH).json() == saved
+    assert client.post(V3 + "/conn/default_models", json={"nope": "x"}, headers=AUTH).status_code == 400
+    assert client.post(V3 + "/conn/default_models", json={"claude": "nope"}, headers=AUTH).status_code == 400
 
 
 def test_the_core_is_served_under_v3_too(client):

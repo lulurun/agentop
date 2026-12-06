@@ -34,7 +34,7 @@ def installed_tools(path: Path) -> dict[str, dict]:
         if not isinstance(tools, dict) or not all(isinstance(v, dict) for v in tools.values()):
             raise TypeError("tools must map names to entries")
     except OSError as exc:
-        raise CatalogueError(f"Can't read {path}: {exc}. Run agentop cli-models refresh yourself first.") from exc
+        raise CatalogueError(f"Can't read {path}: {exc}. Run agentop harnesses refresh yourself first.") from exc
     except (ValueError, KeyError, TypeError) as exc:
         raise CatalogueError(f"Invalid CLI catalogue {path}: {type(exc).__name__}: {exc}") from exc
     found = {name: entry for name, entry in tools.items() if entry.get("installed") is True}

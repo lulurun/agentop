@@ -22,7 +22,7 @@ def pytest_generate_tests(metafunc):
         params = [pytest.param(None, "Run behavior specs through agentop spec.", id="no-catalogue")]
     else:
         try:
-            found = support.installed_tools(Path(outer) / "cli_models.json")
+            found = support.installed_tools(Path(outer) / "harness_catalogue.json")
             params = [pytest.param(name, None, id=name) for name in sorted(found)]
         except support.CatalogueError as exc:
             params = [pytest.param(None, str(exc), id="no-catalogue")]
@@ -38,8 +38,8 @@ def test_session_lifecycle(tool, problem, spec_workspace, agentop, tmp_path, mon
 
     data = spec_workspace / ".agentop"
     outer = Path(os.environ[support.OUTER_ENV])
-    entry = support.installed_tools(outer / "cli_models.json")[tool]
-    shutil.copyfile(outer / "cli_models.json", data / "cli_models.json")
+    entry = support.installed_tools(outer / "harness_catalogue.json")[tool]
+    shutil.copyfile(outer / "harness_catalogue.json", data / "harness_catalogue.json")
     # Without its own port, `send` would call the service on the default one.
     (data / "config.toml").write_text(f"port = {support.free_port()}\n")
 

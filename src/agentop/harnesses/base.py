@@ -112,7 +112,7 @@ class Harness(core.Harness):
         """Where the tool looks for the user's skills, or None when agentop installs none for it."""
         return None
 
-    # Used only until the tool's own list is in the catalogue (cli_models), or when it can't be asked.
+    # Used only until the tool's own list is in the catalogue, or when it can't be asked.
     builtin_models: tuple[Model, ...] = ()
     _models: Optional[tuple[Model, ...]] = None
 
@@ -122,12 +122,12 @@ class Harness(core.Harness):
         return self.listed_models() or self.builtin_models
 
     def listed_models(self) -> tuple[Model, ...]:
-        """Only the models the tool itself listed (cli_models): what Sessions and Project Relay offer."""
+        """Only the models the tool itself listed (the catalogue): what Sessions and Project Relay offer."""
         if self._models is not None:
             return self._models
-        from agentop import cli_models
+        from agentop.harnesses import catalogue
 
-        return cli_models.models_for(self.name)
+        return catalogue.models_for(self.name)
 
     @models.setter
     def models(self, value) -> None:

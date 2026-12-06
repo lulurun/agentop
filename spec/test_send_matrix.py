@@ -27,7 +27,7 @@ def pytest_generate_tests(metafunc):
     problem = "Run behavior specs through agentop spec."
     if outer:
         try:
-            found = support.installed_tools(Path(outer) / "cli_models.json")
+            found = support.installed_tools(Path(outer) / "harness_catalogue.json")
             problem = None if len(found) > 1 else "Fewer than two CLIs are marked installed: no pair to run."
         except support.CatalogueError as exc:
             problem = str(exc)
@@ -49,8 +49,8 @@ def test_send(source, target, case, problem, spec_workspace, agentop, tmp_path, 
 
     data = spec_workspace / ".agentop"
     outer = Path(os.environ[support.OUTER_ENV])
-    catalogue = support.installed_tools(outer / "cli_models.json")
-    shutil.copyfile(outer / "cli_models.json", data / "cli_models.json")
+    catalogue = support.installed_tools(outer / "harness_catalogue.json")
+    shutil.copyfile(outer / "harness_catalogue.json", data / "harness_catalogue.json")
     # Without its own port, `send` would call the service on the default one.
     (data / "config.toml").write_text(f"port = {support.free_port()}\n")
     assert os.environ.get(tmux.SOCKET_ENV) == "spec"

@@ -4,14 +4,14 @@ import json
 import os
 import stat
 import sys
-import threading
 import time
 from importlib import import_module
 from types import SimpleNamespace
 
 import pytest
 
-from agentop import harnesses, cli_models
+from agentop import harnesses
+from agentop.harnesses import catalogue
 from agentop.harnesses.antigravity import AntigravityHarness
 from agentop.harnesses.base import infer_tier
 from agentop.harnesses.claude import ClaudeHarness
@@ -71,8 +71,8 @@ printf 'gemini-9-low\\tGemini 9 (Low)\\ngemini-9-high\\tGemini 9 (High)\\ngemini
     return SimpleNamespace(bin=bin_dir, agents={a.name: a for a in agents}, stdin=stdin_log)
 
 
-def test_each_installed_tool_is_asked_and_the_catalogue_saved(tools, private_cli_catalogue):
-    data = cli_models.refresh()
+def test_each_installed_tool_is_asked_and_the_catalogue_saved(tools, private_harness_catalogue):
+    data = catalogue.refresh()
     claude, codex, agy = (data["tools"][n] for n in ("claude", "codex", "antigravity"))
     assert [claude["status"], codex["status"], agy["status"]] == ["ok"] * 3
     assert claude["source"] == "claude initialize control request" and claude["version"] == "9.9.9 (Claude Code)"
@@ -85,9 +85,9 @@ def test_each_installed_tool_is_asked_and_the_catalogue_saved(tools, private_cli
     assert [(m["id"], m["tier"]) for m in agy["models"]] == [("gemini-9-low", "light"), ("gemini-9-high", "standard"), ("gemini-9-xhigh", "complex")]
     # Only the initialize request went in, and nothing of the account came out.
     assert "initialize" in tools.stdin.read_text()
-    saved = private_cli_catalogue.read_text()
+    saved = private_harness_catalogue.read_text()
     assert "owner@example.com" not in saved and "sk-ant" not in saved
-    assert stat.S_IMODE(os.stat(private_cli_catalogue).st_mode) == 0o600
+    assert stat.S_IMODE(os.stat(private_harness_catalogue).st_mode) == 0o600
     # Every tool now offers what it listed, not the builtin models.
     assert tools.agents["claude"].model_id("opus") == tools.agents["claude"].model_id("Opus 9") == "claude-opus-9"
     assert tools.agents["codex"].model_id("gpt 9 luna") == "gpt-9-luna"
@@ -97,29 +97,29 @@ def test_each_installed_tool_is_asked_and_the_catalogue_saved(tools, private_cli
         tools.agents["claude"].model_id("claude-opus-5-5")
 
 
-def test_a_failed_refresh_keeps_the_last_models_and_says_why(tools, private_cli_catalogue):
-    first = cli_models.refresh()
+def test_a_failed_refresh_keeps_the_last_models_and_says_why(tools, private_harness_catalogue):
+    first = catalogue.refresh()
     script(tools.bin / "codex", '[ "$1" = --version ] && exit 1\necho "auth failed: Bearer abc.def owner@example.com" >&2\nexit 2\n')
-    data = cli_models.refresh()
+    data = catalogue.refresh()
     codex = data["tools"]["codex"]
     assert codex["status"] == "error" and codex["stale"] is True
     assert [m["id"] for m in codex["models"]] == [m["id"] for m in first["tools"]["codex"]["models"]]
     assert codex["ok_at"] == first["tools"]["codex"]["ok_at"] < codex["queried_at"]
     assert "exited with 2" in codex["error"] and "owner@example.com" not in codex["error"] and "abc.def" not in codex["error"]
     assert tools.agents["codex"].model_id("GPT-9-Sol") == "gpt-9-sol"
-    assert cli_models.describe(tools.agents["codex"])["stale"] is True
+    assert catalogue.describe(tools.agents["codex"])["stale"] is True
     # Output it can't read is an error too, never an empty catalogue.
     script(tools.bin / "agy", '[ "$1" = models ] && echo "Please sign in"\nexit 0\n')
-    agy = cli_models.refresh()["tools"]["antigravity"]
+    agy = catalogue.refresh()["tools"]["antigravity"]
     assert agy["status"] == "error" and "listed no models" in agy["error"] and len(agy["models"]) == 3
 
 
 def test_a_tool_no_longer_installed_is_marked_missing(tools):
-    cli_models.refresh()
+    catalogue.refresh()
     (tools.bin / "agy").unlink()
-    agy = cli_models.refresh()["tools"]["antigravity"]
+    agy = catalogue.refresh()["tools"]["antigravity"]
     assert agy["status"] == "missing" and agy["installed"] is False and agy["models"] == []
-    assert cli_models.describe(tools.agents["antigravity"])["source"] is None
+    assert catalogue.describe(tools.agents["antigravity"])["source"] is None
     assert tools.agents["antigravity"].listed_models() == ()
     assert tools.agents["antigravity"].models == AntigravityHarness.builtin_models
 
@@ -127,7 +127,7 @@ def test_a_tool_no_longer_installed_is_marked_missing(tools):
 def test_a_tool_that_hangs_is_given_up_on(tools):
     script(tools.bin / "agy", "sleep 30\n")
     started = time.monotonic()
-    data = cli_models.refresh(timeout=1)
+    data = catalogue.refresh(timeout=1)
     assert time.monotonic() - started < 10
     assert data["tools"]["antigravity"]["status"] == "error" and "took over 1s" in data["tools"]["antigravity"]["error"]
     assert data["tools"]["claude"]["status"] == "ok"
@@ -137,15 +137,15 @@ def test_a_tool_found_only_by_the_users_shell_is_run_through_it(monkeypatch):
     monkeypatch.setenv("SHELL", "/bin/zsh")
     agent = AntigravityHarness()
     agent.executable = "my-agy-alias"
-    assert cli_models._command(agent, ["models"]) == ["/bin/zsh", "-lic", "my-agy-alias models"]
+    assert catalogue._command(agent, ["models"]) == ["/bin/zsh", "-lic", "my-agy-alias models"]
     agent.executable = "/opt/agy/bin/agy"
-    assert cli_models._command(agent, ["models"]) == ["/opt/agy/bin/agy", "models"]
+    assert catalogue._command(agent, ["models"]) == ["/opt/agy/bin/agy", "models"]
 
 
 def test_without_a_catalogue_only_legacy_callers_see_builtin_models():
     claude = ClaudeHarness()
     assert claude.models == ClaudeHarness.builtin_models
-    assert claude.listed_models() == () and cli_models.describe(claude)["source"] is None
+    assert claude.listed_models() == () and catalogue.describe(claude)["source"] is None
 
 
 def test_the_cache_is_per_file(tmp_path, monkeypatch):
@@ -153,42 +153,10 @@ def test_the_cache_is_per_file(tmp_path, monkeypatch):
     for target, model in ((one, "a"), (two, "b")):
         target.write_text(json.dumps({"tools": {"codex": {"status": "ok", "models": [{"id": model, "label": model, "tier": "light"}]}}}))
         os.utime(target, ns=(1, 1))
-    monkeypatch.setattr(cli_models, "path", lambda: one)
-    assert cli_models.models_for("codex")[0].id == "a"
-    monkeypatch.setattr(cli_models, "path", lambda: two)
-    assert cli_models.models_for("codex")[0].id == "b"
-
-
-def test_starts_and_bootstraps_share_one_refresh_and_a_first_read_waits_for_it(monkeypatch, private_cli_catalogue):
-    private_cli_catalogue.unlink()
-    calls, release = [], threading.Event()
-
-    def slow_refresh():
-        calls.append(1)
-        release.wait(5)
-        private_cli_catalogue.write_text(json.dumps({"tools": {"codex": {"status": "ok", "models": [
-            {"id": "gpt-9-sol", "label": "GPT-9-Sol", "tier": "standard"}]}}}))
-        return cli_models.load()
-
-    monkeypatch.setattr(cli_models, "refresh", slow_refresh)
-    first = cli_models.refresh_in_background()
-    assert cli_models.shared_refresh() is first
-    threading.Timer(0.3, release.set).start()
-    assert cli_models.ready(5)["tools"]["codex"]["models"][0]["id"] == "gpt-9-sol"
-    assert calls == [1]
-    # Once saved, a read doesn't wait, and a later bootstrap asks anew.
-    assert cli_models.ready(0)["tools"]
-    cli_models.wait_shared(5)
-    assert calls == [1, 1]
-
-
-def test_a_first_read_gives_up_waiting_after_its_bound(monkeypatch, private_cli_catalogue):
-    private_cli_catalogue.unlink()
-    release = threading.Event()
-    monkeypatch.setattr(cli_models, "refresh", lambda: release.wait(5) or {})
-    started = time.monotonic()
-    assert cli_models.ready(0.2) == {} and time.monotonic() - started < 2
-    release.set()
+    monkeypatch.setattr(catalogue, "path", lambda: one)
+    assert catalogue.models_for("codex")[0].id == "a"
+    monkeypatch.setattr(catalogue, "path", lambda: two)
+    assert catalogue.models_for("codex")[0].id == "b"
 
 
 def test_tiers_come_from_the_tools_own_words():
@@ -205,51 +173,55 @@ def test_every_refresh_command_asks_again(monkeypatch, capsys):
     from agentop import cli
 
     calls = []
-    monkeypatch.setattr(cli_models, "refresh", lambda timeout=25.0: calls.append(timeout) or {"tools": {}})
+    monkeypatch.setattr(catalogue, "refresh", lambda timeout=25.0: calls.append(timeout) or {"tools": {}})
     for _ in range(2):
-        monkeypatch.setattr(sys, "argv", ["agentop", "cli-models", "refresh", "--timeout", "5"])
+        monkeypatch.setattr(sys, "argv", ["agentop", "harnesses", "refresh", "--timeout", "5"])
         cli.main()
     assert calls == [5.0, 5.0]
-    monkeypatch.setattr(sys, "argv", ["agentop", "cli-models", "list", "--json"])
+    monkeypatch.setattr(sys, "argv", ["agentop", "harnesses", "list", "--json"])
     cli.main()
-    assert calls == [5.0, 5.0] and json.loads(capsys.readouterr().out.split("refresh\n")[-1]) == {"version": 1, "tools": {}}
+    assert calls == [5.0, 5.0] and json.loads(capsys.readouterr().out.split("refresh\n")[-1]) == catalogue.load()
 
 
-def test_the_service_start_refreshes_without_waiting(monkeypatch):
+def serve_once(monkeypatch, refresh):
+    """Run api.serve up to its listening, with refresh standing in for the catalogue's; what it did, in order."""
     from agentop import api
-    from agentop.service.v3 import service_control, tool_setup
+    from agentop.service.v3 import service_control
 
-    release = threading.Event()
-    asked = threading.Event()
-
-    def slow_refresh(*args, **kwargs):
-        asked.set()
-        release.wait(10)
+    done = []
 
     class Server:
         def __init__(self, config):
             self.should_exit = False
 
         def run(self):
-            pass
+            done.append("listen")
 
     import uvicorn
 
-    monkeypatch.setattr(cli_models, "refresh", slow_refresh)
-    monkeypatch.setattr(tool_setup, "prepare", lambda: [ClaudeHarness()])
+    monkeypatch.setattr(catalogue, "refresh", lambda *a, **k: done.append("refresh") or refresh())
+    monkeypatch.setattr(harnesses, "prepare", lambda: done.append("prepare") or [ClaudeHarness()])
     monkeypatch.setattr(uvicorn, "Server", Server)
     monkeypatch.setattr(api, "create_app", lambda *a, **k: object())
     monkeypatch.setattr(service_control, "serving_here", lambda exit: None)
     monkeypatch.setattr(api.signal, "signal", lambda *a: None)
-    started = time.monotonic()
     api.serve(SimpleNamespace(is_loopback=True, tls=None, client_ttl_seconds=1, client_max_age_seconds=1, host="127.0.0.1",
                               port=0, tls_cert=None, tls_key=None))
-    assert asked.wait(5) and time.monotonic() - started < 5
-    release.set()
+    return done
+
+
+def test_a_first_start_makes_the_catalogue_before_it_listens(monkeypatch, private_harness_catalogue):
+    saved = private_harness_catalogue.read_text()
+    private_harness_catalogue.unlink()
+    assert serve_once(monkeypatch, lambda: private_harness_catalogue.write_text(saved)) == ["refresh", "prepare", "listen"]
+
+
+def test_a_start_with_a_catalogue_asks_no_tool(monkeypatch):
+    assert serve_once(monkeypatch, lambda: pytest.fail("the saved catalogue is enough")) == ["prepare", "listen"]
 
 
 def test_project_relay_offers_and_accepts_the_discovered_models(tools):
-    cli_models.refresh()
+    catalogue.refresh()
     relay = import_module("agentop.plugins.project-relay.relay")
     rows = {row["tool"]: row for row in relay.catalog(False)}
     assert [m["id"] for m in rows["codex"]["models"]] == ["gpt-9-astra", "gpt-9-sol", "gpt-9-luna"]
@@ -262,8 +234,8 @@ def test_project_relay_offers_and_accepts_the_discovered_models(tools):
     assert chosen["model"] in {"claude-haiku-9", "gpt-9-luna", "gemini-9-low"}
 
 
-def test_a_cli_without_any_listed_models_cannot_probe(private_cli_catalogue):
+def test_a_cli_without_any_listed_models_cannot_probe(private_harness_catalogue):
     from agentop import starting
 
-    private_cli_catalogue.write_text(json.dumps({"tools": {"claude": {"status": "error", "models": []}}}))
+    private_harness_catalogue.write_text(json.dumps({"tools": {"claude": {"status": "error", "models": []}}}))
     assert not starting.can_probe(ClaudeHarness())

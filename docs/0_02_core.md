@@ -54,7 +54,7 @@ The core drives only the agents it started. Agents run by hand, in a terminal ag
  harnesses    agentop.harnesses: one Harness per agent CLI (claude.py, codex.py, antigravity.py), registered with the core
 ```
 
-Helpers beside ops that aren't about running agents (`starting.py`'s probe and routing, `cli_models.py`, `files.py`) stay where they are and are called by ops or the callers. Each tool's harness is one object, which the core and the rest of agentop share: `harnesses/base.py`'s `Harness` extends the core's with what the core doesn't need (models, quota, one-shot prompts, the Memory archive).
+Helpers beside ops that aren't about running agents (`starting.py`'s probe and routing, `files.py`) stay where they are and are called by ops or the callers. Each tool's harness is one object, which the core and the rest of agentop share: `harnesses/base.py`'s `Harness` extends the core's with what the core doesn't need (models, quota, one-shot prompts, the Memory archive).
 
 ### 1.2 Modules
 

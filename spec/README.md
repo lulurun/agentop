@@ -39,7 +39,7 @@ that starts a session, pass a workspace directory as its `--cwd`.
 ## The session lifecycle spec
 
 `test_lifecycle.py` runs one case per CLI marked `installed` in your
-`cli_models.json` (read only; run `agentop cli-models refresh` yourself first):
+`harness_catalogue.json` (read only; run `agentop harnesses refresh` yourself first):
 `start`, a prompt and the assistant's reply, `clear`, a second reply in a new
 conversation with the first still saved, then `stop`. A missing or invalid
 catalogue, or one with no installed CLI, fails.

@@ -1,4 +1,4 @@
-"""The service's start: which agent tools are installed, and the skills it installs for them."""
+"""The service's start: finding the agent tools, and the skills it installs for them."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import pytest
 
 from agentop import harnesses, skills
 from agentop.harnesses.base import Harness
-from agentop.service.v3 import tool_setup
+from agentop.harnesses import catalogue
 
 
 class Tool(Harness):
@@ -47,19 +47,19 @@ def bare_path(tmp_path, monkeypatch):
     return service_bin, shell_bin
 
 
-def test_installed_finds_programs_on_the_service_path_and_the_shell_path(bare_path):
+def test_locate_finds_programs_on_the_service_path_and_the_shell_path(bare_path):
     service_bin, shell_bin = bare_path
     program(service_bin, "alpha")
     program(shell_bin, "beta")
     tools = [Tool("a", "alpha"), Tool("b", "beta"), Tool("c", "gamma")]
-    assert [t.name for t in harnesses.installed(tools)] == ["a", "b"]
+    assert catalogue.locate(tools) == {"a": str(service_bin / "alpha"), "b": str(shell_bin / "beta")}
 
 
-def test_installed_survives_a_missing_shell(bare_path, monkeypatch):
+def test_locate_survives_a_missing_shell(bare_path, monkeypatch):
     service_bin, _ = bare_path
     program(service_bin, "alpha")
     monkeypatch.setenv("SHELL", "/nonexistent/shell")
-    assert [t.name for t in harnesses.installed([Tool("a", "alpha"), Tool("b", "beta")])] == ["a"]
+    assert list(catalogue.locate([Tool("a", "alpha"), Tool("b", "beta")])) == ["a"]
 
 
 @pytest.fixture
@@ -130,12 +130,31 @@ def test_prepare_installs_skills_only_for_installed_tools(bundle, bare_path, tmp
     with_skills = tmp_path / "alpha-skills"
     missing_skills = tmp_path / "beta-skills"
     monkeypatch.setattr(harnesses, "AGENTS", [Tool("a", "alpha", with_skills), Tool("b", "beta", missing_skills)])
-    assert [t.name for t in tool_setup.prepare()] == ["a"]
+    catalogue.refresh(timeout=1)
+    assert [t.name for t in harnesses.prepare()] == ["a"]
     assert (with_skills / "one" / "SKILL.md").is_file()
     assert not missing_skills.exists()
 
 
 def test_prepare_refuses_a_host_with_no_tool(bare_path, monkeypatch):
     monkeypatch.setattr(harnesses, "AGENTS", [Tool("a", "alpha"), Tool("b", "beta")])
-    with pytest.raises(tool_setup.NoAgentTools, match="alpha"):
-        tool_setup.prepare()
+    catalogue.refresh(timeout=1)
+    with pytest.raises(harnesses.NoAgentTools, match="alpha"):
+        harnesses.prepare()
+
+
+def test_installed_reads_only_the_catalogue_and_says_when_there_is_none(bare_path, private_harness_catalogue, monkeypatch):
+    service_bin, _ = bare_path
+    program(service_bin, "alpha")
+    tools = [Tool("a", "alpha"), Tool("b", "beta")]
+    private_harness_catalogue.unlink()
+    with pytest.raises(catalogue.NotSetUp, match="agentop serve"):
+        harnesses.installed(tools)
+    catalogue.refresh(tools, timeout=1)
+    found = harnesses.installed(tools)
+    assert [t.name for t in found] == ["a"] and found[0].executable == str(service_bin / "alpha")
+    # A tool installed since is not seen until the catalogue is refreshed.
+    program(service_bin, "beta")
+    assert [t.name for t in harnesses.installed(tools)] == ["a"]
+    catalogue.refresh(tools, timeout=1)
+    assert [t.name for t in harnesses.installed(tools)] == ["a", "b"]

@@ -18,10 +18,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from agentop import cli_models
+from agentop import harnesses
+from agentop.harnesses import catalogue
 from agentop.core import ProjectNotFound, SessionNotFound
 from agentop.results import OpsError
-from agentop.service.v3 import self_update, service_control, tool_setup, ui
+from agentop.service.v3 import self_update, service_control, ui
 from agentop.service.v3.auth import routes as auth_routes
 from agentop.service.v3.auth import sign_in_for
 from agentop.service.v3.common import auth
@@ -89,13 +90,12 @@ def create_app(
     identity: Identity | None = None,
     stream: SessionStream | None = None,
     plugins: PluginHost | None = None,
-    tools: list[str] | None = None,
     clients: auth.ClientStore | None = None,
 ) -> FastAPI:
     config = config or Config.load()
     # A given identity is a test's: its clients live in memory unless it gives a store too.
     clients = clients or auth.ClientStore(None if identity else auth.clients_path())
-    instance = Instance(config, identity, tools=tools) if identity else Instance.load(config, tools)
+    instance = Instance(config, identity) if identity else Instance.load(config)
     stream = stream or SessionStream()
     plugins = plugins or PluginHost(stream)
 
@@ -128,8 +128,8 @@ def create_app(
     return app
 
 
-def _check(config: Config) -> list[str]:
-    """What must hold before listening; exits with the reason otherwise. Answers the tools found on this host."""
+def _check(config: Config) -> None:
+    """What must hold before listening, the harness catalogue made and skills installed; exits with the reason otherwise."""
     if not config.is_loopback and not config.tls:
         LOG.error(
             "Refusing to listen on %s without TLS: the token and all terminal traffic could be read on the network. "
@@ -142,9 +142,12 @@ def _check(config: Config) -> list[str]:
     except ValueError as e:
         LOG.error("%s (in config.toml)", e)
         raise SystemExit(1) from None
+    if not catalogue.load():
+        LOG.info("No %s yet: asking the agent tools on this host", catalogue.path().name)
+        catalogue.refresh()
     try:
-        return [t.name for t in tool_setup.prepare()]
-    except tool_setup.NoAgentTools as e:
+        harnesses.prepare()
+    except harnesses.NoAgentTools as e:
         LOG.error("%s", e)
         raise SystemExit(1) from None
 
@@ -155,12 +158,10 @@ def serve(config: Config | None = None) -> None:
 
     config = config or Config.load()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(name)s: %(message)s")
-    tools = _check(config)
-    # In the background: a slow tool mustn't hold the service's start up.
-    cli_models.refresh_in_background()
+    _check(config)
     server = uvicorn.Server(
         uvicorn.Config(
-            create_app(config, tools=tools),
+            create_app(config),
             host=config.host,
             port=config.port,
             ssl_certfile=config.tls_cert,

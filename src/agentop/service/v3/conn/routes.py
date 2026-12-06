@@ -1,4 +1,4 @@
-"""/conn: what the service on this connection runs, the agent CLIs it has with their models, and each CLI's default model."""
+"""/conn: what the service on this connection runs, the agent tools it has with their models, and each one's default model."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from pydantic import Field
 
 from ..common.context import AUTHED, Ctx
 from ..common.models import Health, ServiceInfo, StartTool, ToolInfo
-from . import default_models, models, save_default_models
+from . import defaults, listed, save_default_models
 
 router = APIRouter(prefix="/conn", dependencies=AUTHED)
 # No token, so it answers whether the service is up and nothing else.
@@ -33,20 +33,20 @@ async def info(ctx: Ctx):
             "max_active_sessions": ctx.instance.config.max_active_sessions}
 
 
-@router.get("/cli_models", response_model=list[StartTool])
-async def cli_models(ctx: Ctx, refresh: bool = False):
-    """Each CLI with the models it lists; `refresh` asks the CLIs again first."""
-    return await models(ctx, refresh)
+@router.get("/harnesses", response_model=list[StartTool])
+async def harnesses(ctx: Ctx, refresh: bool = False):
+    """Each agent tool with the models it lists, from the harness catalogue; `refresh` asks the tools again first."""
+    return await listed(ctx, refresh)
 
 
-@router.get("/default_cli_models", response_model=dict[str, str | None])
-async def default_cli_models():
+@router.get("/default_models", response_model=dict[str, str | None])
+async def default_models():
     """The model each CLI starts with when none is named; null runs the CLI's own default."""
-    return await asyncio.to_thread(default_models)
+    return await asyncio.to_thread(defaults)
 
 
-@router.post("/default_cli_models", response_model=dict[str, str | None])
-async def set_default_cli_models(body: dict[str, str | None], ctx: Ctx):
+@router.post("/default_models", response_model=dict[str, str | None])
+async def set_default_models(body: dict[str, str | None], ctx: Ctx):
     """Merged per CLI: those not given keep theirs."""
     try:
         return await save_default_models(ctx, body)
