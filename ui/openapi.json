@@ -1406,6 +1406,7 @@
             "discriminator": {
               "mapping": {
                 "file": "#/components/schemas/FileTabContent",
+                "new-session": "#/components/schemas/PlainTabContent",
                 "past": "#/components/schemas/PastTabContent",
                 "plugin": "#/components/schemas/PluginTabContent",
                 "session": "#/components/schemas/SessionTabContent",
@@ -1523,7 +1524,8 @@
           "kind": {
             "enum": [
               "status",
-              "start"
+              "start",
+              "new-session"
             ],
             "title": "Kind",
             "type": "string"

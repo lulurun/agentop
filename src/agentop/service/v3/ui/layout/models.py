@@ -41,7 +41,7 @@ class FileTabContent(_Strict):
 
 
 class PlainTabContent(_Strict):
-    kind: Literal["status", "start"]
+    kind: Literal["status", "start", "new-session"]
 
 
 class PastTabContent(_Strict):

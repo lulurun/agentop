@@ -1152,7 +1152,7 @@ export interface components {
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
-            kind: "start" | "status";
+            kind: "new-session" | "start" | "status";
         };
         /** PluginParams */
         PluginParams: {

@@ -8,7 +8,7 @@ interface Catalogue {
   error?: string;
 }
 
-/** Each installed CLI's default model on the connected service: the Start view's own setting. */
+/** Each installed CLI's default model on the connected service: what New session preselects. */
 export function ModelDefaults({ client, host }: { client: ServiceClient; host: string }) {
   const { settings, loading, loadError, saveError, saving, reload, save } = useStartSettings(client);
   const [found, setFound] = useState<Catalogue>({ client });
@@ -61,7 +61,7 @@ export function ModelDefaults({ client, host }: { client: ServiceClient; host: s
               <ModelOptions models={t.models} value={value} ids />
             </select>
           </label>
-          {unavailable && <p className="settings-note">{value} is no longer offered: new sessions use the CLI default.</p>}
+          {unavailable && <p className="settings-note">{value} is no longer offered: New session preselects the CLI default.</p>}
           {t.discovery?.status === "error" && <p className="settings-note">Couldn't list {t.name}'s models{t.discovery.error ? `: ${t.discovery.error}` : ""}.{t.models.length ? " Showing the last list." : ""}</p>}
           {t.discovery?.status !== "error" && !t.models.length && <p className="settings-note">{t.name} lists no models.</p>}
         </div>
@@ -72,7 +72,7 @@ export function ModelDefaults({ client, host }: { client: ServiceClient; host: s
   return (
     <section className="status-section model-defaults" aria-label="Default models">
       <h3>Default models on {host}</h3>
-      <p className="field-hint">Used when a new session has no explicit model choice.</p>
+      <p className="field-hint">Preselected on the New session page.</p>
       {body}
       {saving && <p className="settings-note" role="status">Saving…</p>}
       {saveError && <p className="defaults-error" role="alert">Couldn't save: {saveError}</p>}

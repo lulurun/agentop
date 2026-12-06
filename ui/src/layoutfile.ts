@@ -77,6 +77,7 @@ export function cleanContent(value: unknown): TabContent | null {
     case "session":
       return str(c.sessionId) ? { kind: "session", sessionId: c.sessionId } : null;
     case "status":
+    case "new-session":
       return { kind: c.kind };
     case "past":
       return str(c.historyId) ? { kind: "past", historyId: c.historyId } : null;

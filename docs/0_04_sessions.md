@@ -30,7 +30,9 @@ Each tool's entry has `status`: `ok`; `error` (with a one-line `error`, with tok
 
 `default_models` maps each tool to the model it should start with when none is named, or to `null` for the tool's own configured default. The connection's Status tab sets them (**Default models**), through `GET`/`POST /api/v3/conn/default_models`. Each is a model the tool lists; a save is merged per tool and checked against the catalogue, and the service serializes saves. They are kept in `~/.agentop/state/start.json` (`harnesses/catalogue.py`'s `default_models()`), beside `idle_hours`.
 
-No start applies them yet: `agentop start` and the app's starts run a tool on its own default when no model is named.
+The app's **New session** page preselects them. A start that names no model doesn't apply them: `agentop start` and the API run the tool on its own default.
+
+**New session**, in Sessions' left panel, opens a tab with a name, a working directory, a harness and a model. The folder browser starts in the home folder of the user running the service (`GET /ui/dirs?path=~`); the harness is the first installed one, and the model that harness's default, or the CLI default when none is set or it is no longer listed.
 
 ## 4 Relay's recommend
 

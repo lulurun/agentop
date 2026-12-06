@@ -206,8 +206,8 @@ input::placeholder { color: var(--quiet); }
 .project-row[aria-current="true"] .project-pick { font-weight: 600; }
 .project-creator form, .project-creator .closed-projects { flex-shrink: 0; width: 100%; max-width: 520px; }
 .project-creator .closed-projects { margin-top: 32px; }
-.project-creator form { width: 100%; max-width: 520px; }
-.project-creator select {
+.project-creator form, .new-session form { width: 100%; max-width: 520px; }
+.project-creator select, .new-session select {
   width: 100%;
   padding: 6px 9px;
   background: var(--ink);
@@ -216,7 +216,14 @@ input::placeholder { color: var(--quiet); }
   color: var(--text);
   font: inherit;
 }
-.project-creator .field-hint, .project-creator .form-error { margin: -6px 0 12px; font-size: 13px; }
+.project-creator .field-hint, .project-creator .form-error, .new-session .field-hint, .new-session .form-error { margin: -6px 0 12px; font-size: 13px; }
+.new-session form { flex-shrink: 0; }
+.dir-list { height: 220px; margin: -4px 0 8px; padding: 4px; overflow: auto; list-style: none; border: 1px solid var(--line); border-radius: 6px; }
+.dir-list button { width: 100%; padding: 4px 8px; background: none; border: 0; text-align: left; overflow-wrap: anywhere; }
+.dir-list button:hover { background: var(--raised); }
+.dir-tools { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; color: var(--quiet); font-size: 13px; }
+.dir-tools label { display: flex; align-items: center; gap: 6px; }
+.dir-tools input { width: auto; }
 .project-pick { flex: 1; min-width: 0; padding: 7px 8px 7px 18px; overflow: hidden; background: none; border: 0; border-radius: 0; text-align: left; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .sidebar-actions .form-error { flex-basis: 100%; margin: 0; }
 .sidebar-actions { flex-wrap: wrap; }

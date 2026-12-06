@@ -31,6 +31,7 @@ export type TabContent =
   | { kind: "session"; sessionId: string }
   | { kind: "file"; file: FileRef }
   | { kind: "status" }
+  | { kind: "new-session" }
   /** A past session from the History list, by its ID there (`HistoryItem.id`), to resume or delete. */
   | { kind: "past"; historyId: string }
   /** One of a plugin's views, named by the plugin's feature (`UiPlugin.feature.views`). */
@@ -145,7 +146,7 @@ export function sameContent(a: TabContent, b: TabContent): boolean {
     return a.plugin === b.plugin && a.view === b.view && (a.key ?? null) === (b.key ?? null);
   }
   if (a.kind === "past" && b.kind === "past") return a.historyId === b.historyId;
-  return a.kind === b.kind && a.kind === "status";
+  return a.kind === b.kind && (a.kind === "status" || a.kind === "new-session");
 }
 
 /**
@@ -366,6 +367,7 @@ export function isTabContent(content: unknown): content is TabContent {
     case "file":
       return !!c.file && typeof (c.file as FileRef).path === "string" && typeof (c.file as FileRef).sessionId === "string";
     case "status":
+    case "new-session":
       return true;
     case "past":
       return typeof c.historyId === "string";

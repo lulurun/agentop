@@ -78,8 +78,11 @@ const SessionRow = memo(function SessionRow({ session, selected }: { session: Se
 
 /** Sessions' left panel: the default project's sections. */
 export const Sidebar = memo(function Sidebar() {
+  const linked = useApp((s) => s.link.state === "connected" || s.link.state === "reconnecting");
+  const openTab = useApp((s) => s.openTab);
   return (
     <div className="sidebar-scroll">
+      {linked && <CreateSection id="sessions:create" title="Create new session" label="New session" onClick={() => openTab({ kind: "new-session" }, "left", "tab")} />}
       <SessionSections project="default" />
     </div>
   );

@@ -22,6 +22,7 @@ def layout(**changes):
                 "open": True,
                 "tabs": [
                     {"id": "start", "content": {"kind": "start"}},
+                    {"id": "new", "content": {"kind": "new-session"}},
                     {"id": "t1", "content": {"kind": "session", "sessionId": "dev-a1b2c3"}},
                 ],
                 "active": "t1",
