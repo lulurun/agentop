@@ -58,7 +58,7 @@ test("a code sent by email signs the app in, and survives a reload while you rea
   await expect(method.getByLabel("Code")).toBeVisible();
   await method.getByLabel("Code").fill(lastCode());
   await method.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: /Start a session/ })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Sessions", exact: true })).toBeVisible();
   const [saved] = JSON.parse((await page.evaluate(() => localStorage.getItem("agentop.connections")))!);
   expect(saved.token).toBeTruthy();
   expect(saved.clientId).toBeTruthy();

@@ -62,7 +62,7 @@ function EmailCodeLogin({ login }: { login: LoginContext }) {
     setBusy(true);
     setError(null);
     try {
-      const token = await login.client.post<Parameters<LoginContext["signIn"]>[0]>("/verify", {
+      const token = await login.client.post<Parameters<LoginContext["signIn"]>[0]>("/auth", {
         request: pending.request,
         code,
         name: login.clientName,

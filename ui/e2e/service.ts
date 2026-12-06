@@ -177,7 +177,7 @@ export class Service {
     });
     for (let i = 0; i < 100; i++) {
       try {
-        if ((await fetch(`${this.url}/api/v2/health`)).ok) return this;
+        if ((await fetch(`${this.url}/api/v3/conn/health`)).ok) return this;
       } catch {
         // Not up yet.
       }
