@@ -175,10 +175,10 @@ def test_every_refresh_command_asks_again(monkeypatch, capsys):
     calls = []
     monkeypatch.setattr(catalogue, "refresh", lambda timeout=25.0: calls.append(timeout) or {"tools": {}})
     for _ in range(2):
-        monkeypatch.setattr(sys, "argv", ["agentop", "harnesses", "refresh", "--timeout", "5"])
+        monkeypatch.setattr(sys, "argv", ["agentop", "harness-catalogue", "refresh", "--timeout", "5"])
         cli.main()
     assert calls == [5.0, 5.0]
-    monkeypatch.setattr(sys, "argv", ["agentop", "harnesses", "list", "--json"])
+    monkeypatch.setattr(sys, "argv", ["agentop", "harness-catalogue", "list", "--json"])
     cli.main()
     assert calls == [5.0, 5.0] and json.loads(capsys.readouterr().out.split("refresh\n")[-1]) == catalogue.load()
 

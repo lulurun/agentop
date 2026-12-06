@@ -17,7 +17,7 @@ clearing code is unchanged. Not self-accepted.
   sessionId and transcript, Codex a new thread, Antigravity logged a new conversation.
 
 ## Criterion 2: discovery
-`spec/test_lifecycle.py`: one case per `installed: true` entry of the outer `cli_models.json`
+`spec/test_lifecycle.py`: one case per `installed: true` entry of the outer `harness_catalogue.json`
 (`AGENTOP_SPEC_OUTER`, set by `spec_runner`), copied into `<workspace>/.agentop`. Missing,
 invalid or zero-installed gives a failing case. An installed tool without an adapter or
 binary fails. All Agentop actions use the `agentop` fixture (`--data-dir`).

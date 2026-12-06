@@ -98,6 +98,6 @@ Antigravity → Codex, Claude → Antigravity, Codex → Antigravity and Codex �
 
 Regressions on this source: 189 passed (`regression.log`), `ruff check spec tests/test_spec_send.py` clean.
 Afterwards: no leftover processes, tmux servers or copied auth; no remote-control records.
-Outer hashes (`outer-before.sha256`): unchanged except `~/.agentop/cli_models.json`, rewritten at 14:27:15 during the run.
+Outer hashes (`outer-before.sha256`): unchanged except `~/.agentop/harness_catalogue.json`, rewritten at 14:27:15 during the run.
 It differs from round 2's copy only in timestamps. The spec's processes use the isolated data folder; the likely writer is the running
 service, which refreshes the catalogue on client loads, but this was not observed.

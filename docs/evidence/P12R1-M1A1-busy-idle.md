@@ -154,7 +154,7 @@ No b1 processes or auth copies remain. Stale tmux socket files remain in the run
   ran its startup catalogue refresh; `agy models` ignores AGENTOP_GEMINI_DIR, so it ran against the real
   `~/.gemini` and agy spawned its updater; real `updater/update_status.json` says "Update successful".
   r1 and r2 both wrote logs/cache there (cli-20261205_1535*..1538*). Not reverted.
-- Fix in the harness only: it starts `serve` with `cli_models.refresh_in_background` stubbed. r3 added no
+- Fix in the harness only: it starts `serve` with `the background catalogue refresh` stubbed. r3 added no
   such log and left the binary's mtime unchanged. The product bug (antigravity `list_models` lacks
   `--gemini_dir`) is **not fixed**: out of scope, suggest backlog.
 - AGY_CLI_DISABLE_AUTO_UPDATE does not stop agy spawning its updater even in isolated sessions.
@@ -163,7 +163,7 @@ No b1 processes or auth copies remain. Stale tmux socket files remain in the run
   written in the session scratchpad under /tmp, then deleted.
 
 ## Production files (sha256 before vs after, list in b1/prod-before.sha256)
-Unchanged: outer cli_models.json, agentop config, codex auth/config, claude settings/credentials, other listed
+Unchanged: outer harness_catalogue.json, agentop config, codex auth/config, claude settings/credentials, other listed
 files. Changed: `antigravity-oauth-token` (mtime 15:40:55, matching the hourly refresh logged by the host's
 long-running agy process since Nov 18).
 

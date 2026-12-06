@@ -1,6 +1,6 @@
 """The harness catalogue, ~/.agentop/harness_catalogue.json: which tools this host has, where, and the models each lists.
 
-`agentop serve` makes it when there is none; `agentop harnesses refresh` asks again. docs/0_04_start.md section 4.
+`agentop serve` makes it when there is none; `agentop harness-catalogue refresh` asks again. docs/0_04_start.md section 4.
 """
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ _SECRET = re.compile(r"(?i)(bearer\s+\S+|sk-[a-z0-9_-]{8,}|[a-z0-9._%+-]+@[a-z0-
 class NotSetUp(OpsError):
     def __init__(self):
         super().__init__(f"agentop is not set up on this host: there is no {path().name}. "
-                         "Run `agentop serve` first, or `agentop harnesses refresh`.")
+                         "Run `agentop serve` first, or `agentop harness-catalogue refresh`.")
 
 
 def path() -> Path:
@@ -106,7 +106,7 @@ def models_for(name: str) -> tuple[Model, ...]:
 
 
 def describe(agent: Harness) -> dict:
-    """Where the tool's models in use come from, for the API and `agentop harnesses list`."""
+    """Where the tool's models in use come from, for the API and `agentop harness-catalogue list`."""
     found = entry(agent.name)
     listed = bool(models_for(agent.name))
     return {

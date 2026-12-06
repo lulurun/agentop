@@ -196,14 +196,14 @@ def test_isolation(spec_workspace, agentop, tmp_path, pytestconfig, monkeypatch)
     with tempfile.NamedTemporaryFile(delete=False) as capture:
         capture.write(b"subprocess output")
     inherited = subprocess.run(
-        [sys.executable, "-m", "agentop.cli", "harnesses", "list", "--json"],
+        [sys.executable, "-m", "agentop.cli", "harness-catalogue", "list", "--json"],
         capture_output=True, text=True, check=True,
     )
     assert '"tools": {}' in inherited.stdout
     # Even if a scenario changes this variable, the fixture supplies the isolated root.
     monkeypatch.setenv("AGENTOP_HOME", str(Path.home() / ".agentop"))
     monkeypatch.chdir(tmp_path)
-    explicit = agentop("harnesses", "list", "--json")
+    explicit = agentop("harness-catalogue", "list", "--json")
     assert '"tools": {}' in explicit.stdout
     agentop("service", "token")
     plugin = tmp_path / "plugins" / "generate"

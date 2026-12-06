@@ -22,7 +22,7 @@ PYTHON=${AGENTOP_PYTHON:-python3}
 HEALTH_URL=${AGENTOP_HEALTH_URL:-http://127.0.0.1:9775/api/v3/conn/health}
 HEALTH_TIMEOUT=${AGENTOP_HEALTH_TIMEOUT:-30}
 INSTALL_CMD=${AGENTOP_INSTALL_CMD:-"$PYTHON" -m pip install --quiet -e .}
-REFRESH_CMD=${AGENTOP_REFRESH_CMD:-"$PYTHON" -m agentop.cli harnesses refresh}
+REFRESH_CMD=${AGENTOP_REFRESH_CMD:-"$PYTHON" -m agentop.cli harness-catalogue refresh}
 BUILD_CMD=${AGENTOP_BUILD_CMD:-build_ui}
 RESTART_CMD=${AGENTOP_RESTART_CMD:-systemctl --user daemon-reload && systemctl --user restart "$UNIT"}
 

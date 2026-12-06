@@ -217,7 +217,7 @@ def test_data_dir_is_set_before_plugin_registration(tmp_path):
 
         def probe(args):
             child = subprocess.run(
-                [sys.executable, "-m", "agentop.cli", "harnesses", "list", "--json"],
+                [sys.executable, "-m", "agentop.cli", "harness-catalogue", "list", "--json"],
                 cwd=ROOT.parent.parent, capture_output=True, text=True, check=True,
             )
             print(json.dumps([str(ROOT), NAME, json.loads(child.stdout)["root"], args.data_dir]))

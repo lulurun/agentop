@@ -373,10 +373,10 @@ def cmd_project_close(args):
 # ---------------------------------------------------------------------------
 
 
-def cmd_harnesses(args):
+def cmd_harness_catalogue(args):
     from agentop.harnesses import catalogue
 
-    if args.harnesses_command == "refresh":
+    if args.harness_catalogue_command == "refresh":
         data = catalogue.refresh(timeout=args.timeout)
     else:
         data = catalogue.load()
@@ -385,7 +385,7 @@ def cmd_harnesses(args):
         return
     tools = data.get("tools") or {}
     if not tools:
-        print("No harness catalogue yet: run agentop serve, or agentop harnesses refresh")
+        print("No harness catalogue yet: run agentop serve, or agentop harness-catalogue refresh")
         return
     print(f"{catalogue.path()}, refreshed {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(data.get('refreshed_at') or 0))}")
     for name, found in tools.items():
@@ -404,7 +404,7 @@ def cmd_harnesses(args):
         for model in found.get("models") or []:
             aliases = f" (also {', '.join(model['aliases'])})" if model.get("aliases") else ""
             print(f"  {model['id']:32} {model['tier']:9} {model['label']}{aliases}")
-    if args.harnesses_command == "refresh" and any(f.get("status") == catalogue.ERROR for f in tools.values()):
+    if args.harness_catalogue_command == "refresh" and any(f.get("status") == catalogue.ERROR for f in tools.values()):
         sys.exit(1)
 
 
@@ -818,13 +818,13 @@ def main():
     p_pclose.add_argument("name")
     p_pclose.add_argument("--json", action="store_true")
 
-    # harnesses
-    p_harnesses = sub.add_parser("harnesses", help="The harness catalogue: the agent tools on this host and the models each lists")
-    harnesses_sub = p_harnesses.add_subparsers(dest="harnesses_command", metavar="<subcommand>")
-    p_h_refresh = harnesses_sub.add_parser("refresh", help="Find the agent tools and ask each for its models now, and save them")
+    # harness-catalogue
+    p_harness_catalogue = sub.add_parser("harness-catalogue", help="The harness catalogue: the agent tools on this host and the models each lists")
+    harness_catalogue_sub = p_harness_catalogue.add_subparsers(dest="harness_catalogue_command", metavar="<subcommand>")
+    p_h_refresh = harness_catalogue_sub.add_parser("refresh", help="Find the agent tools and ask each for its models now, and save them")
     p_h_refresh.add_argument("--timeout", type=float, default=25.0, help="Seconds to wait for each tool (default: 25)")
     p_h_refresh.add_argument("--json", action="store_true")
-    p_h_list = harnesses_sub.add_parser("list", help="Show the saved catalogue, without asking the tools")
+    p_h_list = harness_catalogue_sub.add_parser("list", help="Show the saved catalogue, without asking the tools")
     p_h_list.add_argument("--json", action="store_true")
 
     # serve
@@ -921,11 +921,11 @@ def main():
         }[args.service_command](args)
         return
 
-    if args.command == "harnesses":
-        if not args.harnesses_command:
-            p_harnesses.print_help()
+    if args.command == "harness-catalogue":
+        if not args.harness_catalogue_command:
+            p_harness_catalogue.print_help()
             sys.exit(0)
-        cmd_harnesses(args)
+        cmd_harness_catalogue(args)
         return
 
     if args.command == "spec":

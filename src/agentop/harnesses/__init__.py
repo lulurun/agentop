@@ -66,7 +66,7 @@ def prepare() -> list[Harness]:
     if not tools:
         wanted = ", ".join(f"{a.name} ({a.binary})" for a in AGENTS)
         raise NoAgentTools(f"No agent tool found on this host's PATH. Install at least one of: {wanted}, "
-                           "then run `agentop harnesses refresh`.")
+                           "then run `agentop harness-catalogue refresh`.")
     LOG.info("Agent tools: %s", ", ".join(a.name for a in tools))
     for agent in tools:
         root = agent.skills_dir()
