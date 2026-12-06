@@ -10,14 +10,14 @@ import time
 from contextlib import nullcontext
 from pathlib import Path
 
-from agentop import harnesses, ops, starting
-from agentop.core import Project, ProjectError, Projects
+from agentop import harnesses, ops
+from agentop.core import OpsError, Project, ProjectError, Projects
 from agentop.core.tmux import Session
 from agentop.harnesses.base import TIERS
-from agentop.results import OpsError
 
 from . import (
     boundary,
+    chooser,
     metrics,
     plans,
     pursuit,
@@ -234,7 +234,7 @@ def recommend(args) -> dict:
     installed = [agent.name for agent in harnesses.installed()]
     if not installed:
         raise relay.Conflict("No agent CLI is installed")
-    return starting.choose(args.tier, installed, starting.quotas(installed))
+    return chooser.choose(args.tier, installed, harnesses.quotas(installed))
 
 
 def create(args) -> dict:

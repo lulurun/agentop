@@ -23,7 +23,7 @@ from agentop.core import launch as launcher
 from agentop.core.conversation import Reader
 from agentop.core.tmux import PasteError, PromptPane, Session
 from agentop.paths import state_dir
-from agentop.results import OpsError, StartFailed, StartResult
+from agentop.core.models import OpsError, StartFailed, StartResult
 
 ProgressCallback = Callable[[str], None]
 

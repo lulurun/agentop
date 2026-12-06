@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 from agentop import harnesses, ops
-from agentop.core import conversation
+from agentop.core import OpsError, conversation
 from agentop.core import records as registry
 from agentop.core.tmux import PasteError, Session
-from agentop.results import OpsError
 
 from . import boundary, plans, pursuit, relay, track, wake, workers
 

@@ -6,10 +6,9 @@ import pytest
 
 from agentop import ops
 from agentop.core import session as core_session
-from agentop.core import tmux
+from agentop.core import StopResult, tmux
 from agentop.core.session import agent_running, stop_agent
 from agentop.core.tmux import PasteError, Session, StopPane
-from agentop.results import StopResult
 
 # Ignores Ctrl-C like a real agent CLI, logs each line it reads, and quits on /exit.
 POLITE = """trap '' INT

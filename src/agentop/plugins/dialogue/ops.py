@@ -16,11 +16,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from agentop import ops as agent_ops
-from agentop.core import ProjectError, Projects
+from agentop.core import OpsError, ProjectError, Projects
 from agentop.core.session import wait_for_exit
 from agentop.core.tmux import Session
 from agentop.harnesses import get_agent
-from agentop.results import OpsError
 
 from . import scenarios
 from .host import tell as tell_host

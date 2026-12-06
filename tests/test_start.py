@@ -10,7 +10,7 @@ import pytest
 from agentop import ops
 from agentop.core import records as registry
 from agentop.core.tmux import CapturePane, Session
-from agentop.results import OpsError, StartFailed
+from agentop.core import OpsError, StartFailed
 
 
 @pytest.fixture

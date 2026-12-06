@@ -40,6 +40,19 @@ def get_agent(name: str) -> Optional[Harness]:
     return next((a for a in AGENTS if a.name == name), None)
 
 
+def quotas(names: Iterable[str]) -> dict[str, Optional[list[dict]]]:
+    """Each named tool's quota windows as dicts, or None where the tool can't tell."""
+    found = {}
+    for name in names:
+        agent = get_agent(name)
+        try:
+            windows = agent.quota() if agent else None
+        except Exception:
+            windows = None
+        found[name] = [vars(w) for w in windows] if windows else None
+    return found
+
+
 def names() -> list[str]:
     """The tools' names, as the CLI and the API take them."""
     return [a.name for a in AGENTS]

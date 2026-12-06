@@ -11,12 +11,11 @@ from agentop.core import events, past_session, records, session, transcripts
 from agentop.core import harness as harnesses
 from agentop.core import tmux as _tmux
 from agentop.core.events import Event
-from agentop.core.models import NotReady, SessionNotFound
+from agentop.core.models import NotReady, OpsError, SessionNotFound, StopResult
 from agentop.core.past_session import PastSession
 from agentop.core.session import Session
 from agentop.core.status import feed
 from agentop.core.tmux import Session as TmuxSession
-from agentop.results import OpsError, StopResult
 
 _list = builtins.list
 

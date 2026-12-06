@@ -77,7 +77,7 @@ Helpers beside ops that aren't about running agents (`starting.py`'s probe and r
 
 ### 2.1 Rules that keep it
 
-1. `agentop.core` imports nothing from `agentop` outside `core/` but `paths`, `jsonfile` and `results` (its result and error types). `agentop.harnesses` imports the core and helpers, never ops or a caller. `agentop.ops` imports the core and the helpers, never a caller (service, CLI, plugins).
+1. `agentop.core` imports nothing from `agentop` outside `core/` but `paths` and `jsonfile`; its result and error types are its own, in `core/models.py`. `agentop.harnesses` imports the core and helpers, never ops or a caller. `agentop.ops` imports the core and the helpers, never a caller (service, CLI, plugins).
 2. Nothing outside `core/` imports `agentop.core.*` submodules or runs `tmux`: only names exported by `agentop.core`. `harnesses/` may also use `core.harness`, `core.tmux`, `core.conversation` and `core.transcripts`, since it implements the Harness. `tests/test_boundaries.py` walks the imports and fails on anything else; the files that still reach in are listed there, and the list only shrinks.
 3. The core knows a tool only through its registered `Harness`. `agentop.harnesses` registers the shipped ones when it is imported.
 4. The core stores a session's `readonly` and `counted` flags but acts on them only in `Sessions.send_to` (nothing is sent to a read-only one): the rest of the policy is ops'.
@@ -90,7 +90,7 @@ Helpers beside ops that aren't about running agents (`starting.py`'s probe and r
 |-------|-------|----------------------|
 | The rest of `Harness`: models, `list_models`, `quota`, `ask`/`ask_cmd`, `archive_files`, `searchable`, `memory_folder`, `skills_dir`, `get_session_meta`, `get_saved_sessions` | `harnesses/` (its `Harness` extends the core's) | `Sessions.harness(tool)` |
 | Policy: who may send to whom, read-only sessions, `max_active_sessions`, idle closing, finding a session by what a person typed | `agentop.ops` (section 6) | checks first, then calls the core |
-| One-shot `ask` (no tmux) | `oneshot.py` | not the core's |
+| One-shot `ask` (no tmux) | `harnesses/oneshot.py` | not the core's |
 | The terminal WebSocket (`tmux attach-session`) | `service/terminal.py`, `service/v3/core/terminal.py` | `Sessions.attach_argv(id, read_only=)` gives the command; typing from it takes `Sessions.typing(id)` (`TypingBusy` when held); `in_tmux`, `window_size`, `refresh_client` and `browser_client_file` the rest. v3's uses only these; v2's still reaches into `core.tmux` |
 | Files and Changes: list a folder, find repositories under it, diff | `plugins/viewer`, `plugins/changes` | none: they take a folder and know nothing of sessions or projects (section 5.3) |
 | The Memory archive (copies of transcripts the tools delete) | `plugins/memory` | `Sessions.add_transcript_archive(roots)`; the core's transcript lookup falls back to it |
@@ -378,7 +378,7 @@ A collection of convenient operations. Each is a short series of `agentop.core` 
 | `send(...)` | `send` |
 | `clear(...)` (`spec` branch) | `clear` |
 | `get_saved_sessions`, `delete_saved_session` | `history`, `delete_history` |
-| `SessionStore.close_idle`, `make_room`, `starting.idle_to_close`, `room_to_make` | `close_idle`, `make_room` |
+| `SessionStore.close_idle`, `make_room`, `ops.idle_to_close`, `room_to_make` | `close_idle`, `make_room` |
 
 ## 7 What changes for today's callers
 

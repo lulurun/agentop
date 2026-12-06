@@ -20,8 +20,7 @@ from fastapi.staticfiles import StaticFiles
 
 from agentop import harnesses
 from agentop.harnesses import catalogue
-from agentop.core import ProjectNotFound, SessionNotFound
-from agentop.results import OpsError
+from agentop.core import OpsError, ProjectNotFound, SessionNotFound
 from agentop.service.v3 import self_update, service_control, ui
 from agentop.service.v3.auth import routes as auth_routes
 from agentop.service.v3.auth import sign_in_for

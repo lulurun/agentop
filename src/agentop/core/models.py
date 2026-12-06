@@ -7,10 +7,51 @@ This module imports nothing from the core, so every other module can import it.
 from __future__ import annotations
 
 import enum
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from agentop.results import OpsError
+# The longest prompt agentop types into a session, and the control characters that mustn't reach a terminal.
+PROMPT_MAX_CHARS = 100_000
+UNSAFE_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]|\r(?!\n)")
+
+
+class OpsError(Exception):
+    """An operation that couldn't be done. The message is for the user. `matches` lists the sessions a name was ambiguous between."""
+
+    def __init__(self, message: str, matches: list[str] | None = None):
+        super().__init__(message)
+        self.matches = matches or []
+
+
+class StartFailed(OpsError):
+    """A start that failed. `name` is the tmux session kept so its screen shows the error, or None if none was made."""
+
+    def __init__(self, message: str, name: str | None = None):
+        super().__init__(message)
+        self.name = name
+
+
+@dataclass(frozen=True)
+class StartResult:
+    name: str  # the tmux session, which is also the session's name
+    pid: int
+    agent_started: float | None = None  # with pid, tells this process from a later one given the same pid
+    agent_session_id: str | None = None  # the tool's own session ID, when known at launch
+
+
+@dataclass(frozen=True)
+class StopResult:
+    sent_exit: bool
+    exited: bool
+    forced: bool  # the agent was still running when its tmux session was killed
+    tmux_killed: bool
+
+
+@dataclass(frozen=True)
+class Sent:
+    name: str
+    tmux: str
 
 
 class SessionNotFound(OpsError):

@@ -38,9 +38,11 @@ src/agentop/
   cli.py                 CLI entry point (the `agentop` command)
   harnesses/             One module per agent tool: everything that differs between tools; catalogue.py, which tools
                          this host has and the models each lists, in ~/.agentop/harness_catalogue.json (docs/0_04_start.md 4.1)
+                         oneshot.py runs a tool's one-shot command (ask), with no tmux
   core/                  The sessions' core (docs/0_02_core.md): agents in tmux, their status and records. Only its
                          interface, agentop.core, is for the rest of agentop
-    models.py            Plain data: states, infos, results, errors; imports nothing of the core
+    models.py            Plain data: states, infos, results (StartResult, StopResult, Sent), errors (OpsError, StartFailed),
+                         prompt limits; imports nothing of the core
     session.py           Session, and starting, listing (the scan of agentop's tmux sessions) and stopping one
     past_session.py      PastSession: an ended session, to read, resume or delete
     project.py           Project; project_records.py its record on disk
@@ -58,11 +60,9 @@ src/agentop/
     transcripts.py       A session's transcript files, from the tool or a plugin's archive, and History's stats
     conversation.py      What every transcript reader shares (Message, JSONL, .zst)
     tmux.py              tmux subprocess wrappers
-  oneshot.py             Runs a tool's one-shot command (ask), with no tmux
-  starting.py            Sessions' start from a prompt: the probe, routing to a tool and model, tidying, its record (docs/0_04_start.md)
+  starting.py            Sessions' start from a prompt: its settings, the probe, routing to a tool and model, its record (docs/0_04_start.md)
   files.py               A session folder's files and git changes
   ops.py                 Operations the CLI and the service share, each a few core and projects calls, with their policy
-  results.py             What ops returns (StartResult, StopResult, Sent, SavedSession), and OpsError
   jsonfile.py            Atomic JSON writes; an unreadable state file is moved aside
   projects.py            Projects: a name, a folder, and its sessions (docs/0_13_projects.md); Project objects
   paths.py               Where agentop keeps its files (~/.agentop)
@@ -120,7 +120,7 @@ The interface, with the default for each thing that differs:
 | Typing into it | `deliver(session, text)`, which every prompt goes through: it takes the pane out of copy mode, then calls `send_text(session, text)` (bracketed paste, then Enter; no Enter if the paste failed; Codex waits a moment before Enter), `idle_seconds` (how long the screen must stay still before a reply is finished), `boot_seconds` (how long a dialogue waits before its first prompt) |
 | Saved sessions | `get_saved_sessions()`, `delete_session()` |
 | What it's doing | `get_session_meta()`: session ID, AI title, token usage, bridge URL, from one read of the tool's files |
-| One-shot prompts | `ask_cmd(system)`, `ask(prompt, system, cwd, model)`, `ask_model`: one prompt in, one answer out, no tools and no session saved; the Memory plugin's summaries, reception, the start probe. Claude (`claude --print`), Codex (`codex exec`) and Antigravity (`agy -p`, its conversation deleted after) have it |
+| One-shot prompts | `ask_cmd(system)`, `ask(prompt, system, cwd, model)` (run by `harnesses/oneshot.py`), `ask_model`, `light_model()` (the light model it would answer on, or None): one prompt in, one answer out, no tools and no session saved; the Memory plugin's summaries, reception, the start probe. Claude (`claude --print`), Codex (`codex exec`) and Antigravity (`agy -p`, its conversation deleted after) have it |
 | Models and quota | `list_models(run)`, how the installed program says which models it supports without a prompt (Claude's `initialize` control request, `codex debug models`, `agy models`), and `configured_model()`; `listed_models()`, what it last listed (the catalogue), the only models Sessions and Relay offer; `models`, that or else the `builtin_models` roster, what older callers' `--model` takes; `find_model()`/`model_id()` match a label, ID or alias ignoring case and punctuation; `quota()`, the tool's own record of its usage limits, or None (Codex's rollouts have one) |
 | Its transcripts | `transcripts_root()` (the tool's own folder), `archive_files(root)` (what the Memory archive copies), `transcript_files(session_id, root)` (one session's files), `conversation_reader(path)` (how to read one as prompts and replies), `side_conversation(path)` (a subagent's, left out of History's message counts), `token_usage(path)` (the tokens one file records), `searchable(relative)` (whether it goes in the Memory search table) |
 
@@ -132,7 +132,7 @@ The interface, with the default for each thing that differs:
 | `codex.py` | `CodexHarness` | Thread by PID from `~/.codex/logs_2.sqlite`, title from `state_5.sqlite`, tokens from the rollout; pre-trusts the folder. Bracketed paste and a settle delay; `boot_seconds = 20`. Archives `sessions/` and `archived_sessions/`, `.jsonl.zst` included |
 | `antigravity.py` | `AntigravityHarness` | Title from its CLI log; bracketed paste; `idle_seconds = 15`. Transcripts in `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`. Conversations from before the rename to Antigravity are only in its binary `conversations/` store, and are not read |
 
-`harnesses/__init__.py` exports `AGENTS`, `get_agent(name)`, `names()` (the CLI's `--tool` choices), `DEFAULT`, the tool used when none is named, `installed()`, the tools the harness catalogue found (`catalogue.py`: on the PATH of the user's login shell, where sessions are typed, or of the service), and `prepare()`.
+`harnesses/__init__.py` exports `AGENTS`, `get_agent(name)`, `names()` (the CLI's `--tool` choices), `DEFAULT`, the tool used when none is named, `quotas(names)`, each tool's quota windows, `installed()`, the tools the harness catalogue found (`catalogue.py`: on the PATH of the user's login shell, where sessions are typed, or of the service), and `prepare()`.
 
 ### 2.3 Getting the host ready (`harnesses.prepare()`, `skills/`)
 
@@ -182,7 +182,7 @@ A write never saves over a record file it can't read: one that isn't valid JSON 
 
 ### 4.3 Ops (`ops.py`)
 
-Business logic layer called by both the service and `agentop/cli.py`. It returns the typed results in `results.py` and raises `OpsError` (`StartFailed` for a start, with the tmux session kept to show the error) instead of returning error dicts:
+Business logic layer called by both the service and `agentop/cli.py`. It returns the typed results of `agentop.core` (`core/models.py`) and raises `OpsError` (`StartFailed` for a start, with the tmux session kept to show the error) instead of returning error dicts:
 
 | Function | What it does |
 |----------|-------------|

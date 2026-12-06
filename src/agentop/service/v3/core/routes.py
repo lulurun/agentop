@@ -11,8 +11,7 @@ from collections.abc import Callable
 from fastapi import APIRouter, HTTPException
 
 from agentop import ops
-from agentop.core import NotReady, ProjectNotFound, SessionNotFound
-from agentop.results import OpsError, StartFailed
+from agentop.core import NotReady, OpsError, ProjectNotFound, SessionNotFound, StartFailed
 
 from ..common.context import AUTHED
 from ..common.models import (

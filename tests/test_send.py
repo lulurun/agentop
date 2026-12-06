@@ -6,7 +6,7 @@ import pytest
 
 from agentop import ops
 from agentop.core.tmux import CapturePane, PasteError, Session
-from agentop.results import OpsError, Sent
+from agentop.core import OpsError, Sent
 
 
 def session(name, managed=True, **fields):
@@ -136,7 +136,7 @@ def test_agentop_send_types_directly_not_through_the_service(monkeypatch, capsys
 
 def test_agentop_send_reports_a_name_that_means_several(monkeypatch, capsys):
     from agentop import cli
-    from agentop.results import OpsError
+    from agentop.core import OpsError
 
     def several(*a, **k):
         raise OpsError("Several active sessions are called 'dev': dev-1, dev-2", matches=["dev-1", "dev-2"])

@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Optional
 
 from agentop import harnesses, jsonfile, paths
 from agentop.harnesses.models import TIERS, Model
-from agentop.results import OpsError
+from agentop.core import OpsError
 
 if TYPE_CHECKING:
     from agentop.harnesses.base import Harness

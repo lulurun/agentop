@@ -15,14 +15,19 @@ from pathlib import Path
 
 from agentop import starting
 from agentop.core import (
+    OpsError,
     PastSession,
     Project,
     ProjectError,
     Projects,
+    Sent,
     Session,
     SessionNotFound,
     Sessions,
+    StartResult,
     StateInfo,
+    StopResult,
+    tmux,
 )
 from agentop.core import records as registry
 from agentop.core.session import stop_agent
@@ -30,12 +35,6 @@ from agentop.core.tmux import PasteError, StopPane
 from agentop.core.tmux import Session as TmuxSession
 from agentop.harnesses import get_agent
 from agentop.harnesses.base import Harness
-from agentop.results import (
-    OpsError,
-    Sent,
-    StartResult,
-    StopResult,
-)
 
 # Goes into a tmux session name, where "." and ":" separate target parts.
 LOG = logging.getLogger(__name__)
@@ -372,13 +371,65 @@ def close_project(name: str) -> dict:
     return {**project_info(project), "state": "CLOSED", "stopped": stopped}
 
 
+# A session idle less than this is still in use, and never closed to make room.
+MIN_IDLE_FOR_ROOM = 600
+
+
+def last_activity() -> dict[str, int]:
+    """{tmux session: epoch of its first window's last output}, the signal Waiting for input reads too."""
+    try:
+        r = tmux.run("list-windows", "-a", "-F", "#{session_name}\t#{window_index}\t#{window_activity}", timeout=3, text=True)
+    except (OSError, ValueError):
+        return {}
+    if r.returncode != 0:
+        return {}
+    first: dict[str, tuple[int, int]] = {}
+    for line in r.stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) != 3 or not parts[1].isdigit() or not parts[2].isdigit():
+            continue
+        window, activity = int(parts[1]), int(parts[2])
+        if parts[0] not in first or window < first[parts[0]][0]:
+            first[parts[0]] = (window, activity)
+    return {name: activity for name, (_, activity) in first.items()}
+
+
+def tidy_candidates(rows: list[dict], activity: dict[str, int]) -> list[tuple[float, dict]]:
+    """(last activity, row) of the default project's counted sessions that tidying may close, oldest first."""
+    found = []
+    for row in rows:
+        if (row.get("project") or Projects.DEFAULT) != Projects.DEFAULT or not row.get("managed") or row.get("counted") is False:
+            continue
+        if row.get("status") not in ("running", "exited"):
+            continue
+        tmux_name = (row.get("tmux") or {}).get("session") or row["id"]
+        last = activity.get(tmux_name) or row.get("created_at") or 0
+        found.append((float(last), row))
+    return sorted(found, key=lambda pair: pair[0])
+
+
+def idle_to_close(rows: list[dict], activity: dict[str, int], hours: float, now: float | None = None) -> list[dict]:
+    if hours <= 0:
+        return []
+    now = now or time.time()
+    return [row for last, row in tidy_candidates(rows, activity) if now - last >= hours * 3600]
+
+
+def room_to_make(rows: list[dict], activity: dict[str, int], now: float | None = None) -> dict | None:
+    """The session to close for a start at the limit: the one idle longest, if idle long enough."""
+    now = now or time.time()
+    for last, row in tidy_candidates(rows, activity):
+        return row if now - last >= MIN_IDLE_FOR_ROOM else None
+    return None
+
+
 def close_idle(rows: list[dict], scan: list[dict] | None = None) -> list[str]:
     """Stop the default project's sessions idle for the start settings' idle_hours (docs/0_04_start.md 5); answers their ids."""
     hours = starting.settings()["idle_hours"]
     if not hours:
         return []
     closed = []
-    for row in starting.idle_to_close(rows, starting.last_activity(), hours):
+    for row in idle_to_close(rows, last_activity(), hours):
         why = f"idle for {hours:g}h"
         try:
             stop(row["id"], scan)

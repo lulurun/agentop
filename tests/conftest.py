@@ -1,5 +1,6 @@
 """Test fixtures. Everything runs on a private tmux server and a private state directory."""
 
+import json
 import os
 import stat
 import subprocess
@@ -11,7 +12,10 @@ import pytest
 from agentop import harnesses
 from agentop.core import harness as core_harness
 from agentop.core import tmux
+from agentop.harnesses.antigravity import AntigravityHarness
 from agentop.harnesses.base import Harness
+from agentop.harnesses.claude import ClaudeHarness
+from agentop.harnesses.codex import CodexHarness
 
 
 class FakeAgent(Harness):
@@ -95,6 +99,16 @@ def private_harness_catalogue(tmp_path_factory, monkeypatch):
         name: {"tool": name, "installed": True, "status": "ok", "models": []} for name in ("claude", "codex", "antigravity")}}))
     monkeypatch.setattr(catalogue, "path", lambda: target)
     return target
+
+
+@pytest.fixture
+def listed(private_harness_catalogue):
+    """Each tool lists what its builtin roster holds: Sessions offers only listed models."""
+    tools = {agent.name: {"status": "ok", "models": [{"id": m.id, "label": m.label, "tier": m.tier}
+                                                     for m in agent.builtin_models]}
+             for agent in (ClaudeHarness(), CodexHarness(), AntigravityHarness())}
+    private_harness_catalogue.write_text(json.dumps({"version": 1, "tools": tools}))
+    return private_harness_catalogue
 
 
 def catalogue_from_path(agents=None):

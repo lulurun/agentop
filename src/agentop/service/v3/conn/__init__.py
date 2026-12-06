@@ -17,7 +17,7 @@ def _tools(installed: list[str], seen: dict) -> list[dict]:
             "name": agent.name,
             "installed": agent.name in installed,
             "can_probe": starting.can_probe(agent),
-            "ask_model": starting.light_model(agent),
+            "ask_model": agent.light_model(),
             "models": [vars(m) for m in agent.listed_models()],
             "quota": seen.get(agent.name),
             "discovery": catalogue.describe(agent),
@@ -30,7 +30,7 @@ async def listed(ctx: Context, refresh: bool = False) -> list[dict]:
     if refresh:
         await asyncio.to_thread(catalogue.refresh)
     found = await ctx.instance.installed_tools()
-    seen = await asyncio.to_thread(starting.quotas, found)
+    seen = await asyncio.to_thread(harnesses.quotas, found)
     return await asyncio.to_thread(_tools, found, seen)
 
 

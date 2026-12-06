@@ -8,13 +8,12 @@ import uuid
 import pytest
 
 from agentop import harnesses, ops
-from agentop.core import tmux
+from agentop.core import OpsError, tmux
 from agentop.core.tmux import PasteError
 from agentop.harnesses.antigravity import AntigravityHarness
 from agentop.harnesses.base import Harness
 from agentop.harnesses.claude import ClaudeHarness
 from agentop.harnesses.codex import CodexHarness
-from agentop.results import OpsError
 
 RULE = "\x1b[38;5;244m" + "─" * 40 + "\x1b[39m"
 

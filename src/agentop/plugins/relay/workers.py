@@ -14,7 +14,7 @@ from agentop.core import records as registry
 from agentop.core.harness import typing
 from agentop.core.session import foreground
 from agentop.core.tmux import PasteError, Session, StopPane
-from agentop.results import OpsError
+from agentop.core import OpsError
 
 from . import relay
 

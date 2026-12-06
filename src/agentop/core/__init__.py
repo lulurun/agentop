@@ -11,14 +11,14 @@ _EXPORTS = {
     "agentop.core.past_session": ("PastSession",),
     "agentop.core.project": ("Project",),
     "agentop.core.models": (
-        "ClearResult", "NotReady", "ProjectError", "ProjectInfo", "ProjectNotFound", "ProjectState",
-        "SessionInfo", "SessionNotFound", "SessionState", "StateInfo",
+        "ClearResult", "NotReady", "OpsError", "PROMPT_MAX_CHARS", "ProjectError", "ProjectInfo", "ProjectNotFound",
+        "ProjectState", "Sent", "SessionInfo", "SessionNotFound", "SessionState", "StartFailed", "StartResult",
+        "StateInfo", "StopResult", "UNSAFE_CONTROL",
     ),
     "agentop.core.harness": ("Harness", "TypingBusy"),
     "agentop.core.events": ("Event",),
     "agentop.core.tracker": ("SessionTracker",),
     "agentop.core.conversation": ("Message",),
-    "agentop.results": ("StartFailed", "StopResult"),
 }
 _API = frozenset(name for names in _EXPORTS.values() for name in names)
 

@@ -110,7 +110,7 @@ def _own_project(args) -> str:
 def _fail(exc) -> None:
     """Print an OpsError the way every core command does, and exit 1."""
     from agentop.core import SessionNotFound
-    from agentop.results import StartFailed
+    from agentop.core import StartFailed
 
     print(f"Error: {exc}", file=sys.stderr)
     if isinstance(exc, StartFailed) and exc.name:
@@ -122,7 +122,7 @@ def _fail(exc) -> None:
 
 def _run(args, op, *op_args, **op_kwargs):
     """Call a core operation; with --json print what it returned, as the API's /core route answers. Exits 1 on OpsError."""
-    from agentop.results import OpsError
+    from agentop.core import OpsError
 
     try:
         result = op(*op_args, **op_kwargs)

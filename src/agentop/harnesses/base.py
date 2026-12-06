@@ -10,11 +10,15 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Optional
 
-from agentop import oneshot
 from agentop.core import harness as core
-from agentop.harnesses import catalogue
-from agentop.harnesses.models import TIERS, Model, ModelList, QuotaWindow  # noqa: F401
-from agentop.results import SavedSession
+from agentop.harnesses import catalogue, oneshot
+from agentop.harnesses.models import (  # noqa: F401
+    TIERS,
+    Model,
+    ModelList,
+    QuotaWindow,
+    SavedSession,
+)
 
 # Run the tool's program with these arguments and stdin; returns stdout, raises RuntimeError.
 CliRunner = Callable[[list[str], Optional[str]], str]
@@ -161,6 +165,17 @@ class Harness(core.Harness):
             raise RuntimeError(f"{self.name} can't answer a one-shot prompt")
         cmd[0] = self.executable or shutil.which(cmd[0]) or cmd[0]
         return self.ask_answer(oneshot.run(self.name, cmd, prompt, cwd, timeout, stop))
+
+    def light_model(self) -> Optional[str]:
+        """The preferred listed light model, or None when the CLI lists none."""
+        listed = self.listed_models()
+        if not listed:
+            return None
+        found = self.find_model(self.ask_model, listed) if self.ask_model else None
+        if found is not None and found.tier == "light":
+            return found.id
+        light = next((m for m in listed if m.tier == "light"), None)
+        return light.id if light else None
 
     def ask_answer(self, stdout: str) -> str:
         """The answer, from what ask_cmd printed."""

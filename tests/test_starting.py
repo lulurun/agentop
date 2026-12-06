@@ -1,4 +1,4 @@
-"""Sessions' start from a prompt: the probe's answer, the chooser, tidying, settings, and the launch route."""
+"""Sessions' start from a prompt: the probe's answer, routing, settings, and the record of starts."""
 
 import json
 import threading
@@ -13,17 +13,7 @@ from agentop.harnesses.claude import ClaudeHarness
 from agentop.harnesses.codex import CodexHarness
 
 INSTALLED = ["claude", "codex", "antigravity"]
-ORDER = ["codex", "claude", "antigravity"]
-
-
-@pytest.fixture(autouse=True)
-def listed(private_harness_catalogue):
-    """Each tool lists what its builtin roster holds: Sessions offers only listed models."""
-    tools = {agent.name: {"status": "ok", "models": [{"id": m.id, "label": m.label, "tier": m.tier}
-                                                     for m in agent.builtin_models]}
-             for agent in (ClaudeHarness(), CodexHarness(), AntigravityHarness())}
-    private_harness_catalogue.write_text(json.dumps({"version": 1, "tools": tools}))
-    return private_harness_catalogue
+pytestmark = pytest.mark.usefixtures("listed")
 
 
 @pytest.fixture
@@ -78,28 +68,10 @@ def quota(used):
     return [{"name": "5h", "used_percent": used, "resets_at": None}]
 
 
-def test_the_chooser_takes_the_tier_on_the_tool_with_quota_left():
-    full_codex = {"codex": quota(100.0), "claude": None, "antigravity": None}
-    got = starting.choose("complex", INSTALLED, full_codex, ORDER)
-    assert (got["tool"], got["model"]) == ("claude", "claude-opus-5-5")
-    assert "codex at 100%" in got["why"] and got["why"].endswith("so claude")
-    # Near ties go to the owner's order.
-    got = starting.choose("light", INSTALLED, {"codex": quota(30.0), "claude": quota(25.0), "antigravity": None}, ORDER)
-    assert (got["tool"], got["model"]) == ("codex", "gpt-6-luna")
-    # A clear lead wins over the order.
-    got = starting.choose("standard", INSTALLED, {"codex": quota(70.0), "claude": quota(10.0)}, ORDER)
-    assert got["tool"] == "claude"
-
-
-def test_a_named_tool_or_model_wins_over_the_chooser():
-    seen = {"codex": quota(100.0)}
-    assert starting.choose("complex", INSTALLED, seen, ORDER, "codex")["model"] == "gpt-6.2-sol"
-    got = starting.choose("light", INSTALLED, seen, ORDER, "claude", "claude-opus-5-5")
-    assert (got["tool"], got["model"], got["why"]) == ("claude", "claude-opus-5-5", "named in the prompt")
 
 
 def test_a_probe_that_fails_still_gives_a_start(home, monkeypatch):
-    monkeypatch.setattr(starting, "quotas", lambda installed: {})
+    monkeypatch.setattr(harnesses, "quotas", lambda installed: {})
 
     def broken(text, system):
         raise RuntimeError("agy took over 40s")
@@ -114,7 +86,7 @@ def test_a_probe_that_fails_still_gives_a_start(home, monkeypatch):
 
 
 def test_a_task_without_files_runs_in_the_project_folder(home, monkeypatch):
-    monkeypatch.setattr(starting, "quotas", lambda installed: {})
+    monkeypatch.setattr(harnesses, "quotas", lambda installed: {})
     got = starting.probe("what is the weather in Tokyo", INSTALLED, ask=lambda text, system: answer(tier="light"))
     assert got["cwd"] == str(home / "agentop/projects/default") and got["cwd_sure"]
 
@@ -130,24 +102,6 @@ def test_candidates_are_recent_folders_then_repositories(home):
     assert starting.candidates(home, now) == [str(recent), str(repo)]
 
 
-def row(name, last, status="running", project="default", counted=True):
-    return {"id": name, "project": project, "managed": True, "counted": counted, "status": status,
-            "created_at": last, "tmux": {"session": name}}
-
-
-def test_tidying_closes_only_idle_default_sessions():
-    now = 1_000_000.0
-    rows = [row("old", 0), row("fresh", 0), row("coord", 0, project="big"), row("agent", 0, counted=False), row("boot", 0, status="starting")]
-    activity = {"old": now - 25 * 3600, "fresh": now - 3600, "coord": now - 99 * 3600, "agent": now - 99 * 3600}
-    assert [r["id"] for r in starting.idle_to_close(rows, activity, 24, now)] == ["old"]
-    assert starting.idle_to_close(rows, activity, 0, now) == []
-
-
-def test_room_is_made_from_the_session_idle_longest_if_idle_long_enough():
-    now = 1_000_000.0
-    rows = [row("a", 0), row("b", 0)]
-    assert starting.room_to_make(rows, {"a": now - 700, "b": now - 3000}, now)["id"] == "b"
-    assert starting.room_to_make(rows, {"a": now - 60, "b": now - 120}, now) is None
 
 
 def test_settings_are_checked_and_kept(home):
@@ -204,7 +158,7 @@ def test_default_models_are_per_tool_and_null_is_the_tools_own(home):
 
 
 def test_a_tool_left_to_the_owner_runs_their_default_model_whatever_the_tier_or_quota(home, monkeypatch):
-    monkeypatch.setattr(starting, "quotas", lambda installed: {"codex": quota(99.0), "claude": quota(1.0)})
+    monkeypatch.setattr(harnesses, "quotas", lambda installed: {"codex": quota(99.0), "claude": quota(1.0)})
     starting.save_settings({"default_models": {"codex": "gpt-6.1-terra"}}, INSTALLED)
     for tier in ("light", "complex"):
         got = starting.probe("refactor the billing module", INSTALLED,
@@ -215,7 +169,7 @@ def test_a_tool_left_to_the_owner_runs_their_default_model_whatever_the_tier_or_
 
 
 def test_a_model_the_prompt_names_wins_and_matches_loosely(home, monkeypatch):
-    monkeypatch.setattr(starting, "quotas", lambda installed: {})
+    monkeypatch.setattr(harnesses, "quotas", lambda installed: {})
     starting.save_settings({"default_models": {"claude": "sonnet 5.5"}}, INSTALLED)
     got = starting.probe("with opus 5.5 fix it", INSTALLED, ask=lambda text, system: answer(tool="codex", model="opus 5.5"))
     assert (got["tool"], got["model"]) == ("claude", "claude-opus-5-5")
@@ -225,7 +179,7 @@ def test_a_model_the_prompt_names_wins_and_matches_loosely(home, monkeypatch):
 
 
 def test_what_the_prompt_names_wins_over_the_probes_choice(home, monkeypatch):
-    monkeypatch.setattr(starting, "quotas", lambda installed: {})
+    monkeypatch.setattr(harnesses, "quotas", lambda installed: {})
     starting.save_settings({"default_models": {"claude": "sonnet 5.5"}}, INSTALLED)
 
     def wrong(text, system):
@@ -241,7 +195,7 @@ def test_what_the_prompt_names_wins_over_the_probes_choice(home, monkeypatch):
 
 
 def test_what_the_prompt_names_survives_a_failed_probe(home, monkeypatch):
-    monkeypatch.setattr(starting, "quotas", lambda installed: {})
+    monkeypatch.setattr(harnesses, "quotas", lambda installed: {})
 
     def broken(text, system):
         raise RuntimeError("down")
@@ -256,7 +210,7 @@ def test_what_the_prompt_names_survives_a_failed_probe(home, monkeypatch):
 
 
 def test_a_cli_mentioned_as_the_task_subject_does_not_override_the_probe(home, monkeypatch):
-    monkeypatch.setattr(starting, "quotas", lambda installed: {})
+    monkeypatch.setattr(harnesses, "quotas", lambda installed: {})
     for prompt in ("debug the Claude integration", "use codex to debug the Claude integration"):
         got = starting.probe(prompt, INSTALLED, ask=lambda text, system: answer(tool="codex", tool_named=False))
         assert (got["tool"], got["model"]) == ("codex", None)
@@ -273,14 +227,14 @@ def test_the_probe_uses_a_light_model_the_tool_still_lists(home, listed):
                                     {"id": "gemini-9-low", "label": "Gemini 9 (Low)", "tier": "light"}])
     agent, model = starting.probe_agent(INSTALLED)
     assert (agent.name, model) == ("antigravity", "gemini-9-low")
-    assert starting.light_model(ClaudeHarness()) == "claude-haiku-5-5"
+    assert ClaudeHarness().light_model() == "claude-haiku-5-5"
 
 
 def test_a_tool_listing_no_light_model_cant_probe(home, listed):
     starting.save_settings({"probe_tool": "antigravity", "probe_model": "Gemini 3.8 Flash (Low)"}, INSTALLED)
     _relist(listed, "antigravity", [{"id": "gemini-9-high", "label": "Gemini 9 (High)", "tier": "standard"}])
     agy = harnesses.get_agent("antigravity")
-    assert starting.light_model(agy) is None and not starting.can_probe(agy)
+    assert agy.light_model() is None and not starting.can_probe(agy)
     # The saved model is gone, and agy has no light one: the probe moves to a tool that does.
     agent, model = starting.probe_agent(INSTALLED)
     assert (agent.name, model) == ("claude", "claude-haiku-5-5")

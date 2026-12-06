@@ -177,7 +177,7 @@ def test_past_sessions_are_listed_shown_resumed_and_deleted_the_same_way(api, ca
 def test_the_app_sets_a_description_and_takes_an_ended_session_off_the_list(api, capsys, tmp_path):
     from agentop.core import Sessions, records
     from agentop.core.tmux import Session
-    from agentop.results import StartFailed
+    from agentop.core import StartFailed
 
     running = cli(capsys, "start", "dev", "--tool", "fakeagent", "--cwd", str(tmp_path))
     base = "/api/v3/ui/sessions"

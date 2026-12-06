@@ -11,11 +11,11 @@ import time
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
+from agentop.core import PROMPT_MAX_CHARS
 from agentop.core.harness import typing
 from agentop.core.tmux import CapturePane, PasteError, Session
 from agentop.harnesses import get_agent
 from agentop.ops import accepts_prompts
-from agentop.prompt import MAX_CHARS
 
 from . import reception, routes
 
@@ -40,7 +40,7 @@ WARN_ABOVE = (3, 5)
 
 class Prompt(BaseModel):
     # Empty presses Enter alone.
-    text: str = Field("", max_length=MAX_CHARS)
+    text: str = Field("", max_length=PROMPT_MAX_CHARS)
     # Clear the session's context first: the owner's answer to reception's suggestion.
     clear: bool = False
     # The reception check this prompt followed, to log the owner's choice against it.
@@ -48,7 +48,7 @@ class Prompt(BaseModel):
 
 
 class Check(BaseModel):
-    text: str = Field(min_length=1, max_length=MAX_CHARS)
+    text: str = Field(min_length=1, max_length=PROMPT_MAX_CHARS)
 
 
 class Switch(BaseModel):

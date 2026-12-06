@@ -11,7 +11,7 @@ from agentop.core import harness as harnesses
 from agentop.core import history, records, session, transcripts
 from agentop.core.conversation import Message
 from agentop.core.session import Session
-from agentop.results import OpsError
+from agentop.core.models import OpsError
 
 
 @dataclass(frozen=True)

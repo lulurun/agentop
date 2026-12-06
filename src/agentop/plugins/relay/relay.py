@@ -8,13 +8,12 @@ import uuid
 from contextlib import contextmanager
 from dataclasses import asdict
 
-from agentop import harnesses, jsonfile, ops, paths, starting
-from agentop.core import Project, Projects
+from agentop import harnesses, jsonfile, ops, paths
+from agentop.core import OpsError, Project, Projects
 from agentop.core import records as registry
 from agentop.core.tmux import Session
 from agentop.harnesses import catalogue
 from agentop.plugin_manifest import read_flags
-from agentop.results import OpsError
 
 from . import role_instructions
 from .names import OWNER
@@ -33,7 +32,7 @@ def enabled() -> bool:
 
 def catalog(include_absent: bool) -> list[dict]:
     installed = [agent.name for agent in harnesses.installed()]
-    quota = starting.quotas(installed)
+    quota = harnesses.quotas(installed)
     return [
         {"tool": agent.name, "installed": agent.name in installed,
          "models": [asdict(model) for model in agent.listed_models()] or

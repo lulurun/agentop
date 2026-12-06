@@ -22,12 +22,14 @@ from agentop.core.models import (
     SessionInfo,
     SessionNotFound,
     SessionState,
+    StartFailed,
+    StartResult,
     StateInfo,
+    StopResult,
 )
 from agentop.core.status import feed
 from agentop.core.tmux import CapturePane, PasteError, StopPane
 from agentop.core.tmux import Session as TmuxSession
-from agentop.results import StartFailed, StartResult, StopResult
 
 # Ctrl-C clears what's typed in the agent's input (and interrupts a running
 # turn), so /exit lands on an empty line instead of joining someone's draft.

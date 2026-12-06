@@ -32,7 +32,7 @@ from agentop.harnesses.base import (
     infer_tier,
     tail_records,
 )
-from agentop.results import SavedSession, saved_session
+from agentop.harnesses.models import SavedSession, saved_session
 
 # ---------------------------------------------------------------- transcripts as conversations
 

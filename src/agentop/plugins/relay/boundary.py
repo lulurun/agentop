@@ -9,11 +9,10 @@ from dataclasses import dataclass
 import psutil
 
 from agentop import harnesses
-from agentop.core import Projects
+from agentop.core import UNSAFE_CONTROL, Projects
 from agentop.core.harness import TypingBusy, recent_owner_input, typing
 from agentop.core.session import foreground as _foreground
 from agentop.core.tmux import PasteError, PromptPane
-from agentop.prompt import UNSAFE_CONTROL
 
 from . import metrics, plans, pursuit, relay, track, wake, workers
 

@@ -86,7 +86,7 @@ def start(args) -> None:
         _fail(result["error"])
     from pathlib import Path
 
-    from agentop.results import OpsError
+    from agentop.core import OpsError
 
     from . import host
 

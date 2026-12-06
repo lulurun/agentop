@@ -1,8 +1,7 @@
 import pytest
 
 from agentop import core
-from agentop.core import Project, Projects, ProjectState, Sessions, events
-from agentop.results import OpsError
+from agentop.core import OpsError, Project, Projects, ProjectState, Sessions, events
 
 
 def test_a_project_is_its_record_and_its_folders(tmp_path, monkeypatch):

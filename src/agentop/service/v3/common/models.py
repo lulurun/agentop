@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from agentop.prompt import MAX_CHARS
+from agentop.core import PROMPT_MAX_CHARS
 
 
 class Health(BaseModel):
@@ -204,7 +204,7 @@ class CoreStartSession(BaseModel):
     name: str = Field(min_length=1)
     work_dir: str | None = None
     model: str | None = None
-    prompt: str | None = Field(default=None, max_length=MAX_CHARS)
+    prompt: str | None = Field(default=None, max_length=PROMPT_MAX_CHARS)
     remote_control: bool = True
 
 
@@ -232,7 +232,7 @@ class CoreStopped(BaseModel):
 
 
 class CoreSendPrompt(BaseModel):
-    prompt: str = Field(min_length=1, max_length=MAX_CHARS)
+    prompt: str = Field(min_length=1, max_length=PROMPT_MAX_CHARS)
     sender: str | None = None
 
 

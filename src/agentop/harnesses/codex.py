@@ -14,9 +14,8 @@ from typing import Optional
 
 import psutil
 
-from agentop.core import tmux
+from agentop.core import StartResult, tmux
 from agentop.core.conversation import TRANSCRIPT, Message, Reader, epoch, json_lines, texts
-from agentop.results import StartResult
 from agentop.core.tmux import CapturePane
 from agentop.harnesses import usage
 from agentop.harnesses.base import (
@@ -29,7 +28,7 @@ from agentop.harnesses.base import (
     infer_tier,
     tail_records,
 )
-from agentop.results import SavedSession, saved_session
+from agentop.harnesses.models import SavedSession, saved_session
 
 LOG = logging.getLogger(__name__)
 

@@ -8,7 +8,7 @@ def register_routes(api) -> None:
     from pydantic import BaseModel, ConfigDict
 
     from agentop.core import Project, ProjectError, Projects
-    from agentop.results import OpsError
+    from agentop.core import OpsError
 
     from . import cli, progress, relay, track
 

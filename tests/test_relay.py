@@ -15,7 +15,7 @@ import pytest
 from test_request_usage import claude_message, codex_count
 
 from agentop import cli, harnesses, ops, paths
-from agentop.core import ProjectError, Projects
+from agentop.core import OpsError, ProjectError, Projects, StartResult, StopResult
 from agentop.core import records as registry
 from agentop.core.harness import typing
 from agentop.core.status import feed
@@ -24,7 +24,6 @@ from agentop.core.status.feed import SessionStatus
 from agentop.core.tmux import CapturePane, PromptPane, Session, StopPane
 from agentop.harnesses.base import Harness, QuotaWindow
 from agentop.plugins.relay import progress, pursuit, track
-from agentop.results import OpsError, StartResult, StopResult
 from tests.conftest import catalogue_from_path
 
 Launch = namedtuple("Launch", "tool role model name resumed")

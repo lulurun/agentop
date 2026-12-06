@@ -1,9 +1,9 @@
-"""The harnesses' plain data: model tiers, a tool's models, and its quota windows."""
+"""The harnesses' plain data: model tiers, a tool's models, its quota windows, and its saved sessions."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
+from typing import Optional, TypedDict
 
 TIERS = ("light", "standard", "complex")
 
@@ -32,3 +32,16 @@ class QuotaWindow:
     name: str
     used_percent: float
     resets_at: Optional[float] = None
+
+
+class SavedSession(TypedDict, total=False):
+    session_id: str
+    title: str | None
+    cwd: str
+    tool: str
+    last_active: float
+    resume_cmd: str  # added by ops.get_saved_sessions
+
+
+def saved_session(tool: str, session_id: str, title: str | None, cwd: str | None, last_active: float) -> SavedSession:
+    return {"session_id": session_id, "title": title, "cwd": cwd or "", "tool": tool, "last_active": last_active}

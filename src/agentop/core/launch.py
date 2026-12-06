@@ -13,7 +13,7 @@ import psutil
 
 from agentop.core.status.hooks import launch_flags
 from agentop.core.tmux import CapturePane, Session
-from agentop.results import StartFailed, StartResult
+from agentop.core.models import StartFailed, StartResult
 
 if TYPE_CHECKING:
     from agentop.core.harness import Harness

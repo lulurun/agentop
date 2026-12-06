@@ -8,8 +8,7 @@ from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from agentop import ops
-from agentop.core import SessionNotFound
-from agentop.results import OpsError
+from agentop.core import OpsError, SessionNotFound
 
 from ...common.context import Ctx
 

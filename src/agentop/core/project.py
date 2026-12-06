@@ -7,10 +7,9 @@ from pathlib import Path
 
 from agentop.core import events, past_session, project_records, records, session
 from agentop.core.events import Event
-from agentop.core.models import ProjectInfo, ProjectState, SessionNotFound
+from agentop.core.models import OpsError, ProjectInfo, ProjectState, SessionNotFound
 from agentop.core.past_session import PastSession
 from agentop.core.session import Session
-from agentop.results import OpsError
 
 
 class Project:

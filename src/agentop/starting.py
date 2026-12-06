@@ -1,4 +1,4 @@
-"""Sessions' start from a prompt: the probe, routing to a tool and model, idle tidying, and their record (docs/0_04_start.md)."""
+"""Sessions' start from a prompt: its settings, the probe, routing to a tool and model, and the record of starts (docs/0_04_start.md)."""
 
 from __future__ import annotations
 
@@ -12,13 +12,11 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from agentop import harnesses, jsonfile, paths
-from agentop.core import Projects, tmux
+from agentop.core import Projects
 from agentop.core import records as registry
 from agentop.harnesses.base import TIERS, Harness, normalize
 
 DEFAULTS = {"probe_tool": "antigravity", "probe_model": None, "default_models": {}, "idle_hours": 24}
-# Relay's recommend breaks near quota ties in this order; Sessions doesn't rank tools.
-RELAY_ORDER = ("codex", "claude", "antigravity")
 KINDS = ("code", "writing", "research", "chat")
 ALIASES = {"agy": "antigravity", "gemini": "antigravity", "claude code": "claude", "anthropic": "claude", "openai": "codex", "gpt": "codex"}
 # Words in a prompt that name a tool when the probe can't say: aliases like "gpt" are too common in prose.
@@ -30,11 +28,6 @@ PROMPT_CHARS = 6_000
 # A longer prompt is handed over as typed: the probe would spend its time copying it out.
 TASK_CHARS = 1_500
 PROBE_TIMEOUT = 40
-# A session idle less than this is still in use, and never closed to make room.
-MIN_IDLE_FOR_ROOM = 600
-FULL = 90.0
-CLEAR_LEAD = 20.0
-UNKNOWN = 50.0
 
 _record_lock = threading.Lock()
 _settings_lock = threading.Lock()
@@ -58,20 +51,8 @@ def settings() -> dict:
     return found
 
 
-def light_model(agent: Harness) -> Optional[str]:
-    """The preferred listed light model, or None when the CLI lists none."""
-    listed = agent.listed_models()
-    if not listed:
-        return None
-    found = agent.find_model(agent.ask_model, listed) if agent.ask_model else None
-    if found is not None and found.tier == "light":
-        return found.id
-    light = next((m for m in listed if m.tier == "light"), None)
-    return light.id if light else None
-
-
 def can_probe(agent: Harness) -> bool:
-    return agent.ask_cmd("") is not None and light_model(agent) is not None
+    return agent.ask_cmd("") is not None and agent.light_model() is not None
 
 
 def save_settings(changes: dict, installed: Optional[list[str]] = None) -> dict:
@@ -94,7 +75,7 @@ def _save_settings(changes: dict, installed: Optional[list[str]]) -> dict:
             raise ValueError(f"{agent.name} is not installed")
         if agent.ask_cmd("") is None:
             raise ValueError(f"{agent.name} can't answer a one-shot prompt")
-        if not merged["probe_model"] and light_model(agent) is None:
+        if not merged["probe_model"] and agent.light_model() is None:
             raise ValueError(f"{agent.name} lists no light model to run the probe on")
         if merged["probe_model"]:
             listed = agent.listed_models()
@@ -384,7 +365,7 @@ def probe_agent(installed: list[str]) -> tuple[Optional[Harness], Optional[str]]
             if saved is not None and saved.tier == "light":
                 return agent, saved.id
             # A saved model the tool no longer lists as light gives way to one it does, else to another tool.
-            model = light_model(agent)
+            model = agent.light_model()
             if model is not None:
                 return agent, model
     return None, None
@@ -423,63 +404,6 @@ def route(found: dict, prompt: str, installed: list[str], defaults: dict) -> dic
     return {"tool": tool, "tool_named": named, "model": None, "why": f"{how}; the tool's own default model{gone}"}
 
 
-# ------------------------------------------------------------------ Relay's recommend
-
-
-def quotas(installed: list[str]) -> dict[str, Optional[list[dict]]]:
-    found = {}
-    for name in installed:
-        agent = harnesses.get_agent(name)
-        try:
-            windows = agent.quota() if agent else None
-        except Exception:
-            windows = None
-        found[name] = [vars(w) for w in windows] if windows else None
-    return found
-
-
-def _used(windows: Optional[list[dict]]) -> Optional[float]:
-    return max(w["used_percent"] for w in windows) if windows else None
-
-
-def choose(tier: str, installed: list[str], seen: dict[str, Optional[list[dict]]], order=RELAY_ORDER, named_tool=None, named_model=None) -> dict:
-    """{tool, model, why}: the tier's model on the tool with the most quota left, `order` breaking near ties. Relay's recommend."""
-    if named_tool and named_model:
-        return {"tool": named_tool, "model": named_model, "why": "named in the prompt"}
-    pool = [named_tool] if named_tool else [n for n in installed]
-    options = []
-    for name in pool:
-        agent = harnesses.get_agent(name)
-        model = next((m for m in (agent.listed_models() if agent else ()) if m.tier == tier), None)
-        if agent and (model or named_tool):
-            options.append((name, model.id if model else None))
-    if not options:
-        name = named_tool or (installed[0] if installed else None)
-        return {"tool": name, "model": None, "why": "no model of that tier: the tool's default"}
-
-    def rank(option):
-        used = _used(seen.get(option[0]))
-        known = UNKNOWN if used is None else used
-        position = order.index(option[0]) if option[0] in order else len(order)
-        # Bands: full tools last; otherwise use counts only in steps of CLEAR_LEAD.
-        return (known >= FULL, int(known // CLEAR_LEAD), position)
-
-    options.sort(key=rank)
-    tool, model = options[0]
-
-    def said(name):
-        used = _used(seen.get(name))
-        return f"{name} {'unknown' if used is None else f'at {used:.0f}%'}"
-
-    if named_tool:
-        why = f"{tier}: {tool} named in the prompt"
-    elif len(options) == 1:
-        why = f"{tier}: only {tool} has one"
-    else:
-        why = f"{tier}: " + ", ".join(said(n) for n, _ in options) + f", so {tool}"
-    return {"tool": tool, "model": model, "why": why}
-
-
 def probe(prompt: str, installed: list[str], ask: Optional[Callable[[str, str], str]] = None) -> dict:
     """The whole decision for one prompt: the probe's answer, then its tool and model (route). Never raises."""
     started = time.monotonic()
@@ -506,7 +430,7 @@ def probe(prompt: str, installed: list[str], ask: Optional[Callable[[str, str], 
     decision["ms"] = int((time.monotonic() - started) * 1000)
     if decision["cwd"] == "none":
         decision["cwd"], decision["cwd_sure"] = str(Projects.folder(Projects.DEFAULT)), True
-    seen = quotas(installed)
+    seen = harnesses.quotas(installed)
     decision.update(route(decision, prompt, installed, settings()["default_models"]))
     decision["candidates"] = folders[:6]
     record({"event": "probe", "id": decision["id"], "prompt": prompt[:PROMPT_CHARS], "answer": answer[:2000],
@@ -514,54 +438,3 @@ def probe(prompt: str, installed: list[str], ask: Optional[Callable[[str, str], 
             "quota": seen, "why": decision["why"], "by": decision["by"], "error": decision["error"], "ms": decision["ms"],
             "candidates": folders})
     return decision
-
-
-# ------------------------------------------------------------------ tidying
-
-
-def last_activity() -> dict[str, int]:
-    """{tmux session: epoch of its first window's last output}, the signal Waiting for input reads too."""
-    try:
-        r = tmux.run("list-windows", "-a", "-F", "#{session_name}\t#{window_index}\t#{window_activity}", timeout=3, text=True)
-    except (OSError, ValueError):
-        return {}
-    if r.returncode != 0:
-        return {}
-    first: dict[str, tuple[int, int]] = {}
-    for line in r.stdout.splitlines():
-        parts = line.split("\t")
-        if len(parts) != 3 or not parts[1].isdigit() or not parts[2].isdigit():
-            continue
-        window, activity = int(parts[1]), int(parts[2])
-        if parts[0] not in first or window < first[parts[0]][0]:
-            first[parts[0]] = (window, activity)
-    return {name: activity for name, (_, activity) in first.items()}
-
-
-def tidy_candidates(rows: list[dict], activity: dict[str, int]) -> list[tuple[float, dict]]:
-    """(last activity, row) of the default project's counted sessions that tidying may close, oldest first."""
-    found = []
-    for row in rows:
-        if (row.get("project") or Projects.DEFAULT) != Projects.DEFAULT or not row.get("managed") or row.get("counted") is False:
-            continue
-        if row.get("status") not in ("running", "exited"):
-            continue
-        tmux_name = (row.get("tmux") or {}).get("session") or row["id"]
-        last = activity.get(tmux_name) or row.get("created_at") or 0
-        found.append((float(last), row))
-    return sorted(found, key=lambda pair: pair[0])
-
-
-def idle_to_close(rows: list[dict], activity: dict[str, int], hours: float, now: Optional[float] = None) -> list[dict]:
-    if hours <= 0:
-        return []
-    now = now or time.time()
-    return [row for last, row in tidy_candidates(rows, activity) if now - last >= hours * 3600]
-
-
-def room_to_make(rows: list[dict], activity: dict[str, int], now: Optional[float] = None) -> Optional[dict]:
-    """The session to close for a start at the limit: the one idle longest, if idle long enough."""
-    now = now or time.time()
-    for last, row in tidy_candidates(rows, activity):
-        return row if now - last >= MIN_IDLE_FOR_ROOM else None
-    return None

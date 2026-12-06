@@ -65,7 +65,7 @@ The model, when none is named, is the owner's `default_models[tool]`, or none at
 
 ### 4.3 Relay's recommend
 
-`agentop relay task recommend --tier T` keeps the old chooser, on the listed models: for the tier, the candidates are that tier's first listed model on each installed tool, ranked by quota (the highest `used_percent` of the tool's windows; at 90% or more last; otherwise lower use first when two tools differ by 20 points or more), ties going codex, claude, antigravity. An unknown quota counts as 50%.
+`agentop relay task recommend --tier T` keeps the old chooser (`plugins/relay/chooser.py`), on the listed models: for the tier, the candidates are that tier's first listed model on each installed tool, ranked by quota (the highest `used_percent` of the tool's windows; at 90% or more last; otherwise lower use first when two tools differ by 20 points or more), ties going codex, claude, antigravity. An unknown quota counts as 50%.
 
 ## 5 Tidying
 

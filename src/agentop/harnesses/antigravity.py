@@ -15,9 +15,9 @@ from typing import Optional
 import psutil
 
 from agentop.core.conversation import TRANSCRIPT, Message, Reader, epoch, json_lines
-from agentop import oneshot
+from agentop.harnesses import oneshot
 from agentop.harnesses.base import Harness, CliRunner, Model, ModelList, infer_tier
-from agentop.results import SavedSession, saved_session
+from agentop.harnesses.models import SavedSession, saved_session
 
 _TOOL_DIR = "antigravity-cli"
 # Moves agy's whole state folder (its --gemini_dir), which has no variable of its own.
