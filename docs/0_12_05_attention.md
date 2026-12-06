@@ -62,13 +62,4 @@ The dialogue runner and the CLI are separate processes, so the service bridges p
 
 ## Try it
 
-```bash
-# Watch the events of a managed tmux session.
-python tools/test_status.py --session <tmux-session-name>
-
-# Use temporary configuration and a short prompt on the signed-in account.
-python tools/test_status.py --probe claude
-python tools/test_status.py --probe codex
-```
-
-The probe copies available CLI credentials into a temporary directory and cleans it up; it consumes account usage. It tests a noninteractive prompt and displays raw events, the resulting state and the CLI exit status. It does not exercise interactive prompts or the list-view timing. If the CLI uses a credential mechanism the probe cannot copy, the temporary instance may not be signed in.
+`agentop spec` checks, on this host, that the hooks and the screen fallback report busy and idle as described here.

@@ -188,7 +188,7 @@ Managed Claude Code and Codex sessions emit lifecycle events into per-session fi
 
 For Antigravity, or sessions with no hook events, the watcher falls back to the screen: a change followed by four seconds of quiet is waiting. For a hook-based working turn, disappearance of a previously observed `esc to interrupt` footer for two scans also ends the turn. The fallback cannot identify every error or interruption. The first screen look and a resize are baselines. `GET /state` reports the waiting set and scan costs; the watcher is the core's, so turning the plugin off only stops the waiting marks.
 
-Use `python tools/test_status.py --session <tmux-name>` to watch a managed session's events, or `--probe claude` / `--probe codex` to run a short prompt with temporary configuration and copied credentials. The probe uses the signed-in account and reports the raw events and exit status; it does not test an interactive approval dialog.
+`agentop spec` checks the hook events and the states they give on this host's installed tools.
 
 ### File viewer (`viewer`)
 
