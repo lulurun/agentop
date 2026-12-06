@@ -212,11 +212,11 @@ export async function openFile(id: string, path: string): Promise<void> {
   useApp.getState().openTabIn(owner, fileTab(id, path), "right", "tab");
 }
 
-/** Open a dialogue's Coordinator in that dialogue's own tabs, on the service asked, whatever is shown by the time it answers. */
-export async function openCoordinatorFor(id: string, client: PluginClient = activeClient(useApp.getState()).plugin(PLUGIN_ID)): Promise<void> {
+/** Open a dialogue's Host in that dialogue's own tabs, on the service asked, whatever is shown by the time it answers. */
+export async function openHostFor(id: string, client: PluginClient = activeClient(useApp.getState()).plugin(PLUGIN_ID)): Promise<void> {
   const owner: ViewOwner = { connection: useApp.getState().activeId, feature: FEATURE, project: id };
   const service = activeClient(useApp.getState());
-  const row = await useApp.getState().act(() => client.post<Session>(`${dialoguePath(id)}/coordinator`));
+  const row = await useApp.getState().act(() => client.post<Session>(`${dialoguePath(id)}/host`));
   const app = useApp.getState();
   if (!row || !app.rememberSession(owner.connection, service, row) || app.activeId !== owner.connection) return;
   app.openTabIn(owner, { kind: "session", sessionId: row.id }, "left");

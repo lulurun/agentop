@@ -107,16 +107,6 @@ def _own_project(args) -> str:
     return here[1] if here else "default"
 
 
-def _tracked_coordinator(project: str) -> bool:
-    """Whether this runs in a Projects project's Coordinator, which delegates through `agentop coordinator task start`."""
-    from agentop import coordinator
-    from agentop.core import Projects
-
-    here = _ops().current_session()
-    found = Projects.find(project)
-    return bool(here and here[1] == project and here[2] == coordinator.COORDINATOR and found and found.owner == "projects")
-
-
 def _fail(exc) -> None:
     """Print an OpsError the way every core command does, and exit 1."""
     from agentop.core import SessionNotFound
@@ -147,19 +137,6 @@ def _run(args, op, *op_args, **op_kwargs):
 def cmd_start(args):
     cwd = os.path.expanduser(args.cwd) if args.cwd else None
     project = _own_project(args)
-    if _tracked_coordinator(project):
-        from agentop.plugins.projects import pursuit
-
-        if pursuit.close_request(project):
-            print("Error: project close is pending; start no new ordinary work", file=sys.stderr)
-            sys.exit(1)
-    if _tracked_coordinator(project) and not args.untracked:
-        print(
-            "Error: a Coordinator delegates with agentop coordinator task start, which records the goal, criteria and "
-            "artifact. Add --untracked only for a session that is not a task (it shows in agentop coordinator review)",
-            file=sys.stderr,
-        )
-        sys.exit(1)
     if args.prompt == "-":
         args.prompt = sys.stdin.read()
     if not args.json:
@@ -168,10 +145,6 @@ def cmd_start(args):
             print("It gets its first prompt once it is up …")
     started = _run(args, _ops().start_session, project, args.tool, args.session_name, work_dir=cwd, model=args.model,
                    prompt=args.prompt, remote_control=not args.no_remote_control)
-    if args.untracked and _tracked_coordinator(project):
-        from agentop.plugins.projects import pursuit
-
-        pursuit.log(project, "start.untracked", session=args.session_name)
     if started is None:
         return
     print(f"Started:  {started['id']}")
@@ -301,17 +274,11 @@ def cmd_clear(args):
 
 def cmd_send(args):
     text = sys.stdin.read() if args.prompt in (None, "-") else args.prompt
-    from agentop import coordinator
-    from agentop.core import Projects, Sessions
+    from agentop.core import Sessions
 
     here = _ops().current_session()
     sender = None if args.no_header else (f"{here[1]}/{here[2]}" if here else Sessions.current_id())
     project = _own_project(args)
-    found = Projects.find(project) if project and args.target == coordinator.COORDINATOR else None
-    if found and found.owner == "projects":
-        from agentop.plugins.projects import pursuit
-
-        text = pursuit.wake_note(project) + text
     # Not through the service: the typing lock already keeps this from interleaving with the Input bar's prompts.
     sent = _run(args, _ops().send_prompt, args.target, text, project, sender=sender)
     if sent is not None:
@@ -700,7 +667,6 @@ def main():
     p_start.add_argument("--project", help="The project to start it in (default: this session's, else default)")
     p_start.add_argument("--model", help='Its model by name or ID (default: the tool\'s own), such as "Opus 5.5" or "GPT-6.2-Sol"')
     p_start.add_argument("--prompt", help="Its first prompt, typed in once it is up, after a line about its project; '-' reads it from stdin")
-    p_start.add_argument("--untracked", action="store_true", help="From a Projects Coordinator: start a session that is not a task")
     p_start.add_argument(
         "--no-remote-control",
         action="store_true",

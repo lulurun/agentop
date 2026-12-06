@@ -84,7 +84,7 @@ def test_a_registry_that_cannot_be_read_is_not_written(tmp_path, monkeypatch):
 def test_each_project_keeps_its_own_records(tmp_path, monkeypatch):
 
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
-    Projects.create("alpha", owner="projects")
+    Projects.create("alpha", owner="plugin")
     registry.upsert_session("a-1", {"managed": True, "project": "alpha"})
     registry.upsert_session("d-1", {"managed": True})
     registry.upsert_session("a-1", {"display_name": "dev", "project": "default"})  # a record stays where it is
@@ -102,7 +102,7 @@ def test_each_projects_own_file_moves_into_the_one_file(tmp_path, monkeypatch):
     from agentop.core import Projects
 
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
-    Projects.create("alpha", owner="projects")
+    Projects.create("alpha", owner="plugin")
     for project, name in (("alpha", "a-1"), ("default", "d-1")):
         old = Projects.meta_dir(project) / "sessions.json"
         old.parent.mkdir(parents=True, exist_ok=True)

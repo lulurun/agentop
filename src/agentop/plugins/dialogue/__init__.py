@@ -72,22 +72,21 @@ def register(api) -> None:
         # dialogue shows as `starting` until its orchestrator runs.
         threading.Thread(target=launch, name=f"dialogue-launch-{meta.id}", daemon=True).start()
         try:
-            await api.start_coordinator(meta._dir().name)
+            await start_host(meta._dir().name)
         except Exception:
-            api.log.exception("Dialogue %s: its Coordinator didn't start", meta.id)
+            api.log.exception("Dialogue %s: its Host didn't start", meta.id)
         return {"id": meta._dir().name}
 
-    @api.routes.post("/dialogues/{dialogue_id}/coordinator", status_code=202)
-    async def dialogue_coordinator(dialogue_id: str):
-        """The dialogue's Coordinator: running, resumed, or started now (an older dialogue gets one when first opened)."""
-        from agentop.core import Projects
+    async def start_host(name: str) -> dict | None:
+        from . import host
 
-        from .texts import INSTRUCTIONS, WELCOME
+        session_id = await asyncio.to_thread(host.ensure, name, api.sessions())
+        return session_id and (api.session(session_id) or {"id": session_id})
 
-        name = exact_name(dialogue_id)
-        project = await asyncio.to_thread(Projects.get, name)
-        await asyncio.to_thread(project.fill_in, welcome=WELCOME, instructions=INSTRUCTIONS)
-        row = await api.start_coordinator(name)
+    @api.routes.post("/dialogues/{dialogue_id}/host", status_code=202)
+    async def dialogue_host(dialogue_id: str):
+        """The dialogue's Host, running or started now."""
+        row = await start_host(exact_name(dialogue_id))
         if row is None:
             raise HTTPException(409, "No agent tool is installed")
         return row

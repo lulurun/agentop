@@ -13,7 +13,7 @@ from contextlib import nullcontext
 from dataclasses import asdict
 from pathlib import Path
 
-from agentop import coordinator, starting
+from agentop import starting
 from agentop.core import (
     PastSession,
     Project,
@@ -97,18 +97,26 @@ def _launch_params(params: dict | None, cwd: str, project: str) -> dict:
     return params
 
 
-def first_prompt(name: str, prompt: str, project: str | None = None, display_name: str | None = None) -> None:
+def project_header(project: Project, name: str) -> str:
+    """What a session of a core project is told first, before its task."""
+    return (
+        f"[agentop project {project.name}] You are `{name}`, a session of the agentop project `{project.name}`. "
+        f"Its folder is {project.dir}: source repositories are under its `code/` directory, and project notes, "
+        "plans, and hand-overs go in the project folder, where other sessions read them."
+    )
+
+
+def first_prompt(name: str, prompt: str, display_name: str | None = None) -> None:
     """Give a session that has just started its first prompt, once its tool takes input. Raises OpsError.
 
-    A project's session other than its Coordinator is told about the project first (coordinator.member_header).
+    A session of a core project other than the default one is told about its project first (project_header).
     """
     record = registry.load()["sessions"].get(name) or {}
-    project = project or record.get("project") or Projects.DEFAULT
     display_name = display_name or record.get("display_name") or _bare(name)
     agent = _agent(record.get("tool") or "")
-    found = Projects.find(project)
-    if found and coordinator.has_coordinator(found) and display_name != coordinator.COORDINATOR:
-        prompt = f"{coordinator.member_header(found, display_name)}\n\n{prompt.strip()}"
+    found = Projects.find(record.get("project") or Projects.DEFAULT)
+    if found and found.name != Projects.DEFAULT and found.owner == Projects.CORE:
+        prompt = f"{project_header(found, display_name)}\n\n{prompt.strip()}"
     # Before the tool is ready, a paste is dropped without a word.
     time.sleep(agent.boot_seconds)
     try:
@@ -304,8 +312,6 @@ def _session(target: str, project: str | None = None) -> Session:
 
 
 def _plugins_project(owner: str, name: str, doing: str) -> str:
-    if owner == "projects":
-        return f"{name} is a Projects project: {doing} it with agentop coordinator {'create' if doing == 'create' else 'close-project'} {name}"
     return f"{name} is the {owner} plugin's project: {doing} it there"
 
 
@@ -315,10 +321,7 @@ def _closed_owner(name: str) -> str | None:
         record = json.loads((Projects.meta_dir(name) / "closed.json").read_text())
     except (OSError, ValueError):
         record = None
-    if isinstance(record, dict):
-        return record.get("owner")
-    # Older Projects releases left no record; their skill says whose it was.
-    return "projects" if (Projects.folder(name) / "COORDINATOR_SKILL.md").is_file() else None
+    return record.get("owner") if isinstance(record, dict) else None
 
 
 def list_projects() -> list[dict]:
@@ -367,76 +370,6 @@ def close_project(name: str) -> dict:
         stop_detached(here, live)
         stopped.append(here)
     return {**project_info(project), "state": "CLOSED", "stopped": stopped}
-
-
-def running_coordinator(project: str, rows: list[dict]) -> dict | None:
-    """The project's Coordinator row that is starting or running, among `rows` (the service's live rows)."""
-    return next((r for r in rows if r.get("project") == project and r.get("display_name") == coordinator.COORDINATOR
-                 and r.get("status") in ("starting", "running")), None)
-
-
-def check_coordinator_tool(project: str, tool: str, available: list[str], rows: list[dict]) -> None:
-    """Raises OpsError for a tool that isn't installed, or that differs from the project's Coordinator still running."""
-    if tool not in available:
-        raise OpsError(f"{tool} is not an installed agent tool")
-    running = running_coordinator(project, rows)
-    if running and running.get("tool") != tool:
-        raise OpsError(f"The {project} Coordinator is still running with {running.get('tool')}")
-
-
-def start_coordinator(project: Project, available: list[str]) -> str | None:
-    """Start a new Coordinator without the service, as `agentop coordinator create` does. Returns its tmux name."""
-    tool = coordinator.pick_tool(available)
-    if tool is None:
-        return None
-    coordinator.write_instructions(project)
-    name = start(tool, str(project.dir), coordinator.COORDINATOR, project=project.name).name
-    first_prompt(name, coordinator.first_prompt(project), project.name, coordinator.COORDINATOR)
-    return name
-
-
-def ensure_coordinator(project: str, available: list[str], rows: list[dict], *, creating: bool = False,
-                       tool: str | None = None) -> str | None:
-    """The id of the project's Coordinator, running, resumed or started now; None when no tool is installed.
-
-    Only explicit creation starts one for a Projects project. A chosen `tool` must be installed; the last Coordinator
-    is resumed only when it used the same tool. Raises OpsError or ProjectNotFound.
-    """
-    if tool is not None:
-        check_coordinator_tool(project, tool, available, rows)
-    if project == Projects.DEFAULT:
-        raise OpsError(f"The {project} project has no Coordinator")
-    found = Projects.get(project)
-    if not coordinator.has_coordinator(found):
-        raise OpsError(f"The {project} project has no Coordinator")
-    running = running_coordinator(project, rows)
-    if running:
-        return running["id"]
-    if found.owner == "projects" and not creating:
-        raise OpsError(f"{project} has no running Coordinator; browsing never starts one")
-    coordinator.write_instructions(found)
-    for row in rows:
-        if row.get("project") == project and row.get("display_name") == coordinator.COORDINATOR:
-            if row.get("attachable"):
-                _kill_tmux(row["id"])
-            registry.upsert_session(row["id"], {"status": None, "step": None, "error": None, "ended_at": time.time()})
-    before = [r for r in registry.load()["sessions"].values()
-              if r.get("project") == project and r.get("display_name") == coordinator.COORDINATOR
-              and r.get("agent_session_id") and r.get("tool")]
-    if before:
-        last = max(before, key=lambda r: r.get("created_at") or 0)
-        agent = get_agent(last["tool"])
-        if (tool is None or last["tool"] == tool) and agent and agent.get_resume_cmd(last["agent_session_id"]):
-            started = resume_session(last["tool"], last["agent_session_id"], str(found.dir), coordinator.COORDINATOR,
-                                     project=project)
-            first_prompt(started.name, coordinator.resume_prompt(found), project, coordinator.COORDINATOR)
-            return started.name
-    tool = tool or coordinator.pick_tool(available)
-    if tool is None:
-        return None
-    started = start(tool, str(found.dir), coordinator.COORDINATOR, project=project)
-    first_prompt(started.name, coordinator.first_prompt(found), project, coordinator.COORDINATOR)
-    return started.name
 
 
 def close_idle(rows: list[dict], scan: list[dict] | None = None) -> list[str]:

@@ -166,20 +166,20 @@ describe("UI-backed agentop v1", () => {
     await flushEvents();
     expect(agentop.getSession("Desk", "Builder")).toMatchObject({ sessionId: "same", where: "Sessions", project: null });
     expect(agentop.getSession("Desk", "Builder", { where: "Sessions" })).toEqual(agentop.getSession("Desk", "Builder"));
-    expect(agentop.getSession("Desk", "Builder", { where: "Projects", project: "xyz" })).toBeUndefined();
-    const unregister = agentop.register({ hostId: "a", sessionId: "project-worker", name: "Builder", where: "Projects", project: "xyz" });
-    expect(agentop.getSession("a", "Builder", { where: "Projects", project: "xyz" })).toMatchObject({ sessionId: "project-worker" });
+    expect(agentop.getSession("Desk", "Builder", { where: "Relay", project: "xyz" })).toBeUndefined();
+    const unregister = agentop.register({ hostId: "a", sessionId: "project-worker", name: "Builder", where: "Relay", project: "xyz" });
+    expect(agentop.getSession("a", "Builder", { where: "Relay", project: "xyz" })).toMatchObject({ sessionId: "project-worker" });
     const counts = [request.mock.calls.length, openSocket.mock.calls.length];
     agentop.getSession("Desk", "Builder");
-    agentop.getSession("Desk", "Builder", { where: "Projects", project: "xyz" });
+    agentop.getSession("Desk", "Builder", { where: "Relay", project: "xyz" });
     expect([request.mock.calls.length, openSocket.mock.calls.length]).toEqual(counts);
 
     socket("a").message({ type: "session.removed", id: "project-worker" });
     await flushEvents();
-    expect(agentop.getSession("a", "Builder", { where: "Projects", project: "xyz" })).toBeUndefined();
+    expect(agentop.getSession("a", "Builder", { where: "Relay", project: "xyz" })).toBeUndefined();
     socket("a").message({ type: "session.upserted", session: session("Replacement", { id: "project-worker", project: "xyz", created_at: 99 }) });
     await flushEvents();
-    expect(agentop.getSession("a", "Builder", { where: "Projects", project: "xyz" })).toBeUndefined();
+    expect(agentop.getSession("a", "Builder", { where: "Relay", project: "xyz" })).toBeUndefined();
     unregister();
 
     socket("a").message({ type: "session.upserted", session: session("Renamed") });

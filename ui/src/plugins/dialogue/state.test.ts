@@ -70,11 +70,11 @@ it("registers the dialogue's known agents under its own prefix using normal UI l
   const root = createRoot(element);
   try {
     await act(async () => root.render(createElement(List)));
-    const sessions = { a: { id: "a", managed: true, attachable: true, readonly: true }, b: { id: "b", managed: true, attachable: true, readonly: true }, c: { id: "c", managed: true, project: "debate", display_name: "Coordinator", attachable: true } } as unknown as Record<string, Session>;
+    const sessions = { a: { id: "a", managed: true, attachable: true, readonly: true }, b: { id: "b", managed: true, attachable: true, readonly: true }, c: { id: "c", managed: true, project: "debate", display_name: "Host", attachable: true } } as unknown as Record<string, Session>;
     expect(registerSessions("dialogue-host", sessions)).toEqual([
       { hostId: "dialogue-host", sessionId: "a", name: "Alice", where: "Dialogue", project: "debate" },
       { hostId: "dialogue-host", sessionId: "b", name: "Bob", where: "Dialogue", project: "debate" },
-      { hostId: "dialogue-host", sessionId: "c", name: "Coordinator", where: "Dialogue", project: "debate" },
+      { hostId: "dialogue-host", sessionId: "c", name: "Host", where: "Dialogue", project: "debate" },
     ]);
     expect(registerSessions("another-host", sessions)).toEqual([]);
     expect(registerSessions("dialogue-host", {})).toEqual([]);

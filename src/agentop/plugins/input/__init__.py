@@ -11,9 +11,9 @@ import time
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
-from agentop.harnesses import get_agent
 from agentop.core.harness import typing
 from agentop.core.tmux import CapturePane, PasteError, Session
+from agentop.harnesses import get_agent
 from agentop.ops import accepts_prompts
 from agentop.prompt import MAX_CHARS
 
@@ -156,9 +156,9 @@ def register(api):
             if body.clear:
                 agent.deliver(tmux_name, "/clear")
                 settle(tmux_name)
-                agent.deliver(tmux_name, reception.resume_note(row) + body.text)
+                agent.deliver(tmux_name, body.text)
             elif body.text.strip():
-                agent.deliver(tmux_name, reception.wake_note(row) + body.text)
+                agent.deliver(tmux_name, body.text)
             else:
                 with typing(tmux_name):
                     Session.leave_mode(tmux_name)

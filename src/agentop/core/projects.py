@@ -51,15 +51,14 @@ class Projects:
         return found
 
     @staticmethod
-    def create(name: str, *, owner: str = CORE, welcome: str = "", instructions: str = "",
-               settings: dict | None = None, fresh: bool = False) -> Project:
+    def create(name: str, *, owner: str = CORE, settings: dict | None = None, fresh: bool = False) -> Project:
         """Make the project's folder and record, or the record only on a closed project's kept folder. Raises ProjectError."""
-        return Project(name, project_records.create(name, owner, welcome, instructions, fresh=fresh, settings=settings))
+        return Project(name, project_records.create(name, owner, fresh=fresh, settings=settings))
 
     @staticmethod
-    def adopt(name: str, *, owner: str, welcome: str = "", instructions: str = "") -> Project:
+    def adopt(name: str, *, owner: str) -> Project:
         """Make an existing folder a project, leaving its files alone; an open project is returned as it is."""
-        return Project(name, project_records.adopt(name, owner, welcome, instructions))
+        return Project(name, project_records.adopt(name, owner))
 
     @staticmethod
     def default() -> Project:

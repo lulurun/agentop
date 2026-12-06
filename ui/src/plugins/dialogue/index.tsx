@@ -9,7 +9,7 @@ import { NewDialogue } from "./NewDialogue";
 import {
   dialoguePath,
   forgetDialogue,
-  openCoordinatorFor,
+  openHostFor,
   openFile,
   openWizard,
   refreshDialogues,
@@ -336,17 +336,17 @@ function Actions({ plugin, d }: { plugin: PluginContext; d: DialogueDetail }) {
     await refreshDialogues(plugin.client);
   }
 
-  async function openCoordinator() {
+  async function openHost() {
     setBusy(true);
-    await openCoordinatorFor(d.id, plugin.client);
+    await openHostFor(d.id, plugin.client);
     setBusy(false);
   }
 
   return (
     <div className="details-actions">
       <p className="stop-buttons">
-        <button type="button" disabled={busy} title="Design, start, stop and sum up dialogues with it" onClick={() => void openCoordinator()}>
-          Open the Coordinator
+        <button type="button" disabled={busy} title="Design, start, stop and sum up dialogues with it" onClick={() => void openHost()}>
+          Open the Host
         </button>
       </p>
       {d.running && (

@@ -170,8 +170,6 @@ class CoreProject(BaseModel):
     owner: str
     dir: str
     created_at: float | None
-    welcome: str
-    instructions: str
     settings: dict
     state: Literal["OPEN", "CLOSED"]
 

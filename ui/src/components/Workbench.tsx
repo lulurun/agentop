@@ -248,7 +248,7 @@ function GroupView({
   const closeTab = useApp((s) => s.closeTab);
   const fileScope = useApp((s) => JSON.stringify(ownerOf(s, feature)));
   const tab = group.tabs.find((t) => t.id === group.active);
-  // A plugin tab that stands for a session, as a project's Coordinator, shows that session's terminal while it has one.
+  // A plugin tab that stands for a session, as a Relay project's Paxton, shows that session's terminal while it has one.
   const standsFor = useApp((s) => (tab?.content.kind === "plugin" ? tabSession(s.sessions, tab.content) : undefined));
   const shownId = tab?.content.kind === "session" ? tab.content.sessionId : standsFor;
   const shown = tab && shownId ? { sessionId: shownId, tabId: tab.id } : null;

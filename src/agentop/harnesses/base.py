@@ -94,7 +94,7 @@ class Harness(core.Harness):
         return self.listed_models() or self.builtin_models
 
     def listed_models(self) -> tuple[Model, ...]:
-        """Only the models the tool itself listed (the catalogue): what Sessions and Project Relay offer."""
+        """Only the models the tool itself listed (the catalogue): what Sessions and Relay offer."""
         if self._models is not None:
             return self._models
         return catalogue.models_for(self.name)

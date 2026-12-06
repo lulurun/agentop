@@ -1,19 +1,19 @@
 # Starting from a prompt
 
-How Sessions starts and tidies its sessions, and how agentop learns which models each installed tool supports: the owner types a first prompt, and agentop works out the tool, model, name and working directory, starts the session with that prompt, and later closes sessions left idle. It changes Sessions (the `default` project) only; a project's sessions are started by its Coordinator as before ([0_13_projects.md](0_13_projects.md)). Where it sits in agentop is in [0_00_design.md section 4.7](0_00_design.md#47-starting-from-a-prompt).
+How Sessions starts and tidies its sessions, and how agentop learns which models each installed tool supports: the owner types a first prompt, and agentop works out the tool, model, name and working directory, starts the session with that prompt, and later closes sessions left idle. It changes Sessions (the `default` project) only; a typed project's sessions are started by its own type (Relay's Fox starts Workers) ([0_13_projects.md](0_13_projects.md)). Where it sits in agentop is in [0_00_design.md section 4.7](0_00_design.md#47-starting-from-a-prompt).
 
 Its routes (`/start/…`) were `/api/v2`'s and went with it; the start is to come back as a plugin ([0_09_api.md 9](0_09_api.md#9-not-in-the-api-yet)). The harness catalogue is at `GET /api/v3/conn/harnesses`.
 
 ## 1 Why
 
 - **Convenience.** New session asked for a tool, a folder and a name before any work could be said. Most of that can be read from the work itself.
-- **A trial for the Coordinator.** A Coordinator also has to pick a tool and model for each task, and today picks from habit. Sessions is where that choice is tried first, with the owner watching each one and correcting what is wrong: the corrections are the measure ([section 6](#6-the-record)). What holds up here is meant to serve `agentop coordinator task start` later; the Coordinator is not changed yet.
+- **A trial for agents that delegate.** Relay's Fox also has to pick a tool and model for each task. Sessions is where that choice is tried first, with the owner watching each one and correcting what is wrong: the corrections are the measure ([section 6](#6-the-record)). What holds up here is meant to serve Relay's task dispatch later.
 
 ## 2 What was decided (2026-11-24)
 
-- **Not a feature, and not a session.** It was first proposed as a long-running reception session, like a Coordinator, that every prompt goes to. Turned down: each prompt stands alone, so such a session's context would only pile up unrelated requests (the very thing the input bar's reception exists to clear), its answer would have to be read off a screen, and a TUI turn is slow. What it does is a one-shot cheap-model call per prompt (the **probe**) and plain service code. The conversation itself moves to the new session at once.
-- **The probe judges the task; code picks the model.** The probe says what kind of task it is and how hard (a **tier**); the **chooser** turns the tier into a tool and model from a catalogue, by installed tools, the owner's order, and the quota left. Quota changes by the minute and a cheap model weighs it badly; code's choice can be explained in one line and reused by the Coordinator without trusting a cheap model. A tool or model the prompt names always wins.
-- **Routing by the prompt and the owner's defaults, not tier or quota (2026-12-03).** Replaces the chooser for Sessions. The probe picks the tool best suited to the prompt, named or not; the model is the one the prompt names, else the owner's default for that tool (`default_models`), else the tool's own configured default. Tier and quota are still recorded and shown, and decide nothing. `tool_order` is gone. The chooser stays only for Project Relay's `task recommend` ([section 4.3](#43-project-relays-recommend)).
+- **Not a feature, and not a session.** It was first proposed as a long-running reception session, like Relay's Paxton, that every prompt goes to. Turned down: each prompt stands alone, so such a session's context would only pile up unrelated requests (the very thing the input bar's reception exists to clear), its answer would have to be read off a screen, and a TUI turn is slow. What it does is a one-shot cheap-model call per prompt (the **probe**) and plain service code. The conversation itself moves to the new session at once.
+- **The probe judges the task; code picks the model.** The probe says what kind of task it is and how hard (a **tier**); the **chooser** turns the tier into a tool and model from a catalogue, by installed tools, the owner's order, and the quota left. Quota changes by the minute and a cheap model weighs it badly; code's choice can be explained in one line and reused by Relay without trusting a cheap model. A tool or model the prompt names always wins.
+- **Routing by the prompt and the owner's defaults, not tier or quota (2026-12-03).** Replaces the chooser for Sessions. The probe picks the tool best suited to the prompt, named or not; the model is the one the prompt names, else the owner's default for that tool (`default_models`), else the tool's own configured default. Tier and quota are still recorded and shown, and decide nothing. `tool_order` is gone. The chooser stays only for Relay's `task recommend` ([section 4.3](#43-relays-recommend)).
 - **The models are each tool's own list (2026-12-03).** A hardcoded roster went stale (agy's Gemini 3.8 had become Gemini 4 Hydrogen). agentop now asks each installed tool, without sending a prompt, and keeps the answer in `~/.agentop/harness_catalogue.json` ([section 4.1](#41-the-catalogue)).
 - **New session.** The button in Sessions' left panel opens the **start buffer** in the left area. Its tab can be closed and reopened.
 - **The words that ask for the session stay with agentop (2026-11-24).** A prompt like "please open a new session for dev agentop" was handed over as typed, and the new session read it as its task and opened another session. The probe now also gives the **task**: the prompt with only those words taken out, the rest word for word. A cheap model that rewrote whole prompts would lose detail, so it only cuts, and the row shows the cut before launch. When nothing is left, the session starts with no first prompt.
@@ -51,7 +51,7 @@ Each tool's entry has `status`: `ok`; `error` (with a one-line `error`, with tok
 
 **When it is made and refreshed.** `agentop serve` is the first thing a user runs: when there is no catalogue, it refreshes before it listens, and waits for it. After that the file is the only answer to which tools are installed, where, and what they list (`harnesses.installed()`, `listed_models()`), so every read is fast and nothing asks a tool. A tool installed, removed or updated since is seen after a refresh: `agentop harness-catalogue refresh`, `GET /conn/harnesses?refresh=true`, the desktop installer after it installs agentop, and `agentop service update` after it installs (a failure there fails neither). Code that asks which tools are installed before there is any catalogue fails with "not set up" (`catalogue.NotSetUp`) and doesn't ask the tools itself.
 
-**Who uses it.** Sessions and Project Relay offer and accept only what a tool listed (`Harness.listed_models()`); a tool that has listed nothing offers only its configured default (`model: null`). The builtin roster in each tool's module (`builtin_models`) is kept only for older callers when nothing is listed: `agentop start --model` and the Coordinator's `task start` validate against the list when there is one, else against it. Model names match ignoring case and punctuation, by label, ID or alias ("opus", "Opus 5.5", "claude-opus-5-5", "gpt 6.2 sol").
+**Who uses it.** Sessions and Relay offer and accept only what a tool listed (`Harness.listed_models()`); a tool that has listed nothing offers only its configured default (`model: null`). The builtin roster in each tool's module (`builtin_models`) is kept only for older callers when nothing is listed: `agentop start --model` validates against the list when there is one, else against it. Model names match ignoring case and punctuation, by label, ID or alias ("opus", "Opus 5.5", "claude-opus-5-5", "gpt 6.2 sol").
 
 ### 4.2 Routing a Sessions start
 
@@ -63,9 +63,9 @@ In order, with the first that applies deciding:
 
 The model, when none is named, is the owner's `default_models[tool]`, or none at all, so the tool starts on its own configured default. A default the tool no longer lists falls back the same way, and the decision's line says so. Tier and quota never pick the tool or model. The decision carries a line saying why ("codex chosen by the probe; GPT-6.1 Terra, its default in settings").
 
-### 4.3 Project Relay's recommend
+### 4.3 Relay's recommend
 
-`agentop project-relay task recommend --tier T` keeps the old chooser, on the listed models: for the tier, the candidates are that tier's first listed model on each installed tool, ranked by quota (the highest `used_percent` of the tool's windows; at 90% or more last; otherwise lower use first when two tools differ by 20 points or more), ties going codex, claude, antigravity. An unknown quota counts as 50%.
+`agentop relay task recommend --tier T` keeps the old chooser, on the listed models: for the tier, the candidates are that tier's first listed model on each installed tool, ranked by quota (the highest `used_percent` of the tool's windows; at 90% or more last; otherwise lower use first when two tools differ by 20 points or more), ties going codex, claude, antigravity. An unknown quota counts as 50%.
 
 ## 5 Tidying
 
@@ -77,7 +77,7 @@ On a check every minute, for the `default` project's counted sessions that agent
 
 ## 6 The record
 
-`~/.agentop/projects/default/.project/starts.jsonl`, one line per event: each probe (prompt, what it answered, the candidates, its tool and model, time taken), each choice (tier, quota seen, the chooser's line), what was started (with the first prompt it was given, and which of tool, model, name, folder and prompt the owner changed before it started), and each session closed by tidying. The owner's changes against the probe's and the chooser's answers say how often each is right, before the chooser is offered to the Coordinator.
+`~/.agentop/projects/default/.project/starts.jsonl`, one line per event: each probe (prompt, what it answered, the candidates, its tool and model, time taken), each choice (tier, quota seen, the chooser's line), what was started (with the first prompt it was given, and which of tool, model, name, folder and prompt the owner changed before it started), and each session closed by tidying. The owner's changes against the probe's and the chooser's answers say how often each is right, before the chooser is offered to Relay's task dispatch.
 
 ## 7 Settings
 

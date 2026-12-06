@@ -30,7 +30,7 @@ class Project:
 
     @property
     def info(self) -> ProjectInfo:
-        return ProjectInfo(self.name, self.owner, self.dir, self.created_at, self.welcome, self.instructions, self.settings)
+        return ProjectInfo(self.name, self.owner, self.dir, self.created_at, self.settings)
 
     @property
     def owner(self) -> str:
@@ -39,14 +39,6 @@ class Project:
     @property
     def created_at(self) -> float | None:
         return self.record.get("created_at")
-
-    @property
-    def welcome(self) -> str:
-        return self.record.get("welcome") or ""
-
-    @property
-    def instructions(self) -> str:
-        return self.record.get("instructions") or ""
 
     @property
     def settings(self) -> dict:
@@ -119,13 +111,8 @@ class Project:
 
     # ------------------------------------------------------------------ record
 
-    def save(self, *, welcome: str | None = None, instructions: str | None = None, settings: dict | None = None) -> None:
-        """Change the project's texts or settings."""
-        self.record = project_records.save(self.name, welcome=welcome, instructions=instructions, settings=settings)
-
-    def fill_in(self, *, welcome: str, instructions: str) -> None:
-        """Give the project these texts where it has none, as one adopted before it had them."""
-        self.record = project_records.fill_in(self.name, welcome, instructions)
+    def save(self, *, settings: dict) -> None:
+        self.record = project_records.save(self.name, settings=settings)
 
     def close(self, *, while_running: bool = False) -> None:
         """Drop the project's record, keeping its folder. Refuses while its sessions run, unless `while_running`."""

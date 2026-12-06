@@ -116,8 +116,7 @@ def locked():
         os.close(fd)
 
 
-def create(name: str, owner: str, welcome: str = "", instructions: str = "", *,
-           fresh: bool = False, settings: dict | None = None) -> dict:
+def create(name: str, owner: str, *, fresh: bool = False, settings: dict | None = None) -> dict:
     """Make the folder and its record, or the record only on a closed project's kept folder. Raises ProjectError."""
     if not is_valid_name(name):
         raise ProjectError("A project's name is 1-96 lowercase letters, digits, '-' or '_', starting with a letter or digit")
@@ -131,32 +130,20 @@ def create(name: str, owner: str, welcome: str = "", instructions: str = "", *,
                 raise ProjectError(f"There is already a folder for {name}") from None
         meta_dir(name).mkdir(parents=True, exist_ok=True)
         (folder(name) / CODE_DIR).mkdir(exist_ok=True)
-        record = {"owner": owner, "created_at": time.time(), "welcome": welcome, "instructions": instructions}
+        record = {"owner": owner, "created_at": time.time()}
         if settings is not None:
             record["settings"] = settings
         write_json_atomic(_meta_path(name), record)
         return get(name)
 
 
-def adopt(name: str, owner: str, welcome: str = "", instructions: str = "") -> dict:
+def adopt(name: str, owner: str) -> dict:
     """Make an existing folder a project, as when a plugin's older data moves in. Leaves its files alone."""
     if not exists(name):
         meta_dir(name).mkdir(parents=True, exist_ok=True)
-        record = {"owner": owner, "created_at": folder(name).stat().st_mtime, "welcome": welcome, "instructions": instructions}
+        record = {"owner": owner, "created_at": folder(name).stat().st_mtime}
         write_json_atomic(_meta_path(name), record)
     (folder(name) / CODE_DIR).mkdir(exist_ok=True)
-    return get(name)
-
-
-def fill_in(name: str, welcome: str, instructions: str) -> dict:
-    """Give a project its owner's texts where it has none, as one adopted before it had them."""
-    found = get(name)
-    if found is None:
-        raise ProjectError(f"No project called {name}")
-    record = json.loads(_meta_path(name).read_text())
-    if not record.get("welcome") and not record.get("instructions"):
-        record.update(welcome=welcome, instructions=instructions)
-        write_json_atomic(_meta_path(name), record)
     return get(name)
 
 
@@ -165,13 +152,11 @@ def ensure_default() -> dict:
     return found or create(DEFAULT, CORE)
 
 
-def save(name: str, *, welcome: str | None = None, instructions: str | None = None, settings: dict | None = None) -> dict:
-    """Change a project's texts or settings, and return its record."""
+def save(name: str, *, settings: dict) -> dict:
+    """Change a project's settings, and return its record."""
     with locked():
         record = json.loads(_meta_path(name).read_text())
-        for key, value in (("welcome", welcome), ("instructions", instructions), ("settings", settings)):
-            if value is not None:
-                record[key] = value
+        record["settings"] = settings
         write_json_atomic(_meta_path(name), record)
     return get(name)
 

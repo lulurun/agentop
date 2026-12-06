@@ -59,12 +59,13 @@ async function openStatus(page: Page, name = "box") {
 
 const features = (page: Page) => page.getByRole("navigation", { name: "Features" });
 
-/** Make a project from the New project button's creation buffer. */
-async function createProject(page: Page, name: string) {
-  await page.getByRole("complementary", { name: "Left panel" }).getByRole("button", { name: "New project", exact: true }).click();
-  const buffer = page.getByRole("region", { name: "New project", exact: true });
-  await buffer.getByLabel("Name").fill(name);
-  await buffer.getByRole("button", { name: "Create", exact: true }).click();
+/** Relay is off by default; turn it on through the plugin endpoint the open app listens to. */
+async function enableRelay(page: Page, url: string) {
+  const headers = await page.evaluate(() => {
+    const connections = JSON.parse(localStorage.getItem("agentop.connections") ?? "[]");
+    return { Authorization: `Bearer ${connections[0].token}` };
+  });
+  expect((await page.request.patch(`${url}/api/v2/plugins/relay`, { headers, data: { enabled: true } })).ok()).toBeTruthy();
 }
 
 /** Past sessions agentop started, each with a transcript last written `ago` seconds back. */
@@ -615,74 +616,12 @@ test("Memory lists recent sessions, searches them like the web, and opens a sess
   await expect(recent.getByRole("button")).toHaveCount(2);
 });
 
-test("a project is made with a name, opens its Coordinator, and keeps its sessions out of Sessions", async ({ page }) => {
-  // Its Coordinator is typed the whole Coordinator skill as its first prompt, which takes a while.
-  test.setTimeout(150_000);
-  const s = await open(page);
-  await features(page).getByRole("button", { name: "Projects" }).click();
-  const left = page.getByRole("complementary", { name: "Left panel" });
-  await createProject(page, "alpha");
-
-  // Its Coordinator works in the project folder, with its instructions there, and opens in Projects.
-  await expect(left.getByRole("navigation", { name: "Projects" }).locator('[aria-current="true"]')).toContainText("alpha", { timeout: 20_000 });
-  const sessions = left.getByRole("navigation", { name: "Sessions", exact: true });
-  await expect(sessions.getByText("Coordinator")).toBeVisible({ timeout: 45_000 });
-  await expect(page.getByTestId("terminal")).toContainText("fake agent ready", { timeout: 45_000 });
-  expect(existsSync(join(s.root, "state/projects/alpha/AGENTS.md"))).toBe(true);
-  expect(readFileSync(join(s.root, "state/projects/alpha/CLAUDE.md"), "utf8")).toBe("@AGENTS.md\n");
-
-  // Sessions shows the default project's only.
-  await features(page).getByRole("button", { name: "Sessions" }).click();
-  await expect(page.getByRole("navigation", { name: "Sessions", exact: true }).getByText("Coordinator")).toHaveCount(0);
-
-  // A second one, named straight after, is made and chosen too.
-  await features(page).getByRole("button", { name: "Projects" }).click();
-  await createProject(page, "beta");
-  await expect(left.getByRole("navigation", { name: "Projects" }).locator('[aria-current="true"]')).toContainText("beta", { timeout: 20_000 });
-
-  await expect(left.getByRole("button", { name: "Close beta" })).toHaveCount(0);
-  const agents = readFileSync(join(s.root, "state/projects/beta/AGENTS.md"), "utf8");
-  const coordinatorPosts: string[] = [];
-  page.on("request", (request) => {
-    if (request.method() === "POST" && /\/projects\/[^/]+\/(coordinator|close)$/.test(new URL(request.url()).pathname)) {
-      coordinatorPosts.push(request.url());
-    }
-  });
-  await expect(page.locator('[data-testid="terminal"]:visible')).toBeVisible({ timeout: 45_000 });
-  const registryPath = join(s.root, "state/projects/beta/.project/sessions.json");
-  const records = JSON.parse(readFileSync(registryPath, "utf8")).sessions;
-  const betaId = Object.keys(records).find((id) => records[id].display_name === "Coordinator")!;
-  s.tmux("kill-session", "-t", betaId);
-  await expect(left.getByRole("navigation", { name: "Sessions", exact: true }).getByText("Coordinator")).toHaveCount(0, { timeout: 15_000 });
-  await left.getByRole("button", { name: "alpha", exact: true }).click();
-  await left.getByRole("button", { name: "beta", exact: true }).click();
-  await page.reload();
-  await expect(left.getByRole("navigation", { name: "Projects" }).locator('[aria-current="true"]')).toContainText("beta");
-  await expect(left.getByRole("navigation", { name: "Sessions", exact: true }).getByText("Coordinator")).toHaveCount(0);
-  expect(Object.keys(JSON.parse(readFileSync(registryPath, "utf8")).sessions)).toEqual(Object.keys(records));
-  expect(coordinatorPosts).toEqual([]);
-  expect(existsSync(join(s.root, "state/projects/beta/.project/project.json"))).toBe(true);
-
-  // When the Coordinator has closed it (its entry gone), it leaves the list by itself.
-  writeFileSync(join(s.root, "state/projects/beta/track/1/CLOSED.md"), "# Closed\n\n- 2026-11-25 10:00 closed by `Coordinator` of beta\n");
-  rmSync(join(s.root, "state/projects/beta/.project/project.json"));
-  const list = left.getByRole("navigation", { name: "Projects" });
-  await expect(list.getByRole("button", { name: "beta", exact: true })).toHaveCount(0, { timeout: 15_000 });
-  await expect(list.getByRole("button", { name: "alpha", exact: true })).toBeVisible();
-
-  // Made again by name, the kept folder is loaded back, with its track, and its Coordinator starts on it.
-  await createProject(page, "beta");
-  await expect(list.locator('[aria-current="true"]')).toContainText("beta", { timeout: 20_000 });
-  expect(readFileSync(join(s.root, "state/projects/beta/AGENTS.md"), "utf8")).toBe(agents);
-  expect(readFileSync(join(s.root, "state/projects/beta/track/1/CLOSED.md"), "utf8")).toMatch(/reopened by the owner, in the app\n$/);
-});
-
 test("each project shows its own tabs and panels from its layout.json, and Sessions has one too", async ({ page }) => {
   const s = await open(page);
   const project = (name: string) => {
     const directory = join(s.root, "state/projects", name);
     mkdirSync(join(directory, ".project"), { recursive: true });
-    writeFileSync(join(directory, ".project", "project.json"), JSON.stringify({ owner: "projects", created_at: 0 }));
+    writeFileSync(join(directory, ".project", "project.json"), JSON.stringify({ owner: "relay", created_at: 0 }));
     return join(directory, ".project", "layout.json");
   };
   const alpha = project("alpha");
@@ -700,34 +639,35 @@ test("each project shows its own tabs and panels from its layout.json, and Sessi
   };
   writeFileSync(alpha, JSON.stringify(byHand));
 
-  await features(page).getByRole("button", { name: "Projects" }).click();
+  await enableRelay(page, s.url);
+  await features(page).getByRole("button", { name: "Relay" }).click();
   const left = page.getByRole("complementary", { name: "Left panel" });
   const tabsShown = page.getByRole("main").locator('.workbench:not([hidden]) [role="tab"]');
   const rightPanel = page.getByRole("complementary", { name: "Right panel" });
-  // Each project's own Coordinator and Progress tabs are there too, around its saved ones.
+  // Each project's own Paxton and Progress tabs are there too, around its saved ones.
   await left.getByRole("button", { name: "alpha", exact: true }).click();
-  await expect(tabsShown).toHaveText(["Coordinator: alpha", "fileX.md", "Progress: alpha"]);
+  await expect(tabsShown).toHaveText(["Paxton: alpha", "fileX.md", "Progress: alpha"]);
   await expect(rightPanel).toHaveCount(0);
 
   // fileX is alpha's: beta starts with only its own two, and its own panels.
   await left.getByRole("button", { name: "beta", exact: true }).click();
-  await expect(tabsShown).toHaveText(["Coordinator: beta", "Progress: beta"]);
+  await expect(tabsShown).toHaveText(["Paxton: beta", "Progress: beta"]);
   await expect(rightPanel).toHaveCount(1);
   await openStatus(page);
-  await expect(tabsShown).toHaveText(["Coordinator: beta", "Status", "Progress: beta"]);
+  await expect(tabsShown).toHaveText(["Paxton: beta", "Status", "Progress: beta"]);
   await expect.poll(() => existsSync(beta) && JSON.parse(readFileSync(beta, "utf8"))["mid-panel"].left.tabs[1]?.content.kind).toBe("status");
 
   // Only looked at, alpha's file is left as written.
   await left.getByRole("button", { name: "alpha", exact: true }).click();
-  await expect(tabsShown).toHaveText(["Coordinator: alpha", "fileX.md", "Progress: alpha"]);
+  await expect(tabsShown).toHaveText(["Paxton: alpha", "fileX.md", "Progress: alpha"]);
   await expect(rightPanel).toHaveCount(0);
   expect(JSON.parse(readFileSync(alpha, "utf8"))).toEqual(byHand);
 
   await page.reload();
   await expect(page.locator(".link-connected")).toBeVisible();
-  await expect(tabsShown).toHaveText(["Coordinator: alpha", "fileX.md", "Progress: alpha"]);
+  await expect(tabsShown).toHaveText(["Paxton: alpha", "fileX.md", "Progress: alpha"]);
   await left.getByRole("button", { name: "beta", exact: true }).click();
-  await expect(tabsShown).toHaveText(["Coordinator: beta", "Status", "Progress: beta"]);
+  await expect(tabsShown).toHaveText(["Paxton: beta", "Status", "Progress: beta"]);
 
   // Sessions is the default project, with its file in the default project's folder.
   await features(page).getByRole("button", { name: "Sessions" }).click();
@@ -735,7 +675,7 @@ test("each project shows its own tabs and panels from its layout.json, and Sessi
   await page.keyboard.press("Control+Shift+Digit0");
   const sessions = join(s.root, "state/projects/default/.project/layout.json");
   await expect.poll(() => existsSync(sessions) && JSON.parse(readFileSync(sessions, "utf8"))["right-panel"].open).toBe(false);
-  await features(page).getByRole("button", { name: "Projects" }).click();
-  await expect(tabsShown).toHaveText(["Coordinator: beta", "Status", "Progress: beta"]);
+  await features(page).getByRole("button", { name: "Relay" }).click();
+  await expect(tabsShown).toHaveText(["Paxton: beta", "Status", "Progress: beta"]);
   await expect(rightPanel).toHaveCount(1);
 });

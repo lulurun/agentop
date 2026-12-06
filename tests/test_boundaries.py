@@ -22,16 +22,12 @@ STILL_REACHING_IN = {
     "agentop/plugins/input/__init__.py": {'harness', 'tmux'},
     "agentop/plugins/input/reception.py": {'transcripts'},
     "agentop/plugins/memory/messages.py": {'conversation'},
-    "agentop/plugins/project-relay/boundary.py": {'harness', 'session', 'tmux'},
-    "agentop/plugins/project-relay/cli.py": {'tmux'},
-    "agentop/plugins/project-relay/migration.py": {'records', 'tmux'},
-    "agentop/plugins/project-relay/recovery.py": {'conversation', 'records', 'tmux'},
-    "agentop/plugins/project-relay/relay.py": {'records', 'tmux'},
-    "agentop/plugins/project-relay/workers.py": {'harness', 'records', 'session', 'tmux'},
-    "agentop/plugins/projects/__init__.py": {'tmux'},
-    "agentop/plugins/projects/checker.py": {'status.feed'},
-    "agentop/plugins/projects/cli.py": {'records', 'status.feed', 'tmux'},
-    "agentop/plugins/projects/wake.py": {'status.feed', 'status.hooks', 'status.monitor', 'tmux'},
+    "agentop/plugins/relay/boundary.py": {'harness', 'session', 'tmux'},
+    "agentop/plugins/relay/cli.py": {'tmux'},
+    "agentop/plugins/relay/recovery.py": {'conversation', 'records', 'tmux'},
+    "agentop/plugins/relay/relay.py": {'records', 'tmux'},
+    "agentop/plugins/relay/wake.py": {'status.feed', 'status.hooks', 'status.monitor', 'tmux'},
+    "agentop/plugins/relay/workers.py": {'harness', 'records', 'session', 'tmux'},
     "agentop/plugins/viewer/__init__.py": {'conversation', 'transcripts'},
     "agentop/service/v3/common/plugins.py": {'history', 'status.feed', 'transcripts'},
     "agentop/starting.py": {'records', 'tmux'},
@@ -86,7 +82,7 @@ def _imports_in_functions(path: Path) -> list[int]:
 
 
 def test_the_core_and_the_harnesses_import_only_at_the_top():
-    paths = [*CORE.rglob("*.py"), *(SRC / "harnesses").rglob("*.py"), SRC / "ops.py", SRC / "coordinator.py"]
+    paths = [*CORE.rglob("*.py"), *(SRC / "harnesses").rglob("*.py"), SRC / "ops.py"]
     inside = {path.relative_to(SRC).as_posix(): lines for path in paths if (lines := _imports_in_functions(path))}
     assert not inside, f"Import at the top of the file, not in a function: {inside}"
 

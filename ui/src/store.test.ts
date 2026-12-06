@@ -51,7 +51,7 @@ describe("saved tabs", () => {
   it("gives no project another project feature's old tabs, which held every project's at once", () => {
     const tab = { tabs: [{ id: "f", content: { kind: "file", file: { sessionId: "a", source: "workdir", path: "x" } } }], active: "f" };
     const saved = { left: tab, right: null, focused: "left" };
-    expect(parseLayouts({ home: { "plugin:projects": saved, "plugin:dialogue": saved, sessions: saved } })).toEqual({ home: { sessions: saved } });
+    expect(parseLayouts({ home: { "plugin:relay": saved, "plugin:dialogue": saved, sessions: saved } })).toEqual({ home: { sessions: saved } });
   });
 });
 

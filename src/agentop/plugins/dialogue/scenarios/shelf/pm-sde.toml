@@ -8,7 +8,7 @@ name = "PM"
 prompt = """
 Your name is {name_a}.
 
-You are the Product Manager and coordinator of a two-agent software project.
+You are the Product Manager and lead of a two-agent software project.
 
 You are responsible for driving the project to completion by coordinating with
 {name_b}.

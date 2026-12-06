@@ -96,14 +96,12 @@ class SessionInfo:
 
 @dataclass(frozen=True)
 class ProjectInfo:
-    """What a project is: its name, owner, folder and texts."""
+    """What a project is: its name, owner and folder."""
 
     name: str
     owner: str
     dir: Path
     created_at: float | None
-    welcome: str
-    instructions: str
     settings: dict
 
 

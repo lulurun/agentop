@@ -4,7 +4,7 @@
 
 The Dialogues plugin (`src/agentop/plugins/dialogue/`, UI in `ui/src/plugins/dialogue/`) orchestrates two agent CLI processes collaborating on a shared task. The orchestrator relays messages between them, enforcing a structured protocol so it can extract and forward only the agent's intended output. How plugins work in general is in [0_12_00_plugins.md](0_12_00_plugins.md); the modules are listed in [0_03_architecture.md 5](0_03_architecture.md#5-dialogues-a-plugin).
 
-Each dialogue is a project, `~/.agentop/projects/<scenario>_<brief>_<id>/`, owned by `dialogue` (older ones in `plugins/dialogue/dialogues/` are moved in on first use), with a Coordinator to design, start, stop and sum it up, started with the dialogue. Its agents are `readonly` and not `counted`. When the dialogue ends, the Coordinator is sent a note to read the turns and deliverables and write `summary.md` ([0_13_projects.md 7.3](0_13_projects.md#73-dialogues-plugin-dialogue)).
+Each dialogue is a project, `~/.agentop/projects/<scenario>_<brief>_<id>/`, owned by `dialogue` (older ones in `plugins/dialogue/dialogues/` are moved in on first use), with a minimal **Host** session, started with the dialogue, that the owner can talk to about it. Its agents are `readonly` and not `counted`. When the dialogue ends, the Host is sent a note to read the turns and deliverables and write `summary.md` ([0_13_projects.md 1](0_13_projects.md#1-project-types)).
 
 The app has a Dialogues feature (section 8): a wizard starts one, and each one's two agents are shown side by side, live while it runs and as transcripts once it ends.
 
@@ -25,7 +25,7 @@ Dialogues are one way of using agents, not what an agent is, so they are a plugi
 
 ## 2 How it works
 
-1. The app's New dialogue wizard or `agentop dialogue start` makes the dialogue's folder and brief, then launches two agent tmux sessions, its Coordinator, and a background orchestrator process. The agents are sessions in the dialogue's project, `readonly` and not `counted`: Sessions doesn't list them, their terminals are read-only, and their windows are kept at 80×40 whoever watches them, since the orchestrator reads replies off the screen.
+1. The app's New dialogue wizard or `agentop dialogue start` makes the dialogue's folder and brief, then launches two agent tmux sessions, its Host, and a background orchestrator process. The agents are sessions in the dialogue's project, `readonly` and not `counted`: Sessions doesn't list them, their terminals are read-only, and their windows are kept at 80×40 whoever watches them, since the orchestrator reads replies off the screen.
 2. The orchestrator subscribes to the attention plugin’s status feed for each agent, sends turn prompts to agent A, waits for completion, extracts the message body, and forwards it to agent B — then alternates. It waits during input requests. If the service or attention plugin is unavailable, status-dependent progress pauses until the feed returns.
 3. Agents signal completion by setting `status:complete` in their delimiter block.
 4. The orchestrator stops when it sees a complete signal, reaches `max_turns`, or is manually stopped.
@@ -218,7 +218,7 @@ The Dialogues feature (`ui/src/plugins/dialogue/`), laid out as [0_10_ui.md](0_1
 - **New dialogue** (in the left panel's Create new dialogue section, and on the background shown while no tab is open) opens the wizard in a tab: pick a scenario, fill in its brief's fields, pick each agent's tool and the maximum turns. Starting returns at once; the agents boot in the background, and the dialogue shows as Starting until its orchestrator runs.
 - **The left panel** has two sections, In progress and Finished. Each dialogue is a project with its own tabs ([0_10_ui.md](0_10_ui.md#project-layouts)): picking one shows its tabs as they were left, and agent A in the left area and agent B in the right one when it has none or is picked again. The wizard belongs to no dialogue, so New dialogue shows none.
 - **An agent's tab** shows its tmux session live and read-only while the dialogue runs (the service attaches with `tmux attach -f read-only,ignore-size` and drops anything typed, and the terminal scales its font to show the whole window). Once the dialogue has ended it shows the agent's messages from `turns.jsonl`, drawn as Markdown.
-- **The right panel** shows the dialogue's status, scenario, agents, times and folder; its stats (turns, messages and words per agent, how long it took, what ended it, format retries); its artifacts (the files under `deliverables/`) and its brief and progress, each opening in a tab; Open the Coordinator; and Stop and Remove. Remove asks first, then stops the agents if they run and deletes the folder.
+- **The right panel** shows the dialogue's status, scenario, agents, times and folder; its stats (turns, messages and words per agent, how long it took, what ended it, format retries); its artifacts (the files under `deliverables/`) and its brief and progress, each opening in a tab; Open the Host; and Stop and Remove. Remove asks first, then stops the agents if they run and deletes the folder.
 
 Routes, under `/api/v3/plugin/dialogue/`:
 
@@ -230,5 +230,5 @@ Routes, under `/api/v3/plugin/dialogue/`:
 | `GET` | `/dialogues/{id}/turns` | The messages, in order |
 | `GET` | `/dialogues/{id}/files`, `/dialogues/{id}/file?path=` | `brief.md`, `progress.md` and `deliverables/`; one of those files' text (first 1 MB). Nothing else in the folder can be read |
 | `POST` | `/dialogues/{id}/stop` | Stop it and close both agents |
-| `POST` | `/dialogues/{id}/coordinator` | Its Coordinator: running, or resumed or started now (Open the Coordinator in the right panel) |
+| `POST` | `/dialogues/{id}/host` | Its Host: running, or resumed or started now (Open the Host in the right panel) |
 | `DELETE` | `/dialogues/{id}` | Remove it and everything in its folder |

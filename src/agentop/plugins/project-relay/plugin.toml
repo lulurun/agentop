@@ -1,8 +1,0 @@
-id = "project-relay"
-name = "Project Relay"
-version = "0.1.0"
-description = "Opt-in project lifecycle with a Paxton planning session and a Fox execution session."
-plugin_api = 1
-default_enabled = false
-cli = ["project-relay"]
-ui = ["feature"]

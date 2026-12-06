@@ -50,7 +50,7 @@ def client(tmp_path, monkeypatch):
 
 
 def test_a_layout_is_saved_in_the_project_and_read_back_as_written(client):
-    Projects.create("alpha", owner="projects")
+    Projects.create("alpha", owner="plugin")
     assert client.get("/api/v3/ui/layout/project/alpha", headers=AUTH).status_code == 204
     assert client.post("/api/v3/ui/layout/project/alpha", json=layout(), headers=AUTH).status_code == 204
     path = Projects.folder("alpha") / ".project" / "layout.json"
@@ -59,8 +59,8 @@ def test_a_layout_is_saved_in_the_project_and_read_back_as_written(client):
 
 
 def test_each_project_has_its_own(client):
-    Projects.create("alpha", owner="projects")
-    Projects.create("beta", owner="projects")
+    Projects.create("alpha", owner="plugin")
+    Projects.create("beta", owner="plugin")
     client.post("/api/v3/ui/layout/project/alpha", json=layout(focused="left"), headers=AUTH)
     assert client.get("/api/v3/ui/layout/project/beta", headers=AUTH).status_code == 204
     client.post("/api/v3/ui/layout/project/beta", json=layout(), headers=AUTH)
@@ -77,13 +77,13 @@ def test_sessions_is_the_default_project_and_is_made_on_the_first_save(client):
 
 @pytest.mark.parametrize("name", ["nope", "Bad Name", "..", "alpha%2F..%2Fbeta"])
 def test_only_a_known_project_has_a_layout(client, name):
-    Projects.create("alpha", owner="projects")
+    Projects.create("alpha", owner="plugin")
     assert client.get(f"/api/v3/ui/layout/project/{name}", headers=AUTH).status_code == 404
     assert client.post(f"/api/v3/ui/layout/project/{name}", json=layout(), headers=AUTH).status_code == 404
 
 
 def test_a_closed_project_keeps_its_file_but_has_no_layout_route(client):
-    Projects.create("alpha", owner="projects")
+    Projects.create("alpha", owner="plugin")
     client.post("/api/v3/ui/layout/project/alpha", json=layout(), headers=AUTH)
     Projects.get("alpha").close(while_running=True)
     assert client.get("/api/v3/ui/layout/project/alpha", headers=AUTH).status_code == 404
@@ -91,7 +91,7 @@ def test_a_closed_project_keeps_its_file_but_has_no_layout_route(client):
 
 
 def test_the_routes_need_a_token(client):
-    Projects.create("alpha", owner="projects")
+    Projects.create("alpha", owner="plugin")
     assert client.get("/api/v3/ui/layout/project/alpha").status_code == 401
     assert client.post("/api/v3/ui/layout/project/alpha", json=layout()).status_code == 401
     assert not Projects.layout_path("alpha").exists()
@@ -111,14 +111,14 @@ def test_the_routes_need_a_token(client):
     ],
 )
 def test_a_save_that_isnt_a_layout_is_refused_and_changes_nothing(client, bad):
-    Projects.create("alpha", owner="projects")
+    Projects.create("alpha", owner="plugin")
     client.post("/api/v3/ui/layout/project/alpha", json=layout(), headers=AUTH)
     assert client.post("/api/v3/ui/layout/project/alpha", json=bad, headers=AUTH).status_code == 422
     assert client.get("/api/v3/ui/layout/project/alpha", headers=AUTH).json() == layout()
 
 
 def test_a_hand_edit_is_read_as_written_and_an_unreadable_one_is_moved_aside(client):
-    Projects.create("alpha", owner="projects")
+    Projects.create("alpha", owner="plugin")
     path = Projects.layout_path("alpha")
     path.write_text(json.dumps({"version": 1, "focused": "right", "note": "by hand"}))
     assert client.get("/api/v3/ui/layout/project/alpha", headers=AUTH).json()["note"] == "by hand"
@@ -131,7 +131,7 @@ def test_a_hand_edit_is_read_as_written_and_an_unreadable_one_is_moved_aside(cli
 
 
 def test_a_saved_layout_drops_empty_optional_fields_but_keeps_no_active_tab(client):
-    Projects.create("alpha", owner="projects")
+    Projects.create("alpha", owner="plugin")
     value = layout(**{"mid-panel": {"left": {"open": False, "tabs": [], "active": None}, "right": {"open": True, "tabs": [{"id": "p", "content": {"kind": "plugin", "plugin": "memory", "view": "search", "key": None}}], "active": "p"}}})
     client.post("/api/v3/ui/layout/project/alpha", json=value, headers=AUTH)
     saved = json.loads(Projects.layout_path("alpha").read_text())
@@ -140,7 +140,7 @@ def test_a_saved_layout_drops_empty_optional_fields_but_keeps_no_active_tab(clie
 
 
 def test_panel_widths_and_the_split_are_kept_and_bounded(client):
-    Projects.create("alpha", owner="projects")
+    Projects.create("alpha", owner="plugin")
     sized = layout(**{"left-panel": {"open": True, "width": 300}, "right-panel": {"open": False, "width": 420}})
     sized["mid-panel"]["split"] = 0.35
     assert client.post("/api/v3/ui/layout/project/alpha", json=sized, headers=AUTH).status_code == 204
@@ -154,7 +154,7 @@ def test_panel_widths_and_the_split_are_kept_and_bounded(client):
 
 
 def test_a_diff_tab_keeps_its_repository_and_stage(client):
-    Projects.create("alpha", owner="projects")
+    Projects.create("alpha", owner="plugin")
     file = {"sessionId": "dev-a1b2c3", "source": "workdir", "path": "code/app/new.txt", "view": "diff", "repo": "code/app", "stage": "staged", "oldPath": "code/app/old.txt"}
     value = layout()
     value["mid-panel"]["right"]["tabs"][0]["content"]["file"] = file
@@ -165,7 +165,7 @@ def test_a_diff_tab_keeps_its_repository_and_stage(client):
 
 
 def test_v3_saves_and_loads_a_layout_at_ui_layout_project(client):
-    Projects.create("alpha", owner="projects")
+    Projects.create("alpha", owner="plugin")
     base = "/api/v3/ui/layout/project"
     assert client.get(f"{base}/alpha", headers=AUTH).status_code == 204
     assert client.post(f"{base}/alpha", json=layout(), headers=AUTH).status_code == 204

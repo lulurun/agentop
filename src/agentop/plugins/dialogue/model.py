@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from agentop import coordinator, paths
+from agentop import paths
 from agentop.core import Projects, Sessions
 from agentop.core import records as registry
 from agentop.harnesses import get_agent
@@ -59,9 +59,7 @@ def _migrate() -> None:
             continue
         Projects.folder(name).parent.mkdir(parents=True, exist_ok=True)
         old.rename(Projects.folder(name))
-        from .texts import INSTRUCTIONS, WELCOME
-
-        Projects.adopt(name, owner=OWNER, welcome=WELCOME, instructions=INSTRUCTIONS)
+        Projects.adopt(name, owner=OWNER)
         try:
             data = json.loads((Projects.folder(name) / "meta.json").read_text())
         except (OSError, ValueError):
@@ -83,16 +81,6 @@ def dialogue_names() -> list[str]:
 def is_dialogue(name: str) -> bool:
     found = Projects.find(name)
     return bool(found and found.owner == OWNER and (Projects.folder(name) / "meta.json").is_file())
-
-
-def tell_coordinator(project: str, text: str) -> None:
-    """Type a note into the dialogue's Coordinator, if it runs. A dialogue never fails over it."""
-    from agentop import ops
-
-    try:
-        ops.send(coordinator.COORDINATOR, f"[agentop dialogue]\n{text}", project=project)
-    except ops.OpsError as exc:
-        LOG.info("No note for the Coordinator of %s: %s", project, exc)
 
 
 def end_note(meta: "DialogueMeta") -> str:

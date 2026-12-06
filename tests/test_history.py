@@ -82,7 +82,7 @@ def test_the_agent_session_id_is_recorded_for_managed_sessions_only():
 def test_each_project_keeps_its_newest_ended_records(tmp_path, monkeypatch):
 
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
-    Projects.create("alpha", owner="projects")
+    Projects.create("alpha", owner="plugin")
     for i in range(102):
         registry.upsert_session(f"d-{i}", {"managed": True, "ended_at": NOW - DAY + i})
     for i in range(52):

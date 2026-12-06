@@ -65,7 +65,6 @@ src/agentop/
   results.py             What ops returns (StartResult, StopResult, Sent, SavedSession), and OpsError
   jsonfile.py            Atomic JSON writes; an unreadable state file is moved aside
   projects.py            Projects: a name, a folder, and its sessions (docs/0_13_projects.md); Project objects
-  coordinator.py         A project's Coordinator: its instructions, welcome, and start or resume
   paths.py               Where agentop keeps its files (~/.agentop)
   skills/                Skills `agentop serve` installs for the agent tools
   plugin_manifest.py     What the core reads from a plugin.toml, without running the plugin
@@ -80,7 +79,7 @@ src/agentop/
     plugin/              /plugin/list, /plugin/{id}/enable, /disable; a plugin's own /plugin/{id}/… is its plugins/{id}/routes.py
     ops/                 /ops/update, /ops/restart, /ops/stop, /ops/signout
     conn/                /conn/health (no token), /conn/info, /conn/harnesses, /conn/default_models
-  plugins/               attention/, changes/, dialogue/, email_code/, files/, input/, memory/, projects/, viewer/, ...: one folder per plugin
+  plugins/               attention/, changes/, dialogue/, email_code/, files/, input/, memory/, relay/, viewer/, ...: one folder per plugin
 ui/                      The app: React and TypeScript, built by Vite; ui/src/plugins/ holds plugin UIs
 webdist/                 The built app (ui/, by scripts/build-ui.sh), served at / (not committed)
 desktop/                 The Tauri desktop app: runs this computer's service, shows its UI
@@ -122,7 +121,7 @@ The interface, with the default for each thing that differs:
 | Saved sessions | `get_saved_sessions()`, `delete_session()` |
 | What it's doing | `get_session_meta()`: session ID, AI title, token usage, bridge URL, from one read of the tool's files |
 | One-shot prompts | `ask_cmd(system)`, `ask(prompt, system, cwd, model)`, `ask_model`: one prompt in, one answer out, no tools and no session saved; the Memory plugin's summaries, reception, the start probe. Claude (`claude --print`), Codex (`codex exec`) and Antigravity (`agy -p`, its conversation deleted after) have it |
-| Models and quota | `list_models(run)`, how the installed program says which models it supports without a prompt (Claude's `initialize` control request, `codex debug models`, `agy models`), and `configured_model()`; `listed_models()`, what it last listed (the catalogue), the only models Sessions and Project Relay offer; `models`, that or else the `builtin_models` roster, what older callers' `--model` takes; `find_model()`/`model_id()` match a label, ID or alias ignoring case and punctuation; `quota()`, the tool's own record of its usage limits, or None (Codex's rollouts have one) |
+| Models and quota | `list_models(run)`, how the installed program says which models it supports without a prompt (Claude's `initialize` control request, `codex debug models`, `agy models`), and `configured_model()`; `listed_models()`, what it last listed (the catalogue), the only models Sessions and Relay offer; `models`, that or else the `builtin_models` roster, what older callers' `--model` takes; `find_model()`/`model_id()` match a label, ID or alias ignoring case and punctuation; `quota()`, the tool's own record of its usage limits, or None (Codex's rollouts have one) |
 | Its transcripts | `transcripts_root()` (the tool's own folder), `archive_files(root)` (what the Memory archive copies), `transcript_files(session_id, root)` (one session's files), `conversation_reader(path)` (how to read one as prompts and replies), `side_conversation(path)` (a subagent's, left out of History's message counts), `token_usage(path)` (the tokens one file records), `searchable(relative)` (whether it goes in the Memory search table) |
 
 ### 2.2 The tools
@@ -165,7 +164,7 @@ Everything agentop writes is under `~/.agentop` (`AGENTOP_HOME` moves it):
 | `service.json` | The service's name and service token, mode `0600` |
 | `state/clients.json` | The signed-in clients, with a hash of each one's token, mode `0600` |
 | `state/` | What agentop rewrites as it runs: `sessions.json` (every session agentop started, section 4.2) and its lock, `plugins.json`, `update-status.json`, `update.pid` |
-| `projects/{name}/` | Each project's folder ([0_13_projects.md](0_13_projects.md)), with agentop's record of it in `.project/`: `project.json`, and for a Projects project the pursuit record `tasks.json` and `events.jsonl` (`plugins/projects/pursuit.py`). `default` is the Sessions feature's; each dialogue is one too |
+| `projects/{name}/` | Each project's folder ([0_13_projects.md](0_13_projects.md)), with agentop's record of it in `.project/`: `project.json`, `sessions.json`, `layout.json`, and for a Relay project its own records (`relay.json`, `tasks.json`, `events.jsonl`; [0_13_projects.md 6.8](0_13_projects.md#68-records-and-guidance-files)). `default` is the Sessions feature's; each dialogue is one too |
 | `logs/` | `serve.log` (a service started by hand), `update.log` |
 | `plugins/{id}/` | Each plugin's own files: `store.json` from `api.store`, and anything else under `api.data_dir`. The Memory archive is `plugins/memory/` |
 
