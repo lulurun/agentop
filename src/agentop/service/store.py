@@ -40,20 +40,6 @@ def _default_name(cwd: str) -> str:
     return slug[:32].rstrip("-_") or "session"
 
 
-_STRICTNESS = {"guarded": 1, "locked": 2}
-
-
-def _resumed_input_policy(tool: str, agent_session_id: str, project: str) -> dict:
-    """The strictest human-input policy any record of this conversation in this project had, such as a Relay Worker's."""
-    found = [r for r in registry.load()["sessions"].values()
-             if r.get("tool") == tool and r.get("agent_session_id") == agent_session_id
-             and (r.get("project") or projects.DEFAULT) == project and r.get("human_input") in _STRICTNESS]
-    if not found:
-        return {}
-    strictest = max(found, key=lambda r: _STRICTNESS[r["human_input"]])
-    return {"human_input": strictest["human_input"], "human_input_notice": strictest.get("human_input_notice", "")}
-
-
 class SessionStore(SessionStream):
     def __init__(self, tick_seconds: float | None = None, max_active: int = DEFAULT_MAX_ACTIVE):
         super().__init__(tick_seconds)
@@ -174,7 +160,7 @@ class SessionStore(SessionStream):
             # Known before the agent says so, so History drops it at once.
             record["agent_session_id"] = resume_id
             # In the first record, so no row of a resumed protected conversation is ever published unlocked.
-            record.update(await asyncio.to_thread(_resumed_input_policy, tool, resume_id, project))
+            record.update(await asyncio.to_thread(registry.input_policy, tool, resume_id, project))
         await asyncio.to_thread(registry.upsert_session, session_id, record)
         self.tracker.begin_start(session_id, record)
         await self.refresh()

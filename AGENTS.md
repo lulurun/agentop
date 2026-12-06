@@ -5,6 +5,7 @@
 | Start here: every part of agentop, and why it is built that way | [docs/0_00_design.md](docs/0_00_design.md) |
 | Sessions' start from a prompt: the probe, choosing a tool and model, idle closing | [docs/0_04_start.md](docs/0_04_start.md) |
 | CLI commands | [docs/0_08_cli.md](docs/0_08_cli.md) |
+| HTTP and WebSocket API (`/api/v3`), for the web app and other clients | [docs/0_09_api.md](docs/0_09_api.md) |
 | Code structure | [docs/0_03_architecture.md](docs/0_03_architecture.md) |
 | UI layout: names of its parts, where tabs open, keys | [docs/0_10_ui.md](docs/0_10_ui.md) |
 | Projects: a goal, and a Coordinator session that drives other agents to reach it | [docs/0_13_projects.md](docs/0_13_projects.md) |

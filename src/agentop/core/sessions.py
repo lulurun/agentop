@@ -53,6 +53,9 @@ class Sessions:
         record = {"managed": True, "tool": tool, "work_dir": work_dir, "created_at": time.time(), "step": None,
                   "display_name": display_name or name, "description": description or None, "model": model,
                   "readonly": True if readonly else None, "counted": False if not counted else None}
+        if resume:
+            # In the first record, so a resumed locked conversation is never seen unlocked.
+            record.update(records.input_policy(tool, resume, project))
         records.upsert_session(name, {"project": project, **record})
         params = dict(params or {})
         if model:
@@ -155,6 +158,18 @@ class Sessions:
             records.upsert_session(id, fields)
         if project:
             records.move_session(id, project)
+
+    @staticmethod
+    def rename(id: str, name: str) -> Session:  # noqa: A002
+        """Give a running session another display name, unique in its project; its id and tmux session stay. Raises SessionNotFound, OpsError."""
+        session = Sessions.get(id)
+        name = name.strip()
+        if not name:
+            raise OpsError("A session's name can't be empty")
+        if any(s.id != id and s.display_name.lower() == name.lower() for s in Sessions.list(project=session.project)):
+            raise OpsError(f"A session called {name} is already in {session.project}. Pick another name")
+        records.upsert_session(id, {"display_name": name})
+        return Sessions.get(id)
 
     @staticmethod
     def stop(id: str, **kwargs) -> StopResult:  # noqa: A002

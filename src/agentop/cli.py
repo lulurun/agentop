@@ -182,31 +182,67 @@ def cmd_start(args):
     print(f"  Attach: tmux attach-session -t {started['tmux']}")
 
 
-def cmd_history(args):
-    from dataclasses import asdict
+def _past_line(p: dict) -> str:
     from datetime import datetime
 
-    from agentop.core import Sessions
+    title = p["title"] or "—"
+    title = title[:39] + ("…" if len(title) > 39 else "")
+    last = datetime.fromtimestamp(p["last_active"]).strftime("%Y-%m-%d %H:%M") if p["last_active"] else "—"
+    return f"{p['display_name'][:24]:<24} {p['tool']:<12} {title:<40} {last:<18} {p['id']}"
 
-    sessions = Sessions.list_past(project=args.project or None, tool=args.tool or None)[: args.limit]
 
-    if args.json:
-        print(json.dumps([asdict(s) for s in sessions], indent=2, default=str))
+def cmd_past_list(args):
+    found = _run(args, _ops().list_past_sessions, _own_project(args))
+    if found is None:
         return
-
-    if not sessions:
-        print("No ended sessions.")
+    if not found:
+        print("No past sessions.")
         return
+    print(f"{'NAME':<24} {'TOOL':<12} {'TITLE':<40} {'LAST ACTIVE':<18} ID")
+    for p in found[: args.limit]:
+        print(_past_line(p))
 
-    col = "{:<24} {:<12} {:<40} {:<18} {}"
-    print(col.format("NAME", "TOOL", "TITLE", "LAST ACTIVE", "WORK DIR"))
-    print("─" * 120)
-    for s in sessions:
-        title = s.title or "—"
-        title = title[:39] + ("…" if len(title) > 39 else "")
-        name = s.display_name if s.project == "default" else f"{s.project}/{s.display_name}"
-        last = datetime.fromtimestamp(s.last_active).strftime("%Y-%m-%d %H:%M") if s.last_active else "—"
-        print(col.format(name[:24], s.tool, title, last, _shorten(s.work_dir)))
+
+def cmd_past_show(args):
+    found = _run(args, _ops().get_past_session, args.session, _own_project(args))
+    if found is None:
+        return
+    print(f"Past session: {_session_line(found)}  ({found['id']})")
+    print(f"  Tool:   {found['tool']}  conversation {found['conversation_id']}")
+    print(f"  Title:  {found['title'] or '—'}")
+    print(f"  CWD:    {found['work_dir']}")
+    if found["description"]:
+        print(f"  About:  {found['description']}")
+    print(f"  Holds:  {json.dumps(found['stats'], default=str)}")
+
+
+def cmd_past_conversation(args):
+    found = _run(args, _ops().past_session_conversation, args.session, _own_project(args), last=args.last)
+    if found is None:
+        return
+    shown = len(found["messages"])
+    print(f"{found['id']}: the last {shown} of {found['total']} messages" if shown < found["total"] else f"{found['id']}: {shown} messages")
+    for m in found["messages"]:
+        print(f"\n[{m['role']}]\n{m['text']}")
+
+
+def cmd_past_resume(args):
+    found = _run(args, _ops().resume_past_session, args.session, _own_project(args), name=args.name)
+    if found is not None:
+        print(f"Resumed as {_session_line(found)}  ({found['id']})")
+        print(f"  Attach: tmux attach-session -t {found['tmux']}")
+
+
+def cmd_past_delete(args):
+    found = _run(args, _ops().delete_past_session, args.session, _own_project(args))
+    if found is not None:
+        print(f"Deleted {_session_line(found)}'s conversation {found['conversation_id']}")
+
+
+def cmd_rename(args):
+    found = _run(args, _ops().rename_session, args.session, args.new_name, _own_project(args))
+    if found is not None:
+        print(f"Renamed to {_session_line(found)}  ({found['id']})")
 
 
 def _session_line(info: dict) -> str:
@@ -673,19 +709,34 @@ def main():
     )
     p_start.add_argument("--json", action="store_true", help="Print the started session's info as JSON")
 
-    # history
-    p_history = sub.add_parser(
-        "history",
-        help="Show the sessions agentop started that have ended",
-        description=(
-            "List the sessions agentop started that have ended, newest first, as History in the app does.\n"
-            "Use --json for full machine-readable output."
-        ),
+    # past-session
+    p_past = sub.add_parser("past-session", help="A project's ended sessions: list, show, conversation, resume, delete")
+    past_sub = p_past.add_subparsers(dest="past_command", metavar="<subcommand>")
+    p_past_list = past_sub.add_parser("list", help="The project's ended sessions agentop started, newest first")
+    p_past_list.add_argument("--limit", type=int, default=50, help="Maximum number of results (default: 50)")
+    past_target = "Its name in this project, <project>/<name>, or its id"
+    p_past_show = past_sub.add_parser("show", help="An ended session's info, and what its transcript holds")
+    p_past_conversation = past_sub.add_parser("conversation", help="An ended session's main conversation")
+    p_past_conversation.add_argument("--last", type=int, default=50, help="How many of its last messages (default: 50)")
+    p_past_resume = past_sub.add_parser(
+        "resume", help="Start a session holding an ended one's conversation, in its project and folder"
     )
-    p_history.add_argument("--json", action="store_true", help="Output as JSON array")
-    p_history.add_argument("--project", help="Only this project's sessions")
-    p_history.add_argument("--tool", choices=agentclis.names(), help="Filter by tool")
-    p_history.add_argument("--limit", type=int, default=50, help="Maximum number of results (default: 50)")
+    p_past_resume.add_argument("--name", type=_session_name_type, help="Its name (default: the old one, or a free variant)")
+    p_past_delete = past_sub.add_parser("delete", help="Delete an ended session's conversation from its tool, for good")
+    for p_sub in (p_past_show, p_past_conversation, p_past_resume, p_past_delete):
+        p_sub.add_argument("session", help=past_target)
+    for p_sub in (p_past_list, p_past_show, p_past_conversation, p_past_resume, p_past_delete):
+        p_sub.add_argument("--project", help="The project (default: this session's, else default)")
+        p_sub.add_argument("--json", action="store_true")
+
+    # rename
+    p_rename = sub.add_parser(
+        "rename", help="Give a running session another name in its project; its id and tmux session stay"
+    )
+    p_rename.add_argument("session", help="Session name in this project, <project>/<name>, or its id")
+    p_rename.add_argument("new_name", type=_session_name_type)
+    p_rename.add_argument("--project", help="The project to look the name up in (default: this session's, else default)")
+    p_rename.add_argument("--json", action="store_true")
 
     # show, state
     p_show = sub.add_parser("show", help="A running session's info: its project, tool, model, folder, process")
@@ -846,6 +897,19 @@ def main():
         }[args.project_command](args)
         return
 
+    if args.command == "past-session":
+        if not args.past_command:
+            p_past.print_help()
+            sys.exit(0)
+        {
+            "list": cmd_past_list,
+            "show": cmd_past_show,
+            "conversation": cmd_past_conversation,
+            "resume": cmd_past_resume,
+            "delete": cmd_past_delete,
+        }[args.past_command](args)
+        return
+
     if args.command == "service":
         if not args.service_command:
             p_service.print_help()
@@ -875,7 +939,7 @@ def main():
 
     {
         "list": cmd_list,
-        "history": cmd_history,
+        "rename": cmd_rename,
         "start": cmd_start,
         "show": cmd_show,
         "state": cmd_state,

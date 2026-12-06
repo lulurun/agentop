@@ -192,6 +192,20 @@ def mark_ended_and_prune(live_names: set[str], now: float | None = None) -> list
     return removed
 
 
+_STRICTNESS = {"guarded": 1, "locked": 2}
+
+
+def input_policy(tool: str, agent_session_id: str, project: str) -> dict:
+    """The strictest human_input any record of this conversation in this project had, such as a Relay Worker's lock."""
+    found = [r for r in load()["sessions"].values()
+             if r.get("tool") == tool and r.get("agent_session_id") == agent_session_id
+             and r["project"] == project and r.get("human_input") in _STRICTNESS]
+    if not found:
+        return {}
+    strictest = max(found, key=lambda r: _STRICTNESS[r["human_input"]])
+    return {"human_input": strictest["human_input"], "human_input_notice": strictest.get("human_input_notice", "")}
+
+
 def remove_agent_session(tool: str, agent_session_id: str) -> list[str]:
     """Drop every record of the agent session, as when its transcript is deleted. Returns their names."""
     with _exclusive():

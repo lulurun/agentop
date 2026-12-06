@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 
 from fastapi import APIRouter, HTTPException
+from pydantic import Field
 
 from ..common.context import AUTHED, Ctx
 from ..common.models import Health, ServiceInfo, StartTool, ToolInfo
@@ -22,12 +23,14 @@ async def health():
 
 class ConnInfo(ServiceInfo):
     tools: list[ToolInfo]
+    max_active_sessions: int = Field(description="How many counted sessions agentop started may be active at once (config.toml)")
 
 
 @router.get("/info", response_model=ConnInfo)
 async def info(ctx: Ctx):
     plugins = len(ctx.plugins.plugins) if ctx.plugins else 0
-    return {**await ctx.instance.info(plugins), "tools": await ctx.instance.tools()}
+    return {**await ctx.instance.info(plugins), "tools": await ctx.instance.tools(),
+            "max_active_sessions": ctx.instance.config.max_active_sessions}
 
 
 @router.get("/cli_models", response_model=list[StartTool])

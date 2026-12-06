@@ -156,7 +156,7 @@ class Session:
     def messages(self, *, since=0) -> list[Message] | None             # None: the tool keeps no transcript we can read
     def last_reply(self) -> str | None                                 # from messages(), else the screen
 
-    def wait(self, state=SessionState.IDLE, *, after=None, timeout=None) -> StateInfo
+    def wait(self, state=SessionState.IDLE, *, after=None, timeout=None, stop=None) -> StateInfo | None  # None once stop() is true
     def clear(self) -> ClearResult
     def stop(self, **kw) -> StopResult
 
@@ -245,7 +245,7 @@ One file, `~/.agentop/state/sessions.json`, under one lock, holds every session 
 | `change` | the state changed (`IDLE` ↔ `NON_IDLE`) | `old: StateInfo`, `new: StateInfo` |
 
 - `Sessions.on("change", fn)` hears every session; `session.on_change(fn)` one. `start` is only global, since there is no `Session` before it.
-- **No `recv_message`.** The app's terminal is a live `tmux attach-session`, so every update on the screen already streams to it. The one caller that wants a reply's text, Dialogue, asks once a turn ends: `session.wait(IDLE, after=sent)` then `session.last_reply()` (`ops.ask`).
+- **No `recv_message`.** The app's terminal is a live `tmux attach-session`, so every update on the screen already streams to it. A caller that wants a reply's text waits for the turn to end, then reads it: `session.wait(IDLE, after=sent, stop=...)` then `session.last_reply()`. Dialogue, the one such caller, still polls the state itself.
 - Hooks are notifications, after the fact, never vetoes. Policy (read-only, limits) is checked by the caller before it calls the core.
 - Handlers run on the core's event thread, one at a time and in order; an exception is logged and dropped.
 - Events come from one **monitor**, a thread that ticks the hook files and screens. The service runs it and publishes each state on the core's socket, where other processes (the CLI's waits, dialogue runners) read it.
@@ -336,10 +336,7 @@ A collection of convenient operations. Each is a short series of `agentop.core` 
 | `ops.stop(target, project=None)` | `find_session` → `Sessions.stop(id)` (`detached=True` when it is `Sessions.current_id()`) |
 | `ops.send(target, text, *, sender=None, header=True)` | `find_session` → not read-only → add `[agentop send from <sender>]` → `session.send(text)` |
 | `ops.clear(target)` | `find_session` → not read-only → `session.clear()` |
-| `ops.clear_and_send(target, text)` | `ops.clear` → `session.wait(IDLE)` → `session.send(text)` (Relay's hand-over to Fox) |
-| `ops.ask(target, text, *, timeout)` -> `str \| None` | `ops.send` → `session.wait(IDLE, after=sent)` → `session.last_reply()` (a dialogue turn; `agentop send --wait`) |
-| `ops.wait(target, *, timeout)` | `find_session` → `session.wait(IDLE)` |
-| `ops.rename(target, display_name=None, description=None)` | `find_session` → `Sessions.update(id, ...)` |
+| `ops.rename_session(target, name)` | `find_session` → `Sessions.rename(id, name)` |
 | `ops.close_idle(hours)` | `Sessions.list()` → `IDLE` for longer than `hours` by `state_info.since` → `Sessions.stop` each |
 | `ops.make_room()` | the counted session `IDLE` longest → `Sessions.stop` |
 | `ops.current_session()` | `Sessions.current_id()` → `Sessions.get(id)` |
@@ -348,7 +345,7 @@ A collection of convenient operations. Each is a short series of `agentop.core` 
 
 | Op | Made of |
 |----|---------|
-| `ops.history(project=None)` | `Sessions.list_past(project=...)` (`agentop history`, `GET /history`) |
+| `ops.history(project=None)` | `Sessions.list_past(project=...)` (`agentop past-session list`, `GET /core/projects/{name}/past_sessions`, v2's `GET /history`) |
 | `ops.resume(history_id)` | `Sessions.get_past(id)` → check `max_active_sessions` → a free name in its project → `past.resume(name=...)` |
 | `ops.delete_history(history_id)` | `Sessions.get_past(id).delete()` |
 
@@ -386,7 +383,7 @@ A collection of convenient operations. Each is a short series of `agentop.core` 
 | `ops.stop` builds an `AgentInstance` | `Sessions.stop(id)`; `ops.stop_detached` → `Sessions.stop(id, detached=True)` |
 | `ops.send` → `agent.deliver` | policy, then `session.send` (`session.send_to` between sessions) |
 | `agentop send` → the CLI's `deliver()`, through the service when it runs | `ops.send` in the CLI's own process (8.3) |
-| Dialogue `Actor.send` / `receive` over the feed socket | `ops.ask`: `session.send`, `session.wait(IDLE, after=sent)`, `session.last_reply()` |
+| Dialogue `Actor.send` / `receive` over the feed socket | Not yet: `session.send`, `session.wait(IDLE, after=sent, stop=...)`, `session.last_reply()` |
 | Projects `wake.Pane`, `fetch` of the feed, waiting on `done` | `session.state`, `session.on_change` to `IDLE`, `session.send` |
 | Project Relay `PromptPane`, `StopPane`, its own typing lock | `session.clear()`, `session.stop()`, `session.send()`; the pinned-pane checks are the core's default |
 | Input bar `Session.send_keys`, `CapturePane` | the service's `/send` and key routes → `ops.send`, `session.send_keys`, `session.read()` |
@@ -406,9 +403,9 @@ A collection of convenient operations. Each is a short series of `agentop.core` 
 - **Policy is checked before the core is called, by the caller**: read-only, over `max_active_sessions`, who may send to whom. The core only refuses what is unsafe for the terminal.
 - Callers address sessions by id. Turning what a person typed (`deploy`, `other/dev`, a display name) into an id is `ops.find_session`'s job.
 
-### 8.2 The core operations: the CLI and `/api/v2/core`
+### 8.2 The core operations: the CLI and `/api/v3/core`
 
-The CLI and the API offer the same operations, each one function in `ops` that returns a plain dict: `agentop … --json` prints exactly what the route answers. A session is named by its id, or by its name in a project (`--project` / `?project=`, or `<project>/<name>`).
+The CLI and the API offer the same operations, each one function in `ops` that returns a plain dict: `agentop … --json` prints exactly what the route answers. A session is named by its id, or by its name in a project (`--project` / `?project=`; the CLI also takes `<project>/<name>`). `/api/v2/core` has the operations up to Stop; the rest are v3's only. The routes are in [0_09_api.md 4](0_09_api.md#4-projects-and-sessions-core).
 
 | Operation | CLI | API | `ops` |
 |-----------|-----|-----|-------|
@@ -423,6 +420,12 @@ The CLI and the API offer the same operations, each one function in `ops` that r
 | Send a prompt | `agentop send <session> <prompt>` | `POST /core/sessions/{session}/send` `{prompt, sender}` | `send_prompt(session, prompt)` |
 | Clear its context | `agentop clear <session>` | `POST /core/sessions/{session}/clear` | `clear_session(session)` |
 | Stop it | `agentop stop <session>` | `POST /core/sessions/{session}/stop` | `stop_session(session)` |
+| Rename it (its id and tmux session stay) | `agentop rename <session> <name>` | `POST /core/sessions/{session}/rename` `{name}` | `rename_session(session, name)` |
+| A project's past sessions | `agentop past-session list` | `GET /core/projects/{name}/past_sessions` | `list_past_sessions(project)` |
+| A past session's info and transcript stats | `agentop past-session show <session>` | `GET /core/past_sessions/{session}` | `get_past_session(session)` |
+| Its conversation | `agentop past-session conversation <session> [--last N]` | `GET /core/past_sessions/{session}/conversation?last=` | `past_session_conversation(session, last=)` |
+| Resume one | `agentop past-session resume <session> [--name]` | `POST /core/past_sessions/{session}/resume` `{name}` | `resume_past_session(session, name=)` |
+| Delete one's conversation | `agentop past-session delete <session>` | `DELETE /core/past_sessions/{session}` | `delete_past_session(session)` |
 
 - Errors: not found is exit 1 / 404; not now (`NotReady`: busy, a draft or dialog on screen) or a name that means several sessions is exit 1 / 409; anything else refused is exit 1 / 400.
 - A plugin's project (Projects, Project Relay, a dialogue) is created and closed by its plugin; these refuse it and say where. The Projects plugin's are `agentop coordinator create <name>` and `agentop coordinator close-project <name>`.
@@ -447,8 +450,8 @@ ops.clear(args.target)                                          # "deploy isn't 
 # agentop start --tool codex --cwd . --name deploy
 session = ops.start("codex", os.getcwd(), project=own_project, name="deploy", prompt=args.prompt)
 
-# agentop list / agentop history
-ops.list_sessions(); ops.history()
+# agentop list / agentop past-session list
+ops.list_sessions(); ops.list_past_sessions(project)
 
 # agentop project create | close | show | list
 ops.create_project(name, owner="core"); ops.close_project(name)
@@ -528,8 +531,11 @@ async def on_input(data: bytes):
 ### 8.7 Plugins
 
 ```python
-# Dialogue: one turn (replaces Actor.send / Actor.receive)
-reply = ops.ask(session.id, prompt, timeout=1800)
+# Dialogue: one turn (to replace Actor.send / Actor.receive); stop ends the wait when the dialogue stops
+sent = time.time()
+session.send(prompt)
+if session.wait(SessionState.IDLE, after=sent, timeout=1800, stop=stopping.is_set):
+    reply = session.last_reply()
 
 # Projects wake: nudge the Coordinator when it goes idle with nothing typed
 def on_change(event):
@@ -605,7 +611,7 @@ Where it differs from the sections above:
 - **The dict functions stay** in `agentop/projects.py` (`get` returning a dict or `None`, `list_projects`, `folder`, `meta_dir`, ...): some fifty callers still use them. New code uses `Projects` and `Project`.
 - **`stop` events** come from the service, when a running session leaves its list, not from `Agent.stop` in whichever process called it.
 - **Events stay in the process** that emits them: a handler in the CLI hears only the CLI's own. The service's `change` reaches other processes only as the state on the feed socket.
-- **The app's History** (`GET /history`) still applies `history_window`; the records are pruned by count, and `agentop history` lists them all.
+- **The app's History** (`GET /history`) still applies `history_window`; the records are pruned by count, and `agentop past-session list` lists them all.
 
 Left to do:
 

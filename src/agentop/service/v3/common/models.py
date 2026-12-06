@@ -145,6 +145,17 @@ class LoginMethod(BaseModel):
     name: str
 
 
+class ClientInfo(BaseModel):
+    id: str
+    name: str
+    created_at: float
+    last_seen: float
+    expires_at: float
+    ends_at: float | None
+    # The client making this request.
+    current: bool
+
+
 class ClientToken(BaseModel):
     client_id: str
     token: str
@@ -231,3 +242,48 @@ class CoreSent(BaseModel):
     id: str
     project: str
     display_name: str
+
+
+class CoreRenameSession(BaseModel):
+    name: str = Field(min_length=1)
+
+
+class CorePastSession(BaseModel):
+    id: str
+    project: str
+    tool: str
+    conversation_id: str
+    work_dir: str
+    display_name: str
+    description: str
+    title: str | None
+    started_at: float | None
+    ended_at: float | None
+    last_active: float | None
+
+
+class CorePastSessionDetail(CorePastSession):
+    stats: dict = Field(description="What its transcript holds: prompts, replies, token usage, size on disk")
+
+
+class CoreMessage(BaseModel):
+    role: str
+    text: str
+    at: float | None
+
+
+class CorePastConversation(BaseModel):
+    id: str
+    total: int = Field(description="How many messages it has; `messages` holds the last of them")
+    messages: list[CoreMessage]
+
+
+class CoreResumePastSession(BaseModel):
+    name: str | None = Field(default=None, description="Its name; by default the old one, or a free variant")
+
+
+class CoreDeletedPastSession(BaseModel):
+    id: str
+    project: str
+    display_name: str
+    conversation_id: str

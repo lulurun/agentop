@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from agentop.core import ProjectNotFound, SessionNotFound
 from agentop.results import OpsError
 
+from . import ui
 from .auth import routes as auth_routes
 from .auth import sign_in_for
 from .common.context import AUTHED, Context
@@ -42,7 +43,7 @@ def create_api(ctx: Context) -> FastAPI:
         return JSONResponse({"detail": str(exc)}, status_code=409)
 
     # Before any plugin's routes, so /plugin/list and /plugin/{name}/enable are never a plugin's.
-    for routes in (core_routes, core_sockets, plugin_routes, auth_routes, ops_routes, conn_routes):
+    for routes in (core_routes, core_sockets, plugin_routes, auth_routes, ops_routes, conn_routes, ui):
         api.include_router(routes.router)
     api.include_router(conn_routes.public)
     if ctx.plugins is not None:

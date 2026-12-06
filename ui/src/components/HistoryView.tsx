@@ -79,7 +79,7 @@ export function HistorySection({ selected, project = "default" }: { selected?: s
   return (
     <Section
       id="history"
-      title="History"
+      title="Past sessions"
       hint={history.windowSeconds ? `Sessions agentop started, used in ${days(history.windowSeconds)}` : undefined}
       extra={own && <span className="session-count">{own.length}</span>}
     >
@@ -170,7 +170,7 @@ export function PastDetails({ historyId }: { historyId: string }) {
   if (!item) {
     return (
       <Section id="details" title="Details">
-        <p className="detail-empty">This session is no longer in History.</p>
+        <p className="detail-empty">This session is no longer in Past sessions.</p>
       </Section>
     );
   }
@@ -232,7 +232,7 @@ export function PastSessionView({ historyId, onClose }: { historyId: string; onC
   if (!item) {
     return (
       <section className="view past-session" aria-label="Past session">
-        <p className="view-empty">{loaded ? "This session is no longer in History: it was resumed, deleted, or last used too long ago." : "Loading…"}</p>
+        <p className="view-empty">{loaded ? "This session is no longer in Past sessions: it was resumed, deleted, or last used too long ago." : "Loading…"}</p>
         {loaded && <div className="stop-buttons"><button type="button" onClick={onClose}>Close tab</button></div>}
       </section>
     );

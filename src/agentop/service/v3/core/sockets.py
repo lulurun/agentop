@@ -20,25 +20,33 @@ router = APIRouter(prefix="/core")
 
 
 @router.websocket("/events")
-async def events(ws: WebSocket, ctx: Ctx, ticket: str | None = None):
-    """A full `snapshot`, then each change: session.upserted, session.removed, plugins, and plugins' own events."""
+async def events(ws: WebSocket, ctx: Ctx, ticket: str | None = None, topics: str | None = None):
+    """The events of `topics` (comma-separated; default every topic), the session topic's beginning with a `snapshot`.
+
+    `{"type": "subscribe", "topics": [...]}` from the client changes them.
+    """
     client_id = auth.use_ticket(ctx, ticket, stores.EVENTS_SCOPE)
     if client_id is None:
         await reject(ws, WS_INVALID_TICKET)
         return
     await ws.accept()
-    queue = ctx.stream.subscribe()
+    queue = ctx.stream.subscribe(set(topics.split(",")) if topics else None)
 
     async def send_events():
         while True:
             await ws.send_text(json.dumps(await queue.get()))
 
-    async def wait_for_disconnect():
-        while (await ws.receive())["type"] != "websocket.disconnect":
-            pass
+    async def receive():
+        while (message := await ws.receive())["type"] != "websocket.disconnect":
+            try:
+                asked = json.loads(message.get("text") or "")
+            except ValueError:
+                continue
+            if isinstance(asked, dict) and asked.get("type") == "subscribe" and isinstance(asked.get("topics"), list):
+                ctx.stream.resubscribe(queue, {t for t in asked["topics"] if isinstance(t, str)})
 
     async def serve_events():
-        tasks = [asyncio.ensure_future(send_events()), asyncio.ensure_future(wait_for_disconnect())]
+        tasks = [asyncio.ensure_future(send_events()), asyncio.ensure_future(receive())]
         try:
             await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         finally:

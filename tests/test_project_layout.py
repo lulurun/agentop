@@ -162,3 +162,17 @@ def test_a_diff_tab_keeps_its_repository_and_stage(client):
     assert client.get("/api/v2/projects/alpha/layout", headers=AUTH).json() == value
     file["stage"] = "elsewhere"
     assert client.put("/api/v2/projects/alpha/layout", json=value, headers=AUTH).status_code == 422
+
+
+def test_v3_saves_and_loads_a_layout_at_ui_layout_project(client):
+    projects.create("alpha", "projects")
+    base = "/api/v3/ui/layout/project"
+    assert client.get(f"{base}/alpha", headers=AUTH).status_code == 204
+    assert client.post(f"{base}/alpha", json=layout(), headers=AUTH).status_code == 204
+    assert client.get(f"{base}/alpha", headers=AUTH).json() == layout()
+    # Sessions is the default project; the v2 route reads what v3 saved.
+    assert client.post(f"{base}/default", json=layout(focused="left"), headers=AUTH).status_code == 204
+    assert client.get("/api/v2/projects/default/layout", headers=AUTH).json()["focused"] == "left"
+    assert client.post(f"{base}/alpha", json=layout(version=2), headers=AUTH).status_code == 422
+    assert client.get(f"{base}/nope", headers=AUTH).status_code == 404
+    assert client.get(f"{base}/alpha").status_code == 401

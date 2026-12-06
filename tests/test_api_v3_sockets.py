@@ -121,3 +121,11 @@ def test_signing_out_closes_the_clients_sockets(v3, monkeypatch):
         ws.recv(timeout=5)  # the snapshot
         assert httpx.post(f"{v3.base}/ops/signout", headers=v3.headers).status_code == 200
         assert closed_with(ws) == sockets.WS_SIGNED_OUT
+
+
+def test_events_send_only_the_topics_subscribed_to(v3):
+    with connect(f"{v3.ws}/core/events?ticket={v3.ticket()}&topics=plugin") as ws:
+        with pytest.raises(TimeoutError):
+            ws.recv(timeout=0.5)
+        ws.send(json.dumps({"type": "subscribe", "topics": ["session", "plugin"]}))
+        assert json.loads(ws.recv(timeout=2))["type"] == "snapshot"

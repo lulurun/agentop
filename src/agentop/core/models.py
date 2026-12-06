@@ -224,10 +224,16 @@ class Session:
     # ------------------------------------------------------------------ wait
 
     def wait(self, state: SessionState = SessionState.IDLE, *, after: float | None = None,
-             timeout: float | None = None, poll: float = 0.5) -> StateInfo:
-        """The first state that is `state` and began at or after `after`. Raises TimeoutError, or SessionNotFound once it ends."""
+             timeout: float | None = None, poll: float = 0.5,
+             stop: Callable[[], bool] | None = None) -> StateInfo | None:
+        """The first state that is `state` and began at or after `after`; None once `stop()` is true.
+
+        Raises TimeoutError, or SessionNotFound once the session ends.
+        """
         deadline = math.inf if timeout is None else time.monotonic() + timeout
         while True:
+            if stop is not None and stop():
+                return None
             info = self.state_info
             if info.state == state and (after is None or info.since >= after):
                 return info

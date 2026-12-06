@@ -11,7 +11,7 @@ The first doc to read. Each section says what a part of agentop is and why; wher
 | [6 Security](#6-security) | [0_06_security.md](0_06_security.md) |
 | [7 Service lifecycle](#7-service-lifecycle) | [1_setup.md](1_setup.md) |
 | [8 CLI](#8-cli) | [0_08_cli.md](0_08_cli.md) |
-| [9 API](#9-api) | |
+| [9 API](#9-api) | [0_09_api.md](0_09_api.md) |
 | [10 UI](#10-ui) | [0_10_ui.md](0_10_ui.md) |
 | [11 Desktop app](#11-desktop-app) | [1_setup.md](1_setup.md#desktop-app) |
 | [12 Plugins](#12-plugins) | [0_12_00_plugins.md](0_12_00_plugins.md) and a `0_12_<number>_<id>.md` per large plugin |
@@ -206,7 +206,7 @@ The app's History lists only what is worth reopening: sessions agentop started, 
 - **Resuming keeps the name**: the session comes back under the same record and name. If a live session in the project has taken the name meanwhile, Resume asks for another.
 - **What a transcript holds** (`GET /history/{id}/stats`): the prompts and replies of the main conversation, tokens summed over every file the tool keeps for it, subagents included, and the files' size on disk, from the Memory archive when the tool has deleted them. Each tool's `AgentCli.token_usage` reads its own records.
 - **The active-session limit.** At most `max_active_sessions` (default 20) counted sessions agentop started are active at once, in every state until closed. The service refuses a start or resume past it (409), and the app disables Resume. A start from Sessions' start buffer first closes the `default` session idle longest ([4.7](#47-starting-from-a-prompt)).
-- `agentop history` (the CLI) lists the same sessions, from `core.history_list`, without the `history_window` limit: the record file keeps only the newest ended sessions anyway.
+- `agentop past-session` (the CLI) and `/api/v3/core/past_sessions` list, show, resume and delete the same sessions, one project at a time and without the `history_window` limit: the record file keeps only the newest ended sessions anyway. Their resume takes a free variant of a taken name (`dev-2`) instead of asking ([0_09_api.md 4](0_09_api.md#4-projects-and-sessions-core)).
 
 How History looks in the app is in [0_10_ui.md](0_10_ui.md#sessions).
 
@@ -383,7 +383,7 @@ Every command and option is in [0_08_cli.md](0_08_cli.md). The CLI is a peer of 
 
 ## 9 API
 
-All routes are under `/api/v2`. Plugin routes are under `/api/v2/plugins/{id}/`, listed in each plugin's doc.
+`/api/v3`, the API new clients use, is in [0_09_api.md](0_09_api.md). The app still uses `/api/v2`, summed up here. All routes below are under `/api/v2`. Plugin routes are under `/api/v2/plugins/{id}/`, listed in each plugin's doc.
 
 | Method | Path | Purpose |
 |--------|------|---------|

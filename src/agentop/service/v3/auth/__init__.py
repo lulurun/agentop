@@ -1,4 +1,4 @@
-"""Signing a client in with the service token, and the one-use tickets the /api/v3 sockets take.
+"""Signing clients in (the service token, or an enabled login plugin), their tokens, and the one-use tickets the /api/v3 sockets take.
 
 Clients, tokens and tickets are the service's stores (common/auth.py), shared with /api/v2.
 """
@@ -34,6 +34,29 @@ def sign_in(ctx: Context, name: str, ttl_seconds: int | None, authorization: str
         ttl = min(ttl, ttl_seconds)
     client, token = ctx.clients.add(name, ttl, ctx.instance.config.client_max_age_seconds)
     return token_body(ctx, client, token)
+
+
+def login_methods(ctx: Context) -> list[dict]:
+    """The service token, then each enabled plugin that is a way to sign in (its UI fills the `login` slot)."""
+    plugins = ctx.plugins.login_methods() if ctx.plugins else []
+    return [{"id": "token", "name": "Service token"}, *plugins]
+
+
+def renew(ctx: Context, client_id: str, authorization: str | None) -> dict:
+    """A new token for this client; the old one keeps working briefly, for requests already on their way."""
+    client, token = ctx.clients.renew(client_id, ctx.instance.config.client_ttl_seconds, auth.bearer_value(authorization))
+    return token_body(ctx, client, token)
+
+
+def list_clients(ctx: Context, me: auth.Client) -> list[dict]:
+    fields = ("id", "name", "created_at", "last_seen", "expires_at", "ends_at")
+    return [{**{f: getattr(c, f) for f in fields}, "current": c.id == me.id} for c in ctx.clients.list()]
+
+
+def revoke(ctx: Context, client_id: str) -> None:
+    """Sign a client out, this one included. Its open sockets close within seconds."""
+    if not ctx.clients.revoke(client_id):
+        raise HTTPException(404, "No such client")
 
 
 def issue_ticket(ctx: Context, client_id: str, purpose: str, session_id: str | None) -> dict:

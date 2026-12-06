@@ -121,12 +121,10 @@ def test_the_core_exports_what_its_api_does():
     assert {"Sessions", "Projects", "Session", "PastSession", "Project", "SessionState", "ProjectState", "SessionInfo", "ProjectInfo"} <= _API
 
 
-def test_ask_returns_the_reply_once_the_turn_it_started_ends(fake_agents, tmp_path, local_feed):
+def test_the_reply_is_read_once_the_turn_it_started_ends(fake_agents, tmp_path, local_feed):
     import threading
 
-    from agentop import ops
-
-    started(tmp_path)
+    agent = started(tmp_path)
     local_feed.publish(feed.SessionStatus.of("core-dev", "done", time.time() - 60, "hook", "Stop"))
 
     def turn_ends():
@@ -134,11 +132,22 @@ def test_ask_returns_the_reply_once_the_turn_it_started_ends(fake_agents, tmp_pa
         local_feed.publish(feed.SessionStatus.of("core-dev", "done", time.time(), "hook", "Stop"))
 
     threading.Thread(target=turn_ends, daemon=True).start()
-    reply = ops.ask("core-dev", "what now", sender="tests", timeout=5)
+    sent = time.time()
+    Sessions.send_to(agent.id, "what now", sender="tests")
+    agent.wait(SessionState.IDLE, after=sent, timeout=5, poll=0.05)
+    reply = agent.last_reply()
     assert "[agentop send from tests]" in reply and "got: what now" in reply
 
 
-def test_agentop_history_lists_only_agentops_ended_sessions(fake_agents, tmp_path, monkeypatch, capsys):
+def test_a_wait_ends_when_its_caller_stops_it(fake_agents, tmp_path, local_feed):
+    agent = started(tmp_path)
+    asked = []
+    assert agent.wait(SessionState.IDLE, after=time.time() + 60, timeout=5, poll=0.01,
+                      stop=lambda: asked.append(1) or len(asked) > 3) is None
+    assert len(asked) == 4
+
+
+def test_agentop_past_session_list_shows_only_agentops_ended_sessions(fake_agents, tmp_path, monkeypatch, capsys):
     import argparse
     import json
 
@@ -148,11 +157,11 @@ def test_agentop_history_lists_only_agentops_ended_sessions(fake_agents, tmp_pat
     records.upsert_session(agent.id, {"agent_session_id": "conv-1", "ai_title": "Tries the core"})
     monkeypatch.setattr(sessions.history, "last_active", lambda tool, conversation: 1000.0)
     Sessions.stop(agent.id)
-    args = argparse.Namespace(json=False, project=None, tool=None, limit=50)
-    cli.cmd_history(args)
+    args = argparse.Namespace(json=False, project="default", limit=50)
+    cli.cmd_past_list(args)
     out = capsys.readouterr().out
     assert "dev" in out and "Tries the core" in out
-    cli.cmd_history(argparse.Namespace(**{**vars(args), "json": True}))
+    cli.cmd_past_list(argparse.Namespace(**{**vars(args), "json": True}))
     [item] = json.loads(capsys.readouterr().out)
     assert (item["id"], item["conversation_id"]) == ("core-dev", "conv-1")
 

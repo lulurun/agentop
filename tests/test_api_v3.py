@@ -187,3 +187,75 @@ def test_alone_the_events_socket_takes_a_v3_ticket(alone):
     ticket = alone.post(V3 + "/auth/ticket", json={"purpose": "events"}, headers=AUTH).json()["ticket"]
     with alone.websocket_connect(f"{V3}/core/events?ticket={ticket}") as ws:
         assert ws.receive_json()["type"] == "snapshot"
+
+
+@pytest.fixture
+def with_login(tmp_path):
+    root = tmp_path / "plugins"
+    shutil.copytree(DEFAULT_ROOT / "email_code", root / "email_code")
+    store = QuietStore()
+    host = PluginHost(store, roots=[root], data_dir=tmp_path / "home")
+    app = create_app(Config(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
+    with TestClient(app) as c:
+        yield c
+
+
+def test_the_ways_to_sign_in_are_the_token_and_each_enabled_login_plugin(with_login):
+    assert with_login.get(V3 + "/auth/methods").json() == [{"id": "token", "name": "Service token"}]
+    assert with_login.post(V3 + "/plugin/email_code/send", json={"name": "x"}).status_code == 404
+    with_login.post(V3 + "/plugin/email_code/enable", headers=AUTH)
+    assert [m["id"] for m in with_login.get(V3 + "/auth/methods").json()] == ["token", "email_code"]
+    # Its sign-in routes are public: no client token, and past the gate once enabled.
+    assert with_login.post(V3 + "/plugin/email_code/send", json={"name": "x"}).status_code != 404
+
+
+def test_a_client_renews_its_token_and_lists_and_revokes_clients(client):
+    signed = client.post(V3 + "/auth", json={"name": "laptop"}, headers={"Authorization": "Bearer service-token"}).json()
+    mine = {"Authorization": f"Bearer {signed['token']}"}
+    renewed = client.post(V3 + "/auth/renew", headers=mine).json()
+    assert renewed["client_id"] == signed["client_id"] and renewed["token"] != signed["token"]
+    mine = {"Authorization": f"Bearer {renewed['token']}"}
+    listed = {c["name"]: c for c in client.get(V3 + "/auth/clients", headers=mine).json()}
+    assert listed["laptop"]["current"] and not listed["test"]["current"]
+    assert client.delete(V3 + f"/auth/clients/{signed['client_id']}", headers=AUTH).status_code == 204
+    assert client.get(V3 + "/auth/clients", headers=mine).status_code == 401
+    assert client.delete(V3 + "/auth/clients/nobody", headers=AUTH).status_code == 404
+
+
+def test_ui_dirs_lists_a_folders_subfolders(client, work):
+    listed = client.get(V3 + "/ui/dirs", params={"path": str(work)}, headers=AUTH).json()
+    assert listed == {"path": str(work), "parent": str(work.parent), "dirs": ["code"]}
+    (work / ".hidden").mkdir()
+    assert ".hidden" in client.get(V3 + "/ui/dirs", params={"path": str(work), "hidden": True}, headers=AUTH).json()["dirs"]
+    assert client.get(V3 + "/ui/dirs", params={"path": str(work / "notes.md")}, headers=AUTH).status_code == 400
+    assert client.get(V3 + "/ui/dirs", params={"path": str(work / "nope")}, headers=AUTH).status_code == 404
+    assert client.get(V3 + "/ui/dirs").status_code == 401
+
+
+def test_event_subscribers_get_only_their_topics():
+    from agentop.core import SessionState, StateInfo
+    from agentop.core.events import Event
+    from agentop.service.v3.common.stream import SessionStream
+
+    stream = SessionStream()
+    stream._sessions = {"one": {"id": "one", "status": "running"}}
+    assert stream.snapshot_event()["states"]["one"]["state"] == "NON_IDLE"
+    from agentop.core import feed
+
+    stream.feed.publish(feed.SessionStatus.of("one", "done", 4.0, "hook", "Stop"))
+    assert stream.snapshot_event()["states"] == {"one": {"id": "one", "state": "IDLE", "since": 4.0, "source": "hook", "detail": "done"}}
+    everything, plugins_only = stream.subscribe(), stream.subscribe({"plugin"})
+    assert everything.get_nowait()["type"] == "snapshot" and plugins_only.empty()
+    stream.publish({"type": "plugin", "id": "x", "data": 1})
+    stream._on_change(Event("change", "one", {"new": StateInfo(SessionState.IDLE, 5.0, "hook", "done")}))
+    assert [everything.get_nowait()["type"] for _ in range(2)] == ["plugin", "session.state"]
+    assert plugins_only.get_nowait()["type"] == "plugin" and plugins_only.empty()
+    stream.resubscribe(plugins_only, {"session"})
+    assert plugins_only.get_nowait()["type"] == "snapshot"
+    stream._on_change(Event("change", "one", {"new": StateInfo(SessionState.NON_IDLE, 6.0, "hook", "working")}))
+    assert plugins_only.get_nowait() == {"type": "session.state", "id": "one", "state": "NON_IDLE", "since": 6.0,
+                                         "source": "hook", "detail": "working"}
+
+
+def test_conn_info_says_how_many_sessions_may_be_active(client):
+    assert client.get(V3 + "/conn/info", headers=AUTH).json()["max_active_sessions"] == Config().max_active_sessions

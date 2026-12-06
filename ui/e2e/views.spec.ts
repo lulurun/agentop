@@ -133,7 +133,7 @@ test("history is under the active sessions: filtered, opened, deleted, and resum
     const host = window.agentop.getHosts().find((host) => host.connected)!;
     return ["docs", "fix-login", "scratch"].map((name) => window.agentop.getSession(host.id, name));
   })).toEqual([undefined, undefined, undefined]);
-  const history = page.getByRole("region", { name: "History" });
+  const history = page.getByRole("region", { name: "Past sessions" });
   await history.getByLabel("CLI").selectOption("codex");
   await expect(pastRows(page)).toHaveText(["docs"]);
   await history.getByLabel("CLI").selectOption("");
@@ -142,11 +142,11 @@ test("history is under the active sessions: filtered, opened, deleted, and resum
   await history.getByLabel("Filter history").fill("");
 
   // Each section folds by its title, and stays folded after a reload.
-  await history.getByRole("button", { name: /^History/ }).click();
+  await history.getByRole("button", { name: /^Past sessions/ }).click();
   await expect(pastRows(page)).toHaveCount(0);
   await page.reload();
-  await expect(page.getByRole("region", { name: "History" }).getByRole("button", { name: /^History/ })).toHaveAttribute("aria-expanded", "false");
-  await history.getByRole("button", { name: /^History/ }).click();
+  await expect(page.getByRole("region", { name: "Past sessions" }).getByRole("button", { name: /^Past sessions/ })).toHaveAttribute("aria-expanded", "false");
+  await history.getByRole("button", { name: /^Past sessions/ }).click();
   await expect(pastRows(page)).toHaveText(["docs", "fix-login", "scratch"]);
 
   // A past session opens in the main area as its conversation; the right panel has what it was.
@@ -182,7 +182,7 @@ test("history is under the active sessions: filtered, opened, deleted, and resum
   await history.getByRole("button", { name: /fix-login/ }).click();
   await view.getByRole("button", { name: "Resume" }).click();
   await expect(page.getByTestId("terminal").locator(".xterm-rows")).toContainText("fake agent ready", { timeout: 15_000 });
-  // Under its own name, and no longer in History.
+  // Under its own name, and no longer in Past sessions.
   await expect(page.getByRole("main").getByRole("tab")).toHaveText(["New", "fix-login"]);
   await expect(page.getByRole("navigation", { name: "Sessions", exact: true }).getByText(/^fix-login$/)).toBeVisible();
   await expect(pastRows(page)).toHaveText(["docs"]);
@@ -201,13 +201,13 @@ test("resuming waits for a session to close once the active sessions are at the 
   await expect(page.locator(".link-connected")).toBeVisible();
 
   const view = page.getByRole("region", { name: "Past session" });
-  await page.getByRole("region", { name: "History" }).getByRole("button", { name: /fix-login/ }).click();
+  await page.getByRole("region", { name: "Past sessions" }).getByRole("button", { name: /fix-login/ }).click();
   await expect(view.getByRole("button", { name: "Resume" })).toBeEnabled();
 
   await startFromPrompt(page, { cwd: join(s.root, "project"), name: "busy" });
   await expect(page.getByRole("region", { name: "Active sessions" })).toContainText("1/1");
 
-  await page.getByRole("region", { name: "History" }).getByRole("button", { name: /fix-login/ }).click();
+  await page.getByRole("region", { name: "Past sessions" }).getByRole("button", { name: /fix-login/ }).click();
   await expect(view.getByRole("button", { name: "Resume" })).toBeDisabled();
   await expect(view).toContainText("Active sessions are at the limit. Close a session to resume this one.");
   await page.getByRole("main").getByRole("tab", { name: "New", exact: true }).click();
@@ -217,7 +217,7 @@ test("resuming waits for a session to close once the active sessions are at the 
 
 test("an empty history says so", async ({ page }) => {
   await open(page);
-  await expect(page.getByRole("region", { name: "History" })).toContainText("No sessions ended in the last 30 days.");
+  await expect(page.getByRole("region", { name: "Past sessions" })).toContainText("No sessions ended in the last 30 days.");
 });
 
 test("each feature keeps its tabs, and Sessions keeps its terminal connected", async ({ page }) => {

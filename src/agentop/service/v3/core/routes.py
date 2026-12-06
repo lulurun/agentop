@@ -1,6 +1,6 @@
 """/core: the core operations, the same as the CLI's, each answering what `agentop … --json` prints (docs/0_02_core.md, 8.3).
 
-A session is named by its id or, with ?project=, its name in that project (or <project>/<name>).
+A session is named by its id or, with ?project=, its name in that project.
 """
 
 from __future__ import annotations
@@ -19,7 +19,13 @@ from ..common.models import (
     CoreCleared,
     CoreClosedProject,
     CoreCreateProject,
+    CoreDeletedPastSession,
+    CorePastConversation,
+    CorePastSession,
+    CorePastSessionDetail,
     CoreProject,
+    CoreRenameSession,
+    CoreResumePastSession,
     CoreSendPrompt,
     CoreSent,
     CoreSession,
@@ -100,3 +106,38 @@ async def stop_session(session: str, project: str | None = None):
 @router.post("/sessions/{session}/send", response_model=CoreSent)
 async def send_prompt(session: str, body: CoreSendPrompt, project: str | None = None):
     return await _run(ops.send_prompt, session, body.prompt, project, sender=body.sender)
+
+
+@router.post("/sessions/{session}/rename", response_model=CoreSession)
+async def rename_session(session: str, body: CoreRenameSession, project: str | None = None):
+    """Another display name, unique in its project; the id and tmux session stay."""
+    return await _run(ops.rename_session, session, body.name, project)
+
+
+@router.get("/projects/{name}/past_sessions", response_model=list[CorePastSession])
+async def past_sessions(name: str):
+    """The project's ended sessions agentop started, newest first, whose conversation can still be resumed."""
+    return await _run(ops.list_past_sessions, name)
+
+
+@router.get("/past_sessions/{session}", response_model=CorePastSessionDetail)
+async def get_past_session(session: str, project: str | None = None):
+    return await _run(ops.get_past_session, session, project)
+
+
+@router.get("/past_sessions/{session}/conversation", response_model=CorePastConversation)
+async def past_session_conversation(session: str, project: str | None = None, last: int = 5000):
+    """Its main conversation, the last `last` messages of it."""
+    return await _run(ops.past_session_conversation, session, project, last=max(1, min(last, 5000)))
+
+
+@router.post("/past_sessions/{session}/resume", response_model=CoreSession, status_code=201)
+async def resume_past_session(session: str, body: CoreResumePastSession, project: str | None = None):
+    """A new running session holding its conversation; answers once the tool's process is up."""
+    return await _run(ops.resume_past_session, session, project, name=body.name)
+
+
+@router.delete("/past_sessions/{session}", response_model=CoreDeletedPastSession)
+async def delete_past_session(session: str, project: str | None = None):
+    """Its conversation, from its tool's own store, and agentop's records of it."""
+    return await _run(ops.delete_past_session, session, project)

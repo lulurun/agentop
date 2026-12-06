@@ -12,7 +12,7 @@ from dataclasses import asdict
 
 from agentop import projects
 from agentop.core import (
-    Project, ProjectNotFound, Projects, Session, SessionNotFound, SessionState, Sessions, StateInfo,
+    PastSession, Project, ProjectNotFound, Projects, Session, SessionNotFound, Sessions, StateInfo,
 )
 from agentop.core import live, records as registry
 from agentop.core.control import AgentInstance
@@ -21,7 +21,6 @@ from agentop.agentclis.base import AgentCli
 from agentop.results import (
     OpsError,
     Sent,
-    StartFailed,
     StartResult,
     StopResult,
 )
@@ -274,31 +273,6 @@ def send(target: str, text: str, sessions: list[dict] | None = None, project: st
     return Sent(agent.id, agent.tmux)
 
 
-def wait(target: str, *, project: str | None = None, after: float | None = None, timeout: float | None = None) -> StateInfo:
-    """Wait until a session is idle, after `after` when given. Raises OpsError, or TimeoutError."""
-    return _handle(find_session(target, project=project)).wait(SessionState.IDLE, after=after, timeout=timeout)
-
-
-def ask(target: str, text: str, *, project: str | None = None, sender: str | None = None,
-        timeout: float | None = None) -> str | None:
-    """Send a prompt and return the reply once its turn ends: from the transcript, else the screen. Raises OpsError, or TimeoutError."""
-    sent_at = time.time()
-    sent = send(target, text, project=project, sender=sender)
-    agent = _handle(find_session(sent.name))
-    agent.wait(SessionState.IDLE, after=sent_at, timeout=timeout)
-    return agent.last_reply()
-
-
-def clear_and_send(target: str, text: str, *, project: str | None = None, timeout: float = 60) -> Sent:
-    """A fresh conversation, then its first prompt once it is idle. Raises OpsError, or TimeoutError."""
-    agent = _core_agent(find_session(target, project=project), "cleared")
-    cleared_at = time.time()
-    agent.clear()
-    agent.wait(SessionState.IDLE, after=cleared_at, timeout=timeout)
-    agent.send(text)
-    return Sent(agent.id, agent.tmux)
-
-
 # ---------------------------------------------------------------------- the core operations
 # What the CLI and the API's /core routes both offer, each returning the same plain dict, so
 # `agentop ... --json` prints exactly what the route answers. A session is named by its id or, in a project, its name.
@@ -478,6 +452,28 @@ def close_idle(rows: list[dict], scan: list[dict] | None = None) -> list[str]:
     return closed
 
 
+def describe_session(session_id: str, description: str) -> None:
+    """Set a session's description, running or ended; an empty one clears it. Raises SessionNotFound."""
+    Sessions.update(session_id, description=description.strip() or None)
+
+
+def dismiss_session(session_id: str) -> None:
+    """Take a session whose agent isn't running (exited, or failed to start) off the list, ending its tmux session if any.
+
+    Its conversation stays, as a past session. Raises SessionNotFound, or OpsError while its agent runs.
+    """
+    record = registry.load()["sessions"].get(session_id)
+    if not (record and record.get("managed")):
+        raise SessionNotFound(f"No session called {session_id}")
+    if any(s.id == session_id for s in Sessions.list()):
+        raise OpsError(f"{record.get('display_name') or session_id} is running: stop it first")
+    from agentop.core.tmux import Session as TmuxSession
+
+    if TmuxSession.has(session_id):
+        TmuxSession.kill(session_id)
+    registry.upsert_session(session_id, {"status": None, "step": None, "error": None, "ended_at": time.time()})
+
+
 def _kill_tmux(name: str) -> None:
     from agentop.core.tmux import Session as TmuxSession
 
@@ -549,3 +545,81 @@ def send_prompt(target: str, prompt: str, project: str | None = None, *, sender:
     session = _session(target, project)
     Sessions.send_to(session.id, prompt, sender=sender)
     return {"id": session.id, "project": session.project, "display_name": session.display_name}
+
+
+def rename_session(target: str, name: str, project: str | None = None) -> dict:
+    """A running session's new display name, unique in its project; its id and tmux session stay. Raises OpsError."""
+    if not is_valid_short_name(name):
+        raise OpsError("A session's name is 1-32 letters, digits, '-' or '_', starting with a letter or digit")
+    return session_info(Sessions.rename(_session(target, project).id, name))
+
+
+def past_info(past: PastSession) -> dict:
+    return asdict(past)
+
+
+def _past(target: str, project: str | None = None) -> PastSession:
+    """An ended session by its id, or by its name in `project` (`other/dev` names another). Raises SessionNotFound, OpsError."""
+    named_project, bare = projects.split_target(target.strip())
+    ended = Sessions.list_past()
+    found = [] if named_project else [p for p in ended if p.id == bare]
+    if not found:
+        where = named_project or project
+        found = [p for p in ended if p.display_name.lower() == bare.lower() and (where is None or p.project == where)]
+    if len(found) == 1:
+        return found[0]
+    if not found:
+        raise SessionNotFound(f"No past session called '{target}'{f' in {named_project or project}' if named_project or project else ''}")
+    ids = [p.id for p in found]
+    raise OpsError(f"Several past sessions are called '{target}': {', '.join(ids)}. Name one by its id", matches=ids)
+
+
+def list_past_sessions(project: str) -> list[dict]:
+    """A project's ended sessions agentop started, newest first, whose conversation can still be resumed."""
+    return [past_info(p) for p in Sessions.list_past(project=_project(project).name)]
+
+
+def get_past_session(target: str, project: str | None = None) -> dict:
+    """An ended session, with what its transcript holds."""
+    past = _past(target, project)
+    return {**past_info(past), "stats": past.stats()}
+
+
+def past_session_conversation(target: str, project: str | None = None, *, last: int = 5000) -> dict:
+    """An ended session's main conversation: the `last` messages of it, and how many it has."""
+    past = _past(target, project)
+    messages = past.messages() or []
+    return {"id": past.id, "total": len(messages),
+            "messages": [{"role": m.role, "text": m.text, "at": m.at} for m in messages[-last:]]}
+
+
+def resume_past_session(target: str, project: str | None = None, *, name: str | None = None) -> dict:
+    """A new running session holding an ended one's conversation, in its project and folder.
+
+    Without `name` it takes the old name, or a free variant of it. Raises OpsError, or StartFailed.
+    """
+    past = _past(target, project)
+    _agent(past.tool)
+    if not (past.work_dir and os.path.isdir(past.work_dir)):
+        raise OpsError(f"{past.display_name}'s folder is gone: {past.work_dir or 'unknown'}")
+    taken = {s.display_name.lower() for s in Sessions.list(project=past.project)}
+    if name:
+        if not is_valid_short_name(name):
+            raise OpsError("A session's name is 1-32 letters, digits, '-' or '_', starting with a letter or digit")
+        if name.lower() in taken:
+            raise OpsError(f"A session called {name} is already in {past.project}. Pick another name")
+    else:
+        base, name, n = past.display_name[:32], past.display_name[:32], 2
+        while name.lower() in taken:
+            suffix = f"-{n}"
+            name, n = f"{base[: 32 - len(suffix)]}{suffix}", n + 1
+    session = past.resume(display_name=name, params=_launch_params(None, past.work_dir, past.project))
+    return session_info(session)
+
+
+def delete_past_session(target: str, project: str | None = None) -> dict:
+    """Delete an ended session's conversation from its tool, and agentop's records of it. Raises OpsError."""
+    past = _past(target, project)
+    past.delete()
+    return {"id": past.id, "project": past.project, "display_name": past.display_name,
+            "conversation_id": past.conversation_id}

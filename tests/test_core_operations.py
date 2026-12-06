@@ -21,7 +21,11 @@ def api(tmp_path, fake_agents):
     host = PluginHost(store, roots=[], data_dir=tmp_path / "plugin-data")
     app = create_app(Config(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
     with TestClient(app) as client:
-        yield lambda method, path, **kw: client.request(method, f"/api/v2/core{path}", headers=AUTH, **kw)
+        def call(method, path, *, v3=False, raw=False, **kw):
+            """A /core route, or with `raw` a path from the service's root."""
+            return client.request(method, path if raw else f"/api/{'v3' if v3 else 'v2'}/core{path}", headers=AUTH, **kw)
+
+        yield call
 
 
 def cli(capsys, *argv, code=0):
@@ -92,3 +96,81 @@ def test_closing_a_project_stops_its_sessions(api, capsys, tmp_path):
     started = cli(capsys, "start", "dev", "--tool", "fakeagent", "--project", "alpha", "--cwd", str(tmp_path))
     closed = api("POST", "/projects/alpha/close").json()
     assert closed["stopped"] == [started["id"]] and api("GET", f"/sessions/{started['id']}").status_code == 404
+
+
+def test_a_running_session_is_renamed_in_its_project_the_same_way(api, capsys, tmp_path):
+    cli(capsys, "project", "create", "alpha")
+    first = cli(capsys, "start", "dev", "--tool", "fakeagent", "--project", "alpha", "--cwd", str(tmp_path))
+    cli(capsys, "start", "ops", "--tool", "fakeagent", "--project", "alpha", "--cwd", str(tmp_path))
+    renamed = api("POST", "/sessions/dev/rename", v3=True, params={"project": "alpha"}, json={"name": "web"})
+    assert renamed.status_code == 200, renamed.text
+    assert (renamed.json()["id"], renamed.json()["display_name"], renamed.json()["tmux"]) == (first["id"], "web", first["tmux"])
+    assert api("GET", "/sessions/web", v3=True, params={"project": "alpha"}).json()["id"] == first["id"]
+    assert api("POST", "/sessions/web/rename", v3=True, params={"project": "alpha"}, json={"name": "OPS"}).status_code == 400
+    assert api("POST", "/sessions/web/rename", v3=True, params={"project": "alpha"}, json={"name": "no spaces"}).status_code == 400
+    assert cli(capsys, "rename", "web", "back", "--project", "alpha")["display_name"] == "back"
+    assert api("POST", "/sessions/nobody/rename", v3=True, params={"project": "alpha"}, json={"name": "x"}).status_code == 404
+
+
+def test_past_sessions_are_listed_shown_resumed_and_deleted_the_same_way(api, capsys, tmp_path, fake_agents, monkeypatch):
+    from agentop.core import Sessions, history, records, transcripts
+
+    monkeypatch.setattr(history, "last_active", lambda tool, conversation: 1000.0)
+    monkeypatch.setattr(transcripts, "transcript_stats", lambda tool, conversation: {"prompts": 2})
+    deleted = []
+    monkeypatch.setattr(Sessions.driver("fakeagent"), "delete_session", deleted.append, raising=False)
+    cli(capsys, "project", "create", "alpha")
+    for name, conversation in (("dev", "conv-1"), ("ops", "conv-2")):
+        started = cli(capsys, "start", name, "--tool", "fakeagent", "--project", "alpha", "--cwd", str(tmp_path))
+        # A Relay Worker's lock, which a resume keeps.
+        records.upsert_session(started["id"], {"agent_session_id": conversation, "human_input": "locked" if name == "dev" else None})
+        cli(capsys, "stop", name, "--project", "alpha")
+
+    listed = api("GET", "/projects/alpha/past_sessions", v3=True).json()
+    assert cli(capsys, "past-session", "list", "--project", "alpha") == listed
+    assert {p["display_name"] for p in listed} == {"dev", "ops"}
+    assert api("GET", "/projects/default/past_sessions", v3=True).json() == []
+    shown = api("GET", "/past_sessions/dev", v3=True, params={"project": "alpha"}).json()
+    assert shown["conversation_id"] == "conv-1" and shown["stats"] == {"prompts": 2}
+    assert cli(capsys, "past-session", "show", "alpha/dev") == shown
+    assert api("GET", "/past_sessions/nobody", v3=True, params={"project": "alpha"}).status_code == 404
+    from agentop.core.conversation import Message
+
+    said = [Message("r", "user", f"m{i}", float(i)) for i in range(3)]
+    monkeypatch.setattr(transcripts, "read_conversation", lambda tool, conversation: said)
+    talk = api("GET", "/past_sessions/dev/conversation", v3=True, params={"project": "alpha", "last": 2}).json()
+    assert talk == {"id": shown["id"], "total": 3, "messages": [{"role": "user", "text": "m1", "at": 1.0}, {"role": "user", "text": "m2", "at": 2.0}]}
+    assert cli(capsys, "past-session", "conversation", "dev", "--project", "alpha", "--last", "2") == talk
+
+    # A running session already has its name: the resume takes a free one.
+    cli(capsys, "start", "dev", "--tool", "fakeagent", "--project", "alpha", "--cwd", str(tmp_path))
+    resumed = api("POST", "/past_sessions/dev/resume", v3=True, params={"project": "alpha"}, json={})
+    assert resumed.status_code == 201, resumed.text
+    assert (resumed.json()["display_name"], resumed.json()["conversation_id"]) == ("dev-2", "conv-1")
+    assert records.load()["sessions"][resumed.json()["id"]]["human_input"] == "locked"
+    assert api("POST", "/past_sessions/ops/resume", v3=True, params={"project": "alpha"}, json={"name": "dev"}).status_code == 400
+    assert [p["display_name"] for p in api("GET", "/projects/alpha/past_sessions", v3=True).json()] == ["ops"]
+
+    gone = cli(capsys, "past-session", "delete", "ops", "--project", "alpha")
+    assert (gone["display_name"], gone["conversation_id"]) == ("ops", "conv-2") and deleted == ["conv-2"]
+    assert api("GET", "/projects/alpha/past_sessions", v3=True).json() == []
+
+
+def test_the_app_sets_a_description_and_takes_an_ended_session_off_the_list(api, capsys, tmp_path):
+    from agentop.core import Sessions, records
+    from agentop.core.tmux import Session
+    from agentop.results import StartFailed
+
+    running = cli(capsys, "start", "dev", "--tool", "fakeagent", "--cwd", str(tmp_path))
+    base = "/api/v3/ui/sessions"
+    assert api("POST", f"{base}/{running['id']}/description", raw=True, json={"description": "  fixes login "}).status_code == 200
+    assert records.load()["sessions"][running["id"]]["description"] == "fixes login"
+    assert api("POST", f"{base}/nobody/description", raw=True, json={"description": "x"}).status_code == 404
+    assert api("DELETE", f"{base}/{running['id']}", raw=True).status_code == 409
+    with pytest.raises(StartFailed):
+        Sessions.start("brokenagent", str(tmp_path), name="broken-1")
+    assert Session.has("broken-1")
+    assert api("DELETE", f"{base}/broken-1", raw=True).status_code == 204
+    left = records.load(closed=True)["sessions"]["broken-1"]
+    assert not Session.has("broken-1") and left.get("status") is None and left["ended_at"]
+    assert api("DELETE", f"{base}/nobody", raw=True).status_code == 404

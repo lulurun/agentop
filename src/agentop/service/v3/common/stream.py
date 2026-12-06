@@ -1,6 +1,6 @@
-"""SessionStream: the core's session events, pushed to the events socket's clients and to plugins.
+"""SessionStream: the core's session events, published to the events socket's subscribers and to plugins.
 
-It starts the core's SessionTracker with the service and listens to its `scan`; it acts on no session itself (ops does).
+It starts the core's SessionTracker with the service and listens to its `scan` and `change`; it acts on no session itself (ops does).
 """
 
 from __future__ import annotations
@@ -10,7 +10,9 @@ import copy
 import logging
 
 from agentop import ops
-from agentop.core import Sessions, SessionTracker
+from agentop.core import Sessions, SessionTracker, StateInfo
+
+from .events import Events, parse_topics
 
 LOG = logging.getLogger(__name__)
 
@@ -28,10 +30,10 @@ class SessionStream:
         self.tracker = tracker or SessionTracker(ops.get_sessions, **({"tick_seconds": tick_seconds} if tick_seconds else {}))
         # The rows as last heard from the tracker: what clients and plugins have been told.
         self._sessions: dict[str, dict] = {}
-        self._subscribers: set[asyncio.Queue] = set()
+        self.events = Events(lambda: [self.snapshot_event()])
         self._listeners: list = []
         self._loop: asyncio.AbstractEventLoop | None = None
-        self._off = None
+        self._offs: list = []
         self._tidy_task: asyncio.Task | None = None
 
     @property
@@ -50,7 +52,8 @@ class SessionStream:
 
     async def startup(self) -> None:
         self._loop = asyncio.get_running_loop()
-        self._off = Sessions.on("scan", lambda event: self._loop.call_soon_threadsafe(self._on_scan, event))
+        self._offs = [Sessions.on(name, lambda event, handle=handle: self._loop.call_soon_threadsafe(handle, event))
+                      for name, handle in (("scan", self._on_scan), ("change", self._on_change))]
         await self.tracker.start()
         # Caught up before plugins listen, so they don't hear every existing session as new.
         await self._caught_up()
@@ -61,9 +64,9 @@ class SessionStream:
             self._tidy_task.cancel()
             await asyncio.gather(self._tidy_task, return_exceptions=True)
         await self.tracker.stop()
-        if self._off:
-            self._off()
-            self._off = None
+        for off in self._offs:
+            off()
+        self._offs = []
 
     async def refresh(self, with_meta: bool = False) -> None:
         """Have the tracker look now, and return once its changes have been pushed."""
@@ -90,6 +93,11 @@ class SessionStream:
         old, self._sessions = self._sessions, rows
         self._notify_listeners(old, rows)
 
+    def _on_change(self, event) -> None:
+        """A session's state became IDLE or NON_IDLE, as GET /core/sessions/{id}/state answers it."""
+        if event.session_id in self._sessions:
+            self.publish({"type": "session.state", **ops.state_info(event.session_id, event.payload["new"])})
+
     # ------------------------------------------------------------------ reading
 
     def list(self) -> list[dict]:
@@ -106,28 +114,28 @@ class SessionStream:
     # ------------------------------------------------------------------ the events socket
 
     def snapshot_event(self) -> dict:
-        return {"type": "snapshot", "sessions": self.list()}
+        """Every row, and each one's state as `session.state` gives it, from the tracker's own feed."""
+        states = {sid: ops.state_info(sid, StateInfo.of(self.feed.latest(sid))) for sid in self._sessions}
+        return {"type": "snapshot", "sessions": self.list(), "states": states}
 
-    def subscribe(self) -> asyncio.Queue:
-        """A queue of events, beginning with a full snapshot."""
-        queue: asyncio.Queue = asyncio.Queue(maxsize=256)
-        queue.put_nowait(self.snapshot_event())
-        self._subscribers.add(queue)
-        return queue
+    def subscribe(self, topics: set[str] | None = None) -> asyncio.Queue:
+        """A queue of the events of `topics` (every topic by default), beginning with a snapshot when `session` is one."""
+        topics = parse_topics(topics)
+        return self.events.subscribe(topics, [self.snapshot_event()] if "session" in topics else [])
+
+    def resubscribe(self, queue: asyncio.Queue, topics: set[str] | None) -> None:
+        """Change a subscriber's topics; one that newly takes `session` gets a snapshot first."""
+        topics = parse_topics(topics)
+        if "session" in topics and "session" not in self.events.topics(queue):
+            queue.put_nowait(self.snapshot_event())
+        self.events.set_topics(queue, topics)
 
     def unsubscribe(self, queue: asyncio.Queue) -> None:
-        self._subscribers.discard(queue)
+        self.events.unsubscribe(queue)
 
     def publish(self, event: dict) -> None:
-        """Send an event to every events socket."""
-        for queue in self._subscribers:
-            try:
-                queue.put_nowait(event)
-            except asyncio.QueueFull:
-                # A client this far behind is better served by starting over.
-                while not queue.empty():
-                    queue.get_nowait()
-                queue.put_nowait(self.snapshot_event())
+        """Send an event to the subscribers of its topic."""
+        self.events.publish(event)
 
     def _publish_changes(self, rows: dict[str, dict], include_volatile: bool) -> None:
         for session_id in self._sessions.keys() - rows.keys():
