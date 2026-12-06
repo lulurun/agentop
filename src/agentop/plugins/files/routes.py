@@ -13,7 +13,7 @@ from typing import Literal
 from fastapi import HTTPException
 
 from agentop import files, projects
-from agentop.agentclis import session_files
+from agentop.harnesses import session_files
 
 Source = Literal["workdir", "memory"]
 

@@ -1,7 +1,7 @@
 """A transcript as a conversation: what the user typed and what the agent wrote back.
 
 Each agent tool writes its sessions as JSONL in its own shape, so each tool's
-module in agentop.agentclis has the reader for it (`Driver.conversation_reader`).
+module in agentop.harnesses has the reader for it (`Harness.conversation_reader`).
 A reader turns one record into the messages it holds, keeping only text: the
 user's prompts and the assistant's text. Tool calls, tool output, thinking, and
 the text the tools inject (instructions, reminders, context) are left out.
@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 import zstandard
 
 if TYPE_CHECKING:
-    from agentop.core.driver import Driver
+    from agentop.core.harness import Harness
 
 
 @dataclass
@@ -96,7 +96,7 @@ def json_lines(path: Path) -> Iterator[dict]:
             yield record
 
 
-def read(agent: Driver | None, path: Path) -> list[Message] | None:
+def read(agent: Harness | None, path: Path) -> list[Message] | None:
     """Every message in one transcript file, or None if it isn't a transcript the tool knows."""
     how = agent.conversation_reader(path) if agent else None
     if how is None:

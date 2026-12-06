@@ -11,11 +11,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from agentop import agentclis, cli_models
-from agentop.agentclis.antigravity import AntigravityAgentCli
-from agentop.agentclis.base import infer_tier
-from agentop.agentclis.claude import ClaudeAgentCli
-from agentop.agentclis.codex import CodexAgentCli
+from agentop import harnesses, cli_models
+from agentop.harnesses.antigravity import AntigravityHarness
+from agentop.harnesses.base import infer_tier
+from agentop.harnesses.claude import ClaudeHarness
+from agentop.harnesses.codex import CodexHarness
 
 CLAUDE_MODELS = [
     {"value": "default", "resolvedModel": "claude-opus-9", "displayName": "Default (recommended)", "description": "Opus 9"},
@@ -66,8 +66,8 @@ printf 'gemini-9-low\\tGemini 9 (Low)\\ngemini-9-high\\tGemini 9 (High)\\ngemini
 """)
     (tmp_path / ".codex").mkdir()
     (tmp_path / ".codex/config.toml").write_text('model = "gpt-9-sol"\n[projects."/x"]\ntrust_level = "trusted"\n')
-    agents = [ClaudeAgentCli(), CodexAgentCli(), AntigravityAgentCli()]
-    monkeypatch.setattr(agentclis, "AGENTS", agents)
+    agents = [ClaudeHarness(), CodexHarness(), AntigravityHarness()]
+    monkeypatch.setattr(harnesses, "AGENTS", agents)
     return SimpleNamespace(bin=bin_dir, agents={a.name: a for a in agents}, stdin=stdin_log)
 
 
@@ -121,7 +121,7 @@ def test_a_tool_no_longer_installed_is_marked_missing(tools):
     assert agy["status"] == "missing" and agy["installed"] is False and agy["models"] == []
     assert cli_models.describe(tools.agents["antigravity"])["source"] is None
     assert tools.agents["antigravity"].listed_models() == ()
-    assert tools.agents["antigravity"].models == AntigravityAgentCli.builtin_models
+    assert tools.agents["antigravity"].models == AntigravityHarness.builtin_models
 
 
 def test_a_tool_that_hangs_is_given_up_on(tools):
@@ -135,7 +135,7 @@ def test_a_tool_that_hangs_is_given_up_on(tools):
 
 def test_a_tool_found_only_by_the_users_shell_is_run_through_it(monkeypatch):
     monkeypatch.setenv("SHELL", "/bin/zsh")
-    agent = AntigravityAgentCli()
+    agent = AntigravityHarness()
     agent.executable = "my-agy-alias"
     assert cli_models._command(agent, ["models"]) == ["/bin/zsh", "-lic", "my-agy-alias models"]
     agent.executable = "/opt/agy/bin/agy"
@@ -143,8 +143,8 @@ def test_a_tool_found_only_by_the_users_shell_is_run_through_it(monkeypatch):
 
 
 def test_without_a_catalogue_only_legacy_callers_see_builtin_models():
-    claude = ClaudeAgentCli()
-    assert claude.models == ClaudeAgentCli.builtin_models
+    claude = ClaudeHarness()
+    assert claude.models == ClaudeHarness.builtin_models
     assert claude.listed_models() == () and cli_models.describe(claude)["source"] is None
 
 
@@ -236,7 +236,7 @@ def test_the_service_start_refreshes_without_waiting(monkeypatch):
     import uvicorn
 
     monkeypatch.setattr(cli_models, "refresh", slow_refresh)
-    monkeypatch.setattr(tool_setup, "prepare", lambda: [ClaudeAgentCli()])
+    monkeypatch.setattr(tool_setup, "prepare", lambda: [ClaudeHarness()])
     monkeypatch.setattr(uvicorn, "Server", Server)
     monkeypatch.setattr(api, "create_app", lambda *a, **k: object())
     monkeypatch.setattr(service_control, "serving_here", lambda exit: None)
@@ -266,4 +266,4 @@ def test_a_cli_without_any_listed_models_cannot_probe(private_cli_catalogue):
     from agentop import starting
 
     private_cli_catalogue.write_text(json.dumps({"tools": {"claude": {"status": "error", "models": []}}}))
-    assert not starting.can_probe(ClaudeAgentCli())
+    assert not starting.can_probe(ClaudeHarness())

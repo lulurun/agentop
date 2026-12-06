@@ -11,9 +11,9 @@ import uuid
 from pathlib import Path
 from typing import Callable, Optional
 
-from agentop import agentclis, jsonfile, paths, projects
+from agentop import harnesses, jsonfile, paths, projects
 from agentop.core import records as registry, tmux
-from agentop.agentclis.base import TIERS, AgentCli, normalize
+from agentop.harnesses.base import TIERS, Harness, normalize
 
 DEFAULTS = {"probe_tool": "antigravity", "probe_model": None, "default_models": {}, "idle_hours": 24}
 # Project Relay's recommend breaks near quota ties in this order; Sessions doesn't rank tools.
@@ -57,7 +57,7 @@ def settings() -> dict:
     return found
 
 
-def light_model(agent: AgentCli) -> Optional[str]:
+def light_model(agent: Harness) -> Optional[str]:
     """The preferred listed light model, or None when the CLI lists none."""
     listed = agent.listed_models()
     if not listed:
@@ -69,7 +69,7 @@ def light_model(agent: AgentCli) -> Optional[str]:
     return light.id if light else None
 
 
-def can_probe(agent: AgentCli) -> bool:
+def can_probe(agent: Harness) -> bool:
     return agent.ask_cmd("") is not None and light_model(agent) is not None
 
 
@@ -84,9 +84,9 @@ def _save_settings(changes: dict, installed: Optional[list[str]]) -> dict:
     changes = {k: v for k, v in changes.items() if k in DEFAULTS}
     merged = {**settings(), **changes}
     if installed is None:
-        installed = [a.name for a in agentclis.installed()]
+        installed = [a.name for a in harnesses.installed()]
     if "probe_tool" in changes or "probe_model" in changes:
-        agent = agentclis.get_agent(merged["probe_tool"] or "")
+        agent = harnesses.get_agent(merged["probe_tool"] or "")
         if agent is None:
             raise ValueError(f"Unknown tool: {merged['probe_tool']}")
         if agent.name not in installed:
@@ -110,7 +110,7 @@ def _save_settings(changes: dict, installed: Optional[list[str]]) -> dict:
             raise ValueError("default_models maps a tool to a model, or to null for the tool's own default")
         defaults = dict(settings()["default_models"])
         for tool, model in given.items():
-            agent = agentclis.get_agent(tool)
+            agent = harnesses.get_agent(tool)
             if agent is None:
                 raise ValueError(f"Unknown tool: {tool}")
             defaults[tool] = agent.model_id(str(model), agent.listed_models()) if model else None
@@ -240,7 +240,7 @@ Write title and reason in the language of the prompt."""
 def _catalogue_text(installed: list[str]) -> str:
     lines = []
     for name in installed:
-        agent = agentclis.get_agent(name)
+        agent = harnesses.get_agent(name)
         if agent is None:
             continue
         models = "; ".join(f"{m.label} [{m.id}]" + (f": {m.description}" if m.description else "") for m in agent.listed_models())
@@ -280,7 +280,7 @@ def _named(agent_name, model_name, installed: list[str]) -> tuple[Optional[str],
     model = None
     if model_name:
         for name in ([tool] if tool else []) + [n for n in installed if n != tool]:
-            agent = agentclis.get_agent(name)
+            agent = harnesses.get_agent(name)
             found = agent.find_model(str(model_name), agent.listed_models()) if agent else None
             if found is not None:
                 model, tool = found.id, name
@@ -318,7 +318,7 @@ def mentioned(prompt: str, installed: list[str]) -> tuple[Optional[str], Optiona
                 break
     best: tuple[int, int, Optional[str], Optional[str]] = (0, 0, None, None)
     for name in installed:
-        agent = agentclis.get_agent(name)
+        agent = harnesses.get_agent(name)
         for model in agent.listed_models() if agent else ():
             for phrase in (normalize(model.label), normalize(model.id)):
                 rank = (len(phrase), int(name == tool))
@@ -372,12 +372,12 @@ def parse(answer: str, folders: list[str], installed: list[str], prompt: str = "
     }
 
 
-def probe_agent(installed: list[str]) -> tuple[Optional[AgentCli], Optional[str]]:
+def probe_agent(installed: list[str]) -> tuple[Optional[Harness], Optional[str]]:
     """The settings' probe tool and model, or else the first installed tool with a one-shot command, on a light model."""
     wanted = settings()
     names = [wanted["probe_tool"]] + [n for n in installed if n != wanted["probe_tool"]]
     for name in names:
-        agent = agentclis.get_agent(name)
+        agent = harnesses.get_agent(name)
         if agent and name in installed and agent.ask_cmd("") is not None:
             saved = agent.find_model(wanted["probe_model"], agent.listed_models()) if name == wanted["probe_tool"] and wanted["probe_model"] else None
             if saved is not None and saved.tier == "light":
@@ -405,7 +405,7 @@ def route(found: dict, prompt: str, installed: list[str], defaults: dict) -> dic
     elif said_tool and said_tool != tool and (tool is None or _requested_tool(normalize(prompt), installed)):
         tool, model, named = said_tool, None, True
     if tool is None:
-        tool = agentclis.DEFAULT if agentclis.DEFAULT in installed else (installed[0] if installed else None)
+        tool = harnesses.DEFAULT if harnesses.DEFAULT in installed else (installed[0] if installed else None)
         how = f"no tool chosen, so {tool}, the default tool"
     else:
         how = f"{tool} named in the prompt" if named else f"{tool} chosen by the probe"
@@ -413,7 +413,7 @@ def route(found: dict, prompt: str, installed: list[str], defaults: dict) -> dic
         return {"tool": None, "tool_named": False, "model": None, "why": "no tool is installed"}
     if model:
         return {"tool": tool, "tool_named": named, "model": model, "why": f"{how}; model named in the prompt"}
-    agent = agentclis.get_agent(tool)
+    agent = harnesses.get_agent(tool)
     wanted = defaults.get(tool)
     chosen = agent.find_model(str(wanted), agent.listed_models()) if agent and wanted else None
     if chosen is not None:
@@ -428,7 +428,7 @@ def route(found: dict, prompt: str, installed: list[str], defaults: dict) -> dic
 def quotas(installed: list[str]) -> dict[str, Optional[list[dict]]]:
     found = {}
     for name in installed:
-        agent = agentclis.get_agent(name)
+        agent = harnesses.get_agent(name)
         try:
             windows = agent.quota() if agent else None
         except Exception:
@@ -448,7 +448,7 @@ def choose(tier: str, installed: list[str], seen: dict[str, Optional[list[dict]]
     pool = [named_tool] if named_tool else [n for n in installed]
     options = []
     for name in pool:
-        agent = agentclis.get_agent(name)
+        agent = harnesses.get_agent(name)
         model = next((m for m in (agent.listed_models() if agent else ()) if m.tier == tier), None)
         if agent and (model or named_tool):
             options.append((name, model.id if model else None))

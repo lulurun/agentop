@@ -1,7 +1,7 @@
 """The skills agentop ships, and installing them into an agent tool's skills folder.
 
 Each skill is a folder beside this file with a SKILL.md. `agentop serve` copies
-them into every installed tool's skills folder (AgentCli.skills_dir) as it
+them into every installed tool's skills folder (Harness.skills_dir) as it
 starts, and replaces a copy it made when the skill has changed. A copy carries
 a marker file; a folder without one is the user's own, and is left alone.
 """

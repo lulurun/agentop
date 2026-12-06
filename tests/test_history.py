@@ -112,18 +112,18 @@ def test_history_window_setting(monkeypatch):
 
 
 def test_claude_is_started_with_a_session_id_agentop_picks():
-    from agentop.agentclis.claude import ClaudeAgentCli
+    from agentop.harnesses.claude import ClaudeHarness
 
-    agent = ClaudeAgentCli()
+    agent = ClaudeHarness()
     session_id = agent.new_session_id()
     assert len(session_id) == 36 and agent.new_session_id() != session_id
     assert agent.start_cmd(session_id) == f"{agent.launch_cmd} --session-id {session_id}"
 
 
 def test_claude_remote_control_can_be_disabled():
-    from agentop.agentclis.claude import ClaudeAgentCli
+    from agentop.harnesses.claude import ClaudeHarness
 
-    agent = ClaudeAgentCli()
+    agent = ClaudeHarness()
     start = agent._build_cmd(agent.start_cmd("session-1"), {"remote_control": False})
     resume = agent._build_cmd(agent.get_resume_cmd("session-1"), {"remote_control": False})
 
@@ -156,7 +156,7 @@ def test_an_ended_session_without_an_id_gets_it_from_the_tools_records(monkeypat
         def session_id_after(self, pid, started):
             return {(11, 100.0): "T-11"}.get((pid, started))
 
-    monkeypatch.setattr(history.drivers, "get", lambda tool: Agent() if tool == "codex" else None)
+    monkeypatch.setattr(history.harnesses, "get", lambda tool: Agent() if tool == "codex" else None)
     records = {
         "ended-1": record(tool="codex", agent_pid=11, agent_started=100.0),
         "unknown-2": record(tool="codex", agent_pid=12, agent_started=100.0),
@@ -170,7 +170,7 @@ def test_an_ended_session_without_an_id_gets_it_from_the_tools_records(monkeypat
 def test_codex_finds_the_thread_of_a_process_that_has_exited(tmp_path, monkeypatch):
     import sqlite3
 
-    from agentop.agentclis.codex import CodexAgentCli
+    from agentop.harnesses.codex import CodexHarness
 
     monkeypatch.setenv("HOME", str(tmp_path))
     (tmp_path / ".codex").mkdir()
@@ -180,14 +180,14 @@ def test_codex_finds_the_thread_of_a_process_that_has_exited(tmp_path, monkeypat
         )
         db.execute("INSERT INTO logs (ts, thread_id, process_uuid) VALUES (90, 'EARLIER', 'pid:4242:a')")
         db.execute("INSERT INTO logs (ts, thread_id, process_uuid) VALUES (150, 'THREAD', 'pid:4242:b')")
-    assert CodexAgentCli().session_id_after(4242, 100.0) == "THREAD"
-    assert CodexAgentCli().session_id_after(4243, 100.0) is None
+    assert CodexHarness().session_id_after(4242, 100.0) == "THREAD"
+    assert CodexHarness().session_id_after(4243, 100.0) is None
 
 
 def test_antigravity_finds_the_conversation_in_the_log_of_its_run(tmp_path, monkeypatch):
     from datetime import datetime
 
-    from agentop.agentclis import antigravity
+    from agentop.harnesses import antigravity
 
     log_dir = tmp_path / ".gemini" / "antigravity-cli" / "log"
     log_dir.mkdir(parents=True)
@@ -198,7 +198,7 @@ def test_antigravity_finds_the_conversation_in_the_log_of_its_run(tmp_path, monk
         f"I1115 conversation_manager.go:2] Created conversation {conversation}\n"
         "I1115 server.go:3] Full redraw completed (rerenderAll) for conversation  (epoch 0, items 1)\n"
     )
-    agent = antigravity.AntigravityAgentCli(home=tmp_path)
+    agent = antigravity.AntigravityHarness(home=tmp_path)
     assert agent.session_id_after(1, started) == conversation
     assert agent.session_id_after(1, started + 3600) is None
 

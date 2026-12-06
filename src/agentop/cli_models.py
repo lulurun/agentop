@@ -22,8 +22,8 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Optional
 
-from agentop import agentclis, jsonfile, paths
-from agentop.agentclis.base import TIERS, AgentCli, Model
+from agentop import harnesses, jsonfile, paths
+from agentop.harnesses.base import TIERS, Harness, Model
 
 LOG = logging.getLogger(__name__)
 
@@ -99,7 +99,7 @@ def models_for(name: str) -> tuple[Model, ...]:
     return tuple(m for m in (_model(raw) for raw in found.get("models") or ()) if m)
 
 
-def describe(agent: AgentCli) -> dict:
+def describe(agent: Harness) -> dict:
     """Where the tool's models in use come from, for the API and `agentop cli-models list`."""
     found = entry(agent.name)
     listed = bool(models_for(agent.name))
@@ -124,7 +124,7 @@ def _shell_command(argv: list[str]) -> list[str]:
     return [shell, "-lic", shlex.join(argv)]
 
 
-def _command(agent: AgentCli, args: list[str]) -> list[str]:
+def _command(agent: Harness, args: list[str]) -> list[str]:
     program = agent.executable or agent.binary
     if os.path.isabs(program):
         return [program, *args]
@@ -159,7 +159,7 @@ def run(cmd: list[str], stdin: Optional[str], timeout: float, cwd: Path) -> str:
     return stdout
 
 
-def _discover(agent: AgentCli, now: float, timeout: float) -> dict:
+def _discover(agent: Harness, now: float, timeout: float) -> dict:
     work = paths.state_dir() / "cli-models"
     found = {"installed": True, "executable": agent.executable, "queried_at": now}
     try:
@@ -185,11 +185,11 @@ def _keep_listed(new: dict, old: dict) -> dict:
             "default_model": old.get("default_model"), "stale": True}
 
 
-def refresh(agents: Optional[list[AgentCli]] = None, timeout: float = QUERY_TIMEOUT) -> dict:
+def refresh(agents: Optional[list[Harness]] = None, timeout: float = QUERY_TIMEOUT) -> dict:
     """Ask every tool again, now, and save the catalogue. Returns it. Never raises for a tool's failure."""
-    agents = list(agentclis.AGENTS if agents is None else agents)
+    agents = list(harnesses.AGENTS if agents is None else agents)
     with _refreshing:
-        present = {a.name for a in agentclis.installed(agents)}
+        present = {a.name for a in harnesses.installed(agents)}
         now = time.time()
         results: dict[str, dict] = {}
         asked = [a for a in agents if a.name in present]

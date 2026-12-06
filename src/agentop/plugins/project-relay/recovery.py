@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from agentop import agentclis, ops, projects
+from agentop import harnesses, ops, projects
 from agentop.core import conversation, records as registry
 from agentop.plugins.projects import pursuit, track, wake
 from agentop.results import OpsError
@@ -32,7 +32,7 @@ def queue(data, event_id, kind, target, text=None, **fields):
 
 def prompt_seen(session, marker):
     row = registry.load()['sessions'].get(session, {})
-    agent = agentclis.get_agent(row.get('tool') or '')
+    agent = harnesses.get_agent(row.get('tool') or '')
     if agent is None:
         return False
     current = agent.conversation_id(row.get('agent_pid'))

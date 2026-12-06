@@ -11,8 +11,8 @@ import time
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
-from agentop.agentclis import get_agent
-from agentop.core.driver import typing
+from agentop.harnesses import get_agent
+from agentop.core.harness import typing
 from agentop.core.tmux import CapturePane, PasteError, Session
 from agentop.ops import accepts_prompts
 from agentop.prompt import MAX_CHARS

@@ -13,7 +13,7 @@ import psutil
 import pytest
 import send_support
 
-from agentop import agentclis
+from agentop import harnesses
 from agentop.core import tmux
 from agentop.paths import HOME_ENV
 
@@ -42,7 +42,7 @@ def test_send(source, target, case, problem, spec_workspace, agentop, tmp_path, 
     if problem:
         pytest.fail(problem, pytrace=False)
     tools = {"source": source, "target": target}
-    agents = {role: agentclis.get_agent(tool) for role, tool in tools.items()}
+    agents = {role: harnesses.get_agent(tool) for role, tool in tools.items()}
     for role, agent in agents.items():
         assert agent is not None, f"{tools[role]} is marked installed but Agentop has no adapter for it"
         assert shutil.which(agent.binary), f"{tools[role]} is marked installed but {agent.binary} isn't on PATH"

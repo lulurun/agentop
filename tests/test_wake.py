@@ -7,9 +7,9 @@ from types import SimpleNamespace
 import pytest
 
 from agentop import coordinator, ops, projects
-from agentop.core.driver import _plain as plain
-from agentop.agentclis.claude import ClaudeAgentCli
-from agentop.agentclis.codex import CodexAgentCli
+from agentop.core.harness import _plain as plain
+from agentop.harnesses.claude import ClaudeHarness
+from agentop.harnesses.codex import CodexHarness
 from agentop.plugins.projects import cli, pursuit, track, wake
 from agentop.plugins.projects.checker import Checker
 from agentop.core.hooks import event_path
@@ -52,7 +52,7 @@ class FakePane(wake.Pane):
     """
 
     def __init__(self, tool="claude", screen="old", states=("done",), clears=True, new_id=True, busy_screen=False):
-        agent = ClaudeAgentCli() if tool == "claude" else CodexAgentCli()
+        agent = ClaudeHarness() if tool == "claude" else CodexHarness()
         super().__init__(agent, "coord-1", 4242, "coord-1")
         self.screens = SCREENS[tool]
         self.current = self.screens[screen]
@@ -217,7 +217,7 @@ def test_a_placeholder_screen_hint_is_not_a_draft(alpha):
 def test_without_a_service_the_cli_types_the_report_without_a_clear(alpha, monkeypatch):
     task()
     waiting()
-    pane = wake.Pane(ClaudeAgentCli(), "coord-1", 4242, "coord-1")
+    pane = wake.Pane(ClaudeHarness(), "coord-1", 4242, "coord-1")
     monkeypatch.setattr(wake.Pane, "type", lambda self, text: typed.append(text))
     typed = []
     report(monkeypatch, pane)
@@ -580,7 +580,7 @@ def test_the_service_route_types_the_event(fake_agents, monkeypatch):
 def test_each_tool_reads_its_conversation_and_context_from_its_own_records(tmp_path):
     import os
 
-    claude = ClaudeAgentCli(home=tmp_path)
+    claude = ClaudeHarness(home=tmp_path)
     (tmp_path / ".claude/sessions").mkdir(parents=True)
     assert claude.conversation_id(os.getpid()) is None
     (tmp_path / f".claude/sessions/{os.getpid()}.json").write_text(json.dumps({"sessionId": "conv-9"}))
@@ -597,4 +597,4 @@ def test_each_tool_reads_its_conversation_and_context_from_its_own_records(tmp_p
     rollout = tmp_path / "rollout-2026-11-25T03-05-00-x.jsonl"
     info = {"last_token_usage": {"input_tokens": 150_000, "output_tokens": 500}, "model_context_window": 258_400}
     rollout.write_text(json.dumps({"type": "event_msg", "payload": {"type": "token_count", "info": info}}) + "\n")
-    assert CodexAgentCli(home=tmp_path).context_tokens(rollout) == (150_500, 258_400)
+    assert CodexHarness(home=tmp_path).context_tokens(rollout) == (150_500, 258_400)

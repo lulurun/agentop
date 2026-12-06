@@ -14,7 +14,7 @@ from typing import Literal
 from fastapi import HTTPException
 
 from agentop import files, projects
-from agentop.agentclis import get_agent, session_files
+from agentop.harnesses import get_agent, session_files
 from agentop.core import conversation, transcripts
 from agentop.files import read_text
 

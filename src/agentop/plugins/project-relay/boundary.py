@@ -8,9 +8,9 @@ from dataclasses import dataclass
 
 import psutil
 
-from agentop import agentclis, projects
+from agentop import harnesses, projects
 from agentop.core.control import foreground as _foreground
-from agentop.core.driver import TypingBusy, recent_owner_input, typing
+from agentop.core.harness import TypingBusy, recent_owner_input, typing
 from agentop.plugins.projects import pursuit, track, wake
 from agentop.prompt import UNSAFE_CONTROL
 from agentop.core.tmux import PasteError, PromptPane
@@ -46,7 +46,7 @@ def anchor(project, data):
     identity = None
     try:
         identity = workers.managed_identity(project, session)
-        agent = agentclis.get_agent(identity['tool']) if identity else None
+        agent = harnesses.get_agent(identity['tool']) if identity else None
         pane = wake.Pane(agent, session, identity['agent_pid'], session) if agent else None
         conversation = _conversation(pane, _hooks(pane)) if pane else None
     except (OSError, ValueError, psutil.Error, subprocess.SubprocessError):
@@ -171,7 +171,7 @@ def target(project, data, origin):
     identity = workers.managed_identity(project, session)
     if not identity or identity != origin['identity']:
         return None
-    agent = agentclis.get_agent(identity['tool'])
+    agent = harnesses.get_agent(identity['tool'])
     if not agent or not agent.clear_command:
         return None
     process = psutil.Process(identity['agent_pid'])

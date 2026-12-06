@@ -8,12 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from agentop import agentclis
-from agentop.core import driver as drivers, tmux
-from agentop.agentclis.base import AgentCli
+from agentop import harnesses
+from agentop.core import harness as core_harness, tmux
+from agentop.harnesses.base import Harness
 
 
-class FakeAgent(AgentCli):
+class FakeAgent(Harness):
     """An agent whose binary is a small script, so tests never start a real one."""
 
     name = "fakeagent"
@@ -62,10 +62,10 @@ def private_agentop_home(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def drivers_follow_agents(monkeypatch):
-    """Tests swap agentclis.AGENTS for fakes; the core looks tools up in drivers, so it must see the same ones."""
-    monkeypatch.setattr(drivers, "get", agentclis.get_agent)
-    monkeypatch.setattr(drivers, "registered", lambda: list(agentclis.AGENTS))
+def harnesses_follow_agents(monkeypatch):
+    """Tests swap harnesses.AGENTS for fakes; the core looks tools up in core_harness, so it must see the same ones."""
+    monkeypatch.setattr(core_harness, "get", harnesses.get_agent)
+    monkeypatch.setattr(core_harness, "registered", lambda: list(harnesses.AGENTS))
 
 
 @pytest.fixture(autouse=True)
@@ -75,7 +75,7 @@ def no_real_model(monkeypatch):
     def refuse(self, *args, **kwargs):
         raise RuntimeError("tests never call a real model")
 
-    monkeypatch.setattr(AgentCli, "ask", refuse)
+    monkeypatch.setattr(Harness, "ask", refuse)
 
 
 @pytest.fixture(autouse=True)
@@ -127,7 +127,7 @@ def kill_tmux_server(socket):
 @pytest.fixture
 def fake_agents(tmux_server, monkeypatch):
     agents = [FakeAgent(), BrokenAgent(), SlowAgent()]
-    monkeypatch.setattr(agentclis, "AGENTS", agents)
+    monkeypatch.setattr(harnesses, "AGENTS", agents)
     return {a.name: a for a in agents}
 
 

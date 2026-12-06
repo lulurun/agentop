@@ -10,8 +10,8 @@ import time
 from contextlib import nullcontext
 from pathlib import Path
 
-from agentop import agentclis, ops, projects, starting
-from agentop.agentclis.base import TIERS
+from agentop import harnesses, ops, projects, starting
+from agentop.harnesses.base import TIERS
 from agentop.plugins.projects import pursuit, review, track
 from agentop.results import OpsError
 from agentop.core.tmux import Session
@@ -226,7 +226,7 @@ def agents_list(args) -> list[dict]:
 
 
 def recommend(args) -> dict:
-    installed = [agent.name for agent in agentclis.installed()]
+    installed = [agent.name for agent in harnesses.installed()]
     if not installed:
         raise relay.Conflict("No agent CLI is installed")
     return starting.choose(args.tier, installed, starting.quotas(installed))
@@ -584,7 +584,7 @@ def task_start(args):
             plans.actions(data['plans'].get(t['dispatch']['revision'])).get(args.action) == action for t in tasks
         ) >= action['attempt_budget']:
             raise relay.Conflict(f"Attempt budget reached. Record a decision against the exit criterion: {action['exit_criterion']}")
-        session = agentclis.get_agent(args.tool).new_session_name(args.name)
+        session = harnesses.get_agent(args.tool).new_session_name(args.name)
         dispatch = {'revision': args.revision, 'selection_reason': reason, 'session': session, 'prompt': prompt,
                     'no_remote_control': args.no_remote_control}
         return workflow.task_commit(name, data, eid, sig, lambda: pursuit.open_task(

@@ -51,7 +51,7 @@ def main() -> None:
     stop = threading.Event()
 
     from agentop.core.control import AgentInstance
-    from agentop.agentclis import get_agent
+    from agentop.harnesses import get_agent
     instance = AgentInstance(get_agent(args.tool), session, "Tester")
     actor = instance.actor
     instance.attach(stop)

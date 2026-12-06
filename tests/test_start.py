@@ -66,10 +66,10 @@ def test_start_uses_the_same_name_throughout(fake_agents, cwd):
 @pytest.mark.parametrize(("tool", "hook_count"), [("claude", 9), ("codex", 7)])
 def test_hooks_are_loaded_by_the_pane_shell(tool, hook_count, monkeypatch, tmp_path):
     from agentop.core import launch as launcher, hooks as signals
-    from agentop.agentclis.base import AgentCli
+    from agentop.harnesses.base import Harness
 
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
-    agent = AgentCli()
+    agent = Harness()
     agent.name = tool
     monkeypatch.setattr(Session, "new", lambda *_: True)
     monkeypatch.setattr(Session, "set_option", lambda *_: True)
@@ -150,20 +150,20 @@ def test_an_unknown_tool_is_an_error(fake_agents, cwd):
 
 
 def test_each_tool_starts_with_its_catalogue_models():
-    from agentop.agentclis.antigravity import AntigravityAgentCli
-    from agentop.agentclis.base import TIERS
-    from agentop.agentclis.claude import ClaudeAgentCli
-    from agentop.agentclis.codex import CodexAgentCli
+    from agentop.harnesses.antigravity import AntigravityHarness
+    from agentop.harnesses.base import TIERS
+    from agentop.harnesses.claude import ClaudeHarness
+    from agentop.harnesses.codex import CodexHarness
 
-    claude = ClaudeAgentCli()
+    claude = ClaudeHarness()
     assert claude.model_id("Sonnet 5.5") == claude.model_id("sonnet 5.5") == "claude-sonnet-5-5"
     assert claude.model_id("claude-opus-5-5") == "claude-opus-5-5"
     assert claude._build_cmd(claude.launch_cmd, {"model": "claude-opus-5-5"}).endswith(" --model claude-opus-5-5")
     with pytest.raises(ValueError, match='"Opus 5.5"'):
         claude.model_id("gpt-6.2-sol")
-    for agent in (claude, CodexAgentCli(), AntigravityAgentCli()):
+    for agent in (claude, CodexHarness(), AntigravityHarness()):
         assert sorted({m.tier for m in agent.models}) == sorted(TIERS)
-    assert CodexAgentCli().model_id("GPT-6.2-Sol") == "gpt-6.2-sol"
+    assert CodexHarness().model_id("GPT-6.2-Sol") == "gpt-6.2-sol"
 
 
 TRUST_NO = "Quick safety check\n❯ No, exit\n  Yes, I trust this folder\nEnter to confirm · Esc to cancel"
@@ -172,7 +172,7 @@ TRUST_YES = "Quick safety check\n  No, exit\n❯ Yes, I trust this folder\nEnter
 
 def _run_trust_hook(monkeypatch, screens):
     """Play screens to the Claude hook, each Down moving to the next; return the keys it sent."""
-    from agentop.agentclis.claude import ClaudeAgentCli
+    from agentop.harnesses.claude import ClaudeHarness
 
     sent = []
     state = {"i": 0}
@@ -187,7 +187,7 @@ def _run_trust_hook(monkeypatch, screens):
     monkeypatch.setattr(time, "sleep", lambda s: None)
     monkeypatch.setattr(CapturePane, "screen", staticmethod(screen))
     monkeypatch.setattr(Session, "send_keys", staticmethod(send_keys))
-    ClaudeAgentCli().post_start_hook("s")
+    ClaudeHarness().post_start_hook("s")
     return sent
 
 

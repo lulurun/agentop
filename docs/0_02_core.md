@@ -50,11 +50,11 @@ The core drives only the agents it started. Agents run by hand, in a terminal ag
  ops          agentop.ops: convenient operations, each a series of core calls; no state of its own
    │
  core         agentop.core: Sessions and Projects, and the objects in core/models.py
-   │            core/tmux.py runs every tmux command; core/driver.py is the Driver interface and its defaults
- drivers      agentop.drivers: one Driver per agent CLI (claude.py, codex.py, antigravity.py), registered with the core
+   │            core/tmux.py runs every tmux command; core/harness.py is the Harness interface and its defaults
+ harnesses    agentop.harnesses: one Harness per agent CLI (claude.py, codex.py, antigravity.py), registered with the core
 ```
 
-Helpers beside ops that aren't about running agents (`starting.py`'s probe and routing, `cli_models.py`, `files.py`, `agentclis/`) stay where they are and are called by ops or the callers. `agentclis/` subclasses each tool's Driver with what the core doesn't need (models, quota, one-shot prompts, the Memory archive) and registers those objects as the drivers, so a tool is one object everywhere.
+Helpers beside ops that aren't about running agents (`starting.py`'s probe and routing, `cli_models.py`, `files.py`) stay where they are and are called by ops or the callers. Each tool's harness is one object, which the core and the rest of agentop share: `harnesses/base.py`'s `Harness` extends the core's with what the core doesn't need (models, quota, one-shot prompts, the Memory archive).
 
 ### 1.2 Modules
 
@@ -64,17 +64,17 @@ Helpers beside ops that aren't about running agents (`starting.py`'s probe and r
 | `core/sessions.py` | `Sessions`: start, list, get, send_to, the ended ones, states, hooks |
 | `core/projects.py` | `Projects`: list, get, create; and the project records on disk |
 | `core/tmux.py` | Every tmux operation: sessions, panes, pasting, capturing, attaching, the private socket |
-| `core/driver.py` | `Driver`: the interface each agent CLI implements, with the default behaviour, the typing lock, and the registry of drivers |
+| `core/harness.py` | `Harness`: the interface each agent CLI implements, with the default behaviour, the typing lock, and the registry of harnesses |
 | `core/launch.py`, `control.py`, `hooks.py`, `monitor.py`, `feed.py`, `events.py`, `records.py`, `history.py`, `transcripts.py`, `conversation.py`, `live.py` | The parts the objects are built from; private to the core |
-| `agentop/drivers/` | `ClaudeDriver`, `CodexDriver`, `AntigravityDriver`: each CLI's implementation of `Driver` |
+| `agentop/harnesses/` | `ClaudeHarness`, `CodexHarness`, `AntigravityHarness`: each CLI's implementation of `Harness` |
 
 ## 2 The boundary
 
 ### 2.1 Rules that keep it
 
-1. `agentop.core` imports nothing from `agentop` outside `core/` but `paths`, `jsonfile` and `results` (its result and error types). `agentop.drivers` imports only the core. `agentop.ops` imports the core and the helpers, never a caller (service, CLI, plugins).
-2. Nothing outside `core/` imports `agentop.core.*` submodules or runs `tmux`: only names exported by `agentop.core`. The drivers and `agentclis/` may also use `core.driver`, `core.tmux`, `core.conversation` and `core.transcripts`, since they implement the Driver. `tests/test_boundaries.py` walks the imports and fails on anything else; the files that still reach in are listed there, and the list only shrinks.
-3. The core knows a tool only through its registered `Driver`. `agentop.drivers` registers the shipped ones when it is imported (and `agentclis`, which builds on it, replaces them with its own subclasses).
+1. `agentop.core` imports nothing from `agentop` outside `core/` but `paths`, `jsonfile` and `results` (its result and error types). `agentop.harnesses` imports the core and helpers, never ops or a caller. `agentop.ops` imports the core and the helpers, never a caller (service, CLI, plugins).
+2. Nothing outside `core/` imports `agentop.core.*` submodules or runs `tmux`: only names exported by `agentop.core`. `harnesses/` may also use `core.harness`, `core.tmux`, `core.conversation` and `core.transcripts`, since it implements the Harness. `tests/test_boundaries.py` walks the imports and fails on anything else; the files that still reach in are listed there, and the list only shrinks.
+3. The core knows a tool only through its registered `Harness`. `agentop.harnesses` registers the shipped ones when it is imported.
 4. The core stores a session's `readonly` and `counted` flags but acts on them only in `Sessions.send_to` (nothing is sent to a read-only one): the rest of the policy is ops'.
 5. The `spec/` suite (lifecycle, send matrix, busy and idle) is the core's acceptance test. It exercises exactly start, send, read, clear, state and stop through the CLI; each step of the migration keeps it green.
 
@@ -82,7 +82,7 @@ Helpers beside ops that aren't about running agents (`starting.py`'s probe and r
 
 | Stays | Where | Talks to the core by |
 |-------|-------|----------------------|
-| The rest of `AgentCli`: models, `list_models`, `quota`, `ask`/`ask_cmd`, `archive_files`, `searchable`, `memory_folder`, `skills_dir`, `get_session_meta`, `get_saved_sessions` | `agentclis/` (`AgentCli` subclasses its tool's `Driver`) | `Sessions.driver(tool)` |
+| The rest of `Harness`: models, `list_models`, `quota`, `ask`/`ask_cmd`, `archive_files`, `searchable`, `memory_folder`, `skills_dir`, `get_session_meta`, `get_saved_sessions` | `harnesses/` (its `Harness` extends the core's) | `Sessions.harness(tool)` |
 | Policy: who may send to whom, read-only sessions, `max_active_sessions`, idle closing, finding a session by what a person typed | `agentop.ops` (section 6) | checks first, then calls the core |
 | One-shot `ask` (no tmux) | `oneshot.py` | not the core's |
 | The terminal WebSocket (`tmux attach-session`) | `service/terminal.py`, `service/v3/core/terminal.py` | `Sessions.attach_argv(id, read_only=)` gives the command; typing from it takes `Sessions.typing(id)` (`TypingBusy` when held); `in_tmux`, `window_size`, `refresh_client` and `browser_client_file` the rest. v3's uses only these; v2's still reaches into `core.tmux` |
@@ -114,7 +114,7 @@ Sessions.update(id, **fields)                                        # running o
 Sessions.stop(id, **kw) -> StopResult                                # also ends one whose agent already exited
 Sessions.state_info(id) -> StateInfo                                 # without looking for its process: what the Dialogue polls
 Sessions.on(event, handler) -> Unsubscribe
-Sessions.driver(tool) -> Driver
+Sessions.harness(tool) -> Harness
 Sessions.typing(id, *, wait=True, owner_input=False) -> ContextManager   # for code that types by hand (the terminal bridge)
 Sessions.attach_argv(id, *, read_only) -> list[str]
 Sessions.in_tmux(id) -> bool                                         # its tmux session is there now, before any scan sees it
@@ -125,7 +125,7 @@ Sessions.tmux_version() -> str | None
 Sessions.add_transcript_archive(roots)                                # a plugin's copies of transcripts
 ```
 
-`start` writes the session's record, launches, and returns once the tool's process is found, `NON_IDLE` until the tool is ready for a prompt. Without `name`, the driver makes a free tmux name from `display_name`; a taken name, or a project that doesn't exist, is refused before anything is written. On failure it raises `StartFailed`, marks the record failed, and keeps the tmux session so its screen shows why.
+`start` writes the session's record, launches, and returns once the tool's process is found, `NON_IDLE` until the tool is ready for a prompt. Without `name`, the harness makes a free tmux name from `display_name`; a taken name, or a project that doesn't exist, is refused before anything is written. On failure it raises `StartFailed`, marks the record failed, and keeps the tmux session so its screen shows why.
 
 ### 3.2 `Session`
 
@@ -207,12 +207,12 @@ class PastSession:
 - **History is what the record file keeps** (3.6): the sessions agentop started that have ended, newest first. A session resumed several times is listed once, by its newest record, and one whose conversation a running session holds is left out.
 - **Resume makes a new running session**, with a new id and the same conversation, project and work dir; the old record stays history.
 
-### 3.5 Driver (`core/driver.py`, implemented in `agentop.drivers`)
+### 3.5 Harness (`core/harness.py`, implemented in `agentop.harnesses`)
 
-What differs between agent CLIs while one runs, and how each keeps its conversations. `Driver` holds the defaults; `ClaudeDriver`, `CodexDriver` and `AntigravityDriver` override what their tool does differently. `driver.register(*drivers)` makes them the core's.
+What differs between agent CLIs while one runs, and how each keeps its conversations. `Harness` holds the defaults; `ClaudeHarness`, `CodexHarness` and `AntigravityHarness` override what their tool does differently. `harness.register(*harnesses)` makes them the core's.
 
 ```python
-class Driver:
+class Harness:
     name: str; binary: str
     start_timeout: float; idle_seconds: float; mouse: bool
     def matches(self, proc_name, cmdline) -> bool
@@ -379,7 +379,7 @@ A collection of convenient operations. Each is a short series of `agentop.core` 
 
 | Now | After |
 |-----|-------|
-| `ops.start` → `AgentCli.start_session` → `launcher.launch` | `ops.start` → `project.start_session` (name) → `Sessions.start` (record, launch) |
+| `ops.start` → `Harness.start_session` → `launcher.launch` | `ops.start` → `project.start_session` (name) → `Sessions.start` (record, launch) |
 | `ops.stop` builds an `AgentInstance` | `Sessions.stop(id)`; `ops.stop_detached` → `Sessions.stop(id, detached=True)` |
 | `ops.send` → `agent.deliver` | policy, then `session.send` (`session.send_to` between sessions) |
 | `agentop send` → the CLI's `deliver()`, through the service when it runs | `ops.send` in the CLI's own process (8.3) |
@@ -583,6 +583,7 @@ Done on the `core-refactor` branch, a commit each, `tests/` at its baseline afte
 | 6, partly | `ops.send`, `ops.clear`, `ops.ask`, `ops.wait`, `ops.clear_and_send` go through `core.Agent`; `agentop send`, Projects' wakes and Relay call `ops.send` directly; `POST /sessions/{id}/clear` |
 | 7, partly | `api.work_dir_route` and `api.inside`; Changes and the diff view take a folder. The Dialogue's `Actor` is the plugin's, on `Sessions.state_info` |
 | Objects | The interface of sections 3 and 5: `Sessions` (`core/sessions.py`, was `core/api.py`'s functions) and `Projects` (`core/projects.py`, was `agentop/projects.py`); `Session` (was `Agent`), `PastSession`, `Project`, `SessionInfo`, `ProjectInfo`, `SessionState` (was `State`), `StateInfo` (was `Status`) and `ProjectState` in `core/models.py`. `core/driver.py` is the `Driver` interface and registry (was `core/drivers/base.py`); each CLI's driver is in `agentop/drivers/`. `ops.start` and `ops.resume_session` start through `Sessions.start`. `agentop/projects.py` re-exports the record functions, as dicts, for the callers not moved yet |
+| Harnesses | `agentop/drivers/` and `agentclis/` are one package, `agentop/harnesses/`, one module per tool; `core/driver.py`'s `Driver` is `core/harness.py`'s `Harness`, and `Sessions.driver` is `Sessions.harness` |
 | CLI and API | The core operations of 8.2, in `ops`, behind both the CLI and `/api/v3/core` (`service/v3/core/routes.py`), with the same dicts; `agentop show`, `agentop state` and `agentop project sessions` are new; `agentop project create/close` are the core's, and the Projects plugin's are `agentop coordinator create/close-project` |
 | Tracker | `core/tracker.py`'s `SessionTracker` does the service's scan and publishes it as core events: `update`, `remove`, `scan`, and `start`/`stop` for sessions other processes start or end (`events.first_start` announces each start once). The service's `SessionStream` only listens and pushes. Plugins' Coordinator starts are `ops.ensure_coordinator`, idle closing is `ops.close_idle` |
 

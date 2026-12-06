@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from agentop import agentclis
+from agentop import harnesses
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "spec"))
 import containment
@@ -43,14 +43,14 @@ def test_anything_else_fails(observations):
 
 
 def test_antigravity_background_task_is_busy():
-    agent = agentclis.get_agent("antigravity")
+    agent = harnesses.get_agent("antigravity")
     assert agent.busy("● running\n? for shortcuts   low · 1 task(s) · /tasks\n\n")
     assert agent.busy("Generating...\nesc to cancel   low")
     assert not agent.busy("I started 1 task(s) · earlier\n>\n? for shortcuts   low")
 
 
 def test_claude_uncoloured_placeholder_is_an_empty_input_line():
-    agent = agentclis.get_agent("claude")
+    agent = harnesses.get_agent("claude")
     below = "\n────────\n  ⏵⏵ bypass permissions on (shift+tab to cycle)"
     assert agent.input_problem('❯\xa0\x1b[7mT\x1b[0mry "create a util logging.py that…"' + below) is None
     assert agent.input_problem('❯\xa0Try "refactor <filepath>"' + below) is None
@@ -70,7 +70,7 @@ def listed_with(monkeypatch, home=None):
         monkeypatch.setenv("AGENTOP_GEMINI_DIR", str(home))
     else:
         monkeypatch.delenv("AGENTOP_GEMINI_DIR", raising=False)
-    agentclis.get_agent("antigravity").list_models(run)
+    harnesses.get_agent("antigravity").list_models(run)
     return asked
 
 

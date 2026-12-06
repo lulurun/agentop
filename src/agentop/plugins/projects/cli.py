@@ -11,7 +11,7 @@ import os
 import sys
 import time
 
-from agentop import agentclis
+from agentop import harnesses
 
 from . import checker, pursuit, track, wake
 
@@ -26,7 +26,7 @@ def _task_parsers(sub, common) -> None:
     start = sub.add_parser("start", parents=[common], help="Start a session on a new task (Coordinator)")
     start.add_argument("name", help="The session's name in the project")
     start.add_argument("--action", help="The plan's action the task works on, M1A2 (needed once the project has a track)")
-    start.add_argument("--tool", required=True, choices=agentclis.names())
+    start.add_argument("--tool", required=True, choices=harnesses.names())
     start.add_argument("--cwd", required=True, help="Its working directory, usually <project>/code/<repo>")
     start.add_argument("--model", help='Claude takes "Sonnet 5.5"; codex and antigravity, none')
     start.add_argument(
@@ -326,7 +326,7 @@ def task_start(args, project: str) -> None:
     params = {}
     if args.model:
         try:
-            params["model"] = agentclis.get_agent(args.tool).model_id(args.model)
+            params["model"] = harnesses.get_agent(args.tool).model_id(args.model)
         except ValueError as exc:
             _fail(str(exc))
     if args.no_remote_control:
@@ -797,7 +797,7 @@ def _projects_plugin_on() -> bool:
 
 
 def coordinator_create(args):
-    from agentop import agentclis, coordinator, projects
+    from agentop import harnesses, coordinator, projects
     from agentop.plugins.projects.texts import INSTRUCTIONS, WELCOME
     from agentop.results import OpsError
 
@@ -817,7 +817,7 @@ def coordinator_create(args):
         print(f"Project {args.name}: {found['folder']}")
     print("Starting its Coordinator …")
     try:
-        name = coordinator.start_now(found, [a.name for a in agentclis.installed(agentclis.AGENTS)])
+        name = coordinator.start_now(found, [a.name for a in harnesses.installed(harnesses.AGENTS)])
     except OpsError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)

@@ -11,7 +11,7 @@ def register(api) -> None:
     from pydantic import BaseModel
 
     from agentop import ops, projects
-    from agentop.agentclis import get_agent
+    from agentop.harnesses import get_agent
     from agentop.core.tmux import PasteError
 
     from . import progress, pursuit, review, track, wake

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
-from agentop import agentclis, cli_models, starting
+from agentop import harnesses, cli_models, starting
 
 from ..common.context import Context
 
@@ -14,7 +14,7 @@ async def installed(ctx: Context) -> list[str]:
     catalogue = await asyncio.to_thread(cli_models.ready)
     entries = catalogue.get("tools", {})
     if any("installed" in entry for entry in entries.values() if isinstance(entry, dict)):
-        return [agent.name for agent in agentclis.AGENTS if entries.get(agent.name, {}).get("installed")]
+        return [agent.name for agent in harnesses.AGENTS if entries.get(agent.name, {}).get("installed")]
     return await ctx.instance.installed_tools()
 
 
@@ -31,7 +31,7 @@ def _tools(installed: list[str], seen: dict) -> list[dict]:
             "quota": seen.get(agent.name),
             "discovery": cli_models.describe(agent),
         }
-        for agent in agentclis.AGENTS
+        for agent in harnesses.AGENTS
     ]
 
 
@@ -46,7 +46,7 @@ async def models(ctx: Context, refresh: bool = False) -> list[dict]:
 
 def default_models() -> dict[str, str | None]:
     saved = starting.settings()["default_models"]
-    return {agent.name: saved.get(agent.name) for agent in agentclis.AGENTS}
+    return {agent.name: saved.get(agent.name) for agent in harnesses.AGENTS}
 
 
 async def save_default_models(ctx: Context, chosen: dict[str, str | None]) -> dict[str, str | None]:

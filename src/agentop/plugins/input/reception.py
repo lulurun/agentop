@@ -12,7 +12,7 @@ import time
 import uuid
 from pathlib import Path
 
-from agentop import agentclis, projects
+from agentop import harnesses, projects
 from agentop.core import transcripts
 
 # A one-line prompt this short ("please continue", "yes", "2") follows what came before.
@@ -178,7 +178,7 @@ def set_chosen(saved: dict | None, tool: str | None, model_name: str | None) -> 
             raise ValueError("A model needs its tool")
         data.pop("reception_model", None)
         return data
-    agent = agentclis.get_agent(tool)
+    agent = harnesses.get_agent(tool)
     if agent is None:
         raise ValueError(f"Unknown tool: {tool}")
     if not can_ask(agent):
@@ -196,10 +196,10 @@ def set_chosen(saved: dict | None, tool: str | None, model_name: str | None) -> 
 def model(saved: dict | None = None):
     """(tool, model) reception asks: the owner's choice when it can answer, else the first installed tool that can, on its ask_model."""
     choice = chosen(saved)
-    agent = agentclis.get_agent(choice["tool"] or "")
+    agent = harnesses.get_agent(choice["tool"] or "")
     if agent is not None and can_ask(agent):
         return agent, choice["model"]
-    for agent in agentclis.AGENTS:
+    for agent in harnesses.AGENTS:
         if can_ask(agent):
             return agent, None
     return None, None

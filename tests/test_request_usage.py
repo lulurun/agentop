@@ -1,8 +1,8 @@
 import json
 from datetime import UTC, datetime
 
-from agentop.agentclis import session_files
-from agentop.agentclis import get_agent
+from agentop.harnesses import session_files
+from agentop.harnesses import get_agent
 
 
 def stamp(at):

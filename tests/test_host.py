@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import pytest
 
-from agentop import agentclis, skills
-from agentop.agentclis.base import AgentCli
+from agentop import harnesses, skills
+from agentop.harnesses.base import Harness
 from agentop.service.v3 import tool_setup
 
 
-class Tool(AgentCli):
+class Tool(Harness):
     def __init__(self, name, binary, skills_root=None):
         self.name = name
         self._binary = binary
@@ -52,14 +52,14 @@ def test_installed_finds_programs_on_the_service_path_and_the_shell_path(bare_pa
     program(service_bin, "alpha")
     program(shell_bin, "beta")
     tools = [Tool("a", "alpha"), Tool("b", "beta"), Tool("c", "gamma")]
-    assert [t.name for t in agentclis.installed(tools)] == ["a", "b"]
+    assert [t.name for t in harnesses.installed(tools)] == ["a", "b"]
 
 
 def test_installed_survives_a_missing_shell(bare_path, monkeypatch):
     service_bin, _ = bare_path
     program(service_bin, "alpha")
     monkeypatch.setenv("SHELL", "/nonexistent/shell")
-    assert [t.name for t in agentclis.installed([Tool("a", "alpha"), Tool("b", "beta")])] == ["a"]
+    assert [t.name for t in harnesses.installed([Tool("a", "alpha"), Tool("b", "beta")])] == ["a"]
 
 
 @pytest.fixture
@@ -129,13 +129,13 @@ def test_prepare_installs_skills_only_for_installed_tools(bundle, bare_path, tmp
     program(service_bin, "alpha")
     with_skills = tmp_path / "alpha-skills"
     missing_skills = tmp_path / "beta-skills"
-    monkeypatch.setattr(agentclis, "AGENTS", [Tool("a", "alpha", with_skills), Tool("b", "beta", missing_skills)])
+    monkeypatch.setattr(harnesses, "AGENTS", [Tool("a", "alpha", with_skills), Tool("b", "beta", missing_skills)])
     assert [t.name for t in tool_setup.prepare()] == ["a"]
     assert (with_skills / "one" / "SKILL.md").is_file()
     assert not missing_skills.exists()
 
 
 def test_prepare_refuses_a_host_with_no_tool(bare_path, monkeypatch):
-    monkeypatch.setattr(agentclis, "AGENTS", [Tool("a", "alpha"), Tool("b", "beta")])
+    monkeypatch.setattr(harnesses, "AGENTS", [Tool("a", "alpha"), Tool("b", "beta")])
     with pytest.raises(tool_setup.NoAgentTools, match="alpha"):
         tool_setup.prepare()

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import time
 
-from agentop.agentclis import session_files
-from agentop.agentclis.usage import FIELDS
+from agentop.harnesses import session_files
+from agentop.harnesses.usage import FIELDS
 
 COMMAND = 'agentop project-relay metrics'
 

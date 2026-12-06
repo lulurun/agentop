@@ -6,7 +6,7 @@ import argparse
 import os
 import sys
 
-from agentop import agentclis
+from agentop import harnesses
 
 
 def register_cli(cli) -> None:
@@ -24,9 +24,9 @@ def register_cli(cli) -> None:
 
     start = sub.add_parser("start", help="Start a new dialogue between two agents")
     start.add_argument("--brief", required=True, metavar="FILE", help="Markdown file describing the topic or goal")
-    tools = agentclis.names()
-    start.add_argument("--agent-a", dest="agent_a", default=agentclis.DEFAULT, choices=tools, help="Agent for session A (default: claude)")
-    start.add_argument("--agent-b", dest="agent_b", default=agentclis.DEFAULT, choices=tools, help="Agent for session B (default: claude)")
+    tools = harnesses.names()
+    start.add_argument("--agent-a", dest="agent_a", default=harnesses.DEFAULT, choices=tools, help="Agent for session A (default: claude)")
+    start.add_argument("--agent-b", dest="agent_b", default=harnesses.DEFAULT, choices=tools, help="Agent for session B (default: claude)")
     start.add_argument(
         "--max-turns", dest="max_turns", type=int, default=0, help="Maximum relay turns (default: the scenario's, or 20)"
     )
@@ -86,11 +86,11 @@ def start(args) -> None:
         _fail(result["error"])
     from pathlib import Path
 
-    from agentop import agentclis, coordinator, projects
+    from agentop import harnesses, coordinator, projects
     from agentop.results import OpsError
 
     try:
-        coordinator.start_now(projects.get(Path(result["cwd"]).name), [a.name for a in agentclis.installed(agentclis.AGENTS)])
+        coordinator.start_now(projects.get(Path(result["cwd"]).name), [a.name for a in harnesses.installed(harnesses.AGENTS)])
     except OpsError as exc:
         print(f"Its Coordinator didn't start: {exc}", file=sys.stderr)
     did = result["id"]

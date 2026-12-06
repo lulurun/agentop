@@ -23,7 +23,7 @@ Its routes (`/start/…`) were `/api/v2`'s and went with it; the start is to com
 
 ## 3 The probe
 
-`POST /start/probe {prompt}` runs the probe tool's one-shot command (`AgentCli.ask`) with:
+`POST /start/probe {prompt}` runs the probe tool's one-shot command (`Harness.ask`) with:
 
 - the prompt, cut to 6,000 characters;
 - the installed tools and the catalogue's model IDs, labels and descriptions;
@@ -51,7 +51,7 @@ Each tool's entry has `status`: `ok`; `error` (with a one-line `error`, with tok
 
 **When it is refreshed.** As `agentop serve` starts, in the background so a slow tool never holds the start up; when a client bootstraps against a running service (`POST /start/models/refresh`); after the desktop installer installs agentop; after `agentop service update` installs (a discovery failure doesn't fail either installation or update); and by `agentop cli-models refresh`. Refreshes in the service share one round: a start and any bootstrap that come while it runs join it rather than queue another. `agentop cli-models refresh` always asks anew. The first read with no catalogue saved yet (`GET /start/models`, Relay's `agents`) waits for a bounded refresh; with one saved, reads answer at once from it. Sessions reads installation status from the refreshed catalogue, so newly installed or removed CLIs do not require a service restart.
 
-**Who uses it.** Sessions and Project Relay offer and accept only what a tool listed (`AgentCli.listed_models()`); a tool that has listed nothing offers only its configured default (`model: null`). The builtin roster in each tool's module (`builtin_models`) is kept only for older callers when nothing is listed: `agentop start --model` and the Coordinator's `task start` validate against the list when there is one, else against it. Model names match ignoring case and punctuation, by label, ID or alias ("opus", "Opus 5.5", "claude-opus-5-5", "gpt 6.2 sol").
+**Who uses it.** Sessions and Project Relay offer and accept only what a tool listed (`Harness.listed_models()`); a tool that has listed nothing offers only its configured default (`model: null`). The builtin roster in each tool's module (`builtin_models`) is kept only for older callers when nothing is listed: `agentop start --model` and the Coordinator's `task start` validate against the list when there is one, else against it. Model names match ignoring case and punctuation, by label, ID or alias ("opus", "Opus 5.5", "claude-opus-5-5", "gpt 6.2 sol").
 
 ### 4.2 Routing a Sessions start
 

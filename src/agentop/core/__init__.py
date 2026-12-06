@@ -11,7 +11,7 @@ _EXPORTS = {
         "ClearResult", "NotReady", "PastSession", "Project", "ProjectInfo", "ProjectNotFound", "ProjectState",
         "Session", "SessionInfo", "SessionNotFound", "SessionState", "StateInfo",
     ),
-    "agentop.core.driver": ("Driver", "TypingBusy"),
+    "agentop.core.harness": ("Harness", "TypingBusy"),
     "agentop.core.events": ("Event",),
     "agentop.core.tracker": ("SessionTracker",),
     "agentop.core.conversation": ("Message",),

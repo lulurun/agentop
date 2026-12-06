@@ -1,4 +1,4 @@
-"""Starting an agent in a tmux session of its own. The tool's Driver says what to run; this runs it the same way for every tool."""
+"""Starting an agent in a tmux session of its own. The tool's Harness says what to run; this runs it the same way for every tool."""
 
 from __future__ import annotations
 
@@ -15,11 +15,11 @@ from agentop.results import StartFailed, StartResult
 from agentop.core.tmux import CapturePane, Session
 
 if TYPE_CHECKING:
-    from agentop.core.driver import Driver
+    from agentop.core.harness import Harness
 
 
 def launch(
-    agent: Driver,
+    agent: Harness,
     cmd: str,
     cwd: str,
     short_name: str = "",
@@ -88,7 +88,7 @@ def launch(
     return StartResult(name, tool_pid, started, agent_session_id)
 
 
-def _find_agent_pid(agent: Driver, pane_pid: int) -> int | None:
+def _find_agent_pid(agent: Harness, pane_pid: int) -> int | None:
     """The agent's process among the pane's descendants."""
     try:
         for child in psutil.Process(pane_pid).children(recursive=True):

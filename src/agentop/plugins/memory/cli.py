@@ -14,7 +14,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from agentop import agentclis
+from agentop import harnesses
 
 from .messages import Messages
 from .recall_log import RecallLog
@@ -37,7 +37,7 @@ def register_cli(cli) -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("query", nargs="*", help="Words to search for")
-    parser.add_argument("--tool", choices=agentclis.names(), help="Only this tool's sessions")
+    parser.add_argument("--tool", choices=harnesses.names(), help="Only this tool's sessions")
     parser.add_argument("--project", help="Only sessions in this working directory")
     parser.add_argument("--since", help="Only messages since 30d, 2w, 12h, or a date")
     parser.add_argument("--limit", type=int, default=10, help="Most results to show (default 10)")

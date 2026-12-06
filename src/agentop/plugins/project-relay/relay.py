@@ -8,7 +8,7 @@ import uuid
 from contextlib import contextmanager
 from dataclasses import asdict
 
-from agentop import agentclis, cli_models, jsonfile, ops, paths, projects, starting
+from agentop import harnesses, cli_models, jsonfile, ops, paths, projects, starting
 from agentop.core import records as registry
 from agentop.plugin_manifest import read_flags
 from agentop.results import OpsError
@@ -29,7 +29,7 @@ def enabled() -> bool:
     return isinstance(flag, dict) and flag.get('enabled') is True
 
 def catalog(include_absent: bool) -> list[dict]:
-    installed = [agent.name for agent in agentclis.installed()]
+    installed = [agent.name for agent in harnesses.installed()]
     quota = starting.quotas(installed)
     cli_models.ready()
     return [
@@ -37,15 +37,15 @@ def catalog(include_absent: bool) -> list[dict]:
          "models": [asdict(model) for model in agent.listed_models()] or
                    [{"id": None, "label": "Configured default", "tier": None}],
          "quota": quota.get(agent.name), "discovery": cli_models.describe(agent)}
-        for agent in agentclis.AGENTS if include_absent or agent.name in installed
+        for agent in harnesses.AGENTS if include_absent or agent.name in installed
     ]
 
 
 def pair(tool: str, model: str | None) -> dict:
-    agent = agentclis.get_agent(tool)
+    agent = harnesses.get_agent(tool)
     if agent is None:
         raise ValueError(f"Unknown agent CLI {tool!r}")
-    if not agentclis.installed([agent]):
+    if not harnesses.installed([agent]):
         raise ValueError(f"{tool} is not installed")
     return {"tool": tool, "model": agent.model_id(model, agent.listed_models()) if model is not None else None}
 
@@ -132,7 +132,7 @@ def ensure_role(project: dict, data: dict, role: str, *, defer_prompt: bool = Fa
     pair(**selection)
     role_instructions.write(project)
     tool = selection["tool"]
-    agent = agentclis.get_agent(tool)
+    agent = harnesses.get_agent(tool)
     label = ROLE_NAMES[role]
     session = agent.new_session_name(label)
     resume = record.get("agent_session_id") if record.get("tool") == tool else None

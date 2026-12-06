@@ -9,10 +9,10 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 from pathlib import Path
 
-from agentop.core import driver as drivers, events, feed, history, live, projects, records, transcripts
+from agentop.core import harness as harnesses, events, feed, history, live, projects, records, transcripts
 from agentop.core import tmux as _tmux
 from agentop.core.control import AgentInstance
-from agentop.core.driver import Driver
+from agentop.core.harness import Harness
 from agentop.core.events import Event
 from agentop.core.models import NotReady, PastSession, ProjectNotFound, Session, SessionNotFound, StateInfo
 from agentop.core.tmux import Session as TmuxSession
@@ -44,10 +44,10 @@ class Sessions:
         Without `name`, a free tmux name is made from `display_name`. `resume` is the tool's conversation id to resume.
         The core stores `readonly` and `counted` but doesn't act on them: ops does.
         """
-        tool_driver = Sessions.driver(tool)
+        tool_harness = Sessions.harness(tool)
         if project != records.DEFAULT_PROJECT and not projects.exists(project):
             raise ProjectNotFound(f"No project called {project}")
-        name = name or tool_driver.new_session_name(display_name)
+        name = name or tool_harness.new_session_name(display_name)
         if TmuxSession.has(name):
             raise StartFailed(f"A tmux session called {name} already exists")
         record = {"managed": True, "tool": tool, "work_dir": work_dir, "created_at": time.time(), "step": None,
@@ -64,10 +64,10 @@ class Sessions:
             params["add_dir"] = extra_dirs[0]
         try:
             if resume:
-                result: StartResult = tool_driver.resume_session(resume, work_dir, display_name, name=name,
+                result: StartResult = tool_harness.resume_session(resume, work_dir, display_name, name=name,
                                                                  on_progress=on_progress, params=params)
             else:
-                result = tool_driver.start_session(work_dir, display_name, params, name=name, on_progress=on_progress)
+                result = tool_harness.start_session(work_dir, display_name, params, name=name, on_progress=on_progress)
         except StartFailed as exc:
             records.upsert_session(name, {"status": "failed", "error": str(exc)})
             raise
@@ -180,7 +180,7 @@ class Sessions:
             record = records.load(closed=True)["sessions"].get(id)
             if not (record and record.get("managed") and record.get("tool") and TmuxSession.has(id)):
                 raise
-            return AgentInstance(Sessions.driver(record["tool"]), id).stop()
+            return AgentInstance(Sessions.harness(record["tool"]), id).stop()
 
     @staticmethod
     def state_info(id: str) -> StateInfo:  # noqa: A002
@@ -214,8 +214,8 @@ class Sessions:
         events.drain(timeout)
 
     @staticmethod
-    def driver(tool: str) -> Driver:
-        found = drivers.get(tool)
+    def harness(tool: str) -> Harness:
+        found = harnesses.get(tool)
         if found is None:
             raise OpsError(f"Unknown tool: {tool}")
         return found
@@ -223,7 +223,7 @@ class Sessions:
     @staticmethod
     def typing(id: str, *, wait: bool = True, owner_input: bool = False) -> AbstractContextManager:  # noqa: A002
         """Hold the session's typing lock, for code that types into it by hand."""
-        from agentop.core.driver import typing as hold
+        from agentop.core.harness import typing as hold
 
         return hold(id, wait=wait, owner_input=owner_input)
 

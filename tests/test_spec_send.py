@@ -15,7 +15,7 @@ import lifecycle_support as support
 import send_support
 import test_send_matrix
 
-from agentop.agentclis import get_agent
+from agentop.harnesses import get_agent
 
 TOOLS = ("claude", "codex", "antigravity")
 

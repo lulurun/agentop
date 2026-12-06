@@ -9,8 +9,8 @@ SRC = Path(agentop.__file__).parent
 CORE = SRC / "core"
 # What the core may import from the rest of agentop: data types and file helpers, nothing that uses the core.
 CORE_MAY_USE = {"agentop.paths", "agentop.jsonfile", "agentop.results"}
-# Each CLI's Driver (agentop.drivers) implements core.driver, and reads and types in tmux; agentclis wraps them.
-IMPLEMENTS_DRIVERS = {"driver", "conversation", "tmux", "transcripts"}
+# Each CLI's Harness (agentop.harnesses) implements core.harness, and reads and types in tmux; harnesses wraps them.
+IMPLEMENTS_HARNESS = {"harness", "conversation", "tmux", "transcripts"}
 # Code that still reaches into the core's modules, from before agentop.core had an interface. It only shrinks:
 # a file moved onto agentop.core comes off the list, and nothing new goes on.
 STILL_REACHING_IN = {
@@ -19,15 +19,15 @@ STILL_REACHING_IN = {
     "agentop/plugins/dialogue/cli.py": {'tmux'},
     "agentop/plugins/dialogue/model.py": {'records'},
     "agentop/plugins/dialogue/ops.py": {'control', 'tmux'},
-    "agentop/plugins/input/__init__.py": {'driver', 'tmux'},
+    "agentop/plugins/input/__init__.py": {'harness', 'tmux'},
     "agentop/plugins/input/reception.py": {'transcripts'},
     "agentop/plugins/memory/messages.py": {'conversation'},
-    "agentop/plugins/project-relay/boundary.py": {'control', 'driver', 'tmux'},
+    "agentop/plugins/project-relay/boundary.py": {'control', 'harness', 'tmux'},
     "agentop/plugins/project-relay/cli.py": {'tmux'},
     "agentop/plugins/project-relay/migration.py": {'records', 'tmux'},
     "agentop/plugins/project-relay/recovery.py": {'conversation', 'records', 'tmux'},
     "agentop/plugins/project-relay/relay.py": {'records', 'tmux'},
-    "agentop/plugins/project-relay/workers.py": {'control', 'driver', 'records', 'tmux'},
+    "agentop/plugins/project-relay/workers.py": {'control', 'harness', 'records', 'tmux'},
     "agentop/plugins/projects/__init__.py": {'tmux'},
     "agentop/plugins/projects/checker.py": {'feed'},
     "agentop/plugins/projects/cli.py": {'feed', 'records', 'tmux'},
@@ -66,8 +66,8 @@ def test_only_the_cores_interface_is_used_from_outside_it():
             continue
         rel = path.relative_to(SRC.parent).as_posix()
         modules = {m.removeprefix("agentop.core.") for m in _imports(path) if m.startswith("agentop.core.")} - _API
-        if rel.startswith(("agentop/agentclis/", "agentop/drivers/")):
-            modules -= IMPLEMENTS_DRIVERS
+        if rel.startswith(("agentop/harnesses/", "agentop/harnesses/")):
+            modules -= IMPLEMENTS_HARNESS
         if modules:
             reaching[rel] = modules
     new = {rel: sorted(mods - STILL_REACHING_IN.get(rel, set())) for rel, mods in reaching.items()

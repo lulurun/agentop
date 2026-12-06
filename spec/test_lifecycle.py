@@ -11,7 +11,7 @@ import lifecycle_support as support
 import psutil
 import pytest
 
-from agentop import agentclis
+from agentop import harnesses
 from agentop.core import tmux
 from agentop.paths import HOME_ENV
 
@@ -32,7 +32,7 @@ def pytest_generate_tests(metafunc):
 def test_session_lifecycle(tool, problem, spec_workspace, agentop, tmp_path, monkeypatch):
     if problem:
         pytest.fail(problem, pytrace=False)
-    agent = agentclis.get_agent(tool)
+    agent = harnesses.get_agent(tool)
     assert agent is not None, f"{tool} is marked installed but Agentop has no adapter for it"
     assert shutil.which(agent.binary), f"{tool} is marked installed but {agent.binary} isn't on PATH"
 

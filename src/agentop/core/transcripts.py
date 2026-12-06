@@ -17,7 +17,7 @@ from pathlib import Path
 
 
 from agentop.core import conversation
-from agentop.core import driver as drivers
+from agentop.core import harness as harnesses
 
 MAX_FILES = 500
 
@@ -33,7 +33,7 @@ def files(tool: str | None, session_id: str | None) -> tuple[Path | None, list[P
     """(base folder, files, whether they are the archive's copy)."""
     if not tool or not session_id or not SESSION_ID.fullmatch(session_id):
         return None, [], False
-    agent = drivers.get(tool)
+    agent = harnesses.get(tool)
     if agent is None:
         return None, [], False
     for root, archived in ((None, False), *((archive / tool, True) for archive in archive_roots())):
@@ -78,7 +78,7 @@ def _file_stats(tool: str, path: str, _size: int, _mtime_ns: int) -> tuple[int, 
     """(prompts, replies, token usage) in one transcript file. Cached by size and time,
     so a past session's tab reads its transcript once.
     """
-    agent = drivers.get(tool)
+    agent = harnesses.get(tool)
     file = Path(path)
     if agent is None or agent.conversation_reader(file) is None:
         return 0, 0, None
@@ -121,7 +121,7 @@ def transcript_stats(tool: str | None, session_id: str | None) -> dict:
 def read_conversation(tool: str | None, session_id: str | None) -> list[conversation.Message]:
     """The session's prompts and replies, not a subagent's, oldest first across all its files."""
     _base, found, _ = files(tool, session_id)
-    agent = drivers.get(tool) if tool else None
+    agent = harnesses.get(tool) if tool else None
     messages: list[conversation.Message] = []
     for path in found[:MAX_FILES]:
         if agent is None or agent.side_conversation(path):

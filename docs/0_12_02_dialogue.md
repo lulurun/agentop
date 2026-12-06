@@ -207,9 +207,9 @@ agentop dialogue start \
 
 ## 7 Bracketed paste
 
-Every tool's `send_text` (in `agentclis/`) sends text as one bracketed paste (ESC[200~…ESC[201~), so a line break stays in the prompt. A plain tmux paste turns each line break into Enter: Codex and Antigravity submit on it, and so does Claude Code when the paste is short (a long one it buffers as a paste anyway). Claude moved to bracketed paste on 2026-11-17, after short two-line prompts from the Input bar arrived as two prompts.
+Every tool's `send_text` (in `harnesses/`) sends text as one bracketed paste (ESC[200~…ESC[201~), so a line break stays in the prompt. A plain tmux paste turns each line break into Enter: Codex and Antigravity submit on it, and so does Claude Code when the paste is short (a long one it buffers as a paste anyway). Claude moved to bracketed paste on 2026-11-17, after short two-line prompts from the Input bar arrived as two prompts.
 
-This is handled transparently: the `Actor` types with its tool's `AgentCli.send_text`.
+This is handled transparently: the `Actor` types with its tool's `Harness.send_text`.
 
 ## 8 In the app
 

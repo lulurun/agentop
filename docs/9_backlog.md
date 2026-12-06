@@ -16,7 +16,7 @@ Review findings keep the review's status: *read in code* (the mechanism is in th
 
 ### CI on every push
 
-Nothing runs the tests: `.github/workflows/desktop.yml` only builds and releases on `v*` tags. The agent CLIs update often, and the parts that depend on them break silently: `send_text` (paste then Enter, `agentclis/base.py`), the trust prompt (`agentclis/claude.py`), idle detection (`actor.py`), the screen parsers.
+Nothing runs the tests: `.github/workflows/desktop.yml` only builds and releases on `v*` tags. The agent CLIs update often, and the parts that depend on them break silently: `send_text` (paste then Enter, `harnesses/base.py`), the trust prompt (`harnesses/claude.py`), idle detection (`actor.py`), the screen parsers.
 
 - A workflow on every push: pytest, vitest, `tsc`, `cargo test`. Playwright nightly.
 - Idea: a scheduled job that starts each installed CLI in tmux and checks its ready marker and a paste, to catch CLI updates.
@@ -69,7 +69,7 @@ Each *read in code*; each rare, each small.
 |-------|------|-----|
 | `cli.py` (`service clients`, `token --revoke-clients`) | `clients.json` has no cross-process lock; a revoke during a renewal could drop one write | The same `flock` as `registry.py` |
 | `service/v3/common/auth.py` | `ClientStore` changes `_clients` on threadpool threads (`require_client` is sync) without a lock: "dictionary changed size" for one request | A lock around `_clients` |
-| `agentclis/base.py:159` | `--model` goes into the shell command unquoted. Harmless today (only code sets it), injection if it ever came from a scenario or brief | `shlex.quote` |
+| `harnesses/base.py:159` | `--model` goes into the shell command unquoted. Harmless today (only code sets it), injection if it ever came from a scenario or brief | `shlex.quote` |
 | `plugins/dialogue/model.py:82` | `meta.json` is written with `write_text` by the runner and the service; the Dialogues feature can read half a file | `jsonfile.write_json_atomic` |
 | `plugins/dialogue/model.py:144` | `DialogueMeta.load` falls back to the glob `*{id}`; a short id could match another dialogue | Require exactly one match |
 | `history.past_sessions` | `GET /history` writes to the registry (agent IDs it resolves), a side effect in a GET | Move the write into the history scan |

@@ -123,13 +123,13 @@ def test_a_session_inside_the_project_needs_no_extra_directory(tmp_path, monkeyp
 
 
 def test_only_default_sessions_get_remote_control(tmp_path, monkeypatch):
-    from agentop.agentclis.claude import ClaudeAgentCli
+    from agentop.harnesses.claude import ClaudeHarness
 
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
     projects.create("alpha", "projects")
     assert ops._launch_params({}, str(tmp_path / "repo"), projects.DEFAULT) == {"remote_control": True}
     assert "remote_control" not in ops._launch_params({}, str(tmp_path / "repo"), "alpha")
-    claude = ClaudeAgentCli()
+    claude = ClaudeHarness()
     assert "--remote-control" not in claude.launch_cmd and "--remote-control" not in claude.get_resume_cmd("S")
     assert claude._build_cmd(claude.launch_cmd, {"remote_control": True}).endswith(" --remote-control")
     assert "--remote-control" not in claude._build_cmd(claude.launch_cmd, {"add_dir": "/x"})

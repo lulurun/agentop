@@ -2,7 +2,7 @@
 
 import json
 
-from agentop.agentclis.claude import ClaudeAgentCli
+from agentop.harnesses.claude import ClaudeHarness
 
 
 def write_session(home, pid, **meta):
@@ -36,7 +36,7 @@ def test_meta_has_the_id_the_latest_title_and_usage_counted_once(tmp_path, monke
             {"type": "ai-title", "aiTitle": "Second"},
         ],
     )
-    meta = ClaudeAgentCli().get_session_meta(42, "/w/proj")
+    meta = ClaudeHarness().get_session_meta(42, "/w/proj")
     assert meta["session_id"] == "s1"
     assert meta["ai_title"] == "Second"
     assert meta["token_usage"]["input_tokens"] == 15
@@ -47,10 +47,10 @@ def test_meta_has_the_id_the_latest_title_and_usage_counted_once(tmp_path, monke
 
 def test_no_session_file_means_no_meta(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
-    assert ClaudeAgentCli().get_session_meta(42, "/w/proj") == {}
+    assert ClaudeHarness().get_session_meta(42, "/w/proj") == {}
 
 
 def test_a_missing_transcript_still_gives_the_session_id(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     write_session(tmp_path, 42, sessionId="s1")
-    assert ClaudeAgentCli().get_session_meta(42, "/w/proj") == {"session_id": "s1"}
+    assert ClaudeHarness().get_session_meta(42, "/w/proj") == {"session_id": "s1"}

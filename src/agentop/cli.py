@@ -653,7 +653,7 @@ def main():
         except (OSError, RuntimeError, ValueError) as exc:
             bootstrap.error(f"invalid Agentop data directory: {exc}")
 
-    from agentop import agentclis
+    from agentop import harnesses
 
     parser = argparse.ArgumentParser(
         prog="agentop",
@@ -694,7 +694,7 @@ def main():
         ),
     )
     p_start.add_argument("session_name", type=_session_name_type, help="Session name (max 31 chars)")
-    p_start.add_argument("--tool", required=True, choices=agentclis.names())
+    p_start.add_argument("--tool", required=True, choices=harnesses.names())
     p_start.add_argument("--cwd", help="Working directory (default: the project's folder)")
     p_start.add_argument("--project", help="The project to start it in (default: this session's, else default)")
     p_start.add_argument("--model", help='Its model by name or ID (default: the tool\'s own), such as "Opus 5.5" or "GPT-6.2-Sol"')

@@ -11,7 +11,7 @@ from pathlib import Path
 from agentop import paths, projects
 from agentop.core import Sessions
 from agentop.core import records as registry
-from agentop.agentclis import get_agent
+from agentop.harnesses import get_agent
 
 from .scenarios.reader import load as load_scenario
 from .actor import Actor

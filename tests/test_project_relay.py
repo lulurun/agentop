@@ -14,10 +14,10 @@ from types import SimpleNamespace
 import pytest
 from test_request_usage import claude_message, codex_count
 
-from agentop import agentclis, cli, coordinator, ops, paths, projects
+from agentop import harnesses, cli, coordinator, ops, paths, projects
 from agentop.core import records as registry, hooks as signals
-from agentop.agentclis.base import AgentCli, QuotaWindow
-from agentop.core.driver import typing
+from agentop.harnesses.base import Harness, QuotaWindow
+from agentop.core.harness import typing
 from agentop.plugins.projects import progress, pursuit, track
 from agentop.results import OpsError, StartResult, StopResult
 from agentop.core.feed import SessionStatus
@@ -42,7 +42,7 @@ def local(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(Session, "current", lambda: here.session)
     monkeypatch.setattr(Session, "list_all", lambda: live.copy())
 
-    class FakeCli(AgentCli):
+    class FakeCli(Harness):
         boot_seconds = 0
         prompt_mark = ">"
 
@@ -99,7 +99,7 @@ def local(tmp_path, monkeypatch, capsys):
             return [QuotaWindow("5h", 95 if self.name == "codex" else 15)]
 
     agents = []
-    usage_readers = {name: agentclis.get_agent(name) for name in ('codex', 'claude')}
+    usage_readers = {name: harnesses.get_agent(name) for name in ('codex', 'claude')}
 
     class UsageCli(FakeCli):
         def request_usage(self, path):
@@ -109,13 +109,13 @@ def local(tmp_path, monkeypatch, capsys):
         fake = UsageCli() if name in usage_readers else FakeCli()
         fake.name = name
         fake.clear_command = '/clear' if name in usage_readers else None
-        fake.models = agentclis.get_agent(name).models if name != "antigravity" else ()
+        fake.models = harnesses.get_agent(name).models if name != "antigravity" else ()
         agents.append(fake)
         if name != "antigravity":
             binary = bin_dir / name
             binary.write_text("#!/bin/sh\nexit 99\n")
             binary.chmod(0o755)
-    monkeypatch.setattr(agentclis, "AGENTS", agents)
+    monkeypatch.setattr(harnesses, "AGENTS", agents)
 
     def signal(name, event, **fields):
         path = signals.event_path(name)

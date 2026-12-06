@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from agentop.core import driver as drivers, tmux
+from agentop.core import harness as harnesses, tmux
 from agentop.core import hooks as signals
 
 QUIET_SECONDS = 4.0
@@ -52,7 +52,7 @@ def capture(pane_id: str) -> str:
 
 
 def shows_work(tool: str, text: str) -> bool:
-    agent = drivers.get(tool)
+    agent = harnesses.get(tool)
     return agent is not None and agent.busy(text)
 
 

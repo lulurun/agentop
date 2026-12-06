@@ -424,7 +424,7 @@ def test_only_the_coordinator_closes_once_no_task_is_open_and_create_loads_the_f
     ag(capsys, "coordinator", "plan", "show", "--project", "alpha", code=1)
 
     monkeypatch.setattr(ops, "get_sessions", lambda with_meta=False: [])
-    monkeypatch.setattr("agentop.agentclis.installed", lambda agents: [SimpleNamespace(name="claude")])
+    monkeypatch.setattr("agentop.harnesses.installed", lambda agents: [SimpleNamespace(name="claude")])
     out, _ = ag(capsys, "coordinator", "create", "alpha")
     assert f"Project alpha, loaded from its kept folder and marked reopened: {folder()}" in out
     assert sessions.started[-1] == projects.COORDINATOR

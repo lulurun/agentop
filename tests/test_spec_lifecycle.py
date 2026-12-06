@@ -15,7 +15,7 @@ sys.path.insert(0, str(SPEC))
 import lifecycle_support as support
 import test_lifecycle
 
-from agentop.agentclis import get_agent
+from agentop.harnesses import get_agent
 
 
 def catalogue(folder, tools):

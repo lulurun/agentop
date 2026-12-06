@@ -92,11 +92,11 @@ def test_a_failed_paste_is_an_error(fake_agents, tmp_path, monkeypatch):
 def test_prompts_into_one_session_queue_so_none_lands_between_a_paste_and_its_enter(monkeypatch):
     import threading
 
-    from agentop.agentclis.base import AgentCli
+    from agentop.harnesses.base import Harness
 
     typed = []
 
-    class Slow(AgentCli):
+    class Slow(Harness):
         name = "slow"
 
         def send_text(self, session, text):

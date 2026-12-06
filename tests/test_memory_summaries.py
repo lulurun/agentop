@@ -11,10 +11,10 @@ import tomllib
 import pytest
 from fastapi.testclient import TestClient
 
-from agentop import agentclis
-from agentop.agentclis.base import AgentCli
-from agentop.agentclis.claude import ClaudeAgentCli
-from agentop.agentclis.codex import CodexAgentCli
+from agentop import harnesses
+from agentop.harnesses.base import Harness
+from agentop.harnesses.claude import ClaudeHarness
+from agentop.harnesses.codex import CodexHarness
 from agentop.plugins.memory import summaries as sm
 from agentop.plugins.memory.messages import Messages
 from agentop.api import create_app
@@ -220,14 +220,14 @@ def test_parse_refuses_an_unusable_answer(text):
 
 
 def test_claude_print_mode_is_not_a_session():
-    claude = ClaudeAgentCli()
+    claude = ClaudeHarness()
     assert claude.matches("claude", "claude --dangerously-skip-permissions")
     assert not claude.matches("claude", "claude --print --model haiku")
     assert not claude.matches("claude", "/usr/bin/claude -p hello")
 
 
 def test_claude_answer_is_the_result_line():
-    claude = ClaudeAgentCli()
+    claude = ClaudeHarness()
     out = 'hook says hi\n{"type": "result", "is_error": false, "result": " the answer "}\n'
     assert claude.ask_answer(out) == "the answer"
     with pytest.raises(RuntimeError, match="signed out"):
@@ -237,7 +237,7 @@ def test_claude_answer_is_the_result_line():
 
 
 def test_codex_exec_is_not_a_session_and_saves_nothing():
-    codex = CodexAgentCli()
+    codex = CodexHarness()
     system = 'Say "hi".\nThen stop. 日本語'
     cmd = codex.ask_cmd(system)
     assert cmd[:2] == ["codex", "exec"] and "--ephemeral" in cmd and cmd[-1] == "-"
@@ -248,7 +248,7 @@ def test_codex_exec_is_not_a_session_and_saves_nothing():
     assert not codex.matches("codex", " ".join(cmd[:-1]))
 
 
-class Echo(AgentCli):
+class Echo(Harness):
     """Answers with what it was given, through a real subprocess."""
 
     name = "echo"
@@ -257,7 +257,7 @@ class Echo(AgentCli):
         return ["sh", "-c", 'cat; echo " [$0]"', system]
 
 
-class Sleepy(AgentCli):
+class Sleepy(Harness):
     name = "sleepy"
 
     def ask_cmd(self, system):
@@ -285,7 +285,7 @@ def test_ask_is_stopped_and_timed_out(real_ask, tmp_path):
 
 
 def test_ask_reports_a_failing_command(real_ask, tmp_path):
-    class Failing(AgentCli):
+    class Failing(Harness):
         name = "failing"
 
         def ask_cmd(self, system):
@@ -297,13 +297,13 @@ def test_ask_reports_a_failing_command(real_ask, tmp_path):
 
 def test_a_tool_without_one_shot_prompts_says_so(real_ask, tmp_path):
     with pytest.raises(RuntimeError, match="can't answer"):
-        AgentCli().ask("x", "s", tmp_path)
+        Harness().ask("x", "s", tmp_path)
 
 
 # ---------------------------------------------------------------- the plugin
 
 
-class Writer(ClaudeAgentCli):
+class Writer(ClaudeHarness):
     """Claude, answering every summary request the same way."""
 
     ask_model = "fake"
@@ -332,7 +332,7 @@ def plugin_client(tmp_path, monkeypatch):
     shutil.copytree(DEFAULT_ROOT / "memory", root / "memory")
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setattr(agentclis, "AGENTS", [Writer()])
+    monkeypatch.setattr(harnesses, "AGENTS", [Writer()])
 
     store = QuietStream()
     host = PluginHost(store, roots=[root], data_dir=tmp_path / "flags")

@@ -1,4 +1,4 @@
-"""The supported agent tools, one module each. See base.py: each module is the one place for its tool's differences."""
+"""Each agent tool's harness, one module per tool and the one place for its differences; registered as the core's."""
 
 from __future__ import annotations
 
@@ -9,25 +9,25 @@ import subprocess
 from collections.abc import Iterable
 from typing import Optional
 
-from agentop.agentclis.antigravity import AntigravityAgentCli
-from agentop.core import driver as drivers
-from agentop.agentclis.base import AgentCli
-from agentop.agentclis.claude import ClaudeAgentCli
-from agentop.agentclis.codex import CodexAgentCli
+from agentop.core import harness as core_harness
+from agentop.harnesses.antigravity import AntigravityHarness
+from agentop.harnesses.base import Harness
+from agentop.harnesses.claude import ClaudeHarness
+from agentop.harnesses.codex import CodexHarness
 
 # The tool used when none is named.
 DEFAULT = "claude"
 
 # Order matters: more specific entries first
-AGENTS: list[AgentCli] = [
-    ClaudeAgentCli(),
-    CodexAgentCli(),
-    AntigravityAgentCli(),
+AGENTS: list[Harness] = [
+    ClaudeHarness(),
+    CodexHarness(),
+    AntigravityHarness(),
 ]
-drivers.register(*AGENTS)
+core_harness.register(*AGENTS)
 
 
-def get_agent(name: str) -> Optional[AgentCli]:
+def get_agent(name: str) -> Optional[Harness]:
     """Return the registered agent with the given name, or None."""
     return next((a for a in AGENTS if a.name == name), None)
 
@@ -43,7 +43,7 @@ _FOUND = "__agentop_found__ "
 _SHELL_TIMEOUT = 15
 
 
-def installed(agents: Iterable[AgentCli] | None = None) -> list[AgentCli]:
+def installed(agents: Iterable[Harness] | None = None) -> list[Harness]:
     """The tools whose program can be run on this host.
 
     Sessions are typed into the user's own shell, so that is where to look: the

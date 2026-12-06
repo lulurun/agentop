@@ -36,11 +36,10 @@ agentop has two parts: the core, which detects and manages agent sessions and se
 ```
 src/agentop/
   cli.py                 CLI entry point (the `agentop` command)
-  agentclis/             One module per agent tool: everything that differs between tools
+  harnesses/             One module per agent tool: everything that differs between tools
   core/                  The sessions' core (docs/0_02_core.md): agents in tmux, their status and records. Only its
                          interface, agentop.core (api.py), is for the rest of agentop
     api.py               start, stop, clear, send, get, list, history_list, update, on; Agent, PastSession, Status
-    drivers/             One Driver per tool: what differs between tools while one runs, and how each keeps its conversations
     launch.py            Starts an agent in its own tmux session, the same way for every tool
     control.py           Stops one: Ctrl-C, /exit, then its tmux session
     live.py              The agent processes running in agentop's tmux sessions
@@ -101,9 +100,9 @@ Everything described here is the **core**: always loaded, never switched off. Ne
 
 ## 2 Agent layer
 
-`agentclis/` and `drivers/` are the one place for the differences between the agent tools. Each tool has a `Driver` in `drivers/`, implementing the core's interface (`core/driver.py`), for what differs while one runs (launching, typing, clearing, reading its status and transcripts), and a module in `agentclis/`, whose `AgentCli` subclass extends that Driver with the rest (models, one-shot prompts, quota, session metadata, the Memory archive). Both are the same object: `agentclis` registers its `AgentCli`s as the core's drivers. The rest of agentop asks a tool's `AgentCli` (`get_agent(name)`) and never names a tool itself: a new tool is a new module, and a change in how a tool works is a change to its module only.
+`harnesses/` is the one place for the differences between the agent tools: Claude Code, Codex and Antigravity are each a harness around a model, and each has one module here. Its class implements the core's interface (`core/harness.py`) for what differs while one runs (launching, typing, clearing, reading its status and transcripts), and `harnesses/base.py`'s `Harness` adds the rest (models, one-shot prompts, quota, session metadata, the Memory archive). `harnesses` registers them as the core's harnesses, so the core and the rest of agentop share one object per tool. The rest of agentop asks a tool's `Harness` (`get_agent(name)`) and never names a tool itself: a new tool is a new module, and a change in how a tool works is a change to its module only.
 
-### 2.1 AgentCli (`agentclis/base.py`)
+### 2.1 Harness (`harnesses/base.py`)
 
 The interface, with the default for each thing that differs:
 
@@ -125,11 +124,11 @@ The interface, with the default for each thing that differs:
 
 | File | Class | Differences |
 |------|-------|-------------|
-| `claude.py` | `ClaudeAgentCli` | Bracketed paste. Session ID by PID from `~/.claude/sessions/`; title and token usage from the session log in `~/.claude/projects/<slug>/`; accepts the trust prompt. Archives everything but Claude Code's `memory/` notes; only `<project>/<session>.jsonl` is searchable, not subagents or tool output |
-| `codex.py` | `CodexAgentCli` | Thread by PID from `~/.codex/logs_2.sqlite`, title from `state_5.sqlite`, tokens from the rollout; pre-trusts the folder. Bracketed paste and a settle delay; `boot_seconds = 20`. Archives `sessions/` and `archived_sessions/`, `.jsonl.zst` included |
-| `antigravity.py` | `AntigravityAgentCli` | Title from its CLI log; bracketed paste; `idle_seconds = 15`. Transcripts in `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`. Conversations from before the rename to Antigravity are only in its binary `conversations/` store, and are not read |
+| `claude.py` | `ClaudeHarness` | Bracketed paste. Session ID by PID from `~/.claude/sessions/`; title and token usage from the session log in `~/.claude/projects/<slug>/`; accepts the trust prompt. Archives everything but Claude Code's `memory/` notes; only `<project>/<session>.jsonl` is searchable, not subagents or tool output |
+| `codex.py` | `CodexHarness` | Thread by PID from `~/.codex/logs_2.sqlite`, title from `state_5.sqlite`, tokens from the rollout; pre-trusts the folder. Bracketed paste and a settle delay; `boot_seconds = 20`. Archives `sessions/` and `archived_sessions/`, `.jsonl.zst` included |
+| `antigravity.py` | `AntigravityHarness` | Title from its CLI log; bracketed paste; `idle_seconds = 15`. Transcripts in `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`. Conversations from before the rename to Antigravity are only in its binary `conversations/` store, and are not read |
 
-`agentclis/__init__.py` exports `AGENTS`, `get_agent(name)`, `names()` (the CLI's `--tool` choices), `DEFAULT`, the tool used when none is named, and `installed()`, the tools whose program is on the PATH of the user's login shell (where sessions are typed) or of the service.
+`harnesses/__init__.py` exports `AGENTS`, `get_agent(name)`, `names()` (the CLI's `--tool` choices), `DEFAULT`, the tool used when none is named, and `installed()`, the tools whose program is on the PATH of the user's login shell (where sessions are typed) or of the service.
 
 ### 2.3 Getting the host ready (`service/v3/tool_setup.py`, `skills/`)
 
@@ -149,7 +148,7 @@ The Dialogue plugin's `Actor` (`plugins/dialogue/actor.py`) types a turn with th
 
 ### 4.1 Running sessions (`core/live.py`)
 
-Stateless: on every call it lists the panes of agentop's tmux sessions (the recorded ones, and any `agentop_` one) and finds the agent process under each with its Driver's `matches`. Agents agentop didn't start are not listed. Ops adds each tool's session metadata (`AgentCli.get_session_meta`).
+Stateless: on every call it lists the panes of agentop's tmux sessions (the recorded ones, and any `agentop_` one) and finds the agent process under each with its Harness's `matches`. Agents agentop didn't start are not listed. Ops adds each tool's session metadata (`Harness.get_session_meta`).
 
 ### 4.1a Where agentop keeps its files (`paths.py`)
 
@@ -169,7 +168,7 @@ New kinds of files go in one of these folders, not at the top.
 
 ### 4.1b Transcripts as conversations (`conversation.py`, `transcripts.py`)
 
-`transcripts.py` lists a session's transcript files, the ones its tool reports (`AgentCli.transcript_files`). When the tool has deleted them it looks in the archives enabled plugins offer (`api.offer_transcript_archive`; the Memory plugin's is one), which keep each tool's layout, so the same lookup works with the archive as its root. Each tool's `AgentCli.conversation_reader` reads one of those files as prompts and replies, with what every reader shares in `conversation.py`; the File viewer shows it and the Memory plugin's messages table is built from it. `transcript_stats` counts a past session's prompts, replies, tokens (`AgentCli.token_usage`) and bytes for History's right panel, and `read_conversation` gives its main conversation, oldest first across its files, for its tab (`GET /history/{id}/conversation`). A session's file routes (`/sessions/{id}/files`, `changes`, `memory`, `transcripts`, and the File viewer's) also take a past session's History ID (`Context.session_row`, `api.session`), so its right panel shows its Files as a live session's does.
+`transcripts.py` lists a session's transcript files, the ones its tool reports (`Harness.transcript_files`). When the tool has deleted them it looks in the archives enabled plugins offer (`api.offer_transcript_archive`; the Memory plugin's is one), which keep each tool's layout, so the same lookup works with the archive as its root. Each tool's `Harness.conversation_reader` reads one of those files as prompts and replies, with what every reader shares in `conversation.py`; the File viewer shows it and the Memory plugin's messages table is built from it. `transcript_stats` counts a past session's prompts, replies, tokens (`Harness.token_usage`) and bytes for History's right panel, and `read_conversation` gives its main conversation, oldest first across its files, for its tab (`GET /history/{id}/conversation`). A session's file routes (`/sessions/{id}/files`, `changes`, `memory`, `transcripts`, and the File viewer's) also take a past session's History ID (`Context.session_row`, `api.session`), so its right panel shows its Files as a live session's does.
 
 ### 4.2 Session records (`core/records.py`)
 
@@ -184,12 +183,12 @@ Business logic layer called by both the service and `agentop/cli.py`. It returns
 | Function | What it does |
 |----------|-------------|
 | `get_sessions()` | The running sessions (`core/live.py`) with their records and tool metadata |
-| `start()` | Launch an agent via its Driver's `start_session()`, and record it |
+| `start()` | Launch an agent via its Harness's `start_session()`, and record it |
 | `stop()` | Ctrl-C, /exit, then the tmux session (`core/control.py`) |
 | `find_session()` | The one live session a name means, ignoring case and the `-<suffix>` (`deploy` is `Deploy-2953204`) |
 | `send()` | Type a prompt into a managed session through `core.Agent.send_message` (`agentop send`, in its own process) |
 | `clear()` | A fresh conversation, through `core.Agent.clear` (`agentop clear`, `POST /sessions/{id}/clear`) |
-| `resume_session()` | Resume via the Driver's `resume_session()` |
+| `resume_session()` | Resume via the Harness's `resume_session()` |
 
 ## 5 Dialogues (a plugin)
 
@@ -240,5 +239,5 @@ Everything else is shared, and nothing outside this directory imports `@tauri-ap
 
 The layout, its names and its keys are in [0_10_ui.md](0_10_ui.md). The middle panel holds a left area and a right area of tabs (`ui/src/tabs.ts`, pure functions over a `Layout` of `left`, `right` and the active area, kept in `store.ts`: a project feature's per connection and project, loaded from and saved to the project's `layout.json` by `layoutfile.ts`; any other feature's per connection and feature in `localStorage`, where the older `{groups}` shape is read as left then right). A tab shows a buffer: a session's terminal, a file through the enabled `file-viewer` plugin, a past session, Status, or a plugin's view. Every tab is opened with `openTab(content, area, mode)`: from the left panel in the left area, from the right panel in the right area, from inside a buffer in its own area (`useArea()` in `Workbench.tsx`), the area made when it isn't there. A tab already open in either area is shown where it is, except with `also` (a row's "Open in the right area"). The active area's tab decides the session in the right panel; a past session's tab shows it there (Details, Transcript, Files) and its conversation as a chat in the buffer, with Resume and Delete in the buffer's bar. Closing a session closes its tabs. The layout keys are read in one capture-phase listener in `App.tsx` (`hotkeys.ts`), ahead of the terminal, which lets them through (`TerminalView.tsx`). The boundaries between the panels and between the areas are `Splitter`s (`components/Splitter.tsx`) in `App.tsx` and `Workbench.tsx`; their bounds and how the side panels fit a narrow window are in `sizes.ts`, and the widths set are kept with the layout (`widthsOf`, `splitOf`, `setPanelWidth` and `setSplit` in `store.ts`).
 
-The right panel lists the working directory (Files) and, as a second tab named after the tool, the notes the agent tool keeps for the session's project, from the Files plugin's `GET /api/v3/plugin/files/list?source=memory` (`AgentCli.memory_folder()`). Only Claude Code keeps them as files for each project: `~/.claude/projects/<folder>/memory/`, where `<folder>` is the one holding the session's log, or before the first log the one named after the working directory with every character other than a letter or digit made `-`. The rest of that folder is the project's logs, not shown. Codex keeps its memories for all projects together (`~/.codex/memories/` and a database) and antigravity as protobuf, so neither has the tab. The agent tool's own log files for the session are listed by the File viewer plugin's `GET /api/v3/plugin/viewer/transcripts` (from `AgentCli.transcript_files()`), which the panel no longer shows. Only files in the working directory, the memory folder, or that list can be read, through the File viewer plugin's route. Changes above it is a plugin (`plugins/changes/`). A file from its list opens as its diff, from the viewer's `/diff` route (`files.git_diff`: in the repository named, one stage of the file or `git diff HEAD`, with no external diff or textconv, an untracked file as wholly added), drawn by `viewer/diff.ts`. The viewer draws a Markdown file in the browser (`ui/src/plugins/viewer/Markdown.tsx`, react-markdown with GitHub's extensions, its HTML cleaned by rehype-sanitize's GitHub list), loaded only when one is opened. The images it names come from the plugin's `/image` route as data, since an `<img>` can't carry the token, and a link to a file beside it opens that file in a tab (`viewer/paths.ts`).
+The right panel lists the working directory (Files) and, as a second tab named after the tool, the notes the agent tool keeps for the session's project, from the Files plugin's `GET /api/v3/plugin/files/list?source=memory` (`Harness.memory_folder()`). Only Claude Code keeps them as files for each project: `~/.claude/projects/<folder>/memory/`, where `<folder>` is the one holding the session's log, or before the first log the one named after the working directory with every character other than a letter or digit made `-`. The rest of that folder is the project's logs, not shown. Codex keeps its memories for all projects together (`~/.codex/memories/` and a database) and antigravity as protobuf, so neither has the tab. The agent tool's own log files for the session are listed by the File viewer plugin's `GET /api/v3/plugin/viewer/transcripts` (from `Harness.transcript_files()`), which the panel no longer shows. Only files in the working directory, the memory folder, or that list can be read, through the File viewer plugin's route. Changes above it is a plugin (`plugins/changes/`). A file from its list opens as its diff, from the viewer's `/diff` route (`files.git_diff`: in the repository named, one stage of the file or `git diff HEAD`, with no external diff or textconv, an untracked file as wholly added), drawn by `viewer/diff.ts`. The viewer draws a Markdown file in the browser (`ui/src/plugins/viewer/Markdown.tsx`, react-markdown with GitHub's extensions, its HTML cleaned by rehype-sanitize's GitHub list), loaded only when one is opened. The images it names come from the plugin's `/image` route as data, since an `<img>` can't carry the token, and a link to a file beside it opens that file in a tab (`viewer/paths.ts`).
 

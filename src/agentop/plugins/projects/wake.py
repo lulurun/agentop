@@ -13,8 +13,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 
 from agentop import projects
-from agentop.agentclis import get_agent
-from agentop.agentclis.base import AgentCli
+from agentop.harnesses import get_agent
+from agentop.harnesses.base import Harness
 from agentop.paths import state_dir
 from agentop.core.hooks import event_path
 from agentop.core.feed import SessionStatus, fetch
@@ -44,7 +44,7 @@ NEWER = ("UserPromptSubmit", "SessionStart")
 
 @dataclass
 class Pane:
-    agent: AgentCli
+    agent: Harness
     tmux: str
     pid: int | None = None
     sid: str = ""

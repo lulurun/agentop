@@ -1,5 +1,5 @@
-"""What a tool has besides running: models, one-shot prompts, saved sessions, usage. Each tool's subclass
-extends its Driver (agentop.drivers), which has how it runs and keeps its conversations."""
+"""Harness: the core's harness interface (core/harness.py) plus what the rest of agentop asks of a tool:
+models, one-shot prompts, saved sessions, usage. Each tool's module subclasses it."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from typing import Optional
 
 from agentop import oneshot
 from agentop.results import SavedSession
-from agentop.core.driver import Driver
+from agentop.core import harness as core
 
 TIERS = ("light", "standard", "complex")
 
@@ -101,9 +101,8 @@ def tail_records(path: Path, size: int = 512 * 1024) -> list[dict]:
     return found
 
 
-class AgentCli(Driver):
-    """The rest of a tool: its models, one-shot prompts, saved sessions, usage and metadata."""
-    """Interface and shared implementation for every supported agent CLI tool."""
+class Harness(core.Harness):
+    """A tool's whole harness: how it runs, and its models, one-shot prompts, saved sessions, usage and metadata."""
 
     def context_tokens(self, path: Path) -> tuple[int, int] | None:
         """(tokens in the context now, the model's window) from the end of a transcript, or None."""

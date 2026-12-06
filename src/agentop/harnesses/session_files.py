@@ -7,8 +7,8 @@ from pathlib import Path
 
 from zstandard import ZstdError
 
-from agentop.agentclis import get_agent
-from agentop.agentclis.base import AgentCli
+from agentop.harnesses import get_agent
+from agentop.harnesses.base import Harness
 from agentop.core import transcripts
 
 MAX_FILES = transcripts.MAX_FILES
@@ -31,7 +31,7 @@ def _request_usage(tool: str, path: Path, _size: int, _mtime_ns: int) -> list[di
 
 def request_usage(tool: str | None, session_id: str | None) -> tuple[str, list[dict]]:
     agent = get_agent(tool) if tool else None
-    if agent is None or type(agent).request_usage is AgentCli.request_usage:
+    if agent is None or type(agent).request_usage is Harness.request_usage:
         return "unsupported_tool", []
     if not session_id:
         return "missing_conversation", []

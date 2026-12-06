@@ -1,6 +1,6 @@
-"""The Driver interface: what every agent CLI does while it runs in tmux, and how it keeps its conversations.
+"""The Harness interface: what every agent CLI does while it runs in tmux, and how it keeps its conversations.
 
-Its defaults are here; each CLI's own is in agentop.drivers, which registers them.
+Its defaults are here; each CLI's own is in agentop.harnesses, which registers them.
 """
 
 from __future__ import annotations
@@ -115,7 +115,7 @@ def _draft(screen: str, mark: str | None, tail: re.Pattern[str] | None) -> bool 
     return None
 
 
-class Driver:
+class Harness:
     """What one tool does while it runs in tmux, and where it keeps its conversations."""
 
     name: str = ""  # "claude", "codex", "antigravity"
@@ -172,7 +172,7 @@ class Driver:
     def input_problem(self, screen: str) -> str | None:
         """Why a capture with escapes doesn't show an idle, empty input line, or None when it does."""
         lines = [line for line in _plain(screen).splitlines() if line.strip()]
-        if Driver.busy(self, "\n".join(lines)):
+        if Harness.busy(self, "\n".join(lines)):
             return "it is busy with a turn"
         draft = _draft(screen, self.input_mark, self.input_tail or self.prompt_tail)
         if draft is None:
@@ -259,7 +259,7 @@ class Driver:
         """The program launch_cmd runs, which must be on the user's shell PATH."""
         return self.launch_cmd.split()[0]
 
-    # Where the program was found (agentclis.installed), or None before that.
+    # Where the program was found (harnesses.installed), or None before that.
     executable: Optional[str] = None
 
     def get_resume_cmd(self, session_id: str) -> Optional[str]:
@@ -375,17 +375,17 @@ class Driver:
 
 
 
-_registered: dict[str, Driver] = {}
+_registered: dict[str, Harness] = {}
 
 
-def register(*drivers: Driver) -> None:
-    """Make these the drivers the core uses for their tools, replacing any registered before."""
-    _registered.update({d.name: d for d in drivers})
+def register(*harnesses: Harness) -> None:
+    """Make these the harnesses the core uses for their tools, replacing any registered before."""
+    _registered.update({d.name: d for d in harnesses})
 
 
-def get(name: str) -> Driver | None:
+def get(name: str) -> Harness | None:
     return _registered.get(name)
 
 
-def registered() -> list[Driver]:
+def registered() -> list[Harness]:
     return list(_registered.values())

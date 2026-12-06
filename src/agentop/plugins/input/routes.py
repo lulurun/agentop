@@ -7,7 +7,7 @@ import asyncio
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
-from agentop import agentclis
+from agentop import harnesses
 
 from . import reception
 
@@ -26,7 +26,7 @@ def describe(saved: dict | None) -> dict:
         "model": (model or agent.ask_model) if agent else None,
         "choices": [
             {"tool": a.name, "ask_model": a.ask_model, "models": [vars(m) for m in a.listed_models()]}
-            for a in agentclis.AGENTS
+            for a in harnesses.AGENTS
             if reception.can_ask(a)
         ],
     }

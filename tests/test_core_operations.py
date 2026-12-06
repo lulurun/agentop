@@ -118,7 +118,7 @@ def test_past_sessions_are_listed_shown_resumed_and_deleted_the_same_way(api, ca
     monkeypatch.setattr(history, "last_active", lambda tool, conversation: 1000.0)
     monkeypatch.setattr(transcripts, "transcript_stats", lambda tool, conversation: {"prompts": 2})
     deleted = []
-    monkeypatch.setattr(Sessions.driver("fakeagent"), "delete_session", deleted.append, raising=False)
+    monkeypatch.setattr(Sessions.harness("fakeagent"), "delete_session", deleted.append, raising=False)
     cli(capsys, "project", "create", "alpha")
     for name, conversation in (("dev", "conv-1"), ("ops", "conv-2")):
         started = cli(capsys, "start", name, "--tool", "fakeagent", "--project", "alpha", "--cwd", str(tmp_path))

@@ -14,7 +14,7 @@ import psutil
 from agentop.core import events, feed, records, transcripts
 from agentop.core.control import AgentInstance, foreground
 from agentop.core.conversation import Message
-from agentop.core.driver import Driver
+from agentop.core.harness import Harness
 from agentop.core.events import Event
 from agentop.core.tmux import CapturePane, PasteError, Session as TmuxSession
 from agentop.results import OpsError, StopResult
@@ -139,8 +139,8 @@ class Session:
         return f"{self.project}/{self.display_name}"
 
     @property
-    def driver(self) -> Driver:
-        return _sessions().driver(self.tool)
+    def harness(self) -> Harness:
+        return _sessions().harness(self.tool)
 
     @property
     def info(self) -> SessionInfo:
@@ -158,7 +158,7 @@ class Session:
 
     @property
     def conversation_id(self) -> str | None:
-        return self.driver.conversation_id(self.pid) or self.record.get("agent_session_id")
+        return self.harness.conversation_id(self.pid) or self.record.get("agent_session_id")
 
     def _alive(self) -> bool:
         try:
@@ -182,7 +182,7 @@ class Session:
         if when_idle and (problem := self.input_problem()):
             raise NotReady(f"{self.display_name} can't take a prompt now: {problem}")
         try:
-            self.driver.deliver(self.tmux, prompt)
+            self.harness.deliver(self.tmux, prompt)
         except PasteError as exc:
             raise NotReady(f"The prompt didn't reach {self.display_name}: {exc}") from exc
         events.emit("send_message", self.id, session=self, text=prompt, kind="message")
@@ -198,7 +198,7 @@ class Session:
 
     def input_problem(self) -> str | None:
         """Why its input line can't take a prompt now, or None when it can."""
-        return self.driver.input_problem(CapturePane.screen(self.tmux, True))
+        return self.harness.input_problem(CapturePane.screen(self.tmux, True))
 
     # ------------------------------------------------------------------ read
 
@@ -253,16 +253,16 @@ class Session:
                            else f"{self.display_name}'s agent isn't running in the foreground, so it can't be cleared")
         old = self.conversation_id
         try:
-            self.driver.clear_context(self.tmux, self.pid, self._alive)
+            self.harness.clear_context(self.tmux, self.pid, self._alive)
         except PasteError as exc:
             raise NotReady(f"{self.display_name} wasn't cleared: {exc}") from exc
-        new = self.driver.conversation_id(self.pid)
+        new = self.harness.conversation_id(self.pid)
         events.emit("clear", self.id, session=self, old_conversation_id=old, new_conversation_id=new)
         return ClearResult(old, new)
 
     def stop(self, **kwargs) -> StopResult:
         """Ask the agent to quit, then end its tmux session. Takes AgentInstance.stop's pinned-pane arguments."""
-        return AgentInstance(self.driver, self.tmux).stop(**kwargs)
+        return AgentInstance(self.harness, self.tmux).stop(**kwargs)
 
     # ------------------------------------------------------------------ hooks, for this session
 
@@ -318,7 +318,7 @@ class PastSession:
     def delete(self) -> None:
         """The conversation from the tool's own store, and every record of it."""
         try:
-            _sessions().driver(self.tool).delete_session(self.conversation_id)
+            _sessions().harness(self.tool).delete_session(self.conversation_id)
         except (OSError, NotImplementedError) as exc:
             raise OpsError(str(exc)) from exc
         records.remove_agent_session(self.tool, self.conversation_id)

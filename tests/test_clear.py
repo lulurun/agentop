@@ -7,12 +7,12 @@ import uuid
 
 import pytest
 
-from agentop import agentclis, ops
+from agentop import harnesses, ops
 from agentop.core import tmux
-from agentop.agentclis.antigravity import AntigravityAgentCli
-from agentop.agentclis.base import AgentCli
-from agentop.agentclis.claude import ClaudeAgentCli
-from agentop.agentclis.codex import CodexAgentCli
+from agentop.harnesses.antigravity import AntigravityHarness
+from agentop.harnesses.base import Harness
+from agentop.harnesses.claude import ClaudeHarness
+from agentop.harnesses.codex import CodexHarness
 from agentop.results import OpsError
 from agentop.core.tmux import PasteError
 
@@ -54,11 +54,11 @@ def screens(mark, placeholder, tail):
 
 
 @pytest.mark.parametrize(("agent", "shown", "busy"), [
-    (ClaudeAgentCli(), screens("❯", '\x1b[7mT\x1b[0;2mry "fix lint errors"\x1b[0m', "bypass permissions on"),
+    (ClaudeHarness(), screens("❯", '\x1b[7mT\x1b[0;2mry "fix lint errors"\x1b[0m', "bypass permissions on"),
      "· esc to interrupt"),
-    (CodexAgentCli(), screens("\x1b[1m›\x1b[0m", "\x1b[2mAsk Codex to do anything\x1b[0m", "gpt-6 default · /tmp/w"),
+    (CodexHarness(), screens("\x1b[1m›\x1b[0m", "\x1b[2mAsk Codex to do anything\x1b[0m", "gpt-6 default · /tmp/w"),
      "esc to interrupt"),
-    (AntigravityAgentCli(), screens("\x1b[94m>\x1b[39m", "\x1b[90mAuto mode: edits\x1b[39m", "? for shortcuts"),
+    (AntigravityHarness(), screens("\x1b[94m>\x1b[39m", "\x1b[90mAuto mode: edits\x1b[39m", "? for shortcuts"),
      "esc to cancel"),
 ])
 def test_each_adapter_tells_an_idle_input_from_an_unsafe_one(agent, shown, busy):
@@ -81,14 +81,14 @@ def test_antigravity_mode_placeholders_are_not_a_draft_even_unstyled(mark, place
         return (" \u2503 Auto is now the default agent mode\n \u2503 esc to dismiss\n" + "\u2500" * 80 + f"\n{mark} {typed}\n"
                 + "\u2500" * 80 + "\n? for shortcuts      auto\x1b[2m \u00b7 Gemini 4 Hydrogen \u00b7 low\n")
 
-    agent = AntigravityAgentCli()
+    agent = AntigravityHarness()
     assert agent.input_problem(screen(placeholder)) is None
     assert "unsent text" in agent.input_problem(screen(f"{placeholder} and more"))
     assert "unsent text" in agent.input_problem(screen("Auto mode: please"))
 
 
 def test_antigravity_stays_out_of_automatic_clearing():
-    assert AntigravityAgentCli().prompt_mark is None
+    assert AntigravityHarness().prompt_mark is None
 
 
 # Echoes its raw input, so the test sees exactly what tmux delivered.
@@ -102,7 +102,7 @@ with open(sys.argv[1], "ab", buffering=0) as log:
 """
 
 
-class RawAgent(AgentCli):
+class RawAgent(Harness):
     name = "raw"
     clear_command = "/clear"
     prompt_mark = ">"
@@ -157,24 +157,24 @@ def test_nothing_is_typed_when_unsafe(raw_pane, case):
 
 def test_a_tool_without_a_clear_command_is_refused():
     with pytest.raises(PasteError, match="no clear command"):
-        AgentCli().clear_context("none", 1, lambda: True)
+        Harness().clear_context("none", 1, lambda: True)
 
 
 def test_cli_config_variables_move_each_tools_state(monkeypatch, tmp_path):
     for variable, folder in (("CLAUDE_CONFIG_DIR", "c"), ("CODEX_HOME", "x"), ("AGENTOP_GEMINI_DIR", "g g")):
         monkeypatch.setenv(variable, str(tmp_path / folder))
-    assert ClaudeAgentCli().transcripts_root() == tmp_path / "c" / "projects"
-    assert CodexAgentCli().dir == tmp_path / "x"
-    assert AntigravityAgentCli().transcripts_root() == tmp_path / "g g" / "antigravity-cli" / "brain"
-    assert f"--gemini_dir='{tmp_path / 'g g'}'" in AntigravityAgentCli().launch_cmd
+    assert ClaudeHarness().transcripts_root() == tmp_path / "c" / "projects"
+    assert CodexHarness().dir == tmp_path / "x"
+    assert AntigravityHarness().transcripts_root() == tmp_path / "g g" / "antigravity-cli" / "brain"
+    assert f"--gemini_dir='{tmp_path / 'g g'}'" in AntigravityHarness().launch_cmd
     # A home given outright, as tests and the archive do, wins.
-    assert ClaudeAgentCli(tmp_path / "h").transcripts_root() == tmp_path / "h" / ".claude" / "projects"
-    assert "--gemini_dir" not in AntigravityAgentCli(tmp_path / "h").launch_cmd
+    assert ClaudeHarness(tmp_path / "h").transcripts_root() == tmp_path / "h" / ".claude" / "projects"
+    assert "--gemini_dir" not in AntigravityHarness(tmp_path / "h").launch_cmd
 
 
 def test_without_the_variable_agy_launches_as_before(monkeypatch):
     monkeypatch.delenv("AGENTOP_GEMINI_DIR", raising=False)
-    assert agentclis.get_agent("antigravity").launch_cmd == "agy --dangerously-skip-permissions"
+    assert harnesses.get_agent("antigravity").launch_cmd == "agy --dangerously-skip-permissions"
 
 
 def test_opting_out_of_remote_control_holds_in_the_default_project():

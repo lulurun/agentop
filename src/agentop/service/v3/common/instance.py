@@ -17,7 +17,7 @@ from dataclasses import asdict, dataclass, fields, replace
 from importlib import metadata
 from pathlib import Path
 
-from agentop import agentclis
+from agentop import harnesses
 from agentop.core import Sessions
 from agentop.jsonfile import write_json_atomic
 from agentop.paths import data_dir
@@ -254,7 +254,7 @@ class Instance:
     async def installed_tools(self) -> list[str]:
         """The tools found on this host, looked for once."""
         if self._tools is None:
-            found = await asyncio.to_thread(agentclis.installed, agentclis.AGENTS)
+            found = await asyncio.to_thread(harnesses.installed, harnesses.AGENTS)
             self._tools = [agent.name for agent in found]
         return self._tools
 
@@ -262,7 +262,7 @@ class Instance:
         installed = await self.installed_tools()
         return [
             {"name": agent.name, "installed": agent.name in installed, "supports_resume": agent.get_resume_cmd("x") is not None}
-            for agent in agentclis.AGENTS
+            for agent in harnesses.AGENTS
         ]
 
     async def info(self, plugins: int = 0) -> dict:

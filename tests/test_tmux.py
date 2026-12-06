@@ -5,9 +5,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from agentop import agentclis
+from agentop import harnesses
 from agentop.core import tmux
-from agentop.core.driver import recent_owner_input, typing
+from agentop.core.harness import recent_owner_input, typing
 from agentop.service.v3.core import terminal
 from agentop.core.tmux import CapturePane, PasteError, PromptDeferred, Session
 
@@ -164,8 +164,8 @@ def test_no_enter_is_sent_after_a_failed_paste(monkeypatch):
     monkeypatch.setattr(Session, "paste_text_bracketed", staticmethod(fail))
     monkeypatch.setattr(Session, "enter", staticmethod(lambda name: keys.append(name)))
     monkeypatch.setattr(Session, "leave_mode", staticmethod(lambda name: None))
-    monkeypatch.setattr("agentop.agentclis.codex.time.sleep", lambda s: None)
-    for agent in agentclis.AGENTS:
+    monkeypatch.setattr("agentop.harnesses.codex.time.sleep", lambda s: None)
+    for agent in harnesses.AGENTS:
         with pytest.raises(PasteError):
             agent.deliver("t", "hello")
     assert keys == []
@@ -176,7 +176,7 @@ def test_deliver_takes_the_pane_out_of_copy_mode_first(monkeypatch):
     monkeypatch.setattr(Session, "leave_mode", staticmethod(lambda name: calls.append("leave")))
     monkeypatch.setattr(Session, "paste_text_bracketed", staticmethod(lambda name, text: calls.append("paste")))
     monkeypatch.setattr(Session, "enter", staticmethod(lambda name: calls.append("enter")))
-    agentclis.get_agent("claude").deliver("t", "hello")
+    harnesses.get_agent("claude").deliver("t", "hello")
     assert calls == ["leave", "paste", "enter"]
 
 
@@ -194,9 +194,9 @@ def test_pinned_clear_submits_literal_slash_and_enter_only_to_ready_pane(tmux_se
     assert pane is not None
     tmux.run("copy-mode", "-t", pane.id)
     with pytest.raises(PasteError):
-        agentclis.get_agent("claude").clear_pane(pane)
+        harnesses.get_agent("claude").clear_pane(pane)
     pane.leave_mode()
-    agentclis.get_agent("claude").clear_pane(pane)
+    harnesses.get_agent("claude").clear_pane(pane)
     Session.send_keys("fox", "done")
     for _ in range(100):
         if out.exists():
@@ -255,7 +255,7 @@ def test_relay_terminal_writes_with_viewers_and_serializes_browser_keys(tmux_ser
                     try:
                         await eventually(lambda: Session.list_all()["fox"] == 3)
                         with pytest.raises(PromptDeferred, match="attachments changed"):
-                            agentclis.get_agent(tool).clear_pane(guarded)
+                            harnesses.get_agent(tool).clear_pane(guarded)
                         with pytest.raises(PromptDeferred, match="outside Agentop"):
                             pane.for_relay("fox")
                     finally:
@@ -271,8 +271,8 @@ def test_relay_terminal_writes_with_viewers_and_serializes_browser_keys(tmux_ser
                 assert not recent_owner_input("fox", 5)
                 assert not out.exists()
                 guarded = pane.for_relay("fox")
-                agentclis.get_agent(tool).clear_pane(guarded)
-                agentclis.get_agent(tool).send_text("fox", "recover\nnext")
+                harnesses.get_agent(tool).clear_pane(guarded)
+                harnesses.get_agent(tool).send_text("fox", "recover\nnext")
             await eventually(out.exists)
             assert recent_owner_input("fox", 5)
             assert out.read_bytes() == b"\x1b[200~/clear\x1b[201~\r\x1b[200~recover\rnext\x1b[201~\rdone"

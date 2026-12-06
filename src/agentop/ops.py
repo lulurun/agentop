@@ -16,8 +16,8 @@ from agentop.core import (
 )
 from agentop.core import live, records as registry
 from agentop.core.control import AgentInstance
-from agentop.agentclis import get_agent
-from agentop.agentclis.base import AgentCli
+from agentop.harnesses import get_agent
+from agentop.harnesses.base import Harness
 from agentop.results import (
     OpsError,
     Sent,
@@ -65,7 +65,7 @@ def current_session() -> tuple[str, str, str] | None:
     return tmux_name, record.get("project") or projects.DEFAULT, record.get("display_name") or _bare(tmux_name)
 
 
-def _agent(tool: str) -> AgentCli:
+def _agent(tool: str) -> Harness:
     agent = get_agent(tool)
     if agent is None:
         raise OpsError(f"Unknown tool: {tool}")

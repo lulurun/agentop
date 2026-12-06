@@ -14,8 +14,8 @@ import threading
 
 from fastapi import Body, HTTPException
 
-from agentop import agentclis
-from agentop.agentclis import AgentCli
+from agentop import harnesses
+from agentop.harnesses import Harness
 
 from .archive import Archive
 from .messages import Messages
@@ -25,9 +25,9 @@ from .summaries import Summaries
 SWEEP_SECONDS = 300
 
 
-def summarizer() -> AgentCli | None:
+def summarizer() -> Harness | None:
     """The first installed tool that can answer a one-shot prompt."""
-    for agent in agentclis.AGENTS:
+    for agent in harnesses.AGENTS:
         if agent.ask_cmd("") is not None and (agent.executable or shutil.which(agent.binary)):
             return agent
     return None

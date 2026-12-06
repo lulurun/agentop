@@ -9,9 +9,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from agentop.plugins.memory import archive as archive_mod
-from agentop.agentclis.antigravity import AntigravityAgentCli
-from agentop.agentclis.claude import ClaudeAgentCli
-from agentop.agentclis.codex import CodexAgentCli
+from agentop.harnesses.antigravity import AntigravityHarness
+from agentop.harnesses.claude import ClaudeHarness
+from agentop.harnesses.codex import CodexHarness
 from agentop.plugins.memory.archive import Archive, Source
 from agentop.api import create_app
 from agentop.service.v3.common.instance import Config, Identity
@@ -41,8 +41,8 @@ def archive(home, tmp_path):
     return Archive(
         tmp_path / "memory",
         [
-            Source("claude", home / ".claude" / "projects", ClaudeAgentCli().archive_files),
-            Source("codex", home / ".codex", CodexAgentCli().archive_files),
+            Source("claude", home / ".claude" / "projects", ClaudeHarness().archive_files),
+            Source("codex", home / ".codex", CodexHarness().archive_files),
         ],
     )
 
@@ -112,7 +112,7 @@ def test_state_survives_a_restart(archive, tmp_path):
 
 
 def test_a_missing_source_is_skipped(tmp_path):
-    archive = Archive(tmp_path / "memory", [Source("antigravity", tmp_path / "nowhere", AntigravityAgentCli().archive_files)])
+    archive = Archive(tmp_path / "memory", [Source("antigravity", tmp_path / "nowhere", AntigravityHarness().archive_files)])
     assert archive.sweep()["copied"] == 0
 
 

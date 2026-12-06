@@ -6,11 +6,11 @@ import time
 
 import pytest
 
-from agentop import agentclis, starting
+from agentop import harnesses, starting
 from agentop.core import records as registry
-from agentop.agentclis.antigravity import AntigravityAgentCli
-from agentop.agentclis.claude import ClaudeAgentCli
-from agentop.agentclis.codex import CodexAgentCli
+from agentop.harnesses.antigravity import AntigravityHarness
+from agentop.harnesses.claude import ClaudeHarness
+from agentop.harnesses.codex import CodexHarness
 
 INSTALLED = ["claude", "codex", "antigravity"]
 ORDER = ["codex", "claude", "antigravity"]
@@ -21,7 +21,7 @@ def listed(private_cli_catalogue):
     """Each tool lists what its builtin roster holds: Sessions offers only listed models."""
     tools = {agent.name: {"status": "ok", "models": [{"id": m.id, "label": m.label, "tier": m.tier}
                                                      for m in agent.builtin_models]}
-             for agent in (ClaudeAgentCli(), CodexAgentCli(), AntigravityAgentCli())}
+             for agent in (ClaudeHarness(), CodexHarness(), AntigravityHarness())}
     private_cli_catalogue.write_text(json.dumps({"version": 1, "tools": tools}))
     return private_cli_catalogue
 
@@ -273,13 +273,13 @@ def test_the_probe_uses_a_light_model_the_tool_still_lists(home, listed):
                                     {"id": "gemini-9-low", "label": "Gemini 9 (Low)", "tier": "light"}])
     agent, model = starting.probe_agent(INSTALLED)
     assert (agent.name, model) == ("antigravity", "gemini-9-low")
-    assert starting.light_model(ClaudeAgentCli()) == "claude-haiku-5-5"
+    assert starting.light_model(ClaudeHarness()) == "claude-haiku-5-5"
 
 
 def test_a_tool_listing_no_light_model_cant_probe(home, listed):
     starting.save_settings({"probe_tool": "antigravity", "probe_model": "Gemini 3.8 Flash (Low)"}, INSTALLED)
     _relist(listed, "antigravity", [{"id": "gemini-9-high", "label": "Gemini 9 (High)", "tier": "standard"}])
-    agy = agentclis.get_agent("antigravity")
+    agy = harnesses.get_agent("antigravity")
     assert starting.light_model(agy) is None and not starting.can_probe(agy)
     # The saved model is gone, and agy has no light one: the probe moves to a tool that does.
     agent, model = starting.probe_agent(INSTALLED)
@@ -297,7 +297,7 @@ def test_a_saved_probe_model_no_longer_light_gives_way(home, listed):
 
 def test_sessions_offer_only_listed_models(home, listed):
     _relist(listed, "codex", [{"id": "gpt-7-nova", "label": "GPT-7-Nova", "tier": "complex"}])
-    codex = agentclis.get_agent("codex")
+    codex = harnesses.get_agent("codex")
     assert starting.save_settings({"default_models": {"codex": "gpt 7 nova"}}, INSTALLED)["default_models"]["codex"] == "gpt-7-nova"
     with pytest.raises(ValueError):
         starting.save_settings({"default_models": {"codex": "gpt-6.2-sol"}}, INSTALLED)
@@ -325,13 +325,13 @@ def test_codex_quota_comes_from_its_newest_rollout(tmp_path):
     lines = [{"type": "event_msg", "payload": {"type": "token_count", "rate_limits": limits}},
              {"type": "event_msg", "payload": {"type": "token_count", "rate_limits": {"limit_id": "premium", "primary": None}}}]
     (day / "rollout-x.jsonl").write_text("\n".join(json.dumps(line) for line in lines))
-    windows = CodexAgentCli(home=tmp_path).quota()
+    windows = CodexHarness(home=tmp_path).quota()
     assert [(w.name, w.used_percent) for w in windows] == [("5h", 40.0), ("weekly", 0.0)]
-    assert ClaudeAgentCli(home=tmp_path).quota() is None
+    assert ClaudeHarness(home=tmp_path).quota() is None
 
 
 def test_agy_answers_through_its_print_flag_and_its_conversation_goes(tmp_path, monkeypatch):
-    agy = AntigravityAgentCli(home=tmp_path)
+    agy = AntigravityHarness(home=tmp_path)
     brain = tmp_path / ".gemini/antigravity-cli/brain/0f0e7a6c-1111-4222-8333-444455556666"
     brain.mkdir(parents=True)
     out = json.dumps({"conversation_id": brain.name, "status": "SUCCESS", "response": '{"ok": true}\n'})

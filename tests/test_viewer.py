@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from agentop import agentclis
-from agentop.agentclis.base import AgentCli
+from agentop import harnesses
+from agentop.harnesses.base import Harness
 from agentop import files
 from agentop.core import transcripts
 from agentop.api import create_app
@@ -19,7 +19,7 @@ from tests.test_plugins import AUTH, TOKEN, QuietStream
 from tests.conftest import signed_in
 
 
-class FakeAgent(AgentCli):
+class FakeAgent(Harness):
     name = "fake"
 
     def __init__(self, base: Path):
@@ -51,7 +51,7 @@ def agent(tmp_path, monkeypatch):
     (base / "s1" / "subagents" / "a.jsonl").write_text("{}\n")
     (tmp_path / "secret.txt").write_text("no")
     fake = FakeAgent(base)
-    monkeypatch.setattr(agentclis, "AGENTS", [*agentclis.AGENTS, fake])
+    monkeypatch.setattr(harnesses, "AGENTS", [*harnesses.AGENTS, fake])
     return fake
 
 
@@ -106,9 +106,9 @@ def test_a_transcript_the_tool_deleted_comes_from_the_archive(
 def test_a_codex_rollout_is_found_by_name_once_compressed_or_moved(
     tmp_path, monkeypatch
 ):
-    from agentop.agentclis.codex import CodexAgentCli
+    from agentop.harnesses.codex import CodexHarness
 
-    codex = CodexAgentCli()
+    codex = CodexHarness()
     monkeypatch.setattr(
         codex,
         "_thread_by_id",
@@ -273,7 +273,7 @@ def test_long_files_end_on_a_whole_line(tmp_path):
 
 @pytest.fixture
 def claude_client(tmp_path, monkeypatch):
-    from agentop.agentclis import claude as claude_mod
+    from agentop.harnesses import claude as claude_mod
 
     projects = tmp_path / ".claude" / "projects"
     (projects / "-work").mkdir(parents=True)
@@ -314,8 +314,8 @@ def claude_client(tmp_path, monkeypatch):
         + "\n"
     )
     (projects / "-work" / "notes.txt").write_text("not a transcript")
-    claude = claude_mod.ClaudeAgentCli(home=tmp_path)
-    monkeypatch.setattr(agentclis, "AGENTS", [claude if a.name == "claude" else a for a in agentclis.AGENTS])
+    claude = claude_mod.ClaudeHarness(home=tmp_path)
+    monkeypatch.setattr(harnesses, "AGENTS", [claude if a.name == "claude" else a for a in harnesses.AGENTS])
     root = tmp_path / "plugins"
     shutil.copytree(DEFAULT_ROOT / "viewer", root / "viewer")
     shutil.copytree(DEFAULT_ROOT / "files", root / "files")
@@ -383,9 +383,9 @@ def test_claudes_memory_folder_is_listed_and_read(claude_client, tmp_path):
 
 
 def test_claudes_memory_folder_before_the_first_log_is_in_the_one_named_after_cwd(tmp_path):
-    from agentop.agentclis.claude import ClaudeAgentCli
+    from agentop.harnesses.claude import ClaudeHarness
 
-    claude = ClaudeAgentCli(home=tmp_path)
+    claude = ClaudeHarness(home=tmp_path)
     project = tmp_path / ".claude" / "projects" / "-home-me-my-app-v1-2"
     project.mkdir(parents=True)
     assert claude.memory_folder(None, "/home/me/my_app.v1.2") is None

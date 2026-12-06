@@ -1,7 +1,7 @@
 """The messages table: what the user typed and what the agent wrote back, from the archive.
 
 See docs/0_12_03_memory.md, section 3. What counts as a message is the
-tool's call (`AgentCli.conversation_reader`), the same as the File viewer's.
+tool's call (`Harness.conversation_reader`), the same as the File viewer's.
 
 The table is derived. Deleting messages.sqlite and indexing again rebuilds it
 from the archive. Each archived file is read from where the last run stopped,
@@ -21,7 +21,7 @@ from pathlib import Path
 import zstandard
 
 from agentop.core import conversation
-from agentop.agentclis import get_agent
+from agentop.harnesses import get_agent
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS messages (

@@ -210,9 +210,9 @@ class PluginAPI:
         return decorate
 
     async def installed_tools(self) -> list[str]:
-        from agentop import agentclis
+        from agentop import harnesses
 
-        return [t.name for t in await asyncio.to_thread(agentclis.installed, agentclis.AGENTS)]
+        return [t.name for t in await asyncio.to_thread(harnesses.installed, harnesses.AGENTS)]
 
     async def check_coordinator_tool(self, name: str, tool: str) -> None:
         """Raise projects.ProjectError unless `tool` can start the project's Coordinator; changes nothing."""
@@ -250,9 +250,9 @@ class PluginAPI:
 
     async def start_coordinator(self, name: str) -> dict | None:
         """Return a Projects Coordinator if running; other owners may start or resume one."""
-        from agentop import agentclis
+        from agentop import harnesses
 
-        tools = await asyncio.to_thread(agentclis.installed, agentclis.AGENTS)
+        tools = await asyncio.to_thread(harnesses.installed, harnesses.AGENTS)
         return await self._ensure_coordinator(name, [t.name for t in tools])
 
     async def _ensure_coordinator(self, name: str, available: list[str], **how) -> dict | None:

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import logging
 
-from agentop import agentclis, skills
-from agentop.agentclis import AgentCli
+from agentop import harnesses, skills
+from agentop.harnesses import Harness
 
 LOG = logging.getLogger(__name__)
 
@@ -14,14 +14,14 @@ class NoAgentTools(RuntimeError):
     pass
 
 
-def prepare() -> list[AgentCli]:
+def prepare() -> list[Harness]:
     """Return the installed tools, after installing or updating the skills for each.
 
     Raises NoAgentTools when none is installed: the service could start no session.
     """
-    tools = agentclis.installed()
+    tools = harnesses.installed()
     if not tools:
-        wanted = ", ".join(f"{a.name} ({a.binary})" for a in agentclis.AGENTS)
+        wanted = ", ".join(f"{a.name} ({a.binary})" for a in harnesses.AGENTS)
         raise NoAgentTools(f"No agent tool found on this host's PATH. Install at least one of: {wanted}.")
     LOG.info("Agent tools: %s", ", ".join(a.name for a in tools))
     for agent in tools:

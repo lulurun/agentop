@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from agentop import agentclis
-from agentop.agentclis.base import AgentCli
+from agentop import harnesses
+from agentop.harnesses.base import Harness
 from agentop.core.conversation import Message
 from agentop.plugin_manifest import read_manifest
 from agentop.plugins.input import reception
@@ -19,7 +19,7 @@ from tests.conftest import signed_in
 from tests.test_plugins import AUTH, TOKEN, QuietStream
 
 
-class RecordingAgent(AgentCli):
+class RecordingAgent(Harness):
     name = "recording"
 
     def __init__(self, calls):
@@ -57,7 +57,7 @@ def row(session_id, **fields):
 @pytest.fixture
 def calls(monkeypatch):
     calls = []
-    monkeypatch.setattr(agentclis, "AGENTS", [*agentclis.AGENTS, RecordingAgent(calls)])
+    monkeypatch.setattr(harnesses, "AGENTS", [*harnesses.AGENTS, RecordingAgent(calls)])
     monkeypatch.setattr(Session, "send_keys", staticmethod(lambda name, *keys: calls.append(("keys", name, *keys))))
     monkeypatch.setattr(Session, "leave_mode", staticmethod(lambda name: calls.append(("leave", name))))
     return calls
@@ -127,7 +127,7 @@ def test_claude_gets_a_bracketed_paste_so_line_breaks_stay_in_the_prompt(monkeyp
     monkeypatch.setattr(Session, "paste_text", staticmethod(lambda name, text: calls.append(("plain", text))))
     monkeypatch.setattr(Session, "paste_text_bracketed", staticmethod(lambda name, text: calls.append(("bracketed", text))))
     monkeypatch.setattr(Session, "enter", staticmethod(lambda name: calls.append(("enter", name))))
-    agentclis.get_agent("claude").send_text("t", "line one\nline two")
+    harnesses.get_agent("claude").send_text("t", "line one\nline two")
     assert calls == [("bracketed", "line one\nline two"), ("enter", "t")]
 
 
