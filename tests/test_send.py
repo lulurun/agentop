@@ -120,12 +120,11 @@ def service(monkeypatch):
     from fastapi.testclient import TestClient
 
     from agentop.service.app import create_app
-    from agentop.service.config import Settings
-    from agentop.service.identity import Identity
+    from agentop.service.v3.common.instance import Config, Identity
     from tests.conftest import signed_in
     from tests.test_plugins import TOKEN, QuietStore
 
-    app = create_app(Settings(), Identity("service-token", "iid", "test"), QuietStore(), clients=signed_in(TOKEN))
+    app = create_app(Config(), Identity("service-token", "iid", "test"), QuietStore(), clients=signed_in(TOKEN))
     with TestClient(app) as client:
         yield client
 

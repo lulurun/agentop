@@ -160,15 +160,52 @@ def parse(answer: str) -> dict:
     }
 
 
-def model():
-    """The first installed tool that can answer a one-shot prompt, as Memory's summaries use."""
+def can_ask(agent) -> bool:
+    return agent.ask_cmd("") is not None and bool(agent.executable or shutil.which(agent.binary))
+
+
+def chosen(saved: dict | None) -> dict:
+    """The owner's choice, {"tool", "model"}; None in either means reception picks."""
+    found = (saved or {}).get("reception_model") or {}
+    return {"tool": found.get("tool"), "model": found.get("model")}
+
+
+def set_chosen(saved: dict | None, tool: str | None, model_name: str | None) -> dict:
+    """Saved data with the choice; raises ValueError for a tool that can't answer or a model it doesn't list."""
+    data = dict(saved or {})
+    if tool is None:
+        if model_name is not None:
+            raise ValueError("A model needs its tool")
+        data.pop("reception_model", None)
+        return data
+    agent = agentclis.get_agent(tool)
+    if agent is None:
+        raise ValueError(f"Unknown tool: {tool}")
+    if not can_ask(agent):
+        raise ValueError(f"{agent.name} isn't installed or can't answer a one-shot prompt")
+    if model_name is not None:
+        listed = agent.listed_models()
+        found = agent.find_model(model_name, listed)
+        if found is None:
+            raise ValueError(f"{agent.name} doesn't offer {model_name!r}")
+        model_name = found.id
+    data["reception_model"] = {"tool": agent.name, "model": model_name}
+    return data
+
+
+def model(saved: dict | None = None):
+    """(tool, model) reception asks: the owner's choice when it can answer, else the first installed tool that can, on its ask_model."""
+    choice = chosen(saved)
+    agent = agentclis.get_agent(choice["tool"] or "")
+    if agent is not None and can_ask(agent):
+        return agent, choice["model"]
     for agent in agentclis.AGENTS:
-        if agent.ask_cmd("") is not None and (agent.executable or shutil.which(agent.binary)):
-            return agent
-    return None
+        if can_ask(agent):
+            return agent, None
+    return None, None
 
 
-def check(row: dict, text: str, work_dir: Path, ask=None) -> dict:
+def check(row: dict, text: str, work_dir: Path, ask=None, saved: dict | None = None) -> dict:
     """The verdict on one prompt: `pass` (no model was asked, and why), `keep` or `clear`, with the reason."""
     started = time.monotonic()
     result = {"id": uuid.uuid4().hex[:12], "verdict": "pass", "reason": "", "by": None}
@@ -187,13 +224,13 @@ def check(row: dict, text: str, work_dir: Path, ask=None) -> dict:
         state = state_excerpt(projects.folder(row["project"]))
     prompt = build_prompt(row, conversation, state, text)
     if ask is None:
-        agent = model()
+        agent, model_id = model(saved)
         if agent is None:
             return {**result, "reason": "no tool can answer a one-shot prompt"}
-        result["by"] = " ".join(filter(None, [agent.name, agent.ask_model]))
+        result["by"] = " ".join(filter(None, [agent.name, model_id or agent.ask_model]))
 
         def ask(prompt: str, system: str) -> str:
-            return agent.ask(prompt, system, work_dir, timeout=TIMEOUT)
+            return agent.ask(prompt, system, work_dir, timeout=TIMEOUT, model=model_id)
 
     try:
         answer = parse(ask(prompt, SYSTEM))

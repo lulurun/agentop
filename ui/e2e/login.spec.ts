@@ -18,11 +18,11 @@ async function withEmailCode(enabled = true) {
   smtp = s.track(spawn(PYTHON, [resolve("../tests/fake_smtp.py"), String(port), mails], { stdio: ["ignore", "pipe", "ignore"] }));
   await new Promise((ready) => smtp!.stdout!.once("data", ready));
   const home = join(s.root, "state");
-  mkdirSync(join(home, "plugins", "email-code"), { recursive: true });
+  mkdirSync(join(home, "plugins", "email_code"), { recursive: true });
   mkdirSync(join(home, "state"), { recursive: true });
-  writeFileSync(join(home, "state", "plugins.json"), JSON.stringify({ "email-code": { enabled } }));
+  writeFileSync(join(home, "state", "plugins.json"), JSON.stringify({ email_code: { enabled } }));
   writeFileSync(
-    join(home, "plugins", "email-code", "config.toml"),
+    join(home, "plugins", "email_code", "config.toml"),
     `to = "me@example.com"\nsmtp_host = "127.0.0.1"\nsmtp_port = ${port}\nsmtp_security = "none"\n`,
   );
   await s.start();

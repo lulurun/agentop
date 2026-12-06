@@ -2,15 +2,14 @@
 from fastapi.testclient import TestClient
 
 from agentop.service.api.context import Context
-from agentop.service.config import Settings
-from agentop.service.identity import Identity
+from agentop.service.v3.common.instance import Config, Identity, Instance
 from agentop.service.routes import create_v2_app
 from agentop.service.store import SessionStore
 from tests.conftest import signed_in
 
 
 def test_old_remote_routes_are_absent():
-    ctx = Context(Settings(), Identity("service", "iid", "test"), SessionStore(), clients=signed_in("test"))
+    ctx = Context(Instance(Config(), Identity("service", "iid", "test")), SessionStore(), clients=signed_in("test"))
     with TestClient(create_v2_app(ctx)) as client:
         headers = {"Authorization": "Bearer test"}
         for method, path in [

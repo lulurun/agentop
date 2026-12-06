@@ -373,10 +373,13 @@ def cmd_cli_models(args):
 
 
 def cmd_serve(args):
-    from agentop.service import app, config
+    from agentop.service import app
+    from agentop.service.v3.common.instance import Config
 
+    if args.v3:
+        from agentop.service import v3 as app
     app.serve(
-        config.load(
+        Config.load(
             host=args.host,
             port=args.port,
             name=args.name,
@@ -388,10 +391,11 @@ def cmd_serve(args):
 
 
 def cmd_service_token(args):
-    from agentop.service import auth, identity
+    from agentop.service.v3.common import auth
+    from agentop.service.v3.common.instance import Identity
 
     if args.rotate:
-        print(identity.rotate_token().token)
+        print(Identity.rotate_token().token)
         if args.revoke_clients:
             count = auth.ClientStore(auth.clients_path()).revoke_all()
             print(f"Rotated, and signed out {count} client(s). Each needs the new token to sign in again.", file=sys.stderr)
@@ -402,7 +406,7 @@ def cmd_service_token(args):
                 file=sys.stderr,
             )
     else:
-        print(identity.load_or_create().token)
+        print(Identity.load_or_create().token)
 
 
 def _ago(seconds):
@@ -419,7 +423,7 @@ def _ago(seconds):
 def cmd_service_clients(args):
     import time
 
-    from agentop.service import auth
+    from agentop.service.v3.common import auth
 
     store = auth.ClientStore(auth.clients_path())
     if args.revoke_all:
@@ -445,12 +449,12 @@ def cmd_service_clients(args):
 def cmd_open(args):
     import webbrowser
 
-    from agentop.service import config, identity
+    from agentop.service.v3.common.instance import Config, Identity
 
-    settings = config.load()
-    scheme = "https" if settings.tls else "http"
-    host = "127.0.0.1" if settings.host in ("0.0.0.0", "::") else settings.host
-    url = f"{scheme}://{host}:{settings.port}/#token={identity.load_or_create().token}"
+    config = Config.load()
+    scheme = "https" if config.tls else "http"
+    host = "127.0.0.1" if config.host in ("0.0.0.0", "::") else config.host
+    url = f"{scheme}://{host}:{config.port}/#token={Identity.load_or_create().token}"
     if not webbrowser.open(url):
         print(url)
 
@@ -459,7 +463,7 @@ def cmd_open(args):
 CLI_CLIENT_TTL_SECONDS = 60
 
 
-def _service_api(settings, method, path, body=None, timeout=10):
+def _service_api(config, method, path, body=None, timeout=10):
     """Ask the service on this machine. Returns None if it didn't answer, (503, …) if it stopped part way.
 
     The service token only adds a client, so the CLI adds a short-lived one
@@ -470,13 +474,13 @@ def _service_api(settings, method, path, body=None, timeout=10):
     import urllib.error
     import urllib.request
 
-    from agentop.service import identity
+    from agentop.service.v3.common.instance import Identity
 
-    scheme = "https" if settings.tls else "http"
-    host = "127.0.0.1" if settings.host in ("0.0.0.0", "::") else settings.host
-    base = f"{scheme}://{host}:{settings.port}/api/v2"
+    scheme = "https" if config.tls else "http"
+    host = "127.0.0.1" if config.host in ("0.0.0.0", "::") else config.host
+    base = f"{scheme}://{host}:{config.port}/api/v2"
     # Its own certificate may be self-signed, and this is the service on this machine.
-    context = ssl._create_unverified_context() if settings.tls else None
+    context = ssl._create_unverified_context() if config.tls else None
 
     def call(method, path, token, body=None):
         data = None if body is None else json.dumps(body).encode()
@@ -498,7 +502,7 @@ def _service_api(settings, method, path, body=None, timeout=10):
     added = call(
         "POST",
         "/auth/clients",
-        identity.load_or_create().token,
+        Identity.load_or_create().token,
         {"name": "agentop CLI", "ttl_seconds": CLI_CLIENT_TTL_SECONDS},
     )
     if added is None or added[0] >= 400:
@@ -511,9 +515,9 @@ _MANAGERS = {"systemd": "Run by its systemd unit.", "self": "Started with agento
 _NOT_ANSWERING = "Start it with agentop serve, or with the system service that runs it."
 
 
-def _admin(settings, method, path):
+def _admin(config, method, path):
     """Ask the running service. Exits with an error if it doesn't answer or refuses."""
-    answer = _service_api(settings, method, path)
+    answer = _service_api(config, method, path)
     if answer is None:
         print(f"Error: nothing is answering. {_NOT_ANSWERING}", file=sys.stderr)
         sys.exit(1)
@@ -525,39 +529,40 @@ def _admin(settings, method, path):
 
 
 def cmd_service_status(args):
-    from agentop.service import config
+    from agentop.service.v3.common.instance import Config
 
-    settings = config.load()
-    answer = _service_api(settings, "GET", "/service")
+    config = Config.load()
+    answer = _service_api(config, "GET", "/service")
     if answer is None:
-        print(f"Nothing is answering on {settings.host}:{settings.port}. {_NOT_ANSWERING}")
+        print(f"Nothing is answering on {config.host}:{config.port}. {_NOT_ANSWERING}")
         return
     status, info = answer
     if status >= 400:
-        print(f"Something answered on {settings.host}:{settings.port}, but refused: {info.get('detail', status)}")
+        print(f"Something answered on {config.host}:{config.port}, but refused: {info.get('detail', status)}")
         return
     # The package version is stale in a checkout (an editable install keeps the one it was installed at).
     commit = info.get("commit")
     version = f"{info.get('ref') or info['version']} ({commit})" if commit else info["version"]
-    print(f"{info['name']}: running on {settings.host}:{settings.port}, version {version}")
+    print(f"{info['name']}: running on {config.host}:{config.port}, version {version}")
     print(_MANAGERS.get(info["manager"], "It can't stop, restart, or update itself."))
 
 
 def cmd_service_control(args):
-    from agentop.service import config
+    from agentop.service.v3.common.instance import Config
 
     # The service knows who runs it, systemd or agentop serve, and acts on itself.
-    _admin(config.load(), "POST", f"/admin/{args.service_command}")
+    _admin(Config.load(), "POST", f"/admin/{args.service_command}")
 
 
 def cmd_service_update(args):
     import time
 
-    from agentop.service import config, update
+    from agentop.service import update
+    from agentop.service.v3.common.instance import Config
 
     # The service starts it, since only the service knows how to restart itself.
     previous = update.read_status()
-    _admin(config.load(), "POST", "/admin/update")
+    _admin(Config.load(), "POST", "/admin/update")
 
     shown = None
     while True:
@@ -578,13 +583,13 @@ def cmd_service_update(args):
 
 
 def cmd_service_connect_info(args):
-    from agentop.service import config, identity
+    from agentop.service.v3.common.instance import Config, Identity
 
-    settings = config.load()
-    scheme = "https" if settings.tls else "http"
-    address = args.url.rstrip("/") if args.url else f"{scheme}://{args.host or settings.host}:{settings.port}"
+    config = Config.load()
+    scheme = "https" if config.tls else "http"
+    address = args.url.rstrip("/") if args.url else f"{scheme}://{args.host or config.host}:{config.port}"
     # The token is in the fragment, which a browser never sends to a server.
-    print(f"{address}#token={identity.load_or_create().token}")
+    print(f"{address}#token={Identity.load_or_create().token}")
 
 
 # ---------------------------------------------------------------------------
@@ -785,6 +790,8 @@ def main():
         choices=["main", "release"],
         help="What Update follows: the main branch (default), or the newest vX.Y.Z release tag",
     )
+    p_serve.add_argument("--v3", action="store_true",
+                         help="Run the /api/v3 service alone, without /api/v2 (in development: the current app needs /api/v2)")
 
     # open
     sub.add_parser("open", help="Open the web app in a browser, signed in")
@@ -805,12 +812,6 @@ def main():
     p_connect = service_sub.add_parser("connect-info", help="Print a string to paste into Add Service in the app")
     p_connect.add_argument("--host", help="Address other machines use to reach this service")
     p_connect.add_argument("--url", help="Full address when behind a proxy, e.g. http://203.0.113.9:7700/agentop")
-
-    p_call = sub.add_parser("client-call", help="Call a registered method in the exact attached client")
-    p_call.add_argument("method")
-    p_call.add_argument("--arguments", default="[]", help="JSON argument array")
-    p_call.add_argument("--service", help="Own source service loopback URL")
-    p_call.add_argument("--json", action="store_true")
 
     p_spec = sub.add_parser("spec", help="Run behavior specs from the source checkout")
     p_spec.add_argument("--target", metavar="TARGET", help="Run only core or one bundled plugin ID (default: all specs)")
@@ -865,11 +866,6 @@ def main():
             p_cli_models.print_help()
             sys.exit(0)
         cmd_cli_models(args)
-        return
-
-    if args.command == "client-call":
-        from agentop.client_call import command
-        command(args)
         return
 
     if args.command == "spec":

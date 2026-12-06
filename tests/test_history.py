@@ -6,8 +6,9 @@ import pytest
 from test_service_live import run_service
 
 from agentop.core import history, records as registry
-from agentop.service.config import Settings
-from agentop.service.store import SessionStore, agent_fields
+from agentop.service.v3.common.instance import Config
+from agentop.core.tracker import agent_fields
+from agentop.service.store import SessionStore
 
 DAY = 86400.0
 NOW = 1_800_000_000.0
@@ -104,10 +105,10 @@ def test_removing_an_agent_session_drops_all_its_records(tmp_path, monkeypatch):
 
 
 def test_history_window_setting(monkeypatch):
-    assert Settings().history_window_seconds == 30 * DAY
-    assert Settings(history_window="7d").history_window_seconds == 7 * DAY
+    assert Config().history_window_seconds == 30 * DAY
+    assert Config(history_window="7d").history_window_seconds == 7 * DAY
     with pytest.raises(ValueError):
-        _ = Settings(history_window="none").history_window_seconds
+        _ = Config(history_window="none").history_window_seconds
 
 
 # ---------------------------------------------------------------------- with the service
@@ -157,8 +158,8 @@ def test_resume_from_history_keeps_its_name_and_takes_it_out_of_history(fake_age
 
 def test_resuming_a_protected_conversation_keeps_its_input_policy_from_the_first_row(fake_agents, used, monkeypatch):
     published = []
-    publish = SessionStore._publish
-    monkeypatch.setattr(SessionStore, "_publish", lambda self, event: (published.append(event), publish(self, event))[1])
+    publish = SessionStore.publish
+    monkeypatch.setattr(SessionStore, "publish", lambda self, event: (published.append(event), publish(self, event))[1])
     ended = time.time() - 3000
     notice = {"human_input_notice": "For new requests, please talk to Paxton."}
     for agent_id in ("W", "F", "P", "O"):

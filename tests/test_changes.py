@@ -11,9 +11,8 @@ from fastapi.testclient import TestClient
 from agentop import files
 from agentop.plugins.changes import repos
 from agentop.service.app import create_app
-from agentop.service.config import Settings
-from agentop.service.identity import Identity
-from agentop.service.plugins import DEFAULT_ROOT, PluginHost
+from agentop.service.v3.common.instance import Config, Identity
+from agentop.service.v3.common.plugins import DEFAULT_ROOT, PluginHost
 from tests.conftest import signed_in
 from tests.test_plugins import AUTH, TOKEN, QuietStore
 
@@ -186,7 +185,7 @@ def client(tmp_path, project):
         shutil.copytree(DEFAULT_ROOT / plugin, root / plugin)
     store = QuietStore()
     host = PluginHost(store, roots=[root], data_dir=tmp_path / "home")
-    app = create_app(Settings(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
+    app = create_app(Config(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
     with TestClient(app) as test_client:
         store.set_rows(
             {
@@ -230,7 +229,7 @@ def test_the_viewer_diffs_a_file_in_a_nested_repository(client):
 
 def test_a_project_folder_work_dir_hides_its_records(tmp_path, monkeypatch):
     from agentop.core import Projects
-    from agentop.service.plugins import PluginAPI
+    from agentop.service.v3.common.plugins import PluginAPI
 
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path / "home"))
     folder = Projects.create("alpha", owner="projects").dir

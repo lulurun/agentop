@@ -7,9 +7,8 @@ from fastapi.testclient import TestClient
 
 from agentop.core import Projects
 from agentop.service.app import create_app
-from agentop.service.config import Settings
-from agentop.service.identity import Identity
-from agentop.service.plugins import PluginHost
+from agentop.service.v3.common.instance import Config, Identity
+from agentop.service.v3.common.plugins import PluginHost
 from tests.conftest import signed_in
 from tests.test_plugins import AUTH, TOKEN, QuietStore
 from tests.test_projects import wait_for_screen
@@ -20,7 +19,7 @@ from tests.test_track import ag
 def api(tmp_path, fake_agents):
     store = QuietStore()
     host = PluginHost(store, roots=[], data_dir=tmp_path / "plugin-data")
-    app = create_app(Settings(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
+    app = create_app(Config(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
     with TestClient(app) as client:
         yield lambda method, path, **kw: client.request(method, f"/api/v2/core{path}", headers=AUTH, **kw)
 

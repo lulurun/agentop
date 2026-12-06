@@ -1,4 +1,3 @@
-import { ClientRuntime } from "./clientCalls";
 import { createTerminalInput } from "./terminal/input";
 import { InputError, reconcileTerminals } from "./terminal/transport";
 import { useMemo } from "react";
@@ -1708,13 +1707,6 @@ export const agentop = createAgentop(
   pluginExports,
 );
 
-const clientRuntime = new ClientRuntime(agentop, () => {
-  const state = useApp.getState();
-  const sessionId = selectedId(state);
-  if (!sessionId) throw new Error("Select a source session first");
-  return { source: { hostId: state.activeId, sessionId }, client: activeClient(state) };
-}, (context, destination) => useApp.getState().pinRequest(context.source, destination, context.client).assertCurrent, pluginExports);
-
 const registeredViews = new Map<string, { view: ConnectionView; dispose: (() => void)[] }>();
 
 export function refreshSessionRegistry(force = true): void {
@@ -1723,7 +1715,6 @@ export function refreshSessionRegistry(force = true): void {
     if (!connectionViews.has(hostId)) {
       previous.dispose.forEach((dispose) => dispose());
       registeredViews.delete(hostId);
-      clientRuntime.forget(hostId);
       tmuxSessions.reconcile(hostId, { state: "disconnected", items: [], updatedAt: null });
     }
   }
@@ -1734,10 +1725,9 @@ export function refreshSessionRegistry(force = true): void {
     const dispose: (() => void)[] = [];
     const snapshot = agentop.getSessions(hostId);
     const client = clients.get(hostId);
-    if (client) {
-      clientRuntime.sync(hostId, client, view.plugins, snapshot.state === "ready");
-      if (snapshot.state === "ready" || snapshot.state === "disconnected") reconcileTerminals(client, new Set(Object.values(view.sessions).filter((session) => session.attachable).map((session) => session.id)), new Map(Object.values(view.sessions).map((session) => [session.id, session.created_at])));
-    } else clientRuntime.forget(hostId);
+    if (client && (snapshot.state === "ready" || snapshot.state === "disconnected")) {
+      reconcileTerminals(client, new Set(Object.values(view.sessions).filter((session) => session.attachable).map((session) => session.id)), new Map(Object.values(view.sessions).map((session) => [session.id, session.created_at])));
+    }
     tmuxSessions.reconcile(hostId, snapshot, new Map(Object.values(view.sessions).map((session) => [session.id, session.created_at])));
     if (snapshot.state !== "disconnected") {
       for (const session of Object.values(view.sessions)) {

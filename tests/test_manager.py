@@ -65,12 +65,11 @@ def api(monkeypatch):
     """/api/v2 with its token check out of the way."""
     from pathlib import Path
 
-    from agentop.service.config import Settings
-    from agentop.service.identity import Identity
+    from agentop.service.v3.common.instance import Config, Identity, Instance
 
     monkeypatch.setattr(admin, "LIFECYCLE_DELAY_SECONDS", 0)
     ident = Identity(token="t", instance_id="i", name="box")
-    ctx = routes.Context(Settings(), ident, SimpleNamespace(), clients=signed_in("t"))
+    ctx = routes.Context(Instance(Config(), ident), SimpleNamespace(), clients=signed_in("t"))
     client = TestClient(routes.create_v2_app(ctx), headers={"Authorization": "Bearer t"})
     assert Path(routes.REPO_ROOT).exists()
     return client
@@ -165,7 +164,7 @@ def test_available_from_releases_names_the_newest_tag_and_never_goes_back(tmp_pa
 
 
 def test_update_from_must_be_main_or_release():
-    from agentop.service.config import Settings
+    from agentop.service.v3.common.instance import Config
 
     with pytest.raises(ValueError, match="update_from"):
-        Settings(update_from="nightly")
+        Config(update_from="nightly")

@@ -1,9 +1,6 @@
-"""SessionStore: the service's live view of sessions.
+"""v2's SessionStore: v3's SessionStream, plus the session actions /api/v2 still takes from it.
 
-tmux says what exists, agentop.core.live what runs in it, and the registry says
-what agentop knows about it. The store merges those on a tick and publishes the
-differences. It also runs starts: the request returns at once, and the session
-moves from `starting` to `running` or `failed` in the background.
+Its starts run in the background: the request returns at once, and the session moves from `starting` to `running` or `failed`.
 """
 
 from __future__ import annotations
@@ -16,33 +13,19 @@ import re
 import time
 from dataclasses import asdict
 
-import psutil
-
 from agentop import coordinator, ops, projects, starting
-from agentop import paths
-from agentop.core import feed as status_feed, records as registry
-from agentop.core import Sessions, StateInfo
-from agentop.core import events as core_events
-from agentop.core.monitor import Monitor
-from agentop.results import OpsError
+from agentop.core import records as registry
 from agentop.core.tmux import Session
+from agentop.results import OpsError
+
+from .v3.common.stream import SessionStream
 
 LOG = logging.getLogger(__name__)
 
-TICK_SECONDS = 2.0
 DEFAULT_MAX_ACTIVE = 20
-META_EVERY_TICKS = 5
-# About a minute.
-TIDY_EVERY_TICKS = 30
-PRUNE_EVERY_TICKS = 300
-
-META_KEYS = ("session_id", "ai_title", "token_usage", "bridge_url", "bridge_session_id", "remote_name", "claude_status")
-# Change on nearly every tick, so they are only published with metadata.
-_VOLATILE_KEYS = ("runtime_seconds", "memory_mb")
 
 _RESUME_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_./:-]*")
 _SLUG_INVALID = re.compile(r"[^A-Za-z0-9_-]+")
-_PID_SUFFIX = re.compile(r"-\d+$")
 
 
 class StoreError(Exception):
@@ -55,135 +38,6 @@ class StoreError(Exception):
 def _default_name(cwd: str) -> str:
     slug = _SLUG_INVALID.sub("-", os.path.basename(cwd.rstrip("/"))).strip("-_")
     return slug[:32].rstrip("-_") or "session"
-
-
-def _base_row(session_id: str, record: dict, tmux_sessions: dict[str, int]) -> dict:
-    attached = tmux_sessions.get(session_id)
-    return {
-        "id": session_id,
-        "display_name": record.get("display_name") or _PID_SUFFIX.sub("", session_id),
-        "description": record.get("description") or "",
-        "tool": record.get("tool"),
-        "status": "exited",
-        "step": None,
-        "error": None,
-        "managed": bool(record.get("managed") or record.get("status")),
-        "project": record.get("project"),
-        "readonly": bool(record.get("readonly")),
-        "human_input": record.get("human_input", "normal"),
-        "human_input_notice": record.get("human_input_notice", ""),
-        "counted": record.get("counted", True) is not False,
-        "attachable": attached is not None,
-        "cwd": record.get("work_dir") or "",
-        "created_at": record.get("created_at"),
-        "pid": None,
-        "runtime_seconds": None,
-        "memory_mb": None,
-        "tmux": {"session": session_id, "clients": attached} if attached is not None else None,
-    }
-
-
-def merge_sessions(
-    scan: list[dict],
-    tmux_sessions: dict[str, int],
-    records: dict[str, dict],
-    starting: dict[str, dict],
-    meta: dict[str, dict],
-    now: float,
-) -> dict[str, dict]:
-    """Combine the three sources into rows keyed by session ID."""
-    rows: dict[str, dict] = {}
-
-    for s in scan:
-        session_id = s["name"]
-        record = records.get(session_id, {})
-        row = _base_row(session_id, record, tmux_sessions)
-        tmux_name = (s.get("tmux") or {}).get("session")
-        attached = tmux_sessions.get(tmux_name) if tmux_name else None
-        row.update(
-            {
-                "tool": s.get("tool") or row["tool"],
-                "status": "running",
-                "display_name": row["display_name"] if s.get("managed") else session_id,
-                "managed": bool(s.get("managed")),
-                "attachable": attached is not None,
-                "cwd": s.get("cwd") or row["cwd"],
-                "created_at": row["created_at"] or now - (s.get("runtime_seconds") or 0),
-                "pid": s.get("pid"),
-                "runtime_seconds": s.get("runtime_seconds"),
-                "memory_mb": s.get("memory_mb"),
-                "tmux": {"session": tmux_name, "clients": attached} if attached is not None else None,
-            }
-        )
-        rows[session_id] = row
-
-    for session_id, record in records.items():
-        if session_id in rows:
-            continue
-        alive = session_id in tmux_sessions
-        failed = record.get("status") == "failed"
-        if failed or (alive and (record.get("managed") or record.get("status"))):
-            row = _base_row(session_id, record, tmux_sessions)
-            if failed:
-                row.update(status="failed", error=record.get("error"))
-            rows[session_id] = row
-
-    for session_id, row in rows.items():
-        row.update(meta.get(session_id, {}))
-
-    for session_id, record in starting.items():
-        row = rows.get(session_id) or _base_row(session_id, record, tmux_sessions)
-        row.update(status="starting", step=record.get("step"), error=None)
-        rows[session_id] = row
-
-    return rows
-
-
-def _visible(row: dict) -> dict:
-    return {k: v for k, v in row.items() if k not in _VOLATILE_KEYS}
-
-
-def counts_as_active(row: dict) -> bool:
-    """Whether a row takes one of the max_active places: a session agentop started, still listed, that its plugin counts."""
-    return bool(row.get("managed")) and row.get("counted", True)
-
-
-def _process_started(pid: int) -> float | None:
-    try:
-        return psutil.Process(pid).create_time()
-    except (psutil.NoSuchProcess, psutil.AccessDenied):
-        return None
-
-
-def agent_fields(rows: dict[str, dict], records: dict[str, dict]) -> dict[str, dict]:
-    """What to add to each managed session's record so History can list and resume it once it ends.
-
-    The tool's own session ID when the listing has it; else the agent's pid and
-    start time, from which the tool's records give it later (history.resolve_agent_ids).
-    A record from before agentop kept the directory gets it from the running session.
-    """
-    updates = {}
-    for name, row in rows.items():
-        record = records.get(name)
-        if not record or not row.get("managed"):
-            continue
-        fields = {}
-        if row.get("session_id"):
-            fields["agent_session_id"] = row["session_id"]
-        if row.get("ai_title"):
-            fields["ai_title"] = row["ai_title"]
-        if row.get("tool") and not record.get("tool"):
-            fields["tool"] = row["tool"]
-        if row.get("cwd") and not record.get("work_dir"):
-            fields["work_dir"] = row["cwd"]
-        if row.get("pid") and row["pid"] != record.get("agent_pid"):
-            started = _process_started(row["pid"])
-            if started:
-                fields.update(agent_pid=row["pid"], agent_started=started)
-        changed = {k: v for k, v in fields.items() if record.get(k) != v}
-        if changed:
-            updates[name] = changed
-    return updates
 
 
 _STRICTNESS = {"guarded": 1, "locked": 2}
@@ -200,99 +54,16 @@ def _resumed_input_policy(tool: str, agent_session_id: str, project: str) -> dic
     return {"human_input": strictest["human_input"], "human_input_notice": strictest.get("human_input_notice", "")}
 
 
-def _status_changed(session_id: str, old, new) -> None:
-    core_events.emit("change", session_id, old=StateInfo.of(old) if old else None, new=StateInfo.of(new))
-
-
-class SessionStore:
-    def __init__(
-        self, tick_seconds: float = TICK_SECONDS, max_active: int = DEFAULT_MAX_ACTIVE
-    ):
-        self.tick_seconds = tick_seconds
+class SessionStore(SessionStream):
+    def __init__(self, tick_seconds: float | None = None, max_active: int = DEFAULT_MAX_ACTIVE):
+        super().__init__(tick_seconds)
         self.max_active = max_active
-        self.last_scan: list[dict] = []
-        self.last_updated = 0.0
-        self._sessions: dict[str, dict] = {}
-        self._starting: dict[str, dict] = {}
-        self._meta: dict[str, dict] = {}
-        self._subscribers: set[asyncio.Queue] = set()
-        # Held for a whole refresh, so a finished start can never be overwritten
-        # by a merge of data collected before it finished.
-        self._lock = asyncio.Lock()
-        self._tick_task: asyncio.Task | None = None
         self._start_tasks: set[asyncio.Task] = set()
-        self._ticks = 0
-        self._listeners: list = []
-        self.feed = status_feed.StatusFeed()
-        self.monitor = Monitor(self.feed, on_change=_status_changed)
-        self._feed_task: asyncio.Task | None = None
-
-    # ------------------------------------------------------------------ lifecycle
-
-    async def startup(self) -> None:
-        Sessions.use_feed(self.feed)
-        await self.refresh(with_meta=True)
-        await self._reconcile_interrupted_starts()
-        self._tick_task = asyncio.create_task(self._tick_loop())
-        self._feed_task = asyncio.create_task(self._serve_feed())
-
-    async def _serve_feed(self) -> None:
-        """Status for processes outside the service: the CLI's waits, dialogue runners."""
-        try:
-            await status_feed.serve(self.feed, status_feed.socket_path(paths.state_dir()))
-        except Exception:
-            LOG.exception("The status feed socket stopped")
-        finally:
-            self.feed.clear()
 
     async def shutdown(self) -> None:
-        if Sessions.uses_feed(self.feed):
-            Sessions.use_feed(None)
-        for task in (self._tick_task, self._feed_task):
-            if task:
-                task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
+        await super().shutdown()
         if self._start_tasks:
             await asyncio.gather(*self._start_tasks, return_exceptions=True)
-
-    async def _reconcile_interrupted_starts(self) -> None:
-        """A start cannot survive a restart: its record says `starting`, with nothing running it."""
-        records = (await asyncio.to_thread(registry.load))["sessions"]
-        interrupted = [k for k, v in records.items() if v.get("status") == "starting" and k not in self._starting]
-        for session_id in interrupted:
-            if self._sessions.get(session_id, {}).get("pid"):
-                fields = {"status": "running", "step": None}
-            else:
-                fields = {"status": "failed", "step": None, "error": "Interrupted by a service restart"}
-            await asyncio.to_thread(registry.upsert_session, session_id, fields)
-        if interrupted:
-            await self.refresh()
-
-    async def _tick_loop(self) -> None:
-        while True:
-            await asyncio.sleep(self.tick_seconds)
-            self._ticks += 1
-            try:
-                await self.refresh(with_meta=self._ticks % META_EVERY_TICKS == 0)
-            except Exception:
-                LOG.exception("Session refresh failed")
-            if self._ticks % TIDY_EVERY_TICKS == 0:
-                try:
-                    await self.close_idle()
-                except Exception:
-                    LOG.exception("Closing idle sessions failed")
-
-    async def close_idle(self) -> list[str]:
-        """Stop the default project's sessions idle for the start settings' idle_hours (docs/0_04_start.md 5)."""
-        hours = (await asyncio.to_thread(starting.settings))["idle_hours"]
-        if not hours:
-            return []
-        activity = await asyncio.to_thread(starting.last_activity)
-        closed = []
-        for row in starting.idle_to_close(self.list(), activity, hours):
-            if await self._tidy_away(row, f"idle for {hours:g}h"):
-                closed.append(row["id"])
-        return closed
 
     async def make_room(self) -> dict | None:
         """At the limit, stop the default session idle longest. Raises StoreError when none has been idle long enough."""
@@ -314,130 +85,12 @@ class SessionStore:
         await asyncio.to_thread(starting.record, {"event": "closed", "session": row["id"], "name": row.get("display_name"), "why": why})
         return True
 
-    # ------------------------------------------------------------------ reading
-
-    def list(self) -> list[dict]:
-        return list(copy.deepcopy(self._sessions).values())
-
-    def get(self, session_id: str) -> dict | None:
-        return copy.deepcopy(self._sessions.get(session_id))
-
     def active_count(self) -> int:
-        return sum(1 for row in self._sessions.values() if counts_as_active(row))
+        # A session agentop started, still listed, that its plugin counts.
+        return sum(1 for row in self._sessions.values() if row.get("managed") and row.get("counted", True))
 
     def at_limit(self) -> bool:
         return self.active_count() >= self.max_active
-
-    def tmux_session(self, session_id: str) -> str:
-        """Return the tmux session to attach to. A session not seen yet is assumed to be its own ID."""
-        row = self._sessions.get(session_id) or {}
-        return (row.get("tmux") or {}).get("session") or session_id
-
-    @staticmethod
-    def _collect(with_meta: bool):
-        tmux_sessions = Session.list_all()
-        records = registry.load()["sessions"]
-        scan = ops.get_sessions(with_meta=with_meta)
-        return tmux_sessions, records, scan
-
-    async def refresh(self, with_meta: bool = False) -> None:
-        async with self._lock:
-            await self._refresh_locked(with_meta)
-
-    async def _refresh_locked(self, with_meta: bool) -> None:
-        tmux_sessions, records, scan = await asyncio.to_thread(self._collect, with_meta)
-        if tmux_sessions is None:
-            LOG.warning("Could not list tmux sessions; keeping the last known state")
-            return
-
-        if with_meta:
-            # Merged, not replaced: an exited session keeps the ID it can be resumed with.
-            self._meta.update({s["name"]: {k: s[k] for k in META_KEYS if k in s} for s in scan})
-        self.last_scan = scan
-        self.last_updated = time.time()
-
-        rows = merge_sessions(scan, tmux_sessions, records, self._starting, self._meta, time.time())
-        self._meta = {k: v for k, v in self._meta.items() if k in rows}
-        if with_meta:
-            for name, fields in agent_fields(rows, records).items():
-                await asyncio.to_thread(registry.upsert_session, name, fields)
-        self._publish_changes(rows, include_volatile=with_meta)
-        old, self._sessions = self._sessions, rows
-        await asyncio.to_thread(self.monitor.tick, self.list())
-        self._notify_listeners(old, rows)
-
-        if self._ticks % PRUNE_EVERY_TICKS == 0:
-            await asyncio.to_thread(registry.mark_ended_and_prune, set(tmux_sessions))
-
-    # ------------------------------------------------------------------ events
-
-    def snapshot_event(self) -> dict:
-        return {"type": "snapshot", "sessions": self.list()}
-
-    def subscribe(self) -> asyncio.Queue:
-        """Return a queue of events, beginning with a full snapshot."""
-        queue: asyncio.Queue = asyncio.Queue(maxsize=256)
-        queue.put_nowait(self.snapshot_event())
-        self._subscribers.add(queue)
-        return queue
-
-    def unsubscribe(self, queue: asyncio.Queue) -> None:
-        self._subscribers.discard(queue)
-
-    def publish(self, event: dict) -> None:
-        """Send an event to every events socket."""
-        self._publish(event)
-
-    # Plugins hear about sessions through these, never through the events socket.
-
-    def add_listener(self, listener) -> None:
-        """Call `listener(event, payload)` on the event loop after each refresh. It must not block."""
-        self._listeners.append(listener)
-
-    def remove_listener(self, listener) -> None:
-        if listener in self._listeners:
-            self._listeners.remove(listener)
-
-    def _notify_listeners(self, old: dict[str, dict], rows: dict[str, dict]) -> None:
-        if not self._listeners:
-            return
-        events = []
-        for session_id in old.keys() - rows.keys():
-            events.append(("session.closed", copy.deepcopy(old[session_id])))
-            if old[session_id].get("status") == "running":
-                core_events.emit("stop", session_id, row=copy.deepcopy(old[session_id]))
-        for session_id, row in rows.items():
-            was = (old.get(session_id) or {}).get("status")
-            if row["status"] == "running" and was != "running":
-                events.append(("session.started", copy.deepcopy(row)))
-            elif row["status"] == "exited" and was == "running":
-                events.append(("session.exited", copy.deepcopy(row)))
-        events.append(("scan", self.list()))
-        for listener in list(self._listeners):
-            for event, payload in events:
-                try:
-                    listener(event, payload)
-                except Exception:
-                    LOG.exception("Session listener failed")
-
-    def _publish(self, event: dict) -> None:
-        for queue in self._subscribers:
-            try:
-                queue.put_nowait(event)
-            except asyncio.QueueFull:
-                # A client this far behind is better served by starting over.
-                while not queue.empty():
-                    queue.get_nowait()
-                queue.put_nowait(self.snapshot_event())
-
-    def _publish_changes(self, rows: dict[str, dict], include_volatile: bool) -> None:
-        for session_id in self._sessions.keys() - rows.keys():
-            self._publish({"type": "session.removed", "id": session_id})
-        for session_id, row in rows.items():
-            old = self._sessions.get(session_id)
-            compare = (lambda r: r) if include_volatile else _visible
-            if old is None or compare(old) != compare(row):
-                self._publish({"type": "session.upserted", "session": copy.deepcopy(row)})
 
     # ------------------------------------------------------------------ actions
 
@@ -523,9 +176,8 @@ class SessionStore:
             # In the first record, so no row of a resumed protected conversation is ever published unlocked.
             record.update(await asyncio.to_thread(_resumed_input_policy, tool, resume_id, project))
         await asyncio.to_thread(registry.upsert_session, session_id, record)
-        async with self._lock:
-            self._starting[session_id] = record
-            await self._refresh_locked(with_meta=False)
+        self.tracker.begin_start(session_id, record)
+        await self.refresh()
 
         task = asyncio.create_task(self._run_start(session_id, tool, cwd, short_name, resume_id, display_name, prompt, model))
         self._start_tasks.add(task)
@@ -533,13 +185,10 @@ class SessionStore:
         return self.get(session_id)
 
     def _set_step(self, session_id: str, step: str) -> None:
-        record = self._starting.get(session_id)
-        row = self._sessions.get(session_id)
-        if record is None or row is None:
-            return
-        record["step"] = step
-        row["step"] = step
-        self._publish({"type": "session.upserted", "session": copy.deepcopy(row)})
+        row = self.tracker.set_step(session_id, step)
+        if row is not None and session_id in self._sessions:
+            self._sessions[session_id] = row
+            self.publish({"type": "session.upserted", "session": copy.deepcopy(row)})
 
     async def _run_start(
         self,
@@ -560,11 +209,11 @@ class SessionStore:
         try:
             if resume_id is None:
                 await asyncio.to_thread(
-                    ops.start, tool, cwd, short_name, {"model": model} if model else None, session_id, on_progress, self._starting[session_id]["project"]
+                    ops.start, tool, cwd, short_name, {"model": model} if model else None, session_id, on_progress, self.tracker.starting_project(session_id)
                 )
             else:
                 await asyncio.to_thread(
-                    ops.resume_session, tool, resume_id, cwd, short_name, session_id, on_progress, self._starting[session_id]["project"]
+                    ops.resume_session, tool, resume_id, cwd, short_name, session_id, on_progress, self.tracker.starting_project(session_id)
                 )
             error = None
         except OpsError as exc:
@@ -580,9 +229,8 @@ class SessionStore:
             await asyncio.to_thread(
                 registry.upsert_session, session_id, {"status": "failed", "step": None, "error": error}
             )
-        async with self._lock:
-            self._starting.pop(session_id, None)
-            await self._refresh_locked(with_meta=True)
+        self.tracker.end_start(session_id)
+        await self.refresh(with_meta=True)
         if prompt and not error:
             try:
                 await asyncio.to_thread(ops.first_prompt, session_id, prompt)
@@ -702,5 +350,3 @@ class SessionStore:
         await asyncio.to_thread(registry.upsert_session, session_id, fields)
         await self.refresh()
         return self.get(session_id)
-
-

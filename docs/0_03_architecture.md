@@ -1,6 +1,6 @@
 # Architecture
 
-The core frontend library and shared tmux-session registry are described in [Frontend SDK](0_03_01_frontend-sdk.md). The server Remote Bridge has been removed; its client-owned replacement composes the registry, shared terminal input and generic bound-client calls ([Remote Send](0_12_10_remote-send.md)).
+The core frontend library and shared tmux-session registry are described in [Frontend SDK](0_03_01_frontend-sdk.md).
 
 ## 1 Overview
 
@@ -68,9 +68,19 @@ src/agentop/
   plugin_cli.py          Plugin commands for the CLI
   service/               The service: app.py (assembly), routes.py (/api/v2 assembly), api/ (its handlers, one module per area), store.py (sessions),
                          plugins.py (the plugin loader), terminal.py, host.py, update.py, ...
-  service/webdist/       The built web app (ui/), served at / (not committed)
-  plugins/               attention/, changes/, dialogue/, email-code/, input/, memory/, projects/, viewer/: one folder per plugin
+    v3/                  The v3 service, all of it: app.py (FastAPI, lifespan, serve: `agentop serve --v3`), api.py (/api/v3),
+                         one folder per area as its paths are, each with its routes.py. It may copy /api/v2's code; its own Context;
+                         it uses the service's store, plugin host, client and ticket stores, config and manager, which app.py shares
+                         when it mounts /api/v3 beside /api/v2
+      common/            What the areas share: Context and its dependencies, models, the service's own facts, socket close codes
+      auth/              /auth, sign in with the service token; /auth/ticket, a socket's one-use ticket
+      core/              /core: the core operations, the CLI's; the sockets /core/events and /core/sessions/{id}/terminal (sockets.py, terminal.py)
+      plugin/            /plugin/list, /plugin/{id}/enable, /disable; a plugin's own /plugin/{id}/… is its plugins/{id}/routes.py
+      ops/               /ops/update, /ops/restart, /ops/stop, /ops/signout
+      conn/              /conn/health (no token), /conn/info, /conn/cli_models, /conn/default_cli_models
+  plugins/               attention/, changes/, dialogue/, email_code/, files/, input/, memory/, projects/, viewer/, ...: one folder per plugin
 ui/                      The app: React and TypeScript, built by Vite; ui/src/plugins/ holds plugin UIs
+webdist/                 The built app (ui/, by scripts/build-ui.sh), served at / (not committed)
 desktop/                 The Tauri desktop app: runs this computer's service, shows its UI
 scripts/                 Build and release: build-ui.sh, build-app.sh, release.sh
 .github/workflows/       desktop.yml (vX.0.0 tags: builds and publishes agentop-desktop)
@@ -89,7 +99,7 @@ scripts/                 Build and release: build-ui.sh, build-app.sh, release.s
 
 ### Core and plugins
 
-Everything described here is the **core**: always loaded, never switched off. New service-side features are **plugins**, one folder each under `src/agentop/plugins/` (UI under `ui/src/plugins/`), loaded by the core plugin loader, `service/plugins.py` (`PluginHost`), which lists them at `/api/v2/plugins` and enables or disables them. A plugin can also add `agentop` commands, from a `cli.py` the CLI loads itself (`plugin_cli.py`), without the service; what both read from a plugin's `plugin.toml` is in `plugin_manifest.py`. A missing, failing, or disabled plugin hides its own feature; Whether a session is idle is the core's: the service runs its monitor whether or not any plugin is on. Plugins hear about sessions through `SessionStore.add_listener`, which turns each refresh into `session.started`, `session.exited`, `session.closed`, and `scan` events. How plugins work is in [0_12_00_plugins.md](0_12_00_plugins.md). Dialogues (section 5 below) are a plugin, in `src/agentop/plugins/dialogue/`.
+Everything described here is the **core**: always loaded, never switched off. New service-side features are **plugins**, one folder each under `src/agentop/plugins/` (UI under `ui/src/plugins/`), loaded by the core plugin loader, `service/v3/common/plugins.py` (`PluginHost`), which lists them at `/api/v2/plugins` and enables or disables them. A plugin can also add `agentop` commands, from a `cli.py` the CLI loads itself (`plugin_cli.py`), without the service; what both read from a plugin's `plugin.toml` is in `plugin_manifest.py`. A missing, failing, or disabled plugin hides its own feature; Whether a session is idle is the core's: the service runs its monitor whether or not any plugin is on. Plugins hear about sessions through `SessionStore.add_listener`, which turns each refresh into `session.started`, `session.exited`, `session.closed`, and `scan` events. How plugins work is in [0_12_00_plugins.md](0_12_00_plugins.md). Dialogues (section 5 below) are a plugin, in `src/agentop/plugins/dialogue/`.
 
 ## 2 Agent layer
 
@@ -204,7 +214,7 @@ The orchestrator is its own process, not part of the service. It survives servic
 
 ## 6 Web layer
 
-`service/app.py` assembles the service: the `/api/v2` API (`service/routes.py`, with a router per area in `service/api/`: clients, admin, sessions, history, projects, sockets; each handler gets the `Context` as a FastAPI dependency), plugin routes under `/api/v2/plugins/<id>/`, and the built app (`service/webdist/`) at `/`. Requests to `/app/...`, where the app was until 2026-11-14, are redirected there with a relative address, so it also works behind a proxy's path prefix. Every `/api/v2` route except `/health` needs a client's token; the service token only signs a client in, at `POST /auth/clients` (`service/auth.py`, [0_06_security.md 1](0_06_security.md#1-rules)). `service/store.py` keeps the session list, refreshed by a background scan, and pushes changes over the events WebSocket. The terminal is a `tmux attach-session` bridged over a WebSocket PTY (`service/terminal.py`). With `readonly=true`, or for a `readonly` session, it attaches with `-f read-only,ignore-size`, drops what the client sends, and takes the window's size, which it tells the client in a `{"type": "size"}` frame; the terminal then scales its font to show the whole window.
+`service/app.py` assembles the service: the `/api/v2` API (`service/routes.py`, with a router per area in `service/api/`: clients, admin, sessions, history, projects, sockets; each handler gets the `Context` as a FastAPI dependency), plugin routes under `/api/v2/plugins/<id>/`, and the built app (`webdist/` at the repository's root) at `/`. Requests to `/app/...`, where the app was until 2026-11-14, are redirected there with a relative address, so it also works behind a proxy's path prefix. Every `/api/v2` route except `/health` needs a client's token; the service token only signs a client in, at `POST /auth/clients` (`service/v3/common/auth.py`, [0_06_security.md 1](0_06_security.md#1-rules)). `service/v3/common/instance.py` is the service instance: its `Config` (`config.toml`), its `Identity` (`service.json`: name, instance ID and service token) and the `Instance` holding both with what it knows about itself (version, start commit, tools); both APIs' `Context` holds that one `Instance`. The core's `SessionTracker` keeps the session list, refreshed by a background scan, and publishes changes as core events; `service/v3/common/stream.py` (`SessionStream`) pushes them over the events WebSocket and to plugins, and v2's `service/store.py` adds its actions on top ([0_00_design.md 4.3](0_00_design.md#43-sessiontracker-and-sessionstream)). The terminal is a `tmux attach-session` bridged over a WebSocket PTY (`service/terminal.py`). With `readonly=true`, or for a `readonly` session, it attaches with `-f read-only,ignore-size`, drops what the client sends, and takes the window's size, which it tells the client in a `{"type": "size"}` frame; the terminal then scales its font to show the whole window.
 
 ## 7 UI layer
 

@@ -9,16 +9,15 @@ from fastapi.testclient import TestClient
 
 from agentop import plugin_manifest
 from agentop.service.app import create_app
-from agentop.service.config import Settings
-from agentop.service.identity import Identity
-from agentop.service.plugins import PluginHost
+from agentop.service.v3.common.instance import Config, Identity
+from agentop.service.v3.common.plugins import PluginHost
 from tests.conftest import signed_in
 from tests.fake_smtp import FakeSmtp
 from tests.test_plugins import QuietStore
 
 TOKEN = "test-token"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
-BASE = "/api/v2/plugins/email-code"
+BASE = "/api/v2/plugins/email_code"
 
 
 @pytest.fixture
@@ -30,14 +29,14 @@ def smtp():
 @pytest.fixture
 def home(tmp_path, smtp):
     root = tmp_path / "plugins"
-    shutil.copytree(plugin_manifest.DEFAULT_ROOT / "email-code", root / "email-code")
+    shutil.copytree(plugin_manifest.DEFAULT_ROOT / "email_code", root / "email_code")
     data = tmp_path / "home"
-    config = data / "plugins" / "email-code" / "config.toml"
+    config = data / "plugins" / "email_code" / "config.toml"
     config.parent.mkdir(parents=True)
     config.write_text(f'to = "me@example.com"\nsmtp_host = "127.0.0.1"\nsmtp_port = {smtp.port}\nsmtp_security = "none"\n')
     os.chmod(config, 0o600)
     (data / "state").mkdir()
-    (data / "state" / "plugins.json").write_text('{"email-code": {"enabled": true}}')
+    (data / "state" / "plugins.json").write_text('{"email_code": {"enabled": true}}')
     return root, data, config
 
 
@@ -46,7 +45,7 @@ def client(home):
     root, data, _ = home
     store = QuietStore()
     host = PluginHost(store, roots=[root], data_dir=data)
-    app = create_app(Settings(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
+    app = create_app(Config(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
     with TestClient(app) as c:
         yield c
 
@@ -56,11 +55,11 @@ def code_in(mail) -> str:
 
 
 def test_it_is_a_login_method_once_enabled(client):
-    assert {"id": "email-code", "name": "Email code"} in client.get("/api/v2/auth/methods").json()
+    assert {"id": "email_code", "name": "Email code"} in client.get("/api/v2/auth/methods").json()
 
 
 def test_off_by_default(tmp_path):
-    manifest = plugin_manifest.read_manifest(plugin_manifest.DEFAULT_ROOT / "email-code")
+    manifest = plugin_manifest.read_manifest(plugin_manifest.DEFAULT_ROOT / "email_code")
     assert manifest.default_enabled is False and manifest.ui == ("login",)
 
 
@@ -119,7 +118,7 @@ def test_a_mail_that_cant_be_sent_says_so_without_details(client, home):
 
 
 def test_turned_off_it_is_no_way_in(client):
-    client.patch("/api/v2/plugins/email-code", json={"enabled": False}, headers=AUTH)
+    client.patch("/api/v2/plugins/email_code", json={"enabled": False}, headers=AUTH)
     assert client.post(f"{BASE}/send", json={}).status_code == 404
     assert [m["id"] for m in client.get("/api/v2/auth/methods").json()] == ["token"]
 
@@ -128,7 +127,7 @@ def _module(name):
     import importlib.util
     import sys
 
-    path = plugin_manifest.DEFAULT_ROOT / "email-code" / f"{name}.py"
+    path = plugin_manifest.DEFAULT_ROOT / "email_code" / f"{name}.py"
     spec = importlib.util.spec_from_file_location(f"email_code_{name}", path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module  # dataclasses look their module up
@@ -195,3 +194,12 @@ def test_settings_defaults(tmp_path):
     (tmp_path / "config.toml").write_text('to = "me@x"\nsmtp_host = "smtp.gmail.com"\nsmtp_port = 465\nsmtp_user = "u@gmail.com"\nsmtp_password = "p"')
     config = mail_mod.load(tmp_path)
     assert (config.security, config.sender) == ("ssl", "u@gmail.com")
+
+
+def test_v3_sends_a_code_and_signs_in_with_it(client, smtp):
+    sent = client.post("/api/v3/plugin/email_code/send", json={"name": "phone"})
+    assert sent.status_code == 200
+    code = code_in(smtp.mails[-1])
+    signed = client.post("/api/v3/plugin/email_code/auth", json={"request": sent.json()["request"], "code": code, "name": "phone"})
+    assert signed.status_code == 200
+    assert client.get("/api/v3/plugin/list", headers={"Authorization": f"Bearer {signed.json()['token']}"}).status_code == 200

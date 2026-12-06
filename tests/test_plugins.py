@@ -12,11 +12,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from agentop import plugin_manifest
-from agentop.service import plugins as plugin_mod
+from agentop.service.v3.common import plugins as plugin_mod
 from agentop.service.app import create_app
-from agentop.service.config import Settings
-from agentop.service.identity import Identity
-from agentop.service.plugins import PluginHost
+from agentop.service.v3.common.instance import Config, Identity
+from agentop.service.v3.common.plugins import PluginHost
 from agentop.service.store import SessionStore
 from tests.broken_plugins import BROKEN, FAILS_LATER, install, write_plugin
 from tests.conftest import signed_in
@@ -107,7 +106,7 @@ def env(tmp_path, monkeypatch):
         def client(self):
             store = QuietStore()
             host = PluginHost(store, roots=self.roots, data_dir=self.data)
-            app = create_app(Settings(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
+            app = create_app(Config(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
             client = TestClient(app)
             client.store, client.host = store, host
             return client
@@ -523,12 +522,12 @@ def register(api):
 
 def test_records_a_plugin_changes_while_registering_are_served_first(env, tmp_path, monkeypatch):
     from agentop.core import records as registry
-    from agentop.service import store as store_mod
+    from agentop.core import SessionTracker
 
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path / "agentop-home"))
     registry.upsert_session("guarded-1", {"project": "default", "managed": True, "status": "running", "display_name": "w"})
     scan = [{"name": "guarded-1", "tool": "claude", "pid": 1, "cwd": "/w", "managed": True, "tmux": {"session": "guarded-1"}}]
-    monkeypatch.setattr(store_mod.SessionStore, "_collect", staticmethod(lambda with_meta: ({"guarded-1": 0}, registry.load()["sessions"], scan)))
+    monkeypatch.setattr(SessionTracker, "_collect", staticmethod(lambda with_meta: ({"guarded-1": 0}, registry.load()["sessions"], scan)))
     write_plugin(env.root, "policy", POLICY)
 
     def served(client):
@@ -538,7 +537,7 @@ def test_records_a_plugin_changes_while_registering_are_served_first(env, tmp_pa
         # No tick runs during the test: only the startup and enable paths may publish.
         store = SessionStore(tick_seconds=3600)
         host = PluginHost(store, roots=env.roots, data_dir=env.data)
-        client = TestClient(create_app(Settings(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN)))
+        client = TestClient(create_app(Config(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN)))
         client.store = store
         return client
 

@@ -68,8 +68,8 @@ Each *read in code*; each rare, each small.
 | Where | What | Fix |
 |-------|------|-----|
 | `cli.py` (`service clients`, `token --revoke-clients`) | `clients.json` has no cross-process lock; a revoke during a renewal could drop one write | The same `flock` as `registry.py` |
-| `service/auth.py` | `ClientStore` changes `_clients` on threadpool threads (`require_client` is sync) without a lock: "dictionary changed size" for one request | A lock around `_clients` |
-| `service/store.py:368` | `at_limit()` is checked outside the lock, so two starts at once can go over `max_active_sessions` | Check and record under one lock |
+| `service/v3/common/auth.py` | `ClientStore` changes `_clients` on threadpool threads (`require_client` is sync) without a lock: "dictionary changed size" for one request | A lock around `_clients` |
+| `service/store.py` (v2) | `at_limit()` is checked outside the lock, so two starts at once can go over `max_active_sessions` | Check and record under one lock |
 | `agentclis/base.py:159` | `--model` goes into the shell command unquoted. Harmless today (only code sets it), injection if it ever came from a scenario or brief | `shlex.quote` |
 | `plugins/dialogue/model.py:82` | `meta.json` is written with `write_text` by the runner and the service; the Dialogues feature can read half a file | `jsonfile.write_json_atomic` |
 | `plugins/dialogue/model.py:144` | `DialogueMeta.load` falls back to the glob `*{id}`; a short id could match another dialogue | Require exactly one match |
@@ -81,7 +81,7 @@ Each *read in code*; each rare, each small.
 
 ### Plugins: say what isolation means
 
-*Read in code.* `register` and event handlers run under `wait_for(to_thread(...))`; a timeout leaves the thread running and holding a worker. `api.task` coroutines and async plugin routes run on the event loop, so a blocking call there stalls the whole service, though the `service/plugins.py` docstring says nothing a plugin does can block the loop for long. Re-import clears `sys.modules`, while a timed-out `register` thread keeps running against the old module.
+*Read in code.* `register` and event handlers run under `wait_for(to_thread(...))`; a timeout leaves the thread running and holding a worker. `api.task` coroutines and async plugin routes run on the event loop, so a blocking call there stalls the whole service, though the `service/v3/common/plugins.py` docstring says nothing a plugin does can block the loop for long. Re-import clears `sys.modules`, while a timed-out `register` thread keeps running against the old module.
 
 - Fix: call it "fault isolation" in the docstring and [0_12_00_plugins.md](0_12_00_plugins.md#what-registerapi-gets), or run plugin tasks off the loop.
 

@@ -1,0 +1,7 @@
+id = "files"
+name = "Files"
+version = "0.1.0"
+description = "Lists a session's or project's folders and reads its files: the working directory, the agent tool's memory folder, or a project's folder without its records."
+plugin_api = 1
+default_enabled = true
+ui = []

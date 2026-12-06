@@ -16,7 +16,7 @@ import sys
 import textwrap
 from pathlib import Path
 
-from agentop.service.plugins import REGISTER_TIMEOUT_SECONDS
+from agentop.service.v3.common.plugins import REGISTER_TIMEOUT_SECONDS
 
 
 def manifest(plugin_id, **overrides):

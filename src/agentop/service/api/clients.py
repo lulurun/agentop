@@ -8,7 +8,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Header, HTTPException
 
-from .. import auth
+from ..v3.common import auth
 from ..models import (
     AddClient,
     ClientInfo,

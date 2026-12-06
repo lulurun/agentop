@@ -35,7 +35,7 @@ LIFECYCLE_DELAY_SECONDS = 0.3
 router = APIRouter()
 
 
-WEB_INDEX = Path(__file__).resolve().parents[1] / "webdist" / "index.html"
+WEB_INDEX = REPO_ROOT / "webdist" / "index.html"
 _ENTRY = re.compile(r'src="[^"]*assets/([^"/]+\.js)"')
 
 

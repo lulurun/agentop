@@ -13,9 +13,8 @@ from fastapi.testclient import TestClient
 from agentop import projects
 from agentop.plugins.projects import progress, pursuit, track
 from agentop.service.app import create_app
-from agentop.service.config import Settings
-from agentop.service.identity import Identity
-from agentop.service.plugins import PluginHost
+from agentop.service.v3.common.instance import Config, Identity
+from agentop.service.v3.common.plugins import PluginHost
 from tests import test_track
 from tests.conftest import signed_in
 from tests.test_plugins import QuietStore
@@ -226,7 +225,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
     store = QuietStore()
     host = PluginHost(store, roots=[PLUGINS], data_dir=tmp_path / "plugin-data")
-    app = create_app(Settings(), Identity("service-token", "iid", "test"), store, host, clients=signed_in("test-token"))
+    app = create_app(Config(), Identity("service-token", "iid", "test"), store, host, clients=signed_in("test-token"))
     with TestClient(app) as test_client:
         yield test_client
 

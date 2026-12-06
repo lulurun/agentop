@@ -12,9 +12,8 @@ from agentop.core.conversation import Message
 from agentop.plugin_manifest import read_manifest
 from agentop.plugins.input import reception
 from agentop.service.app import create_app
-from agentop.service.config import Settings
-from agentop.service.identity import Identity
-from agentop.service.plugins import DEFAULT_ROOT, PluginHost
+from agentop.service.v3.common.instance import Config, Identity
+from agentop.service.v3.common.plugins import DEFAULT_ROOT, PluginHost
 from agentop.core.tmux import CapturePane, Session
 from tests.conftest import signed_in
 from tests.test_plugins import AUTH, TOKEN, QuietStore
@@ -70,7 +69,7 @@ def client(tmp_path, calls):
     shutil.copytree(DEFAULT_ROOT / "input", root / "input")
     store = QuietStore()
     host = PluginHost(store, roots=[root], data_dir=tmp_path / "home")
-    app = create_app(Settings(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
+    app = create_app(Config(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
     with TestClient(app) as test_client:
         assert test_client.patch("/api/v2/plugins/input", json={"enabled": True}, headers=AUTH).status_code == 200
         store.set_rows(

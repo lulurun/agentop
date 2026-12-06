@@ -29,7 +29,7 @@ jobs:
         if: runner.os == 'macOS'
         run: brew list tmux || brew install tmux
       - run: python -m pip install -e '.[dev]'
-      - run: python -m pytest tests/test_client_calls.py tests/test_client_call_native.py tests/test_client_remote_file.py tests/test_remote_retired.py tests/test_service_live.py tests/test_host.py -q -n 2
+      - run: python -m pytest tests/test_remote_retired.py tests/test_service_live.py tests/test_host.py -q -n 2
   browser:
     runs-on: ubuntu-latest
     steps:
@@ -52,7 +52,7 @@ jobs:
         working-directory: ui
       - run: npm test && npm run build -- --outDir /tmp/client-send-web
         working-directory: ui
-      - run: npm run e2e -- client-send.spec.ts app.spec.ts remote.spec.ts input.spec.ts --fully-parallel --workers 4
+      - run: npm run e2e -- app.spec.ts remote.spec.ts input.spec.ts --fully-parallel --workers 4
         working-directory: ui
         env:
           AGENTOP_E2E_WEB_DIR: /tmp/client-send-web

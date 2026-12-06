@@ -59,7 +59,7 @@ healthy() {
 }
 
 build_ui() { # only when ui/ differs between the two commits, and its packages only when the lockfile does
-    [[ -f src/agentop/service/webdist/index.html ]] && git diff --quiet "$OLD" "$NEW" -- ui && return 0
+    [[ -f webdist/index.html ]] && git diff --quiet "$OLD" "$NEW" -- ui && return 0
     cd ui || return 1
     { [[ -d node_modules ]] && git diff --quiet "$OLD" "$NEW" -- package-lock.json; } || npm ci --silent || return 1
     npm run -s build

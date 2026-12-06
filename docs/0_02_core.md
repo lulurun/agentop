@@ -85,7 +85,7 @@ Helpers beside ops that aren't about running agents (`starting.py`'s probe and r
 | The rest of `AgentCli`: models, `list_models`, `quota`, `ask`/`ask_cmd`, `archive_files`, `searchable`, `memory_folder`, `skills_dir`, `get_session_meta`, `get_saved_sessions` | `agentclis/` (`AgentCli` subclasses its tool's `Driver`) | `Sessions.driver(tool)` |
 | Policy: who may send to whom, read-only sessions, `max_active_sessions`, idle closing, finding a session by what a person typed | `agentop.ops` (section 6) | checks first, then calls the core |
 | One-shot `ask` (no tmux) | `oneshot.py` | not the core's |
-| The terminal WebSocket (`tmux attach-session`) | `service/terminal.py` | `Sessions.attach_argv(id, read_only=)` gives the command; typing from it takes `Sessions.typing(id)` |
+| The terminal WebSocket (`tmux attach-session`) | `service/terminal.py`, `service/v3/core/terminal.py` | `Sessions.attach_argv(id, read_only=)` gives the command; typing from it takes `Sessions.typing(id)` (`TypingBusy` when held); `in_tmux`, `window_size`, `refresh_client` and `browser_client_file` the rest. v3's uses only these; v2's still reaches into `core.tmux` |
 | Files and Changes: list a folder, find repositories under it, diff | `plugins/viewer`, `plugins/changes` | none: they take a folder and know nothing of sessions or projects (section 5.3) |
 | The Memory archive (copies of transcripts the tools delete) | `plugins/memory` | `Sessions.add_transcript_archive(roots)`; the core's transcript lookup falls back to it |
 | Attention ("waiting for you") | `plugins/attention` | a listener on `Sessions.on("change")` |
@@ -117,6 +117,11 @@ Sessions.on(event, handler) -> Unsubscribe
 Sessions.driver(tool) -> Driver
 Sessions.typing(id, *, wait=True, owner_input=False) -> ContextManager   # for code that types by hand (the terminal bridge)
 Sessions.attach_argv(id, *, read_only) -> list[str]
+Sessions.in_tmux(id) -> bool                                         # its tmux session is there now, before any scan sees it
+Sessions.window_size(id) -> (cols, rows) | None
+Sessions.refresh_client(client_tty)                                  # redraw a terminal's attached tmux client
+Sessions.browser_client_file(pid) -> Path                            # where a browser terminal's tmux client says which session it types into
+Sessions.tmux_version() -> str | None
 Sessions.add_transcript_archive(roots)                                # a plugin's copies of transcripts
 ```
 
@@ -591,7 +596,8 @@ Done on the `core-refactor` branch, a commit each, `tests/` at its baseline afte
 | 6, partly | `ops.send`, `ops.clear`, `ops.ask`, `ops.wait`, `ops.clear_and_send` go through `core.Agent`; `agentop send`, Projects' wakes and Relay call `ops.send` directly; `POST /sessions/{id}/clear` |
 | 7, partly | `api.work_dir_route` and `api.inside`; Changes and the diff view take a folder. The Dialogue's `Actor` is the plugin's, on `Sessions.state_info` |
 | Objects | The interface of sections 3 and 5: `Sessions` (`core/sessions.py`, was `core/api.py`'s functions) and `Projects` (`core/projects.py`, was `agentop/projects.py`); `Session` (was `Agent`), `PastSession`, `Project`, `SessionInfo`, `ProjectInfo`, `SessionState` (was `State`), `StateInfo` (was `Status`) and `ProjectState` in `core/models.py`. `core/driver.py` is the `Driver` interface and registry (was `core/drivers/base.py`); each CLI's driver is in `agentop/drivers/`. `ops.start` and `ops.resume_session` start through `Sessions.start`. `agentop/projects.py` re-exports the record functions, as dicts, for the callers not moved yet |
-| CLI and API | The core operations of 8.2, in `ops`, behind both the CLI and `/api/v2/core` (`service/api/core.py`), with the same dicts; `agentop show`, `agentop state` and `agentop project sessions` are new; `agentop project create/close` are the core's, and the Projects plugin's are `agentop coordinator create/close-project` |
+| CLI and API | The core operations of 8.2, in `ops`, behind both the CLI and `/api/v2/core` (`service/api/core.py`) and `/api/v3/core` (`service/v3/core/routes.py`), with the same dicts; `agentop show`, `agentop state` and `agentop project sessions` are new; `agentop project create/close` are the core's, and the Projects plugin's are `agentop coordinator create/close-project` |
+| Tracker | `core/tracker.py`'s `SessionTracker` does the service's scan and publishes it as core events: `update`, `remove`, `scan`, and `start`/`stop` for sessions other processes start or end (`events.first_start` announces each start once). v3's `SessionStream` only listens and pushes; v2's `SessionStore` is a `SessionStream` with its actions. Plugins' Coordinator starts are `ops.ensure_coordinator`, idle closing is `ops.close_idle` |
 
 Where it differs from the sections above:
 

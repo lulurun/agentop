@@ -36,6 +36,9 @@ from agentop.plugin_manifest import (
     read_flags,
     read_manifest,
 )
+from agentop.plugin_manifest import (
+    data_dir as plugin_data_dir,
+)
 
 Handler = Callable[[argparse.Namespace], None]
 
@@ -148,7 +151,7 @@ def _register(folder: Path, manifest: Manifest) -> dict[str, _Command]:
     register = getattr(module, "register_cli", None)
     if not callable(register):
         raise TypeError("cli.py defines no register_cli(cli)")
-    cli = PluginCli(manifest, paths.plugins_dir() / manifest.id)
+    cli = PluginCli(manifest, plugin_data_dir(paths.plugins_dir(), manifest.id))
     register(cli)
     return cli._commands
 

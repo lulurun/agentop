@@ -10,9 +10,9 @@ Optional features built on the agentop core. Where the line between core and plu
 | 04 | Input bar (`input`) | A box below a session's terminal to type prompts in, with key buttons; it keeps the draft out of tmux | Yes | [0_12_04_input.md](0_12_04_input.md) |
 | 05 | Waiting for input (`attention`) | Marks a session whose agent was working and has stopped | Yes | [below](#waiting-for-input-attention) |
 | 06 | File viewer (`viewer`) | Opens files, diffs, Markdown, images and transcripts from the right panel in a tab | Yes | [below](#file-viewer-viewer) |
-| 07 | Email code (`email-code`) | Sign in with a one-time code sent by email | No | [below](#email-code-email-code) |
+| 07 | Email code (`email_code`) | Sign in with a one-time code sent by email | No | [below](#email-code-email_code) |
 | 08 | Changes (`changes`) | Lists the git repositories in a session's directory and two folders down that have uncommitted changes, each file opening as its diff | Yes | [below](#changes-changes) |
-| 10 | Remote Send (`remote-send`) | Client-owned scoped lookup and normal terminal input | No | [0_12_10_remote-send.md](0_12_10_remote-send.md) |
+| 11 | Files (`files`) | Lists a session's or project's folders and reads its files, over `/api/v3` | Yes | [below](#files-files) |
 
 Handoff is not a plugin: `agentop send` and the `handoff` skill pass a side task to another session ([design 4.6](0_00_design.md#46-sending-between-sessions)). Plugins not built yet are in [9_backlog.md](9_backlog.md).
 
@@ -36,7 +36,7 @@ ui/src/plugins/
 The manifest declares what the plugin is, without running any of its code:
 
 ```toml
-id = "attention"                 # folder name; [a-z0-9-]+
+id = "attention"                 # folder name; [a-z0-9_-]+
 name = "Waiting for input"
 version = "0.1.0"
 description = "Marks sessions whose agent was working and has stopped."
@@ -50,7 +50,7 @@ The built-in folder, `src/agentop/plugins/`, is always scanned first. `AGENTOP_P
 
 ### Loader
 
-The loader (`service/plugins.py`, `PluginHost`) is part of the core. At service start it:
+The loader (`service/v3/common/plugins.py`, `PluginHost`) is part of the core. At service start it:
 
 1. Scans `*/plugin.toml` in `src/agentop/plugins/`, then in each folder in `AGENTOP_PLUGIN_DIRS`.
 2. Reads each manifest (`plugin_manifest.py`). A missing or invalid manifest gives state `failed`, with the reason.
@@ -72,6 +72,8 @@ A narrow object, not the service internals:
 |----------|------|
 | `api.router` | A FastAPI router mounted at `/api/v2/plugins/{id}/`. It inherits token auth. A plugin cannot add routes anywhere else |
 | `api.public_router` | Routes with no client token, for signing in. Only a plugin whose manifest names the `login` slot may add them; any other that does fails to load ([0_06_security.md 4](0_06_security.md#4-ways-to-sign-in)) |
+| `api.routes`, `api.public_routes` | The same two for `/api/v3`, mounted at `/api/v3/plugin/{id}/`. A plugin adds them in its `routes.py` (`add_routes(api)`), one module per plugin |
+| `api.work_dir_route(path, router=None)` | A GET route given the folder `?session=` works in; `router=api.routes` puts it under `/api/v3` |
 | `api.sign_in(name)` | Signs in an ordinary client and returns its token, for a login plugin's public routes |
 | `api.on(event, handler)` | Core events: `session.started`, `session.exited`, `session.closed`, `scan`. The handler is a plain function, called with the session row (or, for `scan`, the session list). It runs in a thread off the event loop, with a time limit (10s), isolated: an exception is logged and counted, and never reaches the core, which never waits for its result |
 | `api.task(fn)` | A supervised background task. `fn` is an async function, not a coroutine, so the task can be started again when the plugin is enabled again. If it raises, the plugin goes to `failed` |
@@ -80,7 +82,7 @@ A narrow object, not the service internals:
 | `api.session(id)` | One live session's row, or else a past one's (tool, agent session ID, directory) by its History ID, for reading its files |
 | `api.create_project(name, welcome, instructions, tool=None)`, `api.check_coordinator_tool(name, tool)`, `api.start_coordinator(name)` | Projects the plugin owns, and their Coordinators ([0_13_projects.md 6](0_13_projects.md#6-for-plugins)) |
 | `api.store` | A JSON file at `~/.agentop/plugins/{id}/store.json` for the plugin's own data |
-| `api.data_dir` | The plugin's own folder, `~/.agentop/plugins/{id}/`, made when first written to |
+| `api.data_dir` | The plugin's own folder, `~/.agentop/plugins/{id}/`, made when first written to. A renamed plugin's old folder is moved there once (`plugin_manifest.RENAMED`), and its saved flag follows it |
 | `api.offer_transcript_archive(root)` | Offers a copy of the tools' transcripts, a folder per tool in each tool's own layout. While the plugin is on, the app finds a transcript there when the tool has deleted its own |
 | `api.emit(data)` | Sends `{"type": "plugin", "id": …, "data": …}` on the events socket for the plugin's UI |
 | `api.log` | A logger named `agentop.plugins.{id}` |
@@ -117,7 +119,20 @@ GET   /api/v2/plugins          → [{id, name, version, description, state, erro
 PATCH /api/v2/plugins/{id}     {enabled: bool} → the updated entry
 *     /api/v2/plugins/{id}/…   the plugin's own routes, 404 unless enabled
 GET   /api/v2/auth/methods     no token: the service token, then each enabled login plugin
+
+GET   /api/v3/plugin/list            → [{id, name, enabled, state, error, params: {version, description, plugin_api, default_enabled, ui, cli}}]
+POST  /api/v3/plugin/{id}/enable     → the updated entry; /disable likewise
+*     /api/v3/plugin/{id}/…          the plugin's api.routes, 404 unless enabled
 ```
+
+`/api/v3` is laid out as its folders are: `service/v3/plugin/routes.py` serves `/plugin/list` and the switches, and each plugin's own `/plugin/{id}/…` routes are in `src/agentop/plugins/{id}/routes.py`. The v3 routes so far:
+
+| Path | Module |
+|------|--------|
+| `GET /plugin/changes/repos?session=` (every repository), `/changes?session=[&repo=]` (one repository's, else every changed one's), `/diff?session=&path=[&repo=&stage=&old=]` | `plugins/changes/routes.py` |
+| `GET /plugin/files/list?session=|project=[&path=&source=workdir|memory]`, `/content?…&path=` | `plugins/files/routes.py` |
+| `POST /plugin/email_code/send {name}`, `/auth {request, code, name}` (public) | `plugins/email_code/routes.py` |
+| `GET /plugin/input/reception_model`, `POST {tool, model}` (both null: reception picks) | `plugins/input/routes.py` |
 
 All require the token, except a login plugin's public routes and `/auth/methods`. `GET /api/v2/service` carries a `plugins` count, and every change to the list is pushed on the events socket as `{"type": "plugins"}`, so open clients update without polling. `/api/v2/health` stays plugin-free, so a connection's checks never depend on a plugin.
 
@@ -217,12 +232,16 @@ Fills the `right-panel` slot with **Changes**, above Files, for every session wi
 
 Turned off, Changes goes from the right panel and its route is gone; Files and the File viewer work as before. The core's `GET /sessions/{id}/changes` (the directory's own repository only) is kept for API clients.
 
-### Email code (`email-code`)
+### Files (`files`)
+
+Lists a folder and reads a file's text over `/api/v3` (`plugins/files/routes.py`): a session's working directory, its tool's memory folder (`source=memory`), or a project's folder (`?project=`). A path out of the folder, or into a project's `.project/` records, is 403, and `.project` isn't listed. No UI yet: the File viewer and the core's `/sessions/{id}/files` still serve the app.
+
+### Email code (`email_code`)
 
 A way to sign in without the service token, for a phone ([0_06_security.md 4](0_06_security.md#4-ways-to-sign-in)). The sign-in screen gets "Send me a sign-in code".
 
-- **Settings** are in `~/.agentop/plugins/email-code/config.toml`, mode `0600` since it holds the SMTP password: `to` (the one address codes go to), `smtp_host`, `smtp_port` (465 means SSL, anything else STARTTLS), `smtp_user`, `smtp_password`, and optionally `from` and `smtp_security` (`ssl`, `starttls`, or `none`, which is only allowed for a mail server on loopback). They are read on each send, so a change needs no restart. Off by default; `agentop email-code test` sends a test mail.
+- **Settings** are in `~/.agentop/plugins/email_code/config.toml` (moved from `email-code/` once), mode `0600` since it holds the SMTP password: `to` (the one address codes go to), `smtp_host`, `smtp_port` (465 means SSL, anything else STARTTLS), `smtp_user`, `smtp_password`, and optionally `from` and `smtp_security` (`ssl`, `starttls`, or `none`, which is only allowed for a mail server on loopback). They are read on each send, so a change needs no restart. Off by default; `agentop email-code test` sends a test mail.
 - **`POST /send {name}`** (public) mails a 6-digit code and answers `{request, expires_in}` and nothing about where it went. Sending is limited for all callers together, as one proxy makes them look alike: once a minute, 5 an hour. Not set up answers 503, a failed send 502, with the reason only in the service log.
-- **`POST /verify {request, code, name}`** (public) signs in an ordinary client named `name`. Only one code is pending at a time, and a new one replaces it. A code is good for 10 minutes, once, and only with its request ID, which only the asking browser got. 5 wrong tries end it. Guessing therefore takes asking for codes, which the send limit holds to 25 tries an hour against a million codes.
+- **`POST /verify {request, code, name}`** (public; `/api/v3/plugin/email_code/auth` too) signs in an ordinary client named `name`. Only one code is pending at a time, and a new one replaces it. A code is good for 10 minutes, once, and only with its request ID, which only the asking browser got. 5 wrong tries end it. Guessing therefore takes asking for codes, which the send limit holds to 25 tries an hour against a million codes.
 - The mail names the browser that asked, and says that ignoring a code nobody asked for is safe. The app keeps the pending request ID in `sessionStorage`, so a phone that reloads the page while you read the mail can still use the code.
 - Whoever reads that mailbox can sign in. That is the trade for not copying the service token, and the mailbox's own protection (two-factor sign-in) is what guards it.

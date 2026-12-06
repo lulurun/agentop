@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import json
 
-from .config import Settings
-from .identity import Identity
 from .routes import Context, create_v2_app
+from .v3.common.instance import Config, Identity, Instance
 from .store import SessionStore
 
 
 def schema() -> dict:
-    return create_v2_app(Context(Settings(), Identity("", "", ""), SessionStore())).openapi()
+    return create_v2_app(Context(Instance(Config(), Identity("", "", "")), SessionStore())).openapi()
 
 
 def render() -> str:

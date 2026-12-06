@@ -42,6 +42,6 @@ export default defineConfig({
   base: "./",
   plugins: [react(), contentSecurityPolicy()],
   // No inlining: small font subsets would become data: URLs, which the CSP refuses.
-  build: { outDir: "../src/agentop/service/webdist", emptyOutDir: true, assetsInlineLimit: 0 },
+  build: { outDir: "../webdist", emptyOutDir: true, assetsInlineLimit: 0 },
   test: { environment: "jsdom", include: ["src/**/*.test.ts"] },
 });

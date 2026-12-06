@@ -135,7 +135,7 @@ def signed_in(token, name="test"):
     """An in-memory client store in which `token` is a signed-in client's token."""
     from dataclasses import replace
 
-    from agentop.service import auth
+    from agentop.service.v3.common import auth
 
     store = auth.ClientStore()
     client, _ = store.add(name, 3600, None)

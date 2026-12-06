@@ -202,3 +202,22 @@ def git_diff(
         "truncated": truncated,
         "text": data.decode("utf-8", errors="replace"),
     }
+
+
+MAX_TEXT_BYTES = 2 * 1024 * 1024
+SNIFF_BYTES = 8192
+
+
+def read_text(path: Path, max_bytes: int = MAX_TEXT_BYTES) -> dict:
+    """The file's text, up to max_bytes. A file with a NUL byte near the start is binary and has no text."""
+    size = path.stat().st_size
+    with open(path, "rb") as f:
+        data = f.read(max_bytes)
+    if b"\0" in data[:SNIFF_BYTES]:
+        return {"size": size, "binary": True, "truncated": False, "text": ""}
+    truncated = size > len(data)
+    if truncated:
+        # Don't end in the middle of a line, or of a multi-byte character.
+        cut = data.rfind(b"\n")
+        data = data[: cut + 1] if cut > 0 else data
+    return {"size": size, "binary": False, "truncated": truncated, "text": data.decode("utf-8", errors="replace")}

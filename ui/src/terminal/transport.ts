@@ -2,7 +2,6 @@ import { isMouseReport } from "./mouse";
 import type { ServiceClient } from "../api/client";
 
 function randomId() { return crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join(""); }
-export const clientInstance = randomId();
 type Control = Record<string, unknown>;
 type Listener = { onopen?: () => void; onmessage?: (event: MessageEvent) => void; onclose?: (event: CloseEvent) => void };
 const pools = new Map<ServiceClient, Map<string, SharedTerminal>>();
@@ -16,8 +15,6 @@ function draftSet(map: WeakMap<ServiceClient, Set<string>>, client: ServiceClien
   if (!set) map.set(client, set = new Set());
   return set;
 }
-let onCall: (client: ServiceClient, session: string, frame: Control, reply: (result: unknown) => void) => void = () => {};
-export function handleClientCalls(handler: typeof onCall) { onCall = handler; }
 
 export function retainTerminals(client: ServiceClient, retain: boolean) {
   if (retain) retained.add(client);
@@ -105,12 +102,6 @@ export class SharedTerminal {
             if (control.status === "accepted") entry.resolve();
             else entry.reject(new InputError(control.status === "rejected" ? "rejected" : "unknown", String(control.reason ?? "Input not confirmed")));
           }
-          return;
-        }
-        if (control.type === "client-call") {
-          onCall(client, session, control, (result) => {
-            if (this.socket.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify({ type: "client-result", id: control.id, result }));
-          });
           return;
         }
       }
@@ -230,7 +221,6 @@ export async function connectTerminal(client: ServiceClient, session: string, co
   if (current) return current;
   const opening = (async () => {
     const url = new URL(await client.terminalUrl(session, cols, rows, readonly, AbortSignal.timeout(10_000)));
-    if (!readonly) url.searchParams.set("instance", clientInstance);
     const connection = new SharedTerminal(client, session, readonly, url.href);
     let pool = pools.get(client);
     if (!pool) pools.set(client, pool = new Map());

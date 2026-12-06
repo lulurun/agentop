@@ -13,11 +13,11 @@ from pydantic import BaseModel, Field
 
 from agentop.agentclis import get_agent
 from agentop.core.driver import typing
+from agentop.core.tmux import CapturePane, PasteError, Session
 from agentop.ops import accepts_prompts
 from agentop.prompt import MAX_CHARS
-from agentop.core.tmux import CapturePane, PasteError, Session
 
-from . import reception
+from . import reception, routes
 
 # The bar's key buttons, and the tmux key each one sends.
 KEYS = {
@@ -121,7 +121,7 @@ def register(api):
         def run():
             if not reception.enabled(api.store.load(), row):
                 return {"id": None, "verdict": "pass", "reason": "reception is off", "by": None}
-            result = reception.check(row, body.text, api.data_dir / "ask")
+            result = reception.check(row, body.text, api.data_dir / "ask", saved=api.store.load())
             if result["verdict"] != "pass" or result["reason"].startswith("the check failed"):
                 reception.log(
                     log_path, kind="check", session=reception.key(row), check=result["id"], verdict=result["verdict"],
@@ -184,3 +184,5 @@ def register(api):
 
         await asyncio.to_thread(send)
         return {"ok": True}
+
+    routes.add_routes(api)

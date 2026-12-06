@@ -295,7 +295,7 @@ def test_service_discovers_and_enables_the_cli_only_plugin(local, monkeypatch):
 
     from agentop.core import transcripts
     from agentop.plugin_manifest import DEFAULT_ROOT
-    from agentop.service.plugins import PluginHost
+    from agentop.service.v3.common.plugins import PluginHost
     from agentop.service.store import SessionStore
 
     monkeypatch.setattr(transcripts, "archive_roots", transcripts.archive_roots)
@@ -409,22 +409,22 @@ def served_after_startup(names):
     from fastapi.testclient import TestClient
 
     from agentop.plugin_manifest import DEFAULT_ROOT
-    from agentop.service import plugins as plugin_mod
+    from agentop.service.v3.common import plugins as plugin_mod
+    from agentop.core import SessionTracker
     from agentop.service import store as store_mod
     from agentop.service.app import create_app
-    from agentop.service.config import Settings
-    from agentop.service.identity import Identity
+    from agentop.service.v3.common.instance import Config, Identity
     from tests.conftest import signed_in
 
     # No process scan: a scan would write agent fields into the records and change the Workers' pinned identity.
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(store_mod.SessionStore, '_collect', staticmethod(
+        patch.setattr(SessionTracker, '_collect', staticmethod(
             lambda with_meta: (dict.fromkeys(names, 0), registry.load()['sessions'], [])))
         patch.setattr(plugin_mod.PluginAPI, 'task', lambda self, factory: None)
         store = store_mod.SessionStore(tick_seconds=3600)
         host = plugin_mod.PluginHost(store, roots=[DEFAULT_ROOT], data_dir=paths.data_dir())
         patch.setattr(host, '_folders', lambda: [DEFAULT_ROOT / 'project-relay'])
-        app = create_app(Settings(), Identity('service-token', 'iid', 'test'), store, host, clients=signed_in('test-token'))
+        app = create_app(Config(), Identity('service-token', 'iid', 'test'), store, host, clients=signed_in('test-token'))
         # The loader imports Relay afresh; the rest of the test keeps the modules this fixture patched.
         modules = {name: module for name, module in sys.modules.items() if name.startswith('agentop.plugins.project-relay')}
         try:
@@ -1066,7 +1066,7 @@ def test_recovery_service_rechecks_a_queued_report_after_restart(local, monkeypa
     from fastapi import FastAPI
 
     from agentop.plugin_manifest import DEFAULT_ROOT
-    from agentop.service.plugins import PluginHost
+    from agentop.service.v3.common.plugins import PluginHost
     from agentop.service.store import SessionStore
 
     p = pilot(local)
@@ -1229,16 +1229,15 @@ def test_owner_http_routes_share_creation_and_keep_reads_passive(local, monkeypa
 
     from agentop.plugin_manifest import DEFAULT_ROOT
     from agentop.service.app import create_app
-    from agentop.service.config import Settings
-    from agentop.service.identity import Identity
-    from agentop.service.plugins import PluginHost
+    from agentop.service.v3.common.instance import Config, Identity
+    from agentop.service.v3.common.plugins import PluginHost
     from tests.conftest import signed_in
     from tests.test_plugins import QuietStore
 
     store = QuietStore()
     host = PluginHost(store, roots=[DEFAULT_ROOT], data_dir=paths.data_dir())
     monkeypatch.setattr(host, '_folders', lambda: [DEFAULT_ROOT / 'project-relay', DEFAULT_ROOT / 'projects'])
-    app = create_app(Settings(), Identity('service-token', 'iid', 'test'), store, host,
+    app = create_app(Config(), Identity('service-token', 'iid', 'test'), store, host,
                      clients=signed_in('test-token'))
     auth = {'Authorization': 'Bearer test-token'}
     base = '/api/v2/plugins/project-relay'

@@ -1,6 +1,6 @@
 """What the core knows about a plugin without running any of its code: its manifest, and its saved flag.
 
-Shared by the service's loader (service/plugins.py) and the CLI (plugin_cli.py).
+Shared by the service's loader (service/v3/common/plugins.py) and the CLI (plugin_cli.py).
 It imports nothing heavy, since every `agentop` command reads it.
 """
 
@@ -30,7 +30,9 @@ UI_SLOTS = frozenset({"session-badge", "feature", "right-panel", "settings-secti
 # The slot that makes a plugin a way to sign in. Only such a plugin may have public routes.
 LOGIN_SLOT = "login"
 
-_ID = re.compile(r"[a-z0-9-]+")
+_ID = re.compile(r"[a-z0-9_-]+")
+# Plugins whose id changed, old to new: their saved flag and data folder follow them.
+RENAMED = {"email-code": "email_code"}
 # A command name: what follows `agentop`.
 _COMMAND = re.compile(r"[a-z][a-z0-9-]*")
 
@@ -77,7 +79,7 @@ def read_manifest(folder: Path) -> Manifest:
 
     plugin_id = need("id", str)
     if not _ID.fullmatch(plugin_id):
-        raise ManifestError("plugin.toml: 'id' may only contain a-z, 0-9 and '-'")
+        raise ManifestError("plugin.toml: 'id' may only contain a-z, 0-9, '_' and '-'")
     if plugin_id != folder.name:
         raise ManifestError(f"plugin.toml: 'id' is '{plugin_id}' but the folder is '{folder.name}'")
     ui = names("ui")
@@ -145,7 +147,25 @@ def read_flags(path: Path) -> dict | None:
         return {}
     except (OSError, ValueError):
         return None
-    return data if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return None
+    for old, new in RENAMED.items():
+        if old in data and new not in data:
+            data[new] = data[old]
+    return data
+
+
+def data_dir(base: Path, plugin_id: str) -> Path:
+    """The plugin's own folder under `base`, moved there from its old id's folder once."""
+    folder = base / plugin_id
+    for old, new in RENAMED.items():
+        if new == plugin_id and not folder.exists() and (base / old).is_dir():
+            try:
+                (base / old).rename(folder)
+            except OSError as exc:
+                LOG.warning("Can't move %s to %s: %s", base / old, folder, exc)
+                return base / old
+    return folder
 
 
 def is_enabled(manifest: Manifest, flags: dict) -> bool:

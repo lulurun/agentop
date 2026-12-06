@@ -14,14 +14,12 @@ from typing import Literal
 from fastapi import HTTPException
 
 from agentop import files, projects
+from agentop.agentclis import get_agent, session_files
 from agentop.core import conversation, transcripts
-from agentop.agentclis import session_files
-from agentop.agentclis import get_agent
+from agentop.files import read_text
 
 Source = Literal["workdir", "memory", "transcript", "project"]
 
-MAX_BYTES = 2 * 1024 * 1024
-SNIFF_BYTES = 8192
 # A conversation longer than this shows its latest messages.
 MAX_MESSAGES = 5000
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
@@ -37,21 +35,6 @@ IMAGE_TYPES = {
     ".ico": "image/x-icon",
     ".svg": "image/svg+xml",
 }
-
-
-def read_text(path: Path, max_bytes: int = MAX_BYTES) -> dict:
-    """The file's text, up to max_bytes. A file with a NUL byte near the start is binary and has no text."""
-    size = path.stat().st_size
-    with open(path, "rb") as f:
-        data = f.read(max_bytes)
-    if b"\0" in data[:SNIFF_BYTES]:
-        return {"size": size, "binary": True, "truncated": False, "text": ""}
-    truncated = size > len(data)
-    if truncated:
-        # Don't end in the middle of a line, or of a multi-byte character.
-        cut = data.rfind(b"\n")
-        data = data[: cut + 1] if cut > 0 else data
-    return {"size": size, "binary": False, "truncated": truncated, "text": data.decode("utf-8", errors="replace")}
 
 
 def read_image(path: Path, max_bytes: int = MAX_IMAGE_BYTES) -> dict:

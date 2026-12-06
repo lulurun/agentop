@@ -210,10 +210,10 @@ def test_data_dir_is_set_before_plugin_registration(tmp_path):
         import sys
 
         from agentop.paths import data_dir
-        from agentop.service.config import load
+        from agentop.service.v3.common.instance import Config
 
         ROOT = data_dir()
-        NAME = load().name
+        NAME = Config.load().name
 
         def probe(args):
             child = subprocess.run(

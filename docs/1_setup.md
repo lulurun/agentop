@@ -190,7 +190,7 @@ Linux with no secret service running, it keeps them in `~/.agentop/state/desktop
 
 | Script | Does |
 |--------|------|
-| `scripts/build-ui.sh [--clean]` | Builds the web UI into `src/agentop/service/webdist/`, which the service serves. `--clean` reinstalls `node_modules` |
+| `scripts/build-ui.sh [--clean]` | Builds the web UI into `webdist/` at the repository's root, which the service serves. `--clean` reinstalls `node_modules` |
 | `scripts/build-app.sh [--appimage]` | `build-ui.sh`, then the desktop app |
 | `scripts/release.sh [x\|y\|z\|X.Y.Z]` | Releases agentop as the next `vX.Y.Z`: X when `desktop/` changed since the last tag, else Y when `ui/` did, else Z ([design 7.4](0_00_design.md#74-releases-and-the-update-indicator)), unless told. Sets the version in `pyproject.toml`, `tauri.conf.json` and `Cargo.toml`, commits, tags, and pushes after asking. For X only (`vX.0.0`), the `desktop` workflow builds, signs, and publishes the release `agentop-desktop vX.0.0`; any other release is just the tag. Installed apps and services find either within the hour |
 

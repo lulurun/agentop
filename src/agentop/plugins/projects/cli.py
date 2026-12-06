@@ -251,11 +251,11 @@ def _wake(project: str, text: str, source: str) -> bool:
     from agentop import projects
     from agentop.cli import _service_api
     from agentop.results import OpsError
-    from agentop.service import config
+    from agentop.service.v3.common.instance import Config
     from agentop.core.tmux import PasteError
 
     body = {"text": text, "source": source}
-    answer = _service_api(config.load(), "POST", f"/plugins/projects/projects/{project}/wake", body, timeout=90)
+    answer = _service_api(Config.load(), "POST", f"/plugins/projects/projects/{project}/wake", body, timeout=90)
     if answer is not None and answer[0] < 400:
         return True
     if answer is not None and answer[0] != 404:

@@ -14,9 +14,8 @@ from agentop.agentclis.claude import ClaudeAgentCli
 from agentop.agentclis.codex import CodexAgentCli
 from agentop.plugins.memory.archive import Archive, Source
 from agentop.service.app import create_app
-from agentop.service.config import Settings
-from agentop.service.identity import Identity
-from agentop.service.plugins import DEFAULT_ROOT, PluginHost
+from agentop.service.v3.common.instance import Config, Identity
+from agentop.service.v3.common.plugins import DEFAULT_ROOT, PluginHost
 from tests.test_plugins import AUTH, TOKEN, QuietStore
 from tests.conftest import signed_in
 
@@ -140,7 +139,7 @@ def client(tmp_path, home, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     store = QuietStore()
     host = PluginHost(store, roots=[root], data_dir=tmp_path / "flags")
-    app = create_app(Settings(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
+    app = create_app(Config(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
     with TestClient(app) as test_client:
         yield test_client
 

@@ -394,6 +394,96 @@ def close_project(name: str) -> dict:
     return {**project_info(project), "state": "CLOSED", "stopped": stopped}
 
 
+def running_coordinator(project: str, rows: list[dict]) -> dict | None:
+    """The project's Coordinator row that is starting or running, among `rows` (the service's live rows)."""
+    return next((r for r in rows if r.get("project") == project and r.get("display_name") == projects.COORDINATOR
+                 and r.get("status") in ("starting", "running")), None)
+
+
+def check_coordinator_tool(project: str, tool: str, available: list[str], rows: list[dict]) -> None:
+    """Raises OpsError for a tool that isn't installed, or that differs from the project's Coordinator still running."""
+    if tool not in available:
+        raise OpsError(f"{tool} is not an installed agent tool")
+    running = running_coordinator(project, rows)
+    if running and running.get("tool") != tool:
+        raise OpsError(f"The {project} Coordinator is still running with {running.get('tool')}")
+
+
+def ensure_coordinator(project: str, available: list[str], rows: list[dict], *, creating: bool = False,
+                       tool: str | None = None) -> str | None:
+    """The id of the project's Coordinator, running, resumed or started now; None when no tool is installed.
+
+    Only explicit creation starts one for a Projects project. A chosen `tool` must be installed; the last Coordinator
+    is resumed only when it used the same tool. Raises OpsError or ProjectNotFound.
+    """
+    from agentop import coordinator
+
+    if tool is not None:
+        check_coordinator_tool(project, tool, available, rows)
+    if project == projects.DEFAULT:
+        raise OpsError(f"The {project} project has no Coordinator")
+    found = projects.get(project)
+    if found is None:
+        raise ProjectNotFound(f"No project called {project}")
+    if not projects.has_coordinator(project, found):
+        raise OpsError(f"The {project} project has no Coordinator")
+    running = running_coordinator(project, rows)
+    if running:
+        return running["id"]
+    if found.get("owner") == "projects" and not creating:
+        raise OpsError(f"{project} has no running Coordinator; browsing never starts one")
+    coordinator.write_instructions(found)
+    for row in rows:
+        if row.get("project") == project and row.get("display_name") == projects.COORDINATOR:
+            if row.get("attachable"):
+                _kill_tmux(row["id"])
+            registry.upsert_session(row["id"], {"status": None, "step": None, "error": None, "ended_at": time.time()})
+    before = [r for r in registry.load()["sessions"].values()
+              if r.get("project") == project and r.get("display_name") == projects.COORDINATOR
+              and r.get("agent_session_id") and r.get("tool")]
+    if before:
+        last = max(before, key=lambda r: r.get("created_at") or 0)
+        agent = get_agent(last["tool"])
+        if (tool is None or last["tool"] == tool) and agent and agent.get_resume_cmd(last["agent_session_id"]):
+            started = resume_session(last["tool"], last["agent_session_id"], found["folder"], projects.COORDINATOR,
+                                     project=project)
+            first_prompt(started.name, coordinator.resume_prompt(found), project, projects.COORDINATOR)
+            return started.name
+    tool = tool or coordinator.pick_tool(available)
+    if tool is None:
+        return None
+    started = start(tool, found["folder"], projects.COORDINATOR, project=project)
+    first_prompt(started.name, coordinator.first_prompt(found), project, projects.COORDINATOR)
+    return started.name
+
+
+def close_idle(rows: list[dict], scan: list[dict] | None = None) -> list[str]:
+    """Stop the default project's sessions idle for the start settings' idle_hours (docs/0_04_start.md 5); answers their ids."""
+    from agentop import starting
+
+    hours = starting.settings()["idle_hours"]
+    if not hours:
+        return []
+    closed = []
+    for row in starting.idle_to_close(rows, starting.last_activity(), hours):
+        why = f"idle for {hours:g}h"
+        try:
+            stop(row["id"], scan)
+        except OpsError as exc:
+            LOG.warning("Could not close %s (%s): %s", row["id"], why, exc)
+            continue
+        LOG.info("Closed %s: %s", row["id"], why)
+        starting.record({"event": "closed", "session": row["id"], "name": row.get("display_name"), "why": why})
+        closed.append(row["id"])
+    return closed
+
+
+def _kill_tmux(name: str) -> None:
+    from agentop.core.tmux import Session as TmuxSession
+
+    TmuxSession.kill(name)
+
+
 def start_session(project: str, tool: str, name: str, *, work_dir: str | None = None, model: str | None = None,
                   prompt: str | None = None, remote_control: bool = True) -> dict:
     """Start a session called `name` in a project, working in `work_dir` (default: the project's folder).

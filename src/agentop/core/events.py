@@ -1,4 +1,4 @@
-"""The core's hooks: start, stop, clear, send_message and change, heard in this process."""
+"""The core's hooks, heard in this process: start, stop, clear, send_message and change, and the service tracker's update, remove and scan."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 
 LOG = logging.getLogger(__name__)
 
-EVENTS = ("start", "stop", "clear", "send_message", "change")
+EVENTS = ("start", "stop", "clear", "send_message", "change", "update", "remove", "scan")
 
 
 @dataclass(frozen=True)
@@ -42,6 +42,23 @@ def on(name: str, handler: Handler, session_id: str | None = None) -> Callable[[
                 _handlers[name].remove(entry)
 
     return off
+
+
+_started: set[str] = set()
+
+
+def first_start(session_id: str) -> bool:
+    """True once per session: Sessions.start in this process and the service's tracker both see a start, and only one announces it."""
+    with _lock:
+        if session_id in _started:
+            return False
+        _started.add(session_id)
+        return True
+
+
+def forget_start(session_id: str) -> None:
+    with _lock:
+        _started.discard(session_id)
 
 
 def emit(name: str, session_id: str, **payload) -> None:

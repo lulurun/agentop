@@ -10,7 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from agentop import projects
-from agentop.service.config import parse_duration
+from agentop.service.v3.common.instance import parse_duration
 from agentop.core.feed import SessionStatus
 
 from . import pursuit, wake

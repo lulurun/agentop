@@ -57,16 +57,16 @@ def test_scaffold_has_a_directory_for_every_bundled_plugin():
 
 @pytest.mark.parametrize(
     ("args", "count"),
-    [((), 4), (("--target", "core"), 2), (("--target", "email-code"), 1)],
+    [((), 4), (("--target", "core"), 2), (("--target", "email_code"), 1)],
 )
 def test_discovery_from_outside_checkout(spec_checkout, monkeypatch, args, count):
     write_test(spec_checkout, ".", "serial", "assert 'PYTEST_XDIST_WORKER' not in os.environ")
     write_test(spec_checkout, "sessions", "nested_core", "pass")
     write_test(spec_checkout, "plugins/dialogue", "other_plugin", "pass")
-    write_test(spec_checkout, "plugins/email-code", "disabled_by_default", "pass")
+    write_test(spec_checkout, "plugins/email_code", "disabled_by_default", "pass")
     monkeypatch.setenv("PYTEST_ADDOPTS", "-n 2")
     monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
-    if args == ("--target", "email-code"):
+    if args == ("--target", "email_code"):
         write_test(spec_checkout, "sessions", "excluded_core", "assert False")
         write_test(spec_checkout, "plugins/dialogue", "excluded_plugin", "assert False")
 

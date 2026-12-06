@@ -75,7 +75,8 @@ class Sessions:
         saved = records.load(closed=True)["sessions"][result.name]
         session = Session(saved, {"name": result.name, "tool": tool, "pid": result.pid, "cwd": work_dir,
                                   "tmux": {"session": result.name}, "managed": True})
-        events.emit("start", session.id, session=session)
+        if events.first_start(session.id):
+            events.emit("start", session.id, session=session)
         return session
 
     @staticmethod
@@ -185,8 +186,17 @@ class Sessions:
 
     @staticmethod
     def on(event: str, handler: Callable[[Event], None]) -> Callable[[], None]:
-        """Hear every session's `event`: start, stop, clear, send_message or change. Returns the call that stops it."""
+        """Hear every session's `event` (core.events.EVENTS). Returns the call that stops it.
+
+        In the service, its SessionTracker also emits start and stop for sessions other processes start, and each row's
+        update and remove, and a scan of all of them, after every refresh.
+        """
         return events.on(event, handler)
+
+    @staticmethod
+    def drain_events(timeout: float = 5.0) -> None:
+        """Wait until every event emitted so far has been handled."""
+        events.drain(timeout)
 
     @staticmethod
     def driver(tool: str) -> Driver:
@@ -205,6 +215,29 @@ class Sessions:
     @staticmethod
     def attach_argv(id: str, *, read_only: bool) -> _list[str]:  # noqa: A002
         return _tmux.attach_argv(id, read_only)
+
+    @staticmethod
+    def in_tmux(id: str) -> bool:  # noqa: A002
+        """Whether its tmux session is there now, before any record or scan has seen it."""
+        return TmuxSession.has(id)
+
+    @staticmethod
+    def window_size(id: str) -> tuple[int, int] | None:  # noqa: A002
+        return TmuxSession.window_size(id)
+
+    @staticmethod
+    def refresh_client(client_tty: str) -> None:
+        """Redraw the attached tmux client on that tty, as a terminal that lost output asks."""
+        _tmux.run("refresh-client", "-t", client_tty)
+
+    @staticmethod
+    def browser_client_file(pid: int) -> Path:
+        """Where a browser terminal's tmux client, by its pid, says which session it types into, so typing locks see it."""
+        return _tmux.browser_client_registration(pid)
+
+    @staticmethod
+    def tmux_version() -> str | None:
+        return TmuxSession.version()
 
     @staticmethod
     def add_transcript_archive(roots: Callable[[], _list[Path]]) -> None:

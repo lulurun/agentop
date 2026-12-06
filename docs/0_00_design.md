@@ -177,9 +177,9 @@ UI                        Service                       tmux
 - If the service restarts during a start, the record is marked `failed` on boot, unless reconciliation finds the agent alive.
 - Every Claude session runs with `--dangerously-skip-permissions`, and in the `default` project also with `--remote-control` ([0_06_security.md 3.1](0_06_security.md#31-what-the-service-allows)).
 
-### 4.3 SessionStore
+### 4.3 SessionTracker and SessionStream
 
-`SessionStore` (`service/store.py`) merges three sources:
+The core's `SessionTracker` (`core/tracker.py`) runs in the service and merges three sources:
 
 | Source | Provides |
 |--------|----------|
@@ -187,7 +187,9 @@ UI                        Service                       tmux
 | `core/live.py` | The agent process in each of agentop's tmux sessions: PID, memory, runtime |
 | Session records | Managed flag, project, tool, work dir, display name, description, status, flags, created time |
 
-A background tick (2s; a scan of a dozen sessions costs about 0.12s) reconciles the sources and emits change events. `POST /sessions` writes to the store immediately, so a new session is attachable the moment it exists. The terminal endpoint checks tmux directly and never trusts a cached list. Sessions started by the CLI or a dialogue appear on the next tick. `AgentCli` metadata (token usage, AI title) is refreshed on a slower 10s tick.
+A background tick (2s; a scan of a dozen sessions costs about 0.12s) reconciles the sources and publishes what changed as core events (`Sessions.on`): each row's `update` and `remove`, a `scan` of all rows, `start` and `stop` for sessions other processes start or end (core events stay in the process that emits them, so this is how the service hears them), and the monitor's `change` (idle). It also runs the status feed socket. `AgentCli` metadata (token usage, AI title) is refreshed on a slower 10s tick, passed in as the tracker's scan (`ops.get_sessions`), since the core can't use `AgentCli`.
+
+v3's `SessionStream` (`service/v3/common/stream.py`) listens to the tracker's `scan` and pushes each difference to the events socket's clients and, as `session.started`, `session.exited`, `session.closed` and `scan`, to plugins. It acts on no session: every action is an `/api/v3` route calling `ops` and the core, and idle closing is `ops.close_idle` on a one-minute timer. The terminal endpoint checks tmux directly and never trusts a cached list. v2's `SessionStore` (`service/store.py`) is a `SessionStream` with the actions `/api/v2` still takes from it, its starts running in the background as `starting` rows; `agentop serve` runs one, shared by both APIs.
 
 ### 4.4 Session records
 
@@ -419,6 +421,8 @@ The working-directory picker uses `/fs/dirs` rather than a native dialog, becaus
 
 The events socket sends a full `snapshot` on connect, then `session.upserted`, `session.removed`, `service.updated`, `plugins`, and a plugin's own `plugin` events. Reconnecting simply yields a new snapshot, so the client needs no replay logic. Events of a type the app doesn't know are ignored.
 
+`/api/v3` serves the same two sockets, with the same frames and close codes, at `/core/events?ticket=` and `/core/sessions/{id}/terminal?ticket=&cols=&rows=`; their tickets come from `POST /api/v3/auth/ticket {purpose, session_id}`. Tickets and clients are the service's, so either version's ticket opens either version's socket, once.
+
 Session object:
 
 ```jsonc
@@ -531,10 +535,10 @@ Plugins can fail, be removed, or be disabled without stopping sessions, terminal
 | 04 | Input bar (`input`) | A box below the terminal to type prompts in, for phones and for keeping drafts apart | [0_12_04_input.md](0_12_04_input.md) |
 | 05 | Waiting for input (`attention`) | Marks a session whose agent is waiting | [0_12_00_plugins.md](0_12_00_plugins.md#waiting-for-input-attention) |
 | 06 | File viewer (`viewer`) | Opens files, diffs, Markdown and transcripts in a tab | [0_12_00_plugins.md](0_12_00_plugins.md#file-viewer-viewer) |
-| 07 | Email code (`email-code`) | Sign in with a code sent by email | [0_12_00_plugins.md](0_12_00_plugins.md#email-code-email-code) |
+| 07 | Email code (`email_code`) | Sign in with a code sent by email | [0_12_00_plugins.md](0_12_00_plugins.md#email-code-email_code) |
 | 08 | Changes (`changes`) | The repositories in a session's directory, and two folders down, with uncommitted changes, each file opening as its diff | [0_12_00_plugins.md](0_12_00_plugins.md#changes-changes) |
 | 09 | Project Relay (`project-relay`) | Opt-in projects planned with Paxton and executed by Fox; independent role tools/models | [0_12_00_plugins.md](0_12_00_plugins.md#project-relay-project-relay) |
-| 10 | Remote Send (`remote-send`) | Client-owned scoped lookup and normal terminal input | [0_12_10_remote-send.md](0_12_10_remote-send.md) |
+| 11 | Files (`files`) | Lists a session's or project's folders and reads its files, over `/api/v3` | [0_12_00_plugins.md](0_12_00_plugins.md#files-files) |
 
 Handoff is not a plugin: `agentop send` and the `handoff` skill are enough ([4.6](#46-sending-between-sessions)).
 

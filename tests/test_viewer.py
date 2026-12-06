@@ -13,9 +13,8 @@ from agentop.agentclis.base import AgentCli
 from agentop import files
 from agentop.core import transcripts
 from agentop.service.app import create_app
-from agentop.service.config import Settings
-from agentop.service.identity import Identity
-from agentop.service.plugins import DEFAULT_ROOT, PluginHost
+from agentop.service.v3.common.instance import Config, Identity
+from agentop.service.v3.common.plugins import DEFAULT_ROOT, PluginHost
 from tests.test_plugins import AUTH, TOKEN, QuietStore
 from tests.conftest import signed_in
 
@@ -143,7 +142,7 @@ def client(tmp_path, agent):
     (tmp_path / "outside.txt").write_text("no")
     store = QuietStore()
     host = PluginHost(store, roots=[root], data_dir=tmp_path / "home")
-    app = create_app(Settings(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
+    app = create_app(Config(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
     with TestClient(app) as test_client:
         store.set_rows(
             {
@@ -320,7 +319,7 @@ def claude_client(tmp_path, monkeypatch):
     shutil.copytree(DEFAULT_ROOT / "viewer", root / "viewer")
     store = QuietStore()
     host = PluginHost(store, roots=[root], data_dir=tmp_path / "home")
-    app = create_app(Settings(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
+    app = create_app(Config(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
     with TestClient(app) as test_client:
         store.set_rows(
             {

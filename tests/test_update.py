@@ -313,14 +313,14 @@ def test_the_ui_is_built_only_when_it_changed_and_installed_only_when_its_lockfi
     log = tmp_path / "npm.log"
     (bin_dir / "npm").write_text(
         f'#!/bin/sh\necho "$*" >> {log}\n'
-        'case "$*" in *build*) mkdir -p ../src/agentop/service/webdist && touch ../src/agentop/service/webdist/index.html;; '
+        'case "$*" in *build*) mkdir -p ../webdist && touch ../webdist/index.html;; '
         "*ci*) mkdir -p node_modules;; esac\n"
     )
     (bin_dir / "npm").chmod(0o755)
     env = {"AGENTOP_BUILD_CMD": "build_ui", "PATH": f"{bin_dir}:{os.environ['PATH']}"}
     calls = lambda: log.read_text().splitlines() if log.exists() else []  # noqa: E731
 
-    gitignore = "node_modules/\nsrc/agentop/service/webdist/\n"
+    gitignore = "node_modules/\n/webdist/\n"
     install.publish("v2", **{".gitignore": gitignore, "ui/package-lock.json": "1", "ui/app.ts": "a"})
     assert install.run(**env).returncode == 0
     assert [c.split()[0] for c in calls()] == ["ci", "run"]

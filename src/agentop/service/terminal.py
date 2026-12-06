@@ -79,7 +79,7 @@ async def _pty_to_socket(ws: WebSocket, fd: int) -> None:
 
 
 async def _socket_to_pty(ws: WebSocket, fd: int, proc: asyncio.subprocess.Process,
-                         read_only: bool, session: str, control=None, client_tty: str | None = None) -> None:
+                         read_only: bool, session: str, client_tty: str | None = None) -> None:
     seen: set[str] = set()
     while True:
         message = await ws.receive()
@@ -123,9 +123,6 @@ async def _socket_to_pty(ws: WebSocket, fd: int, proc: asyncio.subprocess.Proces
                     await ws.send_json({"type": "input-ack", "id": request_id, "status": "accepted"})
                 elif payload.get("type") == "refresh" and client_tty:
                     await asyncio.to_thread(tmux.run, "refresh-client", "-t", client_tty)
-                elif payload.get("type") == "client-result" and control:
-                    if len(message["text"].encode()) <= 512 * 1024:
-                        await control(payload)
                 elif payload.get("type") == "resize" and not read_only:
                     _set_size(fd, *clamp_size(int(payload["cols"]), int(payload["rows"])))
                     # The kernel only signals a tty's controlling process group,
@@ -147,7 +144,7 @@ async def _end_process(proc: asyncio.subprocess.Process) -> None:
         await proc.wait()
 
 
-async def bridge(ws: WebSocket, tmux_session: str, cols: int, rows: int, read_only: bool = False, *, control=None) -> None:
+async def bridge(ws: WebSocket, tmux_session: str, cols: int, rows: int, read_only: bool = False) -> None:
     """Attach an accepted WebSocket to tmux, preserving read-only input and sizing."""
     window = await asyncio.to_thread(Session.window_size, tmux_session) if read_only else None
     if window:
@@ -195,7 +192,7 @@ async def bridge(ws: WebSocket, tmux_session: str, cols: int, rows: int, read_on
         readiness = asyncio.create_task(ready())
         tasks = [
             asyncio.ensure_future(_pty_to_socket(ws, master)),
-            asyncio.ensure_future(_socket_to_pty(ws, master, proc, read_only, tmux_session, control, client_tty)),
+            asyncio.ensure_future(_socket_to_pty(ws, master, proc, read_only, tmux_session, client_tty)),
         ]
         output_task = tasks[0]
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)

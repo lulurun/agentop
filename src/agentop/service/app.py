@@ -9,7 +9,6 @@ import os
 import signal
 import sys
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
@@ -17,19 +16,19 @@ from fastapi.staticfiles import StaticFiles
 
 from agentop import cli_models
 
-from . import auth, config, host, identity, manager, update
+from . import host, manager, update, v3
 from .api import admin
 from .api.context import REPO_ROOT
-from .config import Settings
-from .identity import Identity
-from .plugins import PluginHost
 from .routes import Context, create_v2_app
+from .v3.common import auth
+from .v3.common.instance import Config, Identity, Instance
+from .v3.common.plugins import PluginHost
 from .store import SessionStore
 
 LOG = logging.getLogger(__name__)
 GRACEFUL_SHUTDOWN_SECONDS = 5
 
-_WEB_DIR = Path(__file__).resolve().parent / "webdist"
+_WEB_DIR = REPO_ROOT / "webdist"
 # Python knows this type only from 3.13; browsers ignore a manifest served as text/plain.
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 
@@ -51,25 +50,25 @@ class AppFiles(StaticFiles):
 
 
 def create_app(
-    settings: Settings | None = None,
-    ident: Identity | None = None,
+    config: Config | None = None,
+    identity: Identity | None = None,
     store: SessionStore | None = None,
     plugins: PluginHost | None = None,
-    available: list[str] | None = None,
+    tools: list[str] | None = None,
     clients: auth.ClientStore | None = None,
 ) -> FastAPI:
-    settings = settings or config.load()
+    config = config or Config.load()
     # A given identity is a test's: its clients live in memory unless it gives a store too.
-    clients = clients or auth.ClientStore(None if ident else auth.clients_path())
-    identity_file = None if ident else identity.identity_path()
-    ident = ident or identity.load_or_create(settings.name)
-    store = store or SessionStore(max_active=settings.max_active_sessions)
+    clients = clients or auth.ClientStore(None if identity else auth.clients_path())
+    instance = Instance(config, identity, tools=tools) if identity else Instance.load(config, tools)
+    store = store or SessionStore(max_active=config.max_active_sessions)
     plugins = plugins or PluginHost(store)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        await asyncio.to_thread(update.running_version, REPO_ROOT, settings.update_from)
+        await asyncio.to_thread(update.running_version, REPO_ROOT, config.update_from)
         await asyncio.to_thread(admin.started_commit)
+        await asyncio.to_thread(instance.note_start)
         await store.startup()
         # After the first scan, so plugins don't hear every existing session as new.
         await plugins.startup()
@@ -80,7 +79,10 @@ def create_app(
         await store.shutdown()
 
     app = FastAPI(title="agentop", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-    app.mount("/api/v2", create_v2_app(Context(settings, ident, store, clients=clients, identity_file=identity_file, plugins=plugins, available=available)))
+    ctx = Context(instance, store, clients=clients, plugins=plugins)
+    app.mount("/api/v2", create_v2_app(ctx))
+    # The same Instance and stores, so a client, a ticket or a session works in either version.
+    app.mount("/api/v3", v3.create_api(v3.Context(instance, store, tickets=ctx.tickets, clients=clients, plugins=plugins)))
 
     # The app was at /app/ until 2026-11-14. Relative, so it also works behind a proxy's path prefix.
     @app.get("/app", include_in_schema=False)
@@ -95,20 +97,20 @@ def create_app(
     return app
 
 
-def serve(settings: Settings | None = None) -> None:
+def serve(config: Config | None = None) -> None:
     import uvicorn
 
-    settings = settings or config.load()
+    config = config or Config.load()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(name)s: %(message)s")
-    if not settings.is_loopback and not settings.tls:
+    if not config.is_loopback and not config.tls:
         LOG.error(
             "Refusing to listen on %s without TLS: the token and all terminal traffic could be read on the network. "
             "Bind 127.0.0.1 and use an SSH tunnel or an HTTPS proxy, or set tls_cert and tls_key. See README.md.",
-            settings.host,
+            config.host,
         )
         raise SystemExit(1)
     try:
-        settings.client_ttl_seconds, settings.client_max_age_seconds  # noqa: B018
+        config.client_ttl_seconds, config.client_max_age_seconds  # noqa: B018
     except ValueError as e:
         LOG.error("%s (in config.toml)", e)
         raise SystemExit(1) from None
@@ -121,11 +123,11 @@ def serve(settings: Settings | None = None) -> None:
     cli_models.refresh_in_background()
     server = uvicorn.Server(
         uvicorn.Config(
-            create_app(settings, available=[t.name for t in tools]),
-            host=settings.host,
-            port=settings.port,
-            ssl_certfile=settings.tls_cert,
-            ssl_keyfile=settings.tls_key,
+            create_app(config, tools=[t.name for t in tools]),
+            host=config.host,
+            port=config.port,
+            ssl_certfile=config.tls_cert,
+            ssl_keyfile=config.tls_key,
             # Open terminals would otherwise hold a restart up indefinitely.
             timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECONDS,
         )

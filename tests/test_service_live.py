@@ -15,9 +15,8 @@ from websockets.exceptions import ConnectionClosed
 from websockets.sync.client import connect
 
 from agentop.core import records as registry
-from agentop.service import identity
 from agentop.service.app import create_app
-from agentop.service.config import Settings
+from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.store import SessionStore
 from agentop.core.tmux import Session
 
@@ -26,7 +25,7 @@ class LiveService:
     def __init__(self, port):
         self.port = port
         self.base = f"http://127.0.0.1:{port}/api/v2"
-        self.ident = identity.load_or_create()
+        self.ident = Identity.load_or_create()
         self.service_auth = {"Authorization": f"Bearer {self.ident.token}"}
         self.headers = self.sign_in()
         self.http = httpx.Client(base_url=self.base, headers=self.headers, timeout=10)
@@ -68,7 +67,7 @@ def run_service(settings=None):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    settings = settings or Settings(port=port)
+    settings = settings or Config(port=port)
     app = create_app(settings, store=SessionStore(tick_seconds=0.1))
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)
@@ -553,24 +552,23 @@ def test_session_files_refuse_escapes_and_need_the_token(service, tmp_path):
 
 def test_a_rotated_service_token_takes_effect_without_a_restart(service):
     old = service.service_auth["Authorization"]
-    new = identity.rotate_token().token
+    new = Identity.rotate_token().token
     add = f"{service.base}/auth/clients"
 
     assert httpx.post(add, json={}, headers={"Authorization": old}).status_code == 401
     assert httpx.post(add, json={}, headers={"Authorization": f"Bearer {new}"}).status_code == 201
     # Clients signed in before the rotation stay signed in.
     assert service.http.get("/sessions").status_code == 200
-    assert identity.load_or_create().instance_id == service.ident.instance_id
+    assert Identity.load_or_create().instance_id == service.ident.instance_id
 
 
 def test_a_service_given_its_identity_ignores_the_file(fake_agents):
     from fastapi.testclient import TestClient
 
-    from agentop.service.identity import Identity
 
-    identity.load_or_create()
-    app = create_app(Settings(), ident=Identity("fixed", "i", "box"))
-    identity.rotate_token()
+    Identity.load_or_create()
+    app = create_app(Config(), identity=Identity("fixed", "i", "box"))
+    Identity.rotate_token()
     client = TestClient(app)
     response = client.post("/api/v2/auth/clients", json={}, headers={"Authorization": "Bearer fixed"})
     assert response.status_code == 201

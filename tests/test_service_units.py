@@ -3,8 +3,10 @@ import stat
 
 import pytest
 
-from agentop.service import auth, config, identity
-from agentop.service.store import _default_name, merge_sessions
+from agentop.service.v3.common import auth
+from agentop.service.v3.common.instance import Config, Identity, parse_duration
+from agentop.core.tracker import merge_sessions
+from agentop.service.store import _default_name
 
 NOW = 1000.0
 
@@ -225,46 +227,46 @@ def test_too_many_wrong_service_tokens_block_adding_for_a_while():
     [("12h", 43200), ("30m", 1800), ("30d", 2592000), ("90", 90), (90, 90), ("1.5h", 5400), ("0", None), (0, None), ("none", None)],
 )
 def test_parse_duration(value, seconds):
-    assert config.parse_duration(value) == seconds
+    assert parse_duration(value) == seconds
 
 
 @pytest.mark.parametrize("value", ["soon", "-5", "12x"])
 def test_parse_duration_refuses_nonsense(value):
     with pytest.raises(ValueError):
-        config.parse_duration(value)
+        parse_duration(value)
 
 
 def test_client_ttl_has_a_floor():
-    assert config.Settings().client_ttl_seconds == 12 * 3600
+    assert Config().client_ttl_seconds == 12 * 3600
     with pytest.raises(ValueError):
-        config.Settings(client_ttl="10s").client_ttl_seconds
+        Config(client_ttl="10s").client_ttl_seconds
 
 
 def test_identity_is_private_and_stable(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
-    first = identity.load_or_create()
-    assert stat.S_IMODE(os.stat(identity.identity_path()).st_mode) == 0o600
-    assert identity.load_or_create() == first
+    first = Identity.load_or_create()
+    assert stat.S_IMODE(os.stat(Identity.path()).st_mode) == 0o600
+    assert Identity.load_or_create() == first
 
 
 def test_rotate_keeps_the_instance_id(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
-    first = identity.load_or_create()
-    rotated = identity.rotate_token()
+    first = Identity.load_or_create()
+    rotated = Identity.rotate_token()
     assert rotated.token != first.token and rotated.instance_id == first.instance_id
 
 
 def test_config_file_and_overrides(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
     (tmp_path / "config.toml").write_text('host = "0.0.0.0"\nport = 1234\nunknown = 1\n')
-    settings = config.load(port=None, name="box")
+    settings = Config.load(port=None, name="box")
     assert (settings.host, settings.port, settings.name) == ("0.0.0.0", 1234, "box")
     assert not settings.is_loopback
 
 
 @pytest.mark.parametrize("host, expected", [("127.0.0.1", True), ("localhost", True), ("::1", True), ("0.0.0.0", False)])
 def test_is_loopback(host, expected):
-    assert config.Settings(host=host).is_loopback is expected
+    assert Config(host=host).is_loopback is expected
 
 
 def test_serve_refuses_plain_http_on_a_non_loopback_address(monkeypatch):
@@ -272,7 +274,7 @@ def test_serve_refuses_plain_http_on_a_non_loopback_address(monkeypatch):
 
     monkeypatch.setattr(app.host, "prepare", lambda: pytest.fail("should refuse before preparing the host"))
     with pytest.raises(SystemExit):
-        app.serve(config.Settings(host="0.0.0.0"))
+        app.serve(Config(host="0.0.0.0"))
 
 
 def test_generated_api_schema_is_current():
@@ -295,10 +297,9 @@ def test_connect_info_can_name_a_proxy_path(argv, expected, monkeypatch, capsys)
     from types import SimpleNamespace
 
     from agentop import cli
-    from agentop.service import config, identity
 
-    monkeypatch.setattr(config, "load", lambda: SimpleNamespace(tls=False, host="127.0.0.1", port=9775))
-    monkeypatch.setattr(identity, "load_or_create", lambda: SimpleNamespace(token="secret"))
+    monkeypatch.setattr(Config, "load", staticmethod(lambda: SimpleNamespace(tls=False, host="127.0.0.1", port=9775)))
+    monkeypatch.setattr(Identity, "load_or_create", staticmethod(lambda: SimpleNamespace(token="secret")))
     args = SimpleNamespace(host=None, url=None)
     setattr(args, argv[0].removeprefix("--"), argv[1])
     cli.cmd_service_connect_info(args)

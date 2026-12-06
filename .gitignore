@@ -8,7 +8,7 @@ __pycache__/
 .python-version
 briefs/
 node_modules/
-src/agentop/service/webdist/
+/webdist/
 ui/test-results/
 ui/playwright-report/
 
