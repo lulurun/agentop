@@ -21,7 +21,7 @@ const settle = (index: number, value: unknown) => act(async () => { reads[index]
 beforeEach(() => {
   reads = [];
   vi.stubGlobal("fetch", (url: string) => {
-    if (String(url).includes("/memory?")) return Promise.resolve(new Response(JSON.stringify(listing("/m", [])), { status: 200 }));
+    if (String(url).includes("source=memory")) return Promise.resolve(new Response(JSON.stringify(listing("/m", [])), { status: 200 }));
     return new Promise((resolve) => reads.push({ path: String(url), resolve: (value) => resolve(new Response(JSON.stringify(value), { status: 200 })) }));
   });
   host = document.createElement("div");

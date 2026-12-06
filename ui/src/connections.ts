@@ -1,7 +1,7 @@
 import { addClient, ApiError, fetchHealth, NetworkError, ServiceClient, type ClientToken, type ServiceInfo } from "./api/client";
 
 /**
- * The /api/v2 revision this app was built for. A service only ever adds to /api/v2, so the app
+ * The /api/v3 revision this app was built for. A service only ever adds to /api/v3, so the app
  * works with any revision; a higher one means this app is out of date. See docs/0_00_design.md, section 3.2.
  */
 export const API_VERSION = 2;

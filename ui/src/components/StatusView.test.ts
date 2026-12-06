@@ -13,7 +13,7 @@ HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { t
 
 const model = (id: string, label: string) => ({ id, label, tier: "standard", aliases: [], description: "" });
 const tool = (name: string, models: ReturnType<typeof model>[], extra: Partial<StartTool> = {}): StartTool => ({
-  name, installed: true, can_probe: false, ask_model: null, quota: null, models, ...extra,
+  name, installed: true, quota: null, models, ...extra,
 });
 const hostA = [tool("claude", [model("cat-1", "Cat One"), model("cat-2", "Cat Two")]), tool("codex", [model("dog-1", "Dog One")]), tool("antigravity", [model("bird", "Bird")], { installed: false })];
 const hostB = [tool("claude", [model("fish", "Fish")])];

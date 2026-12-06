@@ -58,16 +58,16 @@ const ticketAuth = new Map<string, string | null>();
 const request = vi.fn(async (input: string, options?: RequestInit) => {
   const url = new URL(input);
   const id = url.hostname;
-  switch (url.pathname.split("/api/v2")[1]) {
-    case "/health": return Response.json({ status: "ok" });
-    case "/service": return Response.json({ name: `Service ${id}` });
-    case "/tickets":
+  switch (`${url.pathname.split("/api/v3")[1]}${url.search}`) {
+    case "/conn/health": return Response.json({ status: "ok" });
+    case "/conn/info": return Response.json({ name: `Service ${id}` });
+    case "/auth/ticket":
       await holdTicket?.(id);
       ticketAuth.set(id, new Headers(options?.headers).get("Authorization"));
       return Response.json({ ticket: `private ticket ${id}` });
-    case "/plugins": return Response.json([]);
-    case "/history": return Response.json({ items: [], max_active: 20, window_seconds: 3600 });
-    case "/projects/default/layout": return new Response(null, { status: 204 });
+    case "/plugin/list": return Response.json([]);
+    case "/core/projects": return Response.json([]);
+    case "/ui/layout/project/default": return new Response(null, { status: 204 });
     case "/auth/renew": return Response.json({ token: "renewed", client_id: `client-${id}`, expires_in: 3600, ttl: 3600 });
     default:
       if (options?.method === "DELETE") return new Response(null, { status: 204 });

@@ -111,7 +111,7 @@ describe("reachabilityNote", () => {
 });
 
 describe("appIsOutdated", () => {
-  it("says so only for a newer revision of /api/v2", () => {
+  it("says so only for a newer revision of /api/v3", () => {
     const at = (api_version: number) => ({ ...SERVICE, api_version }) as Parameters<typeof appIsOutdated>[0];
     expect(appIsOutdated(at(API_VERSION + 1))).toBe(true);
     expect(appIsOutdated(at(API_VERSION))).toBe(false);
@@ -150,20 +150,20 @@ describe("mergeCredentials", () => {
 
 describe("checkReachable", () => {
   it("needs only /health", async () => {
-    respond({ "/health": () => json(HEALTH) });
+    respond({ "/conn/health": () => json(HEALTH) });
     expect(await checkReachable(conn.url)).toEqual({ ok: true });
   });
   it("reports unreachable, and something else at that address", async () => {
     respond({});
     expect(await checkReachable(conn.url)).toEqual({ ok: false, kind: "unreachable" });
-    respond({ "/health": () => json({ hello: "world" }) });
+    respond({ "/conn/health": () => json({ hello: "world" }) });
     expect(await checkReachable(conn.url)).toEqual({ ok: false, kind: "not_agentop" });
   });
 });
 
 describe("checkConnection", () => {
   it("succeeds through every step", async () => {
-    respond({ "/health": () => json(HEALTH), "/service": () => json(SERVICE) });
+    respond({ "/conn/health": () => json(HEALTH), "/conn/info": () => json(SERVICE) });
     expect((await checkConnection(conn)).ok).toBe(true);
   });
   it("reports unreachable", async () => {
@@ -171,52 +171,52 @@ describe("checkConnection", () => {
     expect(await checkConnection(conn)).toMatchObject({ ok: false, kind: "unreachable" });
   });
   it("spots something else at that address", async () => {
-    respond({ "/health": () => json({ hello: "world" }) });
+    respond({ "/conn/health": () => json({ hello: "world" }) });
     expect(await checkConnection(conn)).toEqual({ ok: false, kind: "not_agentop" });
-    respond({ "/health": () => new Response("nope", { status: 404 }) });
+    respond({ "/conn/health": () => new Response("nope", { status: 404 }) });
     expect(await checkConnection(conn)).toEqual({ ok: false, kind: "not_agentop" });
   });
   it("asks /health without the token", async () => {
-    const calls = respond({ "/health": () => json(HEALTH), "/service": () => json(SERVICE) });
+    const calls = respond({ "/conn/health": () => json(HEALTH), "/conn/info": () => json(SERVICE) });
     await checkConnection(conn);
     expect(calls[0].auth).toBeNull();
   });
-  it("connects to a service of any revision of /api/v2", async () => {
+  it("connects to a service of any revision of /api/v3", async () => {
     for (const api_version of [API_VERSION - 1, API_VERSION + 4]) {
-      respond({ "/health": () => json(HEALTH), "/service": () => json({ ...SERVICE, api_version }) });
+      respond({ "/conn/health": () => json(HEALTH), "/conn/info": () => json({ ...SERVICE, api_version }) });
       expect((await checkConnection(conn)).ok).toBe(true);
     }
   });
   it("asks for a missing token without calling /service", async () => {
-    const calls = respond({ "/health": () => json(HEALTH) });
+    const calls = respond({ "/conn/health": () => json(HEALTH) });
     expect(await checkConnection({ ...conn, token: "", clientId: undefined })).toMatchObject({ ok: false, kind: "no_token" });
     expect(calls).toHaveLength(1);
   });
   it("signs in with the service token, and forgets it", async () => {
-    const calls = respond({ "/health": () => json(HEALTH), "/auth/clients": () => json(ADDED, 201), "/service": () => json(SERVICE) });
+    const calls = respond({ "/conn/health": () => json(HEALTH), "/api/v3/auth": () => json(ADDED, 201), "/conn/info": () => json(SERVICE) });
     const result = await checkConnection({ id: "1", label: "box", url: "http://box:9775", token: "", serviceToken: "svc" });
     expect(result.ok).toBe(true);
     expect(result.update).toMatchObject({ token: "fresh", clientId: "c2", ttl: 43200, serviceToken: undefined });
     expect(calls.map((c) => c.auth)).toEqual([null, "Bearer svc", "Bearer fresh"]);
   });
   it("treats a token saved before client tokens as the service token", async () => {
-    const calls = respond({ "/health": () => json(HEALTH), "/auth/clients": () => json(ADDED, 201), "/service": () => json(SERVICE) });
+    const calls = respond({ "/conn/health": () => json(HEALTH), "/api/v3/auth": () => json(ADDED, 201), "/conn/info": () => json(SERVICE) });
     const result = await checkConnection({ id: "1", label: "box", url: "http://box:9775", token: "old-service-token" });
     expect(result.update?.token).toBe("fresh");
     expect(calls[1].auth).toBe("Bearer old-service-token");
   });
   it("says so when its token ran out, without sending it", async () => {
-    const calls = respond({ "/health": () => json(HEALTH) });
+    const calls = respond({ "/conn/health": () => json(HEALTH) });
     const result = await checkConnection({ ...conn, expiresAt: Date.now() - 1 });
     expect(result).toMatchObject({ ok: false, kind: "expired", update: { token: "" } });
     expect(calls).toHaveLength(1);
   });
   it("says so when its token was revoked", async () => {
-    respond({ "/health": () => json(HEALTH), "/service": () => json({ detail: "no" }, 401) });
+    respond({ "/conn/health": () => json(HEALTH), "/conn/info": () => json({ detail: "no" }, 401) });
     expect(await checkConnection(conn)).toMatchObject({ ok: false, kind: "expired", update: { token: "" } });
   });
   it("reports a rejected service token, and forgets it", async () => {
-    respond({ "/health": () => json(HEALTH), "/auth/clients": () => json({ detail: "no" }, 401) });
+    respond({ "/conn/health": () => json(HEALTH), "/api/v3/auth": () => json({ detail: "no" }, 401) });
     const result = await checkConnection({ ...conn, token: "", clientId: undefined, serviceToken: "wrong" });
     expect(result).toMatchObject({ ok: false, kind: "token_rejected", update: { serviceToken: undefined } });
   });

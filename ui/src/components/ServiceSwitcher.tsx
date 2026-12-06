@@ -115,7 +115,7 @@ export function ServiceSwitcher() {
 }
 
 /**
- * Another service's /api/v2 is newer than this UI. The desktop app shows the UI of this
+ * Another service's /api/v3 is newer than this UI. The desktop app shows the UI of this
  * computer's service, so there that means this computer's service is older.
  */
 export function AppOutdated() {

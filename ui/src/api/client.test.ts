@@ -6,7 +6,7 @@ function serve(routes: Record<string, number>) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init: RequestInit) => {
-      const path = new URL(url).pathname.replace("/api/v2", "");
+      const path = new URL(url).pathname.replace("/api/v3", "");
       calls.push(`${init.method} ${path}`);
       const status = routes[`${init.method} ${path}`] ?? 404;
       return new Response(JSON.stringify(status < 400 ? { status: "ok" } : { detail: "no" }), { status });
@@ -17,28 +17,24 @@ function serve(routes: Record<string, number>) {
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe("admin actions", () => {
+describe("service actions", () => {
   const client = new ServiceClient("http://box:9775", "t");
 
-  it("go to /admin", async () => {
-    const calls = serve({ "POST /admin/restart": 202 });
+  it("go to /ops", async () => {
+    const calls = serve({ "POST /ops/restart": 202, "POST /ops/update": 202, "GET /ops/update": 200 });
     await client.restartService();
-    expect(calls).toEqual(["POST /admin/restart"]);
-  });
-
-  it("fall back to /service on a service from before /admin, so it can still be updated", async () => {
-    const calls = serve({ "POST /service/update": 202, "GET /service/update": 200 });
     await client.startUpdate();
     await client.updateInfo();
-    expect(calls).toEqual(["POST /admin/update", "POST /service/update", "GET /admin/update", "GET /service/update"]);
+    expect(calls).toEqual(["POST /ops/restart", "POST /ops/update", "GET /ops/update"]);
   });
 
-  it("don't fall back when the service refuses", async () => {
-    const calls = serve({ "POST /admin/stop": 409 });
+  it("raise the service's refusal", async () => {
+    const calls = serve({ "POST /ops/stop": 409 });
     await expect(client.stopService()).rejects.toBeInstanceOf(ApiError);
-    expect(calls).toEqual(["POST /admin/stop"]);
+    expect(calls).toEqual(["POST /ops/stop"]);
   });
 });
+
 
 describe("a token given as a function", () => {
   it("is read on each request, so a renewed token needs no new client", async () => {

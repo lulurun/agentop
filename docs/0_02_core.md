@@ -602,7 +602,6 @@ Where it differs from the sections above:
 Left to do:
 
 - Port the files in `STILL_REACHING_IN` (`tests/test_boundaries.py`) onto `agentop.core`: the CLI, the service's terminal, the Input bar and Relay (boundary, workers, recovery, wake). Relay's pinned-pane typing and stopping is the largest; it should become the guarded `Agent.send_message` and `Agent.stop` of 3.2.
-- Move the app onto `/api/v3` (8.2); `/api/v2` is gone.
 - The rest of section 6: `ops.resume` on `PastSession.resume`, `ops.stop` on `Sessions.stop`, `max_active_sessions` applied to `/api/v3` starts.
 - Session rows and the API still call a session's folder `cwd`; renaming it `work_dir` reaches the UI and the API schema.
 - Run `spec/` against real Claude Code and Codex: `tests/` runs a fake agent.

@@ -26,7 +26,7 @@ async function connection() {
   vi.stubGlobal("WebSocket", Socket);
   const client = new ServiceClient("https://host", "token");
   clients.push(client);
-  vi.spyOn(client, "terminalUrl").mockResolvedValue("wss://host/api/v2/ws/sessions/session/terminal?ticket=one");
+  vi.spyOn(client, "terminalUrl").mockResolvedValue("wss://host/api/v3/core/sessions/session/terminal?ticket=one");
   const transport = await connectTerminal(client, "session");
   const socket = transport.socket as unknown as Socket;
   socket.open();

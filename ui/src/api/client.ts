@@ -1,31 +1,128 @@
 import type { PluginClient } from "../plugins/types";
 import type { components } from "./schema";
 
-export type Session = components["schemas"]["SessionModel"];
-export type Health = components["schemas"]["Health"];
-export type ServiceInfo = components["schemas"]["ServiceInfo"];
-export type UpdateInfo = components["schemas"]["UpdateInfo"];
-export type VersionInfo = components["schemas"]["VersionInfo"];
-export type HistoryItem = components["schemas"]["HistoryItem"];
-export type HistoryListing = components["schemas"]["HistoryListing"];
-export type HistoryStats = components["schemas"]["HistoryStats"];
-export type HistoryConversation = components["schemas"]["HistoryConversation"];
-export type TokenUsage = components["schemas"]["TokenUsage"];
-export type ToolInfo = components["schemas"]["ToolInfo"];
-export type DirListing = components["schemas"]["DirListing"];
-export type FileListing = components["schemas"]["FileListing"];
-export type FileEntry = components["schemas"]["FileEntry"];
-export type GitChanges = components["schemas"]["GitChanges"];
-export type CreateSession = components["schemas"]["CreateSession"];
-export type PatchSession = components["schemas"]["PatchSession"];
-export type PluginInfo = components["schemas"]["PluginInfo"];
-export type ClientToken = components["schemas"]["ClientToken"];
-export type ClientInfo = components["schemas"]["ClientInfo"];
-export type LoginMethod = components["schemas"]["LoginMethod"];
-export type StartTool = components["schemas"]["StartTool"];
-export type StartSettings = components["schemas"]["StartSettings"];
-export type StartSettingsPatch = components["schemas"]["StartSettingsPatch"];
-export type StartModel = components["schemas"]["StartModel"];
+type Schemas = components["schemas"];
+
+export type Health = Schemas["Health"];
+export type ClientToken = Schemas["ClientToken"];
+export type ClientInfo = Schemas["ClientInfo"];
+export type LoginMethod = Schemas["LoginMethod"];
+export type ToolInfo = Schemas["ToolInfo"];
+export type DirListing = Schemas["DirListing"];
+export type VersionInfo = Schemas["VersionInfo"];
+export type UpdateRun = Schemas["UpdateRun"];
+export type StartTool = Schemas["StartTool"];
+export type StartModel = Schemas["StartModel"];
+export type ServiceInfo = Omit<Schemas["ConnInfo"], "tools" | "max_active_sessions">;
+export type UpdateInfo = Omit<Schemas["UpdateState"], "version">;
+
+export interface TokenUsage {
+  input_tokens: number;
+  output_tokens: number;
+  cache_creation_input_tokens: number;
+  cache_read_input_tokens: number;
+}
+
+/** A row of the events socket's `session` topic (docs/0_09_api.md 8.1). */
+export interface Session {
+  id: string;
+  display_name: string;
+  description: string;
+  tool: string | null;
+  status: "starting" | "running" | "exited" | "failed";
+  step: "creating" | "launching" | "waiting" | "confirming" | null;
+  error: string | null;
+  managed: boolean;
+  project?: string | null;
+  readonly: boolean;
+  human_input: "normal" | "guarded" | "locked";
+  human_input_notice: string;
+  counted: boolean;
+  attachable: boolean;
+  cwd: string;
+  created_at: number | null;
+  pid: number | null;
+  runtime_seconds: number | null;
+  memory_mb: number | null;
+  ai_title?: string | null;
+  session_id?: string | null;
+  bridge_url?: string | null;
+  token_usage?: TokenUsage | null;
+  tmux: { session: string; clients: number } | null;
+  [key: string]: unknown;
+}
+
+/** An ended session agentop started, as History lists it. */
+export interface HistoryItem {
+  id: string;
+  name: string;
+  description: string;
+  tool: string;
+  cwd: string;
+  project: string;
+  session_id: string;
+  title?: string | null;
+  created_at?: number | null;
+  ended_at?: number | null;
+  last_active: number;
+}
+
+export interface HistoryListing {
+  items: HistoryItem[];
+  max_active: number;
+}
+
+export interface HistoryStats {
+  archived: boolean;
+  bytes: number;
+  files: number;
+  prompts: number;
+  replies: number;
+  truncated: boolean;
+  token_usage?: TokenUsage | null;
+}
+
+export interface HistoryConversation {
+  messages: { role: "user" | "assistant"; text: string; at?: number | null }[];
+  total: number;
+}
+
+export interface FileEntry {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  is_link: boolean;
+}
+
+export interface FileListing {
+  root: string;
+  path: string;
+  entries: FileEntry[];
+  truncated: boolean;
+}
+
+export interface PluginInfo {
+  id: string;
+  name: string;
+  state: "enabled" | "disabled" | "failed" | "incompatible";
+  error: string | null;
+  description: string;
+  version: string;
+  ui: string[];
+}
+
+export interface StartSettings {
+  default_models: Record<string, string | null>;
+}
+export type StartSettingsPatch = Partial<StartSettings>;
+
+export interface StartSession {
+  tool: string;
+  name: string;
+  work_dir?: string | null;
+  model?: string | null;
+  prompt?: string | null;
+}
 
 export class ApiError extends Error {
   constructor(
@@ -39,30 +136,60 @@ export class ApiError extends Error {
 /** The request never completed. A browser gives no more detail than that. */
 export class NetworkError extends Error {}
 
+const enc = encodeURIComponent;
+
 export function fetchHealth(baseUrl: string): Promise<Health> {
-  return new ServiceClient(baseUrl, "").get<Health>("/health");
+  return new ServiceClient(baseUrl, "").get<Health>("/conn/health");
 }
 
 /** Sign a new client in with the service token. The service token is good for nothing else. */
 export function addClient(baseUrl: string, serviceToken: string, name: string): Promise<ClientToken> {
-  return new ServiceClient(baseUrl, serviceToken).request<ClientToken>("POST", "/auth/clients", { name });
+  return new ServiceClient(baseUrl, serviceToken).request<ClientToken>("POST", "/auth", { name });
 }
 
-const TOKEN_ONLY: LoginMethod[] = [{ id: "token", name: "Service token" }];
-
-/** The ways to sign in to a service. No token needed. A service from before 2026-11-16 has only the service token. */
-export async function fetchLoginMethods(baseUrl: string): Promise<LoginMethod[]> {
-  try {
-    return await new ServiceClient(baseUrl, "").get<LoginMethod[]>("/auth/methods");
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 404) return TOKEN_ONLY;
-    throw error;
-  }
+/** The ways to sign in to a service. No token needed. */
+export function fetchLoginMethods(baseUrl: string): Promise<LoginMethod[]> {
+  return new ServiceClient(baseUrl, "").get<LoginMethod[]>("/auth/methods");
 }
 
-/** A login plugin's public routes, `/api/v2/plugins/{id}/…`, called without a token. */
+/** A login plugin's public routes, `/api/v3/plugin/{id}/…`, called without a token. */
 export function publicPluginClient(baseUrl: string, id: string): PluginClient {
   return new ServiceClient(baseUrl, "").plugin(id);
+}
+
+function errorText(detail: unknown, fallback: string): string {
+  if (typeof detail === "string") return detail;
+  // /core answers {"detail": {"message": …}}.
+  const message = (detail as { message?: unknown } | null)?.message;
+  return typeof message === "string" ? message : fallback;
+}
+
+function historyItem(p: Schemas["CorePastSession"]): HistoryItem {
+  return {
+    id: p.id,
+    name: p.display_name,
+    description: p.description,
+    tool: p.tool,
+    cwd: p.work_dir,
+    project: p.project,
+    session_id: p.conversation_id,
+    title: p.title,
+    created_at: p.started_at,
+    ended_at: p.ended_at,
+    last_active: p.last_active ?? p.ended_at ?? p.started_at ?? 0,
+  };
+}
+
+function pluginInfo(p: Schemas["PluginState"]): PluginInfo {
+  return {
+    id: p.id,
+    name: p.name,
+    state: p.state as PluginInfo["state"],
+    error: p.error ?? null,
+    description: p.params.description,
+    version: p.params.version,
+    ui: p.params.ui,
+  };
 }
 
 /**
@@ -79,7 +206,7 @@ export class ServiceClient {
 
   /** Asks the service to list its CLIs' models again, once per client; never rejects, so a failure keeps the saved catalogue. */
   refreshCatalogueOnce(): Promise<void> {
-    this.catalogue ??= this.request("POST", "/start/models/refresh").then(() => undefined, () => undefined);
+    this.catalogue ??= this.get("/conn/harnesses?refresh=true").then(() => undefined, () => undefined);
     return this.catalogue;
   }
 
@@ -96,7 +223,7 @@ export class ServiceClient {
     let response: Response;
     const token = this.token;
     try {
-      response = await fetch(`${this.baseUrl}/api/v2${path}`, {
+      response = await fetch(`${this.baseUrl}/api/v3${path}`, {
         method,
         headers: {
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -111,8 +238,8 @@ export class ServiceClient {
       throw new NetworkError(`Could not reach ${this.baseUrl}`);
     }
     if (!response.ok) {
-      const detail = await response.json().catch(() => null);
-      throw new ApiError(response.status, typeof detail?.detail === "string" ? detail.detail : response.statusText);
+      const found = await response.json().catch(() => null);
+      throw new ApiError(response.status, errorText(found?.detail, response.statusText));
     }
     if (response.status === 204) return undefined as T;
     return response.json() as Promise<T>;
@@ -122,61 +249,67 @@ export class ServiceClient {
     return this.request("GET", path);
   }
 
-  /** An admin action. A service from before /admin had them under /service, and must stay updatable. */
-  private async admin<T>(method: string, action: string): Promise<T> {
-    try {
-      return await this.request<T>(method, `/admin/${action}`);
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 404) return this.request<T>(method, `/service/${action}`);
-      throw error;
-    }
-  }
+  private info = () => this.get<Schemas["ConnInfo"]>("/conn/info");
 
-  service = () => this.get<ServiceInfo>("/service");
+  service = (): Promise<ServiceInfo> => this.info();
+  tools = async (): Promise<ToolInfo[]> => (await this.info()).tools;
   renew = () => this.request<ClientToken>("POST", "/auth/renew");
   clients = () => this.get<ClientInfo[]>("/auth/clients");
-  revokeClient = (id: string) => this.request<void>("DELETE", `/auth/clients/${encodeURIComponent(id)}`);
-  updateInfo = () => this.admin<UpdateInfo>("GET", "update");
-  versionInfo = () => this.get<VersionInfo>("/admin/version");
-  restartService = () => this.admin("POST", "restart");
-  stopService = () => this.admin("POST", "stop");
-  startUpdate = () => this.admin("POST", "update");
-  tools = () => this.get<ToolInfo[]>("/tools");
-  sessions = () => this.get<Session[]>("/sessions");
-  dirs = (path: string, hidden = false) =>
-    this.get<DirListing>(`/fs/dirs?path=${encodeURIComponent(path)}&hidden=${hidden}`);
+  revokeClient = (id: string) => this.request<void>("DELETE", `/auth/clients/${enc(id)}`);
+  updateInfo = (): Promise<UpdateInfo> => this.get<Schemas["UpdateState"]>("/ops/update");
+  versionInfo = async (): Promise<VersionInfo> => (await this.get<Schemas["UpdateState"]>("/ops/update")).version;
+  restartService = () => this.request("POST", "/ops/restart");
+  stopService = () => this.request("POST", "/ops/stop");
+  startUpdate = () => this.request("POST", "/ops/update");
+  dirs = (path: string, hidden = false) => this.get<DirListing>(`/ui/dirs?path=${enc(path)}&hidden=${hidden}`);
   files = (id: string, path = "") =>
-    this.get<FileListing>(`/sessions/${encodeURIComponent(id)}/files?path=${encodeURIComponent(path)}`);
+    this.get<FileListing>(`/plugin/files/list?session=${enc(id)}&source=workdir&path=${enc(path)}`);
   memoryFiles = (id: string, path = "") =>
-    this.get<FileListing>(`/sessions/${encodeURIComponent(id)}/memory?path=${encodeURIComponent(path)}`);
-  changes = (id: string) => this.get<GitChanges>(`/sessions/${encodeURIComponent(id)}/changes`);
-  history = () => this.get<HistoryListing>("/history");
-  historyStats = (id: string) => this.get<HistoryStats>(`/history/${encodeURIComponent(id)}/stats`);
-  historyConversation = (id: string) => this.get<HistoryConversation>(`/history/${encodeURIComponent(id)}/conversation`);
-  resumeHistory = (id: string) => this.request<Session>("POST", `/history/${encodeURIComponent(id)}/resume`);
-  deleteHistory = (id: string) => this.request("DELETE", `/history/${encodeURIComponent(id)}`);
-  create = (body: CreateSession) => this.request<Session>("POST", "/sessions", body);
-  stop = (id: string) => this.request("POST", `/sessions/${encodeURIComponent(id)}/stop`);
-  close = (id: string) => this.request("DELETE", `/sessions/${encodeURIComponent(id)}`);
-  patch = (id: string, body: PatchSession) =>
-    this.request<Session>("PATCH", `/sessions/${encodeURIComponent(id)}`, body);
+    this.get<FileListing>(`/plugin/files/list?session=${enc(id)}&source=memory&path=${enc(path)}`);
+
+  /** Every open project's past sessions, newest first, with the service's active-session limit. */
+  history = async (): Promise<HistoryListing> => {
+    const [projects, info] = await Promise.all([this.get<Schemas["CoreProject"][]>("/core/projects"), this.info()]);
+    const lists = await Promise.all(
+      projects.map((p) => this.get<Schemas["CorePastSession"][]>(`/core/projects/${enc(p.name)}/past_sessions`)),
+    );
+    const items = lists.flat().map(historyItem).sort((a, b) => b.last_active - a.last_active);
+    return { items, max_active: info.max_active_sessions };
+  };
+  historyStats = async (id: string): Promise<HistoryStats> =>
+    (await this.get<Schemas["CorePastSessionDetail"]>(`/core/past_sessions/${enc(id)}`)).stats as unknown as HistoryStats;
+  historyConversation = (id: string) => this.get<HistoryConversation>(`/core/past_sessions/${enc(id)}/conversation`);
+  resumeHistory = (id: string) => this.request<Schemas["CoreSession"]>("POST", `/core/past_sessions/${enc(id)}/resume`, {});
+  deleteHistory = (id: string) => this.request("DELETE", `/core/past_sessions/${enc(id)}`);
+
+  start = (project: string, body: StartSession) =>
+    this.request<Schemas["CoreSession"]>("POST", `/core/projects/${enc(project)}/sessions`, body);
+  stop = (id: string) => this.request<Schemas["CoreStopped"]>("POST", `/core/sessions/${enc(id)}/stop`);
+  /** Takes a session whose agent isn't running off the list. */
+  close = (id: string) => this.request("DELETE", `/ui/sessions/${enc(id)}`);
+  rename = (id: string, name: string) => this.request<Schemas["CoreSession"]>("POST", `/core/sessions/${enc(id)}/rename`, { name });
+  describe = (id: string, description: string) => this.request("POST", `/ui/sessions/${enc(id)}/description`, { description });
+
   startModels = async () => {
     await this.catalogueReady();
-    return this.get<StartTool[]>("/start/models");
+    return this.get<StartTool[]>("/conn/harnesses");
   };
-  startSettings = () => this.get<StartSettings>("/start/settings");
-  saveStartSettings = (body: StartSettingsPatch) => this.request<StartSettings>("PUT", "/start/settings", body);
-  plugins = () => this.get<PluginInfo[]>("/plugins");
+  startSettings = async (): Promise<StartSettings> => ({ default_models: await this.get<StartSettings["default_models"]>("/conn/default_models") });
+  saveStartSettings = async (patch: StartSettingsPatch): Promise<StartSettings> => ({
+    default_models: await this.request<StartSettings["default_models"]>("POST", "/conn/default_models", patch.default_models ?? {}),
+  });
+
+  plugins = async () => (await this.get<Schemas["PluginState"][]>("/plugin/list")).map(pluginInfo);
+  setPluginEnabled = async (id: string, enabled: boolean) =>
+    pluginInfo(await this.request<Schemas["PluginState"]>("POST", `/plugin/${enc(id)}/${enabled ? "enable" : "disable"}`));
   /** The project's saved layout as written, or null for none. */
-  projectLayout = async (project: string) => (await this.get<unknown>(`/projects/${encodeURIComponent(project)}/layout`)) ?? null;
+  projectLayout = async (project: string) => (await this.get<unknown>(`/ui/layout/project/${enc(project)}`)) ?? null;
   saveProjectLayout = (project: string, layout: unknown, keepalive = false) =>
-    this.request<void>("PUT", `/projects/${encodeURIComponent(project)}/layout`, layout, keepalive);
-  setPluginEnabled = (id: string, enabled: boolean) =>
-    this.request<PluginInfo>("PATCH", `/plugins/${encodeURIComponent(id)}`, { enabled });
+    this.request<void>("POST", `/ui/layout/project/${enc(project)}`, layout, keepalive);
 
   /** A client for one plugin's own routes. */
   plugin(id: string): PluginClient {
-    const base = `/plugins/${encodeURIComponent(id)}`;
+    const base = `/plugin/${enc(id)}`;
     const at = (path: string) => `${base}${path.startsWith("/") ? path : `/${path}`}`;
     return {
       get: (path) => this.request("GET", at(path)),
@@ -187,16 +320,16 @@ export class ServiceClient {
   }
 
   async socketUrl(path: string, purpose: "events" | "terminal", sessionId?: string, params = "", signal?: AbortSignal): Promise<string> {
-    const { ticket } = await this.request<{ ticket: string }>("POST", "/tickets", {
+    const { ticket } = await this.request<Schemas["Ticket"]>("POST", "/auth/ticket", {
       purpose,
       session_id: sessionId ?? null,
     }, false, signal);
     const base = this.baseUrl.replace(/^http/, "ws");
-    return `${base}/api/v2${path}?ticket=${encodeURIComponent(ticket)}${params}`;
+    return `${base}/api/v3${path}?ticket=${enc(ticket)}${params}`;
   }
 
-  eventsUrl = () => this.socketUrl("/ws/events", "events");
+  eventsUrl = () => this.socketUrl("/core/events", "events");
   /** `readOnly` watches without typing or resizing. The service makes a plugin's own session read-only anyway. */
   terminalUrl = (id: string, cols: number, rows: number, readOnly = false, signal?: AbortSignal) =>
-    this.socketUrl(`/ws/sessions/${encodeURIComponent(id)}/terminal`, "terminal", id, `&cols=${cols}&rows=${rows}${readOnly ? "&readonly=true" : ""}`, signal);
+    this.socketUrl(`/core/sessions/${enc(id)}/terminal`, "terminal", id, `&cols=${cols}&rows=${rows}${readOnly ? "&readonly=true" : ""}`, signal);
 }

@@ -21,18 +21,17 @@ let order: string[];
 const request = vi.fn(async (input: string, options?: RequestInit) => {
   const url = new URL(input);
   const host = url.hostname;
-  const path = url.pathname.split("/api/v2")[1];
+  const path = `${url.pathname.split("/api/v3")[1]}${url.search}`;
   order.push(`${options?.method ?? "GET"} ${host}${path}`);
   switch (path) {
-    case "/health": return Response.json({ status: "ok" });
-    case "/service": return Response.json({ name: `Service ${host}` });
-    case "/tickets": return Response.json({ ticket: "t" });
-    case "/plugins": return Response.json([]);
-    case "/history": return Response.json({ items: [], max_active: 20, window_seconds: 3600 });
-    case "/projects/default/layout": return new Response(null, { status: 204 });
-    case "/sessions": return Response.json([]);
-    case "/start/models": return Response.json([{ name: "codex", installed: true, can_probe: true, ask_model: null, quota: null, models: [] }]);
-    case "/start/models/refresh":
+    case "/conn/health": return Response.json({ status: "ok" });
+    case "/conn/info": return Response.json({ name: `Service ${host}` });
+    case "/auth/ticket": return Response.json({ ticket: "t" });
+    case "/plugin/list": return Response.json([]);
+    case "/core/projects": return Response.json([]);
+    case "/ui/layout/project/default": return new Response(null, { status: 204 });
+    case "/conn/harnesses": return Response.json([{ name: "codex", installed: true, quota: null, models: [] }]);
+    case "/conn/harnesses?refresh=true":
       return new Promise<Response>((resolve) => {
         refreshes.push({ host, done: (ok) => resolve(ok ? Response.json([]) : Response.json({ detail: "boom" }, { status: 500 })) });
       });
@@ -57,7 +56,7 @@ async function start(...connections: Connection[]) {
   await settle();
 }
 
-const refreshCalls = () => order.filter((line) => line.startsWith("POST") && line.endsWith("/start/models/refresh"));
+const refreshCalls = () => order.filter((line) => line.startsWith("GET") && line.endsWith("/conn/harnesses?refresh=true"));
 
 beforeEach(() => {
   refreshes = [];
@@ -77,24 +76,24 @@ afterEach(() => {
 
 it("refreshes the model catalogue once as the app connects, and the catalogue waits for it", async () => {
   await start(connection("a"), connection("signed-out", { token: "", serviceToken: "" }));
-  expect(refreshCalls()).toEqual(["POST a/start/models/refresh"]);
+  expect(refreshCalls()).toEqual(["GET a/conn/harnesses?refresh=true"]);
   expect(app().connectionViews.get("a")?.link.state).not.toBe("failed");
 
   const client = activeClient(app());
   let models: unknown;
   void client.startModels().then((rows) => { models = rows; });
   await settle();
-  expect(order).not.toContain("GET a/start/models");
+  expect(order).not.toContain("GET a/conn/harnesses");
 
   refreshes[0].done(true);
   await settle();
-  expect(order.indexOf("GET a/start/models")).toBeGreaterThan(order.indexOf("POST a/start/models/refresh"));
+  expect(order.indexOf("GET a/conn/harnesses")).toBeGreaterThan(order.indexOf("GET a/conn/harnesses?refresh=true"));
   expect(models).toEqual([expect.objectContaining({ name: "codex" })]);
 
   app().retry();
   await settle();
   await vi.advanceTimersByTimeAsync(1000);
-  expect(order.filter((line) => line === "GET a/health").length).toBeGreaterThan(1);
+  expect(order.filter((line) => line === "GET a/conn/health").length).toBeGreaterThan(1);
   expect(refreshCalls()).toHaveLength(1);
 });
 
@@ -105,7 +104,7 @@ it("a failed refresh blocks neither the connection nor the saved catalogue", asy
   refreshes[0].done(false);
   await settle();
   await expect(models).resolves.toEqual([expect.objectContaining({ name: "codex" })]);
-  expect(order).toContain("GET b/history");
+  expect(order).toContain("GET b/core/projects");
   expect(app().connectionViews.get("b")?.link.state).not.toBe("failed");
 });
 

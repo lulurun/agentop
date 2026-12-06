@@ -32,20 +32,19 @@ beforeEach(() => {
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     const { origin, pathname } = new URL(url);
     const method = init?.method ?? "GET";
-    const match = pathname.match(/^\/api\/v2\/projects\/([^/]+)\/layout$/);
+    const match = pathname.match(/^\/api\/v3\/ui\/layout\/project\/([^/]+)$/);
     requests.push(`${method} ${origin}${pathname}`);
     if (!match) {
       if (holdRequests?.(`${method} ${origin}${pathname}`)) await new Promise<void>((resolve) => held.push(resolve));
       const listed = rows.get(origin) ?? [];
-      if (method === "GET" && pathname === "/api/v2/sessions") return new Response(JSON.stringify(listed), { status: 200 });
-      const host = pathname.match(/^\/api\/v2\/plugins\/dialogue\/dialogues\/([^/]+)\/host$/);
+            const host = pathname.match(/^\/api\/v3\/plugin\/dialogue\/dialogues\/([^/]+)\/host$/);
       const found = host && listed.find((r) => r.project === decodeURIComponent(host[1]));
       if (method === "POST" && found) return new Response(JSON.stringify(found), { status: 202 });
       return new Response(JSON.stringify({ detail: "Not Found" }), { status: 404 });
     }
     const files = serviceAt(origin);
     const project = decodeURIComponent(match[1]);
-    if (method === "PUT") {
+    if (method === "POST") {
       const body = JSON.parse(String(init.body));
       if (olderService.has(origin) && (body["left-panel"].width ?? body["right-panel"].width ?? body["mid-panel"].split) !== undefined) {
         return new Response(JSON.stringify({ detail: "Extra inputs are not permitted" }), { status: 422 });

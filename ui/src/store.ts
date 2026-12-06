@@ -1299,7 +1299,7 @@ export const useApp = create<AppState>((set, get) => {
     try {
       const listing = await client.history();
       if (clients.get(id) === client) {
-        updateView(id, { history: { items: listing.items, windowSeconds: listing.window_seconds, maxActive: listing.max_active } });
+        updateView(id, { history: { items: listing.items, windowSeconds: null, maxActive: listing.max_active } });
       }
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) void expire(id, client, token);

@@ -180,7 +180,7 @@ export const DetailsPanel = memo(function DetailsPanel({ actions }: { actions?: 
                 value={session.display_name}
                 placeholder="Add a name"
                 maxLength={64}
-                onSave={(display_name) => void act((client) => client.patch(session.id, { display_name }))}
+                onSave={(name) => void act((client) => client.rename(session.id, name))}
               />
               <EditableRow
                 key={`${session.id}/description`}
@@ -188,7 +188,7 @@ export const DetailsPanel = memo(function DetailsPanel({ actions }: { actions?: 
                 value={session.description ?? ""}
                 placeholder="Add a description"
                 maxLength={500}
-                onSave={(description) => void act((client) => client.patch(session.id, { description }))}
+                onSave={(description) => void act((client) => client.describe(session.id, description))}
               />
             </>
           ) : (

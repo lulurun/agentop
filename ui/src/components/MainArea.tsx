@@ -158,19 +158,16 @@ function useReplace(session: Session) {
   const act = useApp((s) => s.act);
   return async function replaceWith(resume: boolean) {
     const owner = ownerOf(useApp.getState());
-    const created = await act((client) =>
-      client.create({
-        tool: session.tool!,
-        cwd: session.cwd,
-        name: session.display_name.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 32) || null,
-        project: session.project ?? null,
-        resume: resume ? { session_id: session.session_id! } : null,
-      }),
-    );
-    // Another service by now: its client would be the wrong one to close this session with.
+    // Closed first, so the new session can take its name; its conversation stays a past session.
+    const created = await act(async (client) => {
+      await client.close(session.id);
+      if (resume) return client.resumeHistory(session.id);
+      const name = session.display_name.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 32) || session.tool!;
+      return client.start(session.project ?? "default", { tool: session.tool!, name, work_dir: session.cwd });
+    });
+    // Another service by now: the new session belongs to that one's view.
     if (created && useApp.getState().activeId === owner.connection) {
       useApp.getState().openTabIn(owner, { kind: "session", sessionId: created.id }, "left");
-      await act((client) => client.close(session.id));
     }
   };
 }

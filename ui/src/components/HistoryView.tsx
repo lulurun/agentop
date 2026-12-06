@@ -96,7 +96,7 @@ export function HistorySection({ selected, project = "default" }: { selected?: s
         {history.items === null ? (
           <p className="session-empty">Loading…</p>
         ) : rows.length === 0 ? (
-          <p className="session-empty">{needle || tool ? "No past sessions match." : `No sessions ended in ${days(history.windowSeconds)}.`}</p>
+          <p className="session-empty">{needle || tool ? "No past sessions match." : (history.windowSeconds ? `No sessions ended in ${days(history.windowSeconds)}.` : "No past sessions.")}</p>
         ) : (
           rows.map((item) => (
             <button

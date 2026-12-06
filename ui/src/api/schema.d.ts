@@ -4,7 +4,7 @@
  */
 
 export interface paths {
-    "/admin/restart": {
+    "/auth": {
         parameters: {
             query?: never;
             header?: never;
@@ -13,60 +13,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Restart */
-        post: operations["restart_admin_restart_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/stop": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Stop */
-        post: operations["stop_admin_stop_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/update": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Update Info */
-        get: operations["update_info_admin_update_get"];
-        put?: never;
-        /** Start Update */
-        post: operations["start_update_admin_update_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/version": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Version Info */
-        get: operations["version_info_admin_version_get"];
-        put?: never;
-        post?: never;
+        /**
+         * Sign In With Token
+         * @description `Authorization: Bearer <service token>`; answers a client token.
+         */
+        post: operations["sign_in_with_token_auth_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -80,14 +31,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Clients */
-        get: operations["list_clients_auth_clients_get"];
+        /** Clients */
+        get: operations["clients_auth_clients_get"];
         put?: never;
-        /**
-         * Add Client
-         * @description Add a client with the service token. Nothing else accepts the service token.
-         */
-        post: operations["add_client_auth_clients_post"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -104,10 +51,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /**
-         * Revoke Client
-         * @description Revoke a client, this one included (to sign out). Its open sockets close within seconds.
-         */
+        /** Revoke Client */
         delete: operations["revoke_client_auth_clients__client_id__delete"];
         options?: never;
         head?: never;
@@ -122,10 +66,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Login Methods
-         * @description The ways to sign in, for the sign-in screen. No token needed. The service token is always one.
+         * Methods
+         * @description For the sign-in screen, so no token needed: `token`, then each enabled login plugin by its id.
          */
-        get: operations["login_methods_auth_methods_get"];
+        get: operations["methods_auth_methods_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -143,8 +87,167 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Renew */
-        post: operations["renew_auth_renew_post"];
+        /** Renew Token */
+        post: operations["renew_token_auth_renew_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/ticket": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ticket
+         * @description A one-use ticket for /core/events or a session's /core/sessions/{id}/terminal, which browsers can't send a header to.
+         */
+        post: operations["ticket_auth_ticket_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/conn/default_models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Default Models
+         * @description The model each CLI starts with when none is named; null runs the CLI's own default.
+         */
+        get: operations["default_models_conn_default_models_get"];
+        put?: never;
+        /**
+         * Set Default Models
+         * @description Merged per CLI: those not given keep theirs.
+         */
+        post: operations["set_default_models_conn_default_models_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/conn/harnesses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Harnesses
+         * @description Each agent tool with the models it lists, from the harness catalogue; `refresh` asks the tools again first.
+         */
+        get: operations["harnesses_conn_harnesses_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/conn/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Health */
+        get: operations["health_conn_health_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/conn/info": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Info */
+        get: operations["info_conn_info_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/core/past_sessions/{session}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Past Session */
+        get: operations["get_past_session_core_past_sessions__session__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Past Session
+         * @description Its conversation, from its tool's own store, and agentop's records of it.
+         */
+        delete: operations["delete_past_session_core_past_sessions__session__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/core/past_sessions/{session}/conversation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Past Session Conversation
+         * @description Its main conversation, the last `last` messages of it.
+         */
+        get: operations["past_session_conversation_core_past_sessions__session__conversation_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/core/past_sessions/{session}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume Past Session
+         * @description A new running session holding its conversation; answers once the tool's process is up.
+         */
+        post: operations["resume_past_session_core_past_sessions__session__resume_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -197,6 +300,26 @@ export interface paths {
         put?: never;
         /** Close Project */
         post: operations["close_project_core_projects__name__close_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/core/projects/{name}/past_sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Past Sessions
+         * @description The project's ended sessions agentop started, newest first, whose conversation can still be resumed.
+         */
+        get: operations["past_sessions_core_projects__name__past_sessions_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -258,6 +381,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/core/sessions/{session}/rename": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rename Session
+         * @description Another display name, unique in its project; the id and tmux session stay.
+         */
+        post: operations["rename_session_core_sessions__session__rename_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/core/sessions/{session}/send": {
         parameters: {
             query?: never;
@@ -309,7 +452,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/fs/dirs": {
+    "/ops/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restart */
+        post: operations["restart_ops_restart_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ops/signout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign Out
+         * @description Revoke this client's token; its open sockets close within seconds.
+         */
+        post: operations["sign_out_ops_signout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ops/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop */
+        post: operations["stop_ops_stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ops/update": {
         parameters: {
             query?: never;
             header?: never;
@@ -317,121 +514,20 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List Dirs
-         * @description Browse the service's filesystem. The path may be on a machine the client cannot see.
+         * Get Update
+         * @description Whether an update is available or running, and the versions it is between.
          */
-        get: operations["list_dirs_fs_dirs_get"];
+        get: operations["get_update_ops_update_get"];
         put?: never;
-        post?: never;
+        /** Update */
+        post: operations["update_ops_update_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/health": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Health */
-        get: operations["health_health_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/history": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List History */
-        get: operations["list_history_history_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/history/{history_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Delete History */
-        delete: operations["delete_history_history__history_id__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/history/{history_id}/conversation": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** History Conversation */
-        get: operations["history_conversation_history__history_id__conversation_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/history/{history_id}/resume": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Resume History */
-        post: operations["resume_history_history__history_id__resume_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/history/{history_id}/stats": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** History Stats */
-        get: operations["history_stats_history__history_id__stats_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/plugins": {
+    "/plugin/list": {
         parameters: {
             query?: never;
             header?: never;
@@ -439,7 +535,7 @@ export interface paths {
             cookie?: never;
         };
         /** List Plugins */
-        get: operations["list_plugins_plugins_get"];
+        get: operations["list_plugins_plugin_list_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -448,7 +544,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/plugins/{plugin_id}": {
+    "/plugin/{name}/disable": {
         parameters: {
             query?: never;
             header?: never;
@@ -457,23 +553,40 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post?: never;
+        /** Disable */
+        post: operations["disable_plugin__name__disable_post"];
         delete?: never;
         options?: never;
         head?: never;
-        /** Patch Plugin */
-        patch: operations["patch_plugin_plugins__plugin_id__patch"];
+        patch?: never;
         trace?: never;
     };
-    "/projects": {
+    "/plugin/{name}/enable": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** List Projects */
-        get: operations["list_projects_projects_get"];
+        get?: never;
+        put?: never;
+        /** Enable */
+        post: operations["enable_plugin__name__enable_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/dirs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Dirs */
+        get: operations["list_dirs_ui_dirs_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -482,24 +595,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/projects/{name}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Project */
-        get: operations["get_project_projects__name__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/projects/{name}/layout": {
+    "/ui/layout/project/{name}": {
         parameters: {
             query?: never;
             header?: never;
@@ -510,17 +606,37 @@ export interface paths {
          * Get Layout
          * @description As written, so a hand edit with a mistake in one tab still loads; the app reads it leniently.
          */
-        get: operations["get_layout_projects__name__layout_get"];
-        /** Put Layout */
-        put: operations["put_layout_projects__name__layout_put"];
-        post?: never;
+        get: operations["get_layout_ui_layout_project__name__get"];
+        put?: never;
+        /** Save Layout */
+        post: operations["save_layout_ui_layout_project__name__post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/send": {
+    "/ui/sessions/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Dismiss
+         * @description Only one whose agent isn't running (409 otherwise); its conversation stays, as a past session.
+         */
+        delete: operations["dismiss_ui_sessions__session_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/description": {
         parameters: {
             query?: never;
             header?: never;
@@ -530,309 +646,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Send Prompt
-         * @description Type a prompt into a session found by name, as `agentop send` does.
+         * Set Description
+         * @description The session's row with its new description; an empty one clears it.
          */
-        post: operations["send_prompt_send_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/service": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Service */
-        get: operations["service_service_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/sessions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Sessions */
-        get: operations["list_sessions_sessions_get"];
-        put?: never;
-        /** Create Session */
-        post: operations["create_session_sessions_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/sessions/{session_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Session */
-        get: operations["get_session_sessions__session_id__get"];
-        put?: never;
-        post?: never;
-        /** Delete Session */
-        delete: operations["delete_session_sessions__session_id__delete"];
-        options?: never;
-        head?: never;
-        /** Patch Session */
-        patch: operations["patch_session_sessions__session_id__patch"];
-        trace?: never;
-    };
-    "/sessions/{session_id}/changes": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Session Changes */
-        get: operations["session_changes_sessions__session_id__changes_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/sessions/{session_id}/clear": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Clear Session
-         * @description A fresh conversation in the session, by its tool's clear command; refused unless its input line is idle.
-         */
-        post: operations["clear_session_sessions__session_id__clear_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/sessions/{session_id}/files": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Session Files */
-        get: operations["session_files_sessions__session_id__files_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/sessions/{session_id}/memory": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Session Memory
-         * @description The notes the agent tool keeps for this session's project, such as Claude Code's memory folder.
-         */
-        get: operations["session_memory_sessions__session_id__memory_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/sessions/{session_id}/stop": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Stop Session */
-        post: operations["stop_session_sessions__session_id__stop_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/sessions/{session_id}/transcripts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Session Transcripts */
-        get: operations["session_transcripts_sessions__session_id__transcripts_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/start/launch": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Launch */
-        post: operations["launch_start_launch_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/start/models": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Models */
-        get: operations["models_start_models_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/start/models/refresh": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Refresh Models */
-        post: operations["refresh_models_start_models_refresh_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/start/probe": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Probe */
-        post: operations["probe_start_probe_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/start/recent": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Recent */
-        get: operations["recent_start_recent_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/start/settings": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Settings */
-        get: operations["get_settings_start_settings_get"];
-        /** Put Settings */
-        put: operations["put_settings_start_settings_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/tickets": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Issue Ticket */
-        post: operations["issue_ticket_tickets_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/tools": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Tools */
-        get: operations["tools_tools_get"];
-        put?: never;
-        post?: never;
+        post: operations["set_description_ui_sessions__session_id__description_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -857,13 +674,6 @@ export interface components {
             name: string;
             /** Ttl Seconds */
             ttl_seconds?: number | null;
-        };
-        /** ChangedFile */
-        ChangedFile: {
-            /** Path */
-            path: string;
-            /** Status */
-            status: string;
         };
         /**
          * CliDiscovery
@@ -917,20 +727,67 @@ export interface components {
             /** Ttl */
             ttl: number;
         };
-        /** ConversationMessage */
-        ConversationMessage: {
+        /** ConnInfo */
+        ConnInfo: {
             /**
-             * At
-             * @description Seconds since the epoch, where the tool records it
+             * Api Version
+             * @description The API's revision. A client built for a lower one should be updated
              */
-            at?: number | null;
+            api_version: number;
+            /** Capabilities */
+            capabilities: {
+                [key: string]: boolean;
+            };
             /**
-             * Role
-             * @enum {string}
+             * Checkout Commit
+             * @description The commit checked out now. When it differs from commit, a restart runs it
              */
-            role: "user" | "assistant";
-            /** Text */
-            text: string;
+            checkout_commit?: string | null;
+            /**
+             * Commit
+             * @description The commit this process started from
+             */
+            commit: string | null;
+            /** Install Kind */
+            install_kind: string;
+            /** Manager */
+            manager: string;
+            /**
+             * Max Active Sessions
+             * @description How many counted sessions agentop started may be active at once (config.toml)
+             */
+            max_active_sessions: number;
+            /** Name */
+            name: string;
+            /** Pid */
+            pid: number;
+            /**
+             * Plugins
+             * @description How many plugins the service found, in any state
+             */
+            plugins: number;
+            /**
+             * Ref
+             * @description The tag or branch this process started from, as `main` or `v2.7.0`
+             */
+            ref?: string | null;
+            /** Started At */
+            started_at?: number | null;
+            /** Tls */
+            tls: boolean;
+            /** Tmux Version */
+            tmux_version: string | null;
+            /** Tools */
+            tools: components["schemas"]["ToolInfo"][];
+            /**
+             * Ui Build
+             * @description The entry script of the app the service serves now. A page with another one is out of date
+             */
+            ui_build?: string | null;
+            /** Uptime Seconds */
+            uptime_seconds: number;
+            /** Version */
+            version: string;
         };
         /** CoreCleared */
         CoreCleared: {
@@ -947,8 +804,6 @@ export interface components {
             created_at: number | null;
             /** Dir */
             dir: string;
-            /** Instructions */
-            instructions: string;
             /** Name */
             name: string;
             /** Owner */
@@ -964,13 +819,100 @@ export interface components {
             state: "OPEN" | "CLOSED";
             /** Stopped */
             stopped: string[];
-            /** Welcome */
-            welcome: string;
         };
         /** CoreCreateProject */
         CoreCreateProject: {
             /** Name */
             name: string;
+        };
+        /** CoreDeletedPastSession */
+        CoreDeletedPastSession: {
+            /** Conversation Id */
+            conversation_id: string;
+            /** Display Name */
+            display_name: string;
+            /** Id */
+            id: string;
+            /** Project */
+            project: string;
+        };
+        /** CoreMessage */
+        CoreMessage: {
+            /** At */
+            at: number | null;
+            /** Role */
+            role: string;
+            /** Text */
+            text: string;
+        };
+        /** CorePastConversation */
+        CorePastConversation: {
+            /** Id */
+            id: string;
+            /** Messages */
+            messages: components["schemas"]["CoreMessage"][];
+            /**
+             * Total
+             * @description How many messages it has; `messages` holds the last of them
+             */
+            total: number;
+        };
+        /** CorePastSession */
+        CorePastSession: {
+            /** Conversation Id */
+            conversation_id: string;
+            /** Description */
+            description: string;
+            /** Display Name */
+            display_name: string;
+            /** Ended At */
+            ended_at: number | null;
+            /** Id */
+            id: string;
+            /** Last Active */
+            last_active: number | null;
+            /** Project */
+            project: string;
+            /** Started At */
+            started_at: number | null;
+            /** Title */
+            title: string | null;
+            /** Tool */
+            tool: string;
+            /** Work Dir */
+            work_dir: string;
+        };
+        /** CorePastSessionDetail */
+        CorePastSessionDetail: {
+            /** Conversation Id */
+            conversation_id: string;
+            /** Description */
+            description: string;
+            /** Display Name */
+            display_name: string;
+            /** Ended At */
+            ended_at: number | null;
+            /** Id */
+            id: string;
+            /** Last Active */
+            last_active: number | null;
+            /** Project */
+            project: string;
+            /** Started At */
+            started_at: number | null;
+            /**
+             * Stats
+             * @description What its transcript holds: prompts, replies, token usage, size on disk
+             */
+            stats: {
+                [key: string]: unknown;
+            };
+            /** Title */
+            title: string | null;
+            /** Tool */
+            tool: string;
+            /** Work Dir */
+            work_dir: string;
         };
         /** CoreProject */
         CoreProject: {
@@ -978,8 +920,6 @@ export interface components {
             created_at: number | null;
             /** Dir */
             dir: string;
-            /** Instructions */
-            instructions: string;
             /** Name */
             name: string;
             /** Owner */
@@ -993,8 +933,19 @@ export interface components {
              * @enum {string}
              */
             state: "OPEN" | "CLOSED";
-            /** Welcome */
-            welcome: string;
+        };
+        /** CoreRenameSession */
+        CoreRenameSession: {
+            /** Name */
+            name: string;
+        };
+        /** CoreResumePastSession */
+        CoreResumePastSession: {
+            /**
+             * Name
+             * @description Its name; by default the old one, or a free variant
+             */
+            name?: string | null;
         };
         /** CoreSendPrompt */
         CoreSendPrompt: {
@@ -1092,17 +1043,10 @@ export interface components {
             /** Tmux Killed */
             tmux_killed?: boolean | null;
         };
-        /** CreateSession */
-        CreateSession: {
-            /** Cwd */
-            cwd: string;
-            /** Name */
-            name?: string | null;
-            /** Project */
-            project?: string | null;
-            resume?: components["schemas"]["ResumeRef"] | null;
-            /** Tool */
-            tool: string;
+        /** Description */
+        Description: {
+            /** Description */
+            description: string;
         };
         /** DirListing */
         DirListing: {
@@ -1112,28 +1056,6 @@ export interface components {
             parent: string | null;
             /** Path */
             path: string;
-        };
-        /** FileEntry */
-        FileEntry: {
-            /** Is Dir */
-            is_dir: boolean;
-            /** Is Link */
-            is_link: boolean;
-            /** Name */
-            name: string;
-            /** Path */
-            path: string;
-        };
-        /** FileListing */
-        FileListing: {
-            /** Entries */
-            entries: components["schemas"]["FileEntry"][];
-            /** Path */
-            path: string;
-            /** Root */
-            root: string;
-            /** Truncated */
-            truncated: boolean;
         };
         /** FileRefModel */
         FileRefModel: {
@@ -1164,26 +1086,6 @@ export interface components {
              */
             kind: "file";
         };
-        /** GitChanges */
-        GitChanges: {
-            /** Ahead */
-            ahead: number;
-            /** Behind */
-            behind: number;
-            /** Branch */
-            branch: string | null;
-            /** Files */
-            files: components["schemas"]["ChangedFile"][];
-            /** Is Repo */
-            is_repo: boolean;
-            /**
-             * Prefix
-             * @default
-             */
-            prefix: string;
-            /** Truncated */
-            truncated: boolean;
-        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1196,120 +1098,6 @@ export interface components {
         Health: {
             /** Status */
             status: string;
-        };
-        /**
-         * HistoryConversation
-         * @description A past session's prompts and replies, oldest first. Not a subagent's.
-         */
-        HistoryConversation: {
-            /** Messages */
-            messages: components["schemas"]["ConversationMessage"][];
-            /**
-             * Total
-             * @description Messages in the whole conversation; only the latest are sent
-             */
-            total: number;
-        };
-        /**
-         * HistoryItem
-         * @description A past session agentop started, still resumable.
-         */
-        HistoryItem: {
-            /** Created At */
-            created_at?: number | null;
-            /** Cwd */
-            cwd: string;
-            /**
-             * Description
-             * @default
-             */
-            description: string;
-            /** Ended At */
-            ended_at?: number | null;
-            /**
-             * Id
-             * @description Its record in the registry: the agentop session it was last
-             */
-            id: string;
-            /**
-             * Last Active
-             * @description When the tool last wrote its transcript
-             */
-            last_active: number;
-            /** Name */
-            name: string;
-            /**
-             * Project
-             * @default default
-             */
-            project: string;
-            /**
-             * Session Id
-             * @description The agent tool's own ID for it
-             */
-            session_id: string;
-            /** Title */
-            title?: string | null;
-            /** Tool */
-            tool: string;
-        };
-        /** HistoryListing */
-        HistoryListing: {
-            /**
-             * Active
-             * @description Sessions agentop runs now, not counting a plugin's own
-             */
-            active: number;
-            /** Items */
-            items: components["schemas"]["HistoryItem"][];
-            /**
-             * Max Active
-             * @description How many may be active at once; resuming waits for one to close
-             */
-            max_active: number;
-            /**
-             * Window Seconds
-             * @description Only sessions used this recently are listed
-             */
-            window_seconds: number;
-        };
-        /**
-         * HistoryStats
-         * @description What a past session's transcript holds.
-         */
-        HistoryStats: {
-            /**
-             * Archived
-             * @description The tool deleted its own files; these are the Memory archive's copy
-             */
-            archived: boolean;
-            /**
-             * Bytes
-             * @description Their size on disk
-             */
-            bytes: number;
-            /**
-             * Files
-             * @description Transcript files: the conversation log and what the tool keeps beside it
-             */
-            files: number;
-            /**
-             * Prompts
-             * @description What the user typed, in the main conversation (not a subagent's)
-             */
-            prompts: number;
-            /**
-             * Replies
-             * @description The agent's text replies in the main conversation
-             */
-            replies: number;
-            /** @description Summed over every file, subagents included; None if the tool records none */
-            token_usage?: components["schemas"]["TokenUsage"] | null;
-            /**
-             * Truncated
-             * @description More files than the listing limit; only those counted
-             */
-            truncated: boolean;
         };
         /** LayoutArea */
         LayoutArea: {
@@ -1358,18 +1146,6 @@ export interface components {
              */
             kind: "past";
         };
-        /** PatchPlugin */
-        PatchPlugin: {
-            /** Enabled */
-            enabled: boolean;
-        };
-        /** PatchSession */
-        PatchSession: {
-            /** Description */
-            description?: string | null;
-            /** Display Name */
-            display_name?: string | null;
-        };
         /** PlainTabContent */
         PlainTabContent: {
             /**
@@ -1378,21 +1154,19 @@ export interface components {
              */
             kind: "start" | "status";
         };
-        /** PluginInfo */
-        PluginInfo: {
+        /** PluginParams */
+        PluginParams: {
+            /**
+             * Cli
+             * @description The agentop commands the plugin adds
+             */
+            cli: string[];
+            /** Default Enabled */
+            default_enabled: boolean | null;
             /** Description */
             description: string;
-            /** Error */
-            error: string | null;
-            /** Id */
-            id: string;
-            /** Name */
-            name: string;
-            /**
-             * State
-             * @enum {string}
-             */
-            state: "enabled" | "disabled" | "failed" | "incompatible";
+            /** Plugin Api */
+            plugin_api: number | null;
             /**
              * Ui
              * @description The UI slots the plugin fills
@@ -1400,6 +1174,23 @@ export interface components {
             ui: string[];
             /** Version */
             version: string;
+        };
+        /** PluginState */
+        PluginState: {
+            /** Enabled */
+            enabled: boolean;
+            /** Error */
+            error: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            params: components["schemas"]["PluginParams"];
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "enabled" | "disabled" | "failed" | "incompatible";
         };
         /** PluginTabContent */
         PluginTabContent: {
@@ -1434,17 +1225,6 @@ export interface components {
              */
             version: 1;
         };
-        /** ProjectModel */
-        ProjectModel: {
-            /** Created At */
-            created_at?: number | null;
-            /** Folder */
-            folder: string;
-            /** Name */
-            name: string;
-            /** Owner */
-            owner?: string | null;
-        };
         /** QuotaWindowModel */
         QuotaWindowModel: {
             /** Name */
@@ -1453,149 +1233,6 @@ export interface components {
             resets_at?: number | null;
             /** Used Percent */
             used_percent: number;
-        };
-        /** ResumeRef */
-        ResumeRef: {
-            /** Session Id */
-            session_id: string;
-        };
-        /** SendPrompt */
-        SendPrompt: {
-            /** Project */
-            project?: string | null;
-            /** Target */
-            target: string;
-            /** Text */
-            text: string;
-        };
-        /** SentPrompt */
-        SentPrompt: {
-            /** Name */
-            name: string;
-            /** Tmux */
-            tmux: string;
-        };
-        /** ServiceInfo */
-        ServiceInfo: {
-            /**
-             * Api Version
-             * @description Revision of /api/v2. A client built for a lower one should be updated
-             */
-            api_version: number;
-            /** Capabilities */
-            capabilities: {
-                [key: string]: boolean;
-            };
-            /**
-             * Checkout Commit
-             * @description The commit checked out now. When it differs from commit, a restart runs it
-             */
-            checkout_commit?: string | null;
-            /**
-             * Commit
-             * @description The commit this process started from
-             */
-            commit: string | null;
-            /** Install Kind */
-            install_kind: string;
-            /** Manager */
-            manager: string;
-            /** Name */
-            name: string;
-            /** Pid */
-            pid: number;
-            /**
-             * Plugins
-             * @description How many plugins the service found, in any state
-             */
-            plugins: number;
-            /**
-             * Ref
-             * @description The tag or branch this process started from, as `main` or `v2.7.0`
-             */
-            ref?: string | null;
-            /** Started At */
-            started_at?: number | null;
-            /** Tls */
-            tls: boolean;
-            /** Tmux Version */
-            tmux_version: string | null;
-            /**
-             * Ui Build
-             * @description The entry script of the app the service serves now. A page with another one is out of date
-             */
-            ui_build?: string | null;
-            /** Uptime Seconds */
-            uptime_seconds: number;
-            /** Version */
-            version: string;
-        };
-        /** SessionModel */
-        SessionModel: {
-            /** Ai Title */
-            ai_title?: string | null;
-            /** Attachable */
-            attachable: boolean;
-            /** Bridge Url */
-            bridge_url?: string | null;
-            /**
-             * Counted
-             * @default true
-             */
-            counted: boolean;
-            /** Created At */
-            created_at: number | null;
-            /** Cwd */
-            cwd: string;
-            /** Description */
-            description: string;
-            /** Display Name */
-            display_name: string;
-            /** Error */
-            error: string | null;
-            /**
-             * Human Input
-             * @default normal
-             * @enum {string}
-             */
-            human_input: "normal" | "guarded" | "locked";
-            /**
-             * Human Input Notice
-             * @default
-             */
-            human_input_notice: string;
-            /** Id */
-            id: string;
-            /** Managed */
-            managed: boolean;
-            /** Memory Mb */
-            memory_mb: number | null;
-            /** Pid */
-            pid: number | null;
-            /** Project */
-            project?: string | null;
-            /**
-             * Readonly
-             * @default false
-             */
-            readonly: boolean;
-            /** Runtime Seconds */
-            runtime_seconds: number | null;
-            /** Session Id */
-            session_id?: string | null;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "starting" | "running" | "exited" | "failed";
-            /** Step */
-            step: ("creating" | "launching" | "waiting" | "confirming") | null;
-            tmux: components["schemas"]["TmuxInfo"] | null;
-            token_usage?: components["schemas"]["TokenUsage"] | null;
-            /** Tool */
-            tool: string | null;
-        } & {
-            [key: string]: unknown;
         };
         /** SessionTabContent */
         SessionTabContent: {
@@ -1607,73 +1244,10 @@ export interface components {
             /** Sessionid */
             sessionId: string;
         };
-        /** StartDecision */
-        StartDecision: {
-            /** By */
-            by?: string | null;
-            /** Candidates */
-            candidates: string[];
-            /** Cwd */
-            cwd: string | null;
-            /** Cwd Sure */
-            cwd_sure: boolean;
-            /** Error */
-            error?: string | null;
-            /** Id */
-            id: string;
-            /** Kind */
-            kind: string;
-            /** Model */
-            model: string | null;
-            /** Ms */
-            ms: number;
-            /** Name */
-            name: string;
-            /** Reason */
-            reason: string;
-            /** Task */
-            task: string;
-            /** Tier */
-            tier: string;
-            /** Title */
-            title: string;
-            /** Tool */
-            tool: string | null;
-            /**
-             * Tool Named
-             * @default false
-             */
-            tool_named: boolean;
-            /** Why */
-            why: string;
-        };
-        /** StartLaunch */
-        StartLaunch: {
-            /**
-             * Changed
-             * @default []
-             */
-            changed: string[];
-            /** Cwd */
-            cwd: string;
-            /** Model */
-            model?: string | null;
-            /** Name */
-            name: string;
-            /** Probe */
-            probe?: string | null;
-            /**
-             * Prompt
-             * @default
-             */
-            prompt: string;
-            /**
-             * Title
-             * @default
-             */
-            title: string;
-            /** Tool */
-            tool: string;
+        /** SignedOut */
+        SignedOut: {
+            /** Client Id */
+            client_id: string;
         };
         /** StartModel */
         StartModel: {
@@ -1694,60 +1268,8 @@ export interface components {
             /** Tier */
             tier: string;
         };
-        /** StartProbe */
-        StartProbe: {
-            /** Prompt */
-            prompt: string;
-        };
-        /** StartRecent */
-        StartRecent: {
-            /** At */
-            at: number | null;
-            /** Closed Why */
-            closed_why: string | null;
-            /** Cwd */
-            cwd: string | null;
-            /** Model */
-            model: string | null;
-            /** Session */
-            session: string;
-            /** Title */
-            title: string;
-            /** Tool */
-            tool: string | null;
-        };
-        /** StartSettings */
-        StartSettings: {
-            /** Default Models */
-            default_models: {
-                [key: string]: string | null;
-            };
-            /** Idle Hours */
-            idle_hours: number;
-            /** Probe Model */
-            probe_model: string | null;
-            /** Probe Tool */
-            probe_tool: string;
-        };
-        /** StartSettingsPatch */
-        StartSettingsPatch: {
-            /** Default Models */
-            default_models?: {
-                [key: string]: string | null;
-            } | null;
-            /** Idle Hours */
-            idle_hours?: number | null;
-            /** Probe Model */
-            probe_model?: string | null;
-            /** Probe Tool */
-            probe_tool?: string | null;
-        };
         /** StartTool */
         StartTool: {
-            /** Ask Model */
-            ask_model: string | null;
-            /** Can Probe */
-            can_probe: boolean;
             discovery?: components["schemas"]["CliDiscovery"] | null;
             /** Installed */
             installed: boolean;
@@ -1775,36 +1297,6 @@ export interface components {
             /** Session Id */
             session_id?: string | null;
         };
-        /** TmuxInfo */
-        TmuxInfo: {
-            /** Clients */
-            clients: number;
-            /** Session */
-            session: string;
-        };
-        /** TokenUsage */
-        TokenUsage: {
-            /**
-             * Cache Creation Input Tokens
-             * @default 0
-             */
-            cache_creation_input_tokens: number;
-            /**
-             * Cache Read Input Tokens
-             * @default 0
-             */
-            cache_read_input_tokens: number;
-            /**
-             * Input Tokens
-             * @default 0
-             */
-            input_tokens: number;
-            /**
-             * Output Tokens
-             * @default 0
-             */
-            output_tokens: number;
-        };
         /** ToolInfo */
         ToolInfo: {
             /** Installed */
@@ -1813,49 +1305,6 @@ export interface components {
             name: string;
             /** Supports Resume */
             supports_resume: boolean;
-        };
-        /** TranscriptFile */
-        TranscriptFile: {
-            /** Modified */
-            modified: number;
-            /** Path */
-            path: string;
-            /** Size */
-            size: number;
-        };
-        /** TranscriptListing */
-        TranscriptListing: {
-            /**
-             * Archived
-             * @default false
-             */
-            archived: boolean;
-            /** Files */
-            files: components["schemas"]["TranscriptFile"][];
-            /** Root */
-            root: string | null;
-            /** Truncated */
-            truncated: boolean;
-        };
-        /** UpdateInfo */
-        UpdateInfo: {
-            /** Behind */
-            behind: number | null;
-            /** Check Error */
-            check_error: string | null;
-            /** Current */
-            current: string | null;
-            last_run: components["schemas"]["UpdateRun"] | null;
-            /** Running */
-            running: boolean;
-            /**
-             * Update From
-             * @default main
-             * @enum {string}
-             */
-            update_from: "main" | "release";
-            /** Upstream */
-            upstream: string | null;
         };
         /**
          * UpdateRun
@@ -1877,6 +1326,27 @@ export interface components {
             to_commit?: string | null;
             /** Updated At */
             updated_at?: number | null;
+        };
+        /** UpdateState */
+        UpdateState: {
+            /** Behind */
+            behind: number | null;
+            /** Check Error */
+            check_error: string | null;
+            /** Current */
+            current: string | null;
+            last_run: components["schemas"]["UpdateRun"] | null;
+            /** Running */
+            running: boolean;
+            /**
+             * Update From
+             * @default main
+             * @enum {string}
+             */
+            update_from: "main" | "release";
+            /** Upstream */
+            upstream: string | null;
+            version: components["schemas"]["VersionInfo"];
         };
         /** ValidationError */
         ValidationError: {
@@ -1927,193 +1397,7 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    restart_admin_restart_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Accepted"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    stop_admin_stop_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Accepted"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    update_info_admin_update_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UpdateInfo"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    start_update_admin_update_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Accepted"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    version_info_admin_version_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["VersionInfo"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_clients_auth_clients_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ClientInfo"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    add_client_auth_clients_post: {
+    sign_in_with_token_auth_post: {
         parameters: {
             query?: never;
             header?: {
@@ -2135,6 +1419,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ClientToken"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clients_auth_clients_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientInfo"][];
                 };
             };
             /** @description Validation Error */
@@ -2179,7 +1494,7 @@ export interface operations {
             };
         };
     };
-    login_methods_auth_methods_get: {
+    methods_auth_methods_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -2199,7 +1514,7 @@ export interface operations {
             };
         };
     };
-    renew_auth_renew_post: {
+    renew_token_auth_renew_post: {
         parameters: {
             query?: never;
             header?: {
@@ -2217,6 +1532,342 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ClientToken"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ticket_auth_ticket_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TicketRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ticket"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    default_models_conn_default_models_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string | null;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_default_models_conn_default_models_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string | null;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    harnesses_conn_harnesses_get: {
+        parameters: {
+            query?: {
+                refresh?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StartTool"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    health_conn_health_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Health"];
+                };
+            };
+        };
+    };
+    info_conn_info_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_past_session_core_past_sessions__session__get: {
+        parameters: {
+            query?: {
+                project?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorePastSessionDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_past_session_core_past_sessions__session__delete: {
+        parameters: {
+            query?: {
+                project?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreDeletedPastSession"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    past_session_conversation_core_past_sessions__session__conversation_get: {
+        parameters: {
+            query?: {
+                project?: string | null;
+                last?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorePastConversation"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resume_past_session_core_past_sessions__session__resume_post: {
+        parameters: {
+            query?: {
+                project?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CoreResumePastSession"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreSession"];
                 };
             };
             /** @description Validation Error */
@@ -2349,6 +2000,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CoreClosedProject"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    past_sessions_core_projects__name__past_sessions_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorePastSession"][];
                 };
             };
             /** @description Validation Error */
@@ -2502,6 +2186,45 @@ export interface operations {
             };
         };
     };
+    rename_session_core_sessions__session__rename_post: {
+        parameters: {
+            query?: {
+                project?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CoreRenameSession"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreSession"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     send_prompt_core_sessions__session__send_post: {
         parameters: {
             query?: {
@@ -2611,7 +2334,259 @@ export interface operations {
             };
         };
     };
-    list_dirs_fs_dirs_get: {
+    restart_ops_restart_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Accepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sign_out_ops_signout_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_ops_stop_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Accepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_update_ops_update_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_ops_update_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Accepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_plugins_plugin_list_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginState"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    disable_plugin__name__disable_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    enable_plugin__name__enable_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_dirs_ui_dirs_get: {
         parameters: {
             query?: {
                 path?: string;
@@ -2645,324 +2620,7 @@ export interface operations {
             };
         };
     };
-    health_health_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Health"];
-                };
-            };
-        };
-    };
-    list_history_history_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HistoryListing"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    delete_history_history__history_id__delete: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                history_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    history_conversation_history__history_id__conversation_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                history_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HistoryConversation"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    resume_history_history__history_id__resume_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                history_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionModel"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    history_stats_history__history_id__stats_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                history_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HistoryStats"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_plugins_plugins_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PluginInfo"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    patch_plugin_plugins__plugin_id__patch: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                plugin_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PatchPlugin"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PluginInfo"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_projects_projects_get: {
-        parameters: {
-            query?: {
-                owner?: string | null;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProjectModel"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_project_projects__name__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                name: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProjectModel"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_layout_projects__name__layout_get: {
+    get_layout_ui_layout_project__name__get: {
         parameters: {
             query?: never;
             header?: {
@@ -3002,7 +2660,7 @@ export interface operations {
             };
         };
     };
-    put_layout_projects__name__layout_put: {
+    save_layout_ui_layout_project__name__post: {
         parameters: {
             query?: never;
             header?: {
@@ -3037,139 +2695,7 @@ export interface operations {
             };
         };
     };
-    send_prompt_send_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SendPrompt"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SentPrompt"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    service_service_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ServiceInfo"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_sessions_sessions_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionModel"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    create_session_sessions_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateSession"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionModel"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_session_sessions__session_id__get: {
+    dismiss_ui_sessions__session_id__delete: {
         parameters: {
             query?: never;
             header?: {
@@ -3183,13 +2709,11 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            200: {
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["SessionModel"];
-                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -3202,7 +2726,7 @@ export interface operations {
             };
         };
     };
-    delete_session_sessions__session_id__delete: {
+    set_description_ui_sessions__session_id__description_post: {
         parameters: {
             query?: never;
             header?: {
@@ -3213,7 +2737,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Description"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -3222,540 +2750,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    patch_session_sessions__session_id__patch: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PatchSession"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionModel"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    session_changes_sessions__session_id__changes_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GitChanges"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    clear_session_sessions__session_id__clear_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SentPrompt"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    session_files_sessions__session_id__files_get: {
-        parameters: {
-            query?: {
-                path?: string;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FileListing"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    session_memory_sessions__session_id__memory_get: {
-        parameters: {
-            query?: {
-                path?: string;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FileListing"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    stop_session_sessions__session_id__stop_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    session_transcripts_sessions__session_id__transcripts_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TranscriptListing"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    launch_start_launch_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["StartLaunch"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionModel"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    models_start_models_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StartTool"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    refresh_models_start_models_refresh_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StartTool"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    probe_start_probe_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["StartProbe"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StartDecision"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    recent_start_recent_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StartRecent"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_settings_start_settings_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StartSettings"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    put_settings_start_settings_put: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["StartSettingsPatch"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StartSettings"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    issue_ticket_tickets_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["TicketRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Ticket"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    tools_tools_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ToolInfo"][];
                 };
             };
             /** @description Validation Error */

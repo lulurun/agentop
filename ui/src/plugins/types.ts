@@ -6,7 +6,7 @@ import type { FileRef } from "../tabs";
 /** The UI slots a plugin can fill. They match `ui` in a plugin's plugin.toml. */
 export type Slot = "session-badge" | "feature" | "right-panel" | "settings-section" | "file-viewer" | "login" | "terminal-input";
 
-/** Requests to the plugin's own routes, `/api/v2/plugins/{id}/…`. It can reach nothing else. */
+/** Requests to the plugin's own routes, `/api/v3/plugin/{id}/…`. It can reach nothing else. */
 export interface PluginClient {
   get<T>(path: string): Promise<T>;
   post<T>(path: string, body?: unknown): Promise<T>;
