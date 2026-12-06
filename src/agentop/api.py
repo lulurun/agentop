@@ -1,6 +1,6 @@
-"""The v3 service on its own: its FastAPI app, with /api/v3 and the web app, and running it (`agentop serve --v3`).
+"""The service's FastAPI app and running it (`agentop serve`): /api/v3, each plugin's routes, and the web app at /.
 
-It has no /api/v2, so the current app and the CLI's calls to the service (`agentop service`) need `agentop serve`.
+The API's areas are in service/v3/, one folder each, as their paths are.
 """
 
 from __future__ import annotations
@@ -13,18 +13,27 @@ import signal
 import sys
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from agentop import cli_models
-
-from .. import host, manager, update
-from .api import create_api
-from .common import auth
-from .common.context import Context
-from .common.instance import REPO_ROOT, Config, Identity, Instance
-from .common.plugins import PluginHost
-from .common.stream import SessionStream
+from agentop.core import ProjectNotFound, SessionNotFound
+from agentop.results import OpsError
+from agentop.service.v3 import self_update, service_control, tool_setup, ui
+from agentop.service.v3.auth import routes as auth_routes
+from agentop.service.v3.auth import sign_in_for
+from agentop.service.v3.common import auth
+from agentop.service.v3.common.context import AUTHED, Context
+from agentop.service.v3.common.instance import REPO_ROOT, Config, Identity, Instance
+from agentop.service.v3.common.plugins import PluginHost
+from agentop.service.v3.common.stream import SessionStream
+from agentop.service.v3.conn import routes as conn_routes
+from agentop.service.v3.core import routes as core_routes
+from agentop.service.v3.core import sockets as core_sockets
+from agentop.service.v3.ops import routes as ops_routes
+from agentop.service.v3.plugin import routes as plugin_routes
 
 LOG = logging.getLogger(__name__)
 GRACEFUL_SHUTDOWN_SECONDS = 5
@@ -44,6 +53,37 @@ class AppFiles(StaticFiles):
         return response
 
 
+def create_api(ctx: Context) -> FastAPI:
+    """The /api/v3 sub-app: one folder per area, as its paths are, and each plugin's /plugin/{id}/ routes."""
+    api = FastAPI(title="agentop", version=Instance.version(), docs_url=None, redoc_url=None)
+    api.state.ctx = ctx
+    # Outside auth, so that a preflight succeeds. Credentials stay off: tokens are attached by the client, never by the browser.
+    api.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_methods=["*"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
+
+    # What a plugin's route lets through from ops and the core, as the /core routes answer them.
+    @api.exception_handler(ProjectNotFound)
+    @api.exception_handler(SessionNotFound)
+    async def not_found(_request: Request, exc: Exception):
+        return JSONResponse({"detail": str(exc)}, status_code=404)
+
+    @api.exception_handler(OpsError)
+    async def refused(_request: Request, exc: OpsError):
+        return JSONResponse({"detail": str(exc)}, status_code=409)
+
+    # Before any plugin's routes, so /plugin/list and /plugin/{name}/enable are never a plugin's.
+    for routes in (core_routes, core_sockets, plugin_routes, auth_routes, ops_routes, conn_routes, ui):
+        api.include_router(routes.router)
+    api.include_router(conn_routes.public)
+    if ctx.plugins is not None:
+        ctx.plugins.attach(api, AUTHED, sign_in_for(ctx))
+    return api
+
+
 def create_app(
     config: Config | None = None,
     identity: Identity | None = None,
@@ -61,7 +101,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        await asyncio.to_thread(update.running_version, REPO_ROOT, config.update_from)
+        await asyncio.to_thread(self_update.running_version, REPO_ROOT, config.update_from)
         await asyncio.to_thread(instance.note_start)
         await stream.startup()
         # After the first scan, so plugins don't hear every existing session as new.
@@ -75,6 +115,14 @@ def create_app(
     app = FastAPI(title="agentop", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     ctx = Context(instance, stream, clients=clients, plugins=plugins)
     app.mount("/api/v3", create_api(ctx))
+
+    # The app was at /app/ until 2026-11-14. Relative, so it also works behind a proxy's path prefix.
+    @app.get("/app", include_in_schema=False)
+    @app.get("/app/{rest:path}", include_in_schema=False)
+    async def moved(rest: str | None = None):
+        up = "./" if rest is None else "../" * (rest.count("/") + 1)
+        return RedirectResponse(up + (rest or ""), status_code=308)
+
     if WEB_DIR.is_dir():
         app.mount("/", AppFiles(directory=str(WEB_DIR), html=True), name="web")
     return app
@@ -95,14 +143,14 @@ def _check(config: Config) -> list[str]:
         LOG.error("%s (in config.toml)", e)
         raise SystemExit(1) from None
     try:
-        return [t.name for t in host.prepare()]
-    except host.NoAgentTools as e:
+        return [t.name for t in tool_setup.prepare()]
+    except tool_setup.NoAgentTools as e:
         LOG.error("%s", e)
         raise SystemExit(1) from None
 
 
 def serve(config: Config | None = None) -> None:
-    """Run until stopped (SIGINT, SIGTERM, /ops/stop); on manager.RESTART_SIGNAL or /ops/restart, run again in this process."""
+    """Run until stopped (SIGINT, SIGTERM, /ops/stop); on service_control.RESTART_SIGNAL or /ops/restart, run again in this process."""
     import uvicorn
 
     config = config or Config.load()
@@ -128,8 +176,8 @@ def serve(config: Config | None = None) -> None:
         restarting = True
         server.should_exit = True
 
-    signal.signal(manager.RESTART_SIGNAL, on_restart)
-    manager.serving_here(lambda: setattr(server, "should_exit", True))
+    signal.signal(service_control.RESTART_SIGNAL, on_restart)
+    service_control.serving_here(lambda: setattr(server, "should_exit", True))
     server.run()
     if restarting:
         # Same process, terminal and arguments, with whatever code is installed now.
@@ -138,3 +186,7 @@ def serve(config: Config | None = None) -> None:
         sys.stdout.flush()
         sys.stderr.flush()
         os.execv(sys.executable, [sys.executable, *sys.orig_argv[1:]])
+
+
+if __name__ == "__main__":
+    serve()

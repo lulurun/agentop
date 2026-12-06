@@ -8,16 +8,16 @@ import pytest
 from fastapi.testclient import TestClient
 
 from agentop import plugin_manifest
-from agentop.service.app import create_app
+from agentop.api import create_app
 from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.plugins import PluginHost
 from tests.conftest import signed_in
 from tests.fake_smtp import FakeSmtp
-from tests.test_plugins import QuietStore
+from tests.test_plugins import QuietStream
 
 TOKEN = "test-token"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
-BASE = "/api/v2/plugins/email_code"
+BASE = "/api/v3/plugin/email_code"
 
 
 @pytest.fixture
@@ -43,7 +43,7 @@ def home(tmp_path, smtp):
 @pytest.fixture
 def client(home):
     root, data, _ = home
-    store = QuietStore()
+    store = QuietStream()
     host = PluginHost(store, roots=[root], data_dir=data)
     app = create_app(Config(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
     with TestClient(app) as c:
@@ -55,7 +55,7 @@ def code_in(mail) -> str:
 
 
 def test_it_is_a_login_method_once_enabled(client):
-    assert {"id": "email_code", "name": "Email code"} in client.get("/api/v2/auth/methods").json()
+    assert {"id": "email_code", "name": "Email code"} in client.get("/api/v3/auth/methods").json()
 
 
 def test_off_by_default(tmp_path):
@@ -70,21 +70,21 @@ def test_a_mailed_code_signs_in_an_ordinary_client(client, smtp):
     assert set(body) == {"request", "expires_in"} and body["expires_in"] == 600
     [mail] = smtp.mails
     assert mail["To"] == "me@example.com" and "Chrome on Android" in mail.get_content()
-    signed = client.post(f"{BASE}/verify", json={"request": body["request"], "code": code_in(mail), "name": "Chrome on Android"})
+    signed = client.post(f"{BASE}/auth", json={"request": body["request"], "code": code_in(mail), "name": "Chrome on Android"})
     assert signed.status_code == 200
     mine = {"Authorization": f"Bearer {signed.json()['token']}"}
-    assert client.get("/api/v2/sessions", headers=mine).status_code == 200
-    listed = client.get("/api/v2/auth/clients", headers=mine).json()
+    assert client.get("/api/v3/core/projects", headers=mine).status_code == 200
+    listed = client.get("/api/v3/auth/clients", headers=mine).json()
     assert [c["name"] for c in listed if c["current"]] == ["Chrome on Android"]
     # Single use.
-    again = client.post(f"{BASE}/verify", json={"request": body["request"], "code": code_in(mail)})
+    again = client.post(f"{BASE}/auth", json={"request": body["request"], "code": code_in(mail)})
     assert again.status_code == 401
 
 
 def test_a_code_works_only_with_the_request_that_asked_for_it(client, smtp):
     client.post(f"{BASE}/send", json={})
     code = code_in(smtp.mails[0])
-    assert client.post(f"{BASE}/verify", json={"request": "someone-else", "code": code}).status_code == 401
+    assert client.post(f"{BASE}/auth", json={"request": "someone-else", "code": code}).status_code == 401
 
 
 def test_five_wrong_codes_end_the_request(client, smtp):
@@ -92,8 +92,8 @@ def test_five_wrong_codes_end_the_request(client, smtp):
     code = code_in(smtp.mails[0])
     wrong = "000000" if code != "000000" else "111111"
     for _ in range(5):
-        assert client.post(f"{BASE}/verify", json={"request": request, "code": wrong}).status_code == 401
-    assert client.post(f"{BASE}/verify", json={"request": request, "code": code}).status_code == 401
+        assert client.post(f"{BASE}/auth", json={"request": request, "code": wrong}).status_code == 401
+    assert client.post(f"{BASE}/auth", json={"request": request, "code": code}).status_code == 401
 
 
 def test_asking_again_at_once_is_refused_and_sends_nothing(client, smtp):
@@ -114,13 +114,13 @@ def test_a_mail_that_cant_be_sent_says_so_without_details(client, home):
     response = client.post(f"{BASE}/send", json={})
     assert response.status_code == 502 and "127.0.0.1" not in response.text
     # A failed send doesn't leave a code to guess.
-    assert client.post(f"{BASE}/verify", json={"request": "x", "code": "123456"}).status_code == 401
+    assert client.post(f"{BASE}/auth", json={"request": "x", "code": "123456"}).status_code == 401
 
 
 def test_turned_off_it_is_no_way_in(client):
-    client.patch("/api/v2/plugins/email_code", json={"enabled": False}, headers=AUTH)
+    client.post("/api/v3/plugin/email_code/disable", headers=AUTH)
     assert client.post(f"{BASE}/send", json={}).status_code == 404
-    assert [m["id"] for m in client.get("/api/v2/auth/methods").json()] == ["token"]
+    assert [m["id"] for m in client.get("/api/v3/auth/methods").json()] == ["token"]
 
 
 def _module(name):

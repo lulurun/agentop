@@ -39,24 +39,6 @@
         "title": "AddClient",
         "type": "object"
       },
-      "ChangedFile": {
-        "properties": {
-          "path": {
-            "title": "Path",
-            "type": "string"
-          },
-          "status": {
-            "title": "Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "path",
-          "status"
-        ],
-        "title": "ChangedFile",
-        "type": "object"
-      },
       "CliDiscovery": {
         "description": "Where a tool's models come from: `source` is \"builtin\" when the tool's own list isn't known.",
         "properties": {
@@ -245,9 +227,83 @@
         "title": "ClientToken",
         "type": "object"
       },
-      "ConversationMessage": {
+      "ConnInfo": {
         "properties": {
-          "at": {
+          "api_version": {
+            "description": "The API's revision. A client built for a lower one should be updated",
+            "title": "Api Version",
+            "type": "integer"
+          },
+          "capabilities": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "title": "Capabilities",
+            "type": "object"
+          },
+          "checkout_commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The commit checked out now. When it differs from commit, a restart runs it",
+            "title": "Checkout Commit"
+          },
+          "commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The commit this process started from",
+            "title": "Commit"
+          },
+          "install_kind": {
+            "title": "Install Kind",
+            "type": "string"
+          },
+          "manager": {
+            "title": "Manager",
+            "type": "string"
+          },
+          "max_active_sessions": {
+            "description": "How many counted sessions agentop started may be active at once (config.toml)",
+            "title": "Max Active Sessions",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pid": {
+            "title": "Pid",
+            "type": "integer"
+          },
+          "plugins": {
+            "description": "How many plugins the service found, in any state",
+            "title": "Plugins",
+            "type": "integer"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The tag or branch this process started from, as `main` or `v2.7.0`",
+            "title": "Ref"
+          },
+          "started_at": {
             "anyOf": [
               {
                 "type": "number"
@@ -256,27 +312,68 @@
                 "type": "null"
               }
             ],
-            "description": "Seconds since the epoch, where the tool records it",
-            "title": "At"
+            "title": "Started At"
           },
-          "role": {
-            "enum": [
-              "user",
-              "assistant"
+          "tls": {
+            "title": "Tls",
+            "type": "boolean"
+          },
+          "tmux_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Role",
-            "type": "string"
+            "title": "Tmux Version"
           },
-          "text": {
-            "title": "Text",
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/ToolInfo"
+            },
+            "title": "Tools",
+            "type": "array"
+          },
+          "ui_build": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The entry script of the app the service serves now. A page with another one is out of date",
+            "title": "Ui Build"
+          },
+          "uptime_seconds": {
+            "title": "Uptime Seconds",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
             "type": "string"
           }
         },
         "required": [
-          "role",
-          "text"
+          "version",
+          "api_version",
+          "name",
+          "commit",
+          "uptime_seconds",
+          "pid",
+          "tmux_version",
+          "manager",
+          "capabilities",
+          "install_kind",
+          "tls",
+          "plugins",
+          "tools",
+          "max_active_sessions"
         ],
-        "title": "ConversationMessage",
+        "title": "ConnInfo",
         "type": "object"
       },
       "CoreCleared": {
@@ -398,6 +495,280 @@
         "title": "CoreCreateProject",
         "type": "object"
       },
+      "CoreDeletedPastSession": {
+        "properties": {
+          "conversation_id": {
+            "title": "Conversation Id",
+            "type": "string"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "project": {
+            "title": "Project",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "project",
+          "display_name",
+          "conversation_id"
+        ],
+        "title": "CoreDeletedPastSession",
+        "type": "object"
+      },
+      "CoreMessage": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "text",
+          "at"
+        ],
+        "title": "CoreMessage",
+        "type": "object"
+      },
+      "CorePastConversation": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/CoreMessage"
+            },
+            "title": "Messages",
+            "type": "array"
+          },
+          "total": {
+            "description": "How many messages it has; `messages` holds the last of them",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "total",
+          "messages"
+        ],
+        "title": "CorePastConversation",
+        "type": "object"
+      },
+      "CorePastSession": {
+        "properties": {
+          "conversation_id": {
+            "title": "Conversation Id",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_active": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Active"
+          },
+          "project": {
+            "title": "Project",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          },
+          "work_dir": {
+            "title": "Work Dir",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "project",
+          "tool",
+          "conversation_id",
+          "work_dir",
+          "display_name",
+          "description",
+          "title",
+          "started_at",
+          "ended_at",
+          "last_active"
+        ],
+        "title": "CorePastSession",
+        "type": "object"
+      },
+      "CorePastSessionDetail": {
+        "properties": {
+          "conversation_id": {
+            "title": "Conversation Id",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_active": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Active"
+          },
+          "project": {
+            "title": "Project",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "stats": {
+            "additionalProperties": true,
+            "description": "What its transcript holds: prompts, replies, token usage, size on disk",
+            "title": "Stats",
+            "type": "object"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          },
+          "work_dir": {
+            "title": "Work Dir",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "project",
+          "tool",
+          "conversation_id",
+          "work_dir",
+          "display_name",
+          "description",
+          "title",
+          "started_at",
+          "ended_at",
+          "last_active",
+          "stats"
+        ],
+        "title": "CorePastSessionDetail",
+        "type": "object"
+      },
       "CoreProject": {
         "properties": {
           "created_at": {
@@ -456,6 +827,38 @@
           "state"
         ],
         "title": "CoreProject",
+        "type": "object"
+      },
+      "CoreRenameSession": {
+        "properties": {
+          "name": {
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "CoreRenameSession",
+        "type": "object"
+      },
+      "CoreResumePastSession": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its name; by default the old one, or a free variant",
+            "title": "Name"
+          }
+        },
+        "title": "CoreResumePastSession",
         "type": "object"
       },
       "CoreSendPrompt": {
@@ -778,55 +1181,18 @@
         "title": "CoreStopped",
         "type": "object"
       },
-      "CreateSession": {
+      "Description": {
         "properties": {
-          "cwd": {
-            "minLength": 1,
-            "title": "Cwd",
-            "type": "string"
-          },
-          "name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name"
-          },
-          "project": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Project"
-          },
-          "resume": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ResumeRef"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "tool": {
-            "title": "Tool",
+          "description": {
+            "maxLength": 2000,
+            "title": "Description",
             "type": "string"
           }
         },
         "required": [
-          "tool",
-          "cwd"
+          "description"
         ],
-        "title": "CreateSession",
+        "title": "Description",
         "type": "object"
       },
       "DirListing": {
@@ -860,65 +1226,6 @@
           "dirs"
         ],
         "title": "DirListing",
-        "type": "object"
-      },
-      "FileEntry": {
-        "properties": {
-          "is_dir": {
-            "title": "Is Dir",
-            "type": "boolean"
-          },
-          "is_link": {
-            "title": "Is Link",
-            "type": "boolean"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "path": {
-            "title": "Path",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "path",
-          "is_dir",
-          "is_link"
-        ],
-        "title": "FileEntry",
-        "type": "object"
-      },
-      "FileListing": {
-        "properties": {
-          "entries": {
-            "items": {
-              "$ref": "#/components/schemas/FileEntry"
-            },
-            "title": "Entries",
-            "type": "array"
-          },
-          "path": {
-            "title": "Path",
-            "type": "string"
-          },
-          "root": {
-            "title": "Root",
-            "type": "string"
-          },
-          "truncated": {
-            "title": "Truncated",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "root",
-          "path",
-          "entries",
-          "truncated"
-        ],
-        "title": "FileListing",
         "type": "object"
       },
       "FileRefModel": {
@@ -1025,59 +1332,6 @@
         "title": "FileTabContent",
         "type": "object"
       },
-      "GitChanges": {
-        "properties": {
-          "ahead": {
-            "title": "Ahead",
-            "type": "integer"
-          },
-          "behind": {
-            "title": "Behind",
-            "type": "integer"
-          },
-          "branch": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Branch"
-          },
-          "files": {
-            "items": {
-              "$ref": "#/components/schemas/ChangedFile"
-            },
-            "title": "Files",
-            "type": "array"
-          },
-          "is_repo": {
-            "title": "Is Repo",
-            "type": "boolean"
-          },
-          "prefix": {
-            "default": "",
-            "title": "Prefix",
-            "type": "string"
-          },
-          "truncated": {
-            "title": "Truncated",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "is_repo",
-          "branch",
-          "ahead",
-          "behind",
-          "files",
-          "truncated"
-        ],
-        "title": "GitChanges",
-        "type": "object"
-      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1103,204 +1357,6 @@
           "status"
         ],
         "title": "Health",
-        "type": "object"
-      },
-      "HistoryConversation": {
-        "description": "A past session's prompts and replies, oldest first. Not a subagent's.",
-        "properties": {
-          "messages": {
-            "items": {
-              "$ref": "#/components/schemas/ConversationMessage"
-            },
-            "title": "Messages",
-            "type": "array"
-          },
-          "total": {
-            "description": "Messages in the whole conversation; only the latest are sent",
-            "title": "Total",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "total",
-          "messages"
-        ],
-        "title": "HistoryConversation",
-        "type": "object"
-      },
-      "HistoryItem": {
-        "description": "A past session agentop started, still resumable.",
-        "properties": {
-          "created_at": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Created At"
-          },
-          "cwd": {
-            "title": "Cwd",
-            "type": "string"
-          },
-          "description": {
-            "default": "",
-            "title": "Description",
-            "type": "string"
-          },
-          "ended_at": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ended At"
-          },
-          "id": {
-            "description": "Its record in the registry: the agentop session it was last",
-            "title": "Id",
-            "type": "string"
-          },
-          "last_active": {
-            "description": "When the tool last wrote its transcript",
-            "title": "Last Active",
-            "type": "number"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "project": {
-            "default": "default",
-            "title": "Project",
-            "type": "string"
-          },
-          "session_id": {
-            "description": "The agent tool's own ID for it",
-            "title": "Session Id",
-            "type": "string"
-          },
-          "title": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Title"
-          },
-          "tool": {
-            "title": "Tool",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "tool",
-          "session_id",
-          "name",
-          "cwd",
-          "last_active"
-        ],
-        "title": "HistoryItem",
-        "type": "object"
-      },
-      "HistoryListing": {
-        "properties": {
-          "active": {
-            "description": "Sessions agentop runs now, not counting a plugin's own",
-            "title": "Active",
-            "type": "integer"
-          },
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/HistoryItem"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "max_active": {
-            "description": "How many may be active at once; resuming waits for one to close",
-            "title": "Max Active",
-            "type": "integer"
-          },
-          "window_seconds": {
-            "description": "Only sessions used this recently are listed",
-            "title": "Window Seconds",
-            "type": "number"
-          }
-        },
-        "required": [
-          "items",
-          "window_seconds",
-          "active",
-          "max_active"
-        ],
-        "title": "HistoryListing",
-        "type": "object"
-      },
-      "HistoryStats": {
-        "description": "What a past session's transcript holds.",
-        "properties": {
-          "archived": {
-            "description": "The tool deleted its own files; these are the Memory archive's copy",
-            "title": "Archived",
-            "type": "boolean"
-          },
-          "bytes": {
-            "description": "Their size on disk",
-            "title": "Bytes",
-            "type": "integer"
-          },
-          "files": {
-            "description": "Transcript files: the conversation log and what the tool keeps beside it",
-            "title": "Files",
-            "type": "integer"
-          },
-          "prompts": {
-            "description": "What the user typed, in the main conversation (not a subagent's)",
-            "title": "Prompts",
-            "type": "integer"
-          },
-          "replies": {
-            "description": "The agent's text replies in the main conversation",
-            "title": "Replies",
-            "type": "integer"
-          },
-          "token_usage": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/TokenUsage"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Summed over every file, subagents included; None if the tool records none"
-          },
-          "truncated": {
-            "description": "More files than the listing limit; only those counted",
-            "title": "Truncated",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "prompts",
-          "replies",
-          "files",
-          "bytes",
-          "truncated",
-          "archived"
-        ],
-        "title": "HistoryStats",
         "type": "object"
       },
       "LayoutArea": {
@@ -1481,49 +1537,6 @@
         "title": "PastTabContent",
         "type": "object"
       },
-      "PatchPlugin": {
-        "properties": {
-          "enabled": {
-            "title": "Enabled",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "enabled"
-        ],
-        "title": "PatchPlugin",
-        "type": "object"
-      },
-      "PatchSession": {
-        "properties": {
-          "description": {
-            "anyOf": [
-              {
-                "maxLength": 500,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          },
-          "display_name": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Display Name"
-          }
-        },
-        "title": "PatchSession",
-        "type": "object"
-      },
       "PlainTabContent": {
         "additionalProperties": false,
         "properties": {
@@ -1542,11 +1555,71 @@
         "title": "PlainTabContent",
         "type": "object"
       },
-      "PluginInfo": {
+      "PluginParams": {
         "properties": {
+          "cli": {
+            "description": "The agentop commands the plugin adds",
+            "items": {
+              "type": "string"
+            },
+            "title": "Cli",
+            "type": "array"
+          },
+          "default_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Enabled"
+          },
           "description": {
             "title": "Description",
             "type": "string"
+          },
+          "plugin_api": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plugin Api"
+          },
+          "ui": {
+            "description": "The UI slots the plugin fills",
+            "items": {
+              "type": "string"
+            },
+            "title": "Ui",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "description",
+          "plugin_api",
+          "default_enabled",
+          "ui",
+          "cli"
+        ],
+        "title": "PluginParams",
+        "type": "object"
+      },
+      "PluginState": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
           },
           "error": {
             "anyOf": [
@@ -1567,6 +1640,9 @@
             "title": "Name",
             "type": "string"
           },
+          "params": {
+            "$ref": "#/components/schemas/PluginParams"
+          },
           "state": {
             "enum": [
               "enabled",
@@ -1576,30 +1652,17 @@
             ],
             "title": "State",
             "type": "string"
-          },
-          "ui": {
-            "description": "The UI slots the plugin fills",
-            "items": {
-              "type": "string"
-            },
-            "title": "Ui",
-            "type": "array"
-          },
-          "version": {
-            "title": "Version",
-            "type": "string"
           }
         },
         "required": [
           "id",
           "name",
-          "version",
-          "description",
+          "enabled",
           "state",
           "error",
-          "ui"
+          "params"
         ],
-        "title": "PluginInfo",
+        "title": "PluginState",
         "type": "object"
       },
       "PluginTabContent": {
@@ -1680,46 +1743,6 @@
         "title": "ProjectLayout",
         "type": "object"
       },
-      "ProjectModel": {
-        "properties": {
-          "created_at": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Created At"
-          },
-          "folder": {
-            "title": "Folder",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "owner": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Owner"
-          }
-        },
-        "required": [
-          "name",
-          "folder"
-        ],
-        "title": "ProjectModel",
-        "type": "object"
-      },
       "QuotaWindowModel": {
         "properties": {
           "name": {
@@ -1749,434 +1772,6 @@
         "title": "QuotaWindowModel",
         "type": "object"
       },
-      "ResumeRef": {
-        "properties": {
-          "session_id": {
-            "title": "Session Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "session_id"
-        ],
-        "title": "ResumeRef",
-        "type": "object"
-      },
-      "SendPrompt": {
-        "properties": {
-          "project": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Project"
-          },
-          "target": {
-            "minLength": 1,
-            "title": "Target",
-            "type": "string"
-          },
-          "text": {
-            "maxLength": 100000,
-            "minLength": 1,
-            "title": "Text",
-            "type": "string"
-          }
-        },
-        "required": [
-          "target",
-          "text"
-        ],
-        "title": "SendPrompt",
-        "type": "object"
-      },
-      "SentPrompt": {
-        "properties": {
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "tmux": {
-            "title": "Tmux",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "tmux"
-        ],
-        "title": "SentPrompt",
-        "type": "object"
-      },
-      "ServiceInfo": {
-        "properties": {
-          "api_version": {
-            "description": "Revision of /api/v2. A client built for a lower one should be updated",
-            "title": "Api Version",
-            "type": "integer"
-          },
-          "capabilities": {
-            "additionalProperties": {
-              "type": "boolean"
-            },
-            "title": "Capabilities",
-            "type": "object"
-          },
-          "checkout_commit": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The commit checked out now. When it differs from commit, a restart runs it",
-            "title": "Checkout Commit"
-          },
-          "commit": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The commit this process started from",
-            "title": "Commit"
-          },
-          "install_kind": {
-            "title": "Install Kind",
-            "type": "string"
-          },
-          "manager": {
-            "title": "Manager",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "pid": {
-            "title": "Pid",
-            "type": "integer"
-          },
-          "plugins": {
-            "description": "How many plugins the service found, in any state",
-            "title": "Plugins",
-            "type": "integer"
-          },
-          "ref": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The tag or branch this process started from, as `main` or `v2.7.0`",
-            "title": "Ref"
-          },
-          "started_at": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Started At"
-          },
-          "tls": {
-            "title": "Tls",
-            "type": "boolean"
-          },
-          "tmux_version": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tmux Version"
-          },
-          "ui_build": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The entry script of the app the service serves now. A page with another one is out of date",
-            "title": "Ui Build"
-          },
-          "uptime_seconds": {
-            "title": "Uptime Seconds",
-            "type": "integer"
-          },
-          "version": {
-            "title": "Version",
-            "type": "string"
-          }
-        },
-        "required": [
-          "version",
-          "api_version",
-          "name",
-          "commit",
-          "uptime_seconds",
-          "pid",
-          "tmux_version",
-          "manager",
-          "capabilities",
-          "install_kind",
-          "tls",
-          "plugins"
-        ],
-        "title": "ServiceInfo",
-        "type": "object"
-      },
-      "SessionModel": {
-        "additionalProperties": true,
-        "properties": {
-          "ai_title": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ai Title"
-          },
-          "attachable": {
-            "title": "Attachable",
-            "type": "boolean"
-          },
-          "bridge_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Bridge Url"
-          },
-          "counted": {
-            "default": true,
-            "title": "Counted",
-            "type": "boolean"
-          },
-          "created_at": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Created At"
-          },
-          "cwd": {
-            "title": "Cwd",
-            "type": "string"
-          },
-          "description": {
-            "title": "Description",
-            "type": "string"
-          },
-          "display_name": {
-            "title": "Display Name",
-            "type": "string"
-          },
-          "error": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Error"
-          },
-          "human_input": {
-            "default": "normal",
-            "enum": [
-              "normal",
-              "guarded",
-              "locked"
-            ],
-            "title": "Human Input",
-            "type": "string"
-          },
-          "human_input_notice": {
-            "default": "",
-            "title": "Human Input Notice",
-            "type": "string"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "managed": {
-            "title": "Managed",
-            "type": "boolean"
-          },
-          "memory_mb": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Memory Mb"
-          },
-          "pid": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Pid"
-          },
-          "project": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Project"
-          },
-          "readonly": {
-            "default": false,
-            "title": "Readonly",
-            "type": "boolean"
-          },
-          "runtime_seconds": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Runtime Seconds"
-          },
-          "session_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Session Id"
-          },
-          "status": {
-            "enum": [
-              "starting",
-              "running",
-              "exited",
-              "failed"
-            ],
-            "title": "Status",
-            "type": "string"
-          },
-          "step": {
-            "anyOf": [
-              {
-                "enum": [
-                  "creating",
-                  "launching",
-                  "waiting",
-                  "confirming"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Step"
-          },
-          "tmux": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/TmuxInfo"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "token_usage": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/TokenUsage"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "tool": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tool"
-          }
-        },
-        "required": [
-          "id",
-          "display_name",
-          "description",
-          "tool",
-          "status",
-          "step",
-          "error",
-          "managed",
-          "attachable",
-          "cwd",
-          "created_at",
-          "pid",
-          "runtime_seconds",
-          "memory_mb",
-          "tmux"
-        ],
-        "title": "SessionModel",
-        "type": "object"
-      },
       "SessionTabContent": {
         "additionalProperties": false,
         "properties": {
@@ -2199,199 +1794,17 @@
         "title": "SessionTabContent",
         "type": "object"
       },
-      "StartDecision": {
+      "SignedOut": {
         "properties": {
-          "by": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "By"
-          },
-          "candidates": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Candidates",
-            "type": "array"
-          },
-          "cwd": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Cwd"
-          },
-          "cwd_sure": {
-            "title": "Cwd Sure",
-            "type": "boolean"
-          },
-          "error": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Error"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "kind": {
-            "title": "Kind",
-            "type": "string"
-          },
-          "model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Model"
-          },
-          "ms": {
-            "title": "Ms",
-            "type": "integer"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "reason": {
-            "title": "Reason",
-            "type": "string"
-          },
-          "task": {
-            "title": "Task",
-            "type": "string"
-          },
-          "tier": {
-            "title": "Tier",
-            "type": "string"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          },
-          "tool": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tool"
-          },
-          "tool_named": {
-            "default": false,
-            "title": "Tool Named",
-            "type": "boolean"
-          },
-          "why": {
-            "title": "Why",
+          "client_id": {
+            "title": "Client Id",
             "type": "string"
           }
         },
         "required": [
-          "id",
-          "title",
-          "name",
-          "kind",
-          "tier",
-          "tool",
-          "model",
-          "cwd",
-          "cwd_sure",
-          "reason",
-          "task",
-          "why",
-          "candidates",
-          "ms"
+          "client_id"
         ],
-        "title": "StartDecision",
-        "type": "object"
-      },
-      "StartLaunch": {
-        "properties": {
-          "changed": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Changed",
-            "type": "array"
-          },
-          "cwd": {
-            "minLength": 1,
-            "title": "Cwd",
-            "type": "string"
-          },
-          "model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Model"
-          },
-          "name": {
-            "minLength": 1,
-            "title": "Name",
-            "type": "string"
-          },
-          "probe": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Probe"
-          },
-          "prompt": {
-            "default": "",
-            "maxLength": 100000,
-            "title": "Prompt",
-            "type": "string"
-          },
-          "title": {
-            "default": "",
-            "title": "Title",
-            "type": "string"
-          },
-          "tool": {
-            "title": "Tool",
-            "type": "string"
-          }
-        },
-        "required": [
-          "tool",
-          "cwd",
-          "name"
-        ],
-        "title": "StartLaunch",
+        "title": "SignedOut",
         "type": "object"
       },
       "StartModel": {
@@ -2428,204 +1841,6 @@
           "tier"
         ],
         "title": "StartModel",
-        "type": "object"
-      },
-      "StartProbe": {
-        "properties": {
-          "prompt": {
-            "maxLength": 100000,
-            "minLength": 1,
-            "title": "Prompt",
-            "type": "string"
-          }
-        },
-        "required": [
-          "prompt"
-        ],
-        "title": "StartProbe",
-        "type": "object"
-      },
-      "StartRecent": {
-        "properties": {
-          "at": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "At"
-          },
-          "closed_why": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Closed Why"
-          },
-          "cwd": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Cwd"
-          },
-          "model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Model"
-          },
-          "session": {
-            "title": "Session",
-            "type": "string"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          },
-          "tool": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tool"
-          }
-        },
-        "required": [
-          "session",
-          "title",
-          "tool",
-          "model",
-          "cwd",
-          "at",
-          "closed_why"
-        ],
-        "title": "StartRecent",
-        "type": "object"
-      },
-      "StartSettings": {
-        "properties": {
-          "default_models": {
-            "additionalProperties": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "title": "Default Models",
-            "type": "object"
-          },
-          "idle_hours": {
-            "title": "Idle Hours",
-            "type": "number"
-          },
-          "probe_model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Probe Model"
-          },
-          "probe_tool": {
-            "title": "Probe Tool",
-            "type": "string"
-          }
-        },
-        "required": [
-          "probe_tool",
-          "probe_model",
-          "default_models",
-          "idle_hours"
-        ],
-        "title": "StartSettings",
-        "type": "object"
-      },
-      "StartSettingsPatch": {
-        "properties": {
-          "default_models": {
-            "anyOf": [
-              {
-                "additionalProperties": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Default Models"
-          },
-          "idle_hours": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Idle Hours"
-          },
-          "probe_model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Probe Model"
-          },
-          "probe_tool": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Probe Tool"
-          }
-        },
-        "title": "StartSettingsPatch",
         "type": "object"
       },
       "StartTool": {
@@ -2742,50 +1957,6 @@
         "title": "TicketRequest",
         "type": "object"
       },
-      "TmuxInfo": {
-        "properties": {
-          "clients": {
-            "title": "Clients",
-            "type": "integer"
-          },
-          "session": {
-            "title": "Session",
-            "type": "string"
-          }
-        },
-        "required": [
-          "session",
-          "clients"
-        ],
-        "title": "TmuxInfo",
-        "type": "object"
-      },
-      "TokenUsage": {
-        "properties": {
-          "cache_creation_input_tokens": {
-            "default": 0,
-            "title": "Cache Creation Input Tokens",
-            "type": "integer"
-          },
-          "cache_read_input_tokens": {
-            "default": 0,
-            "title": "Cache Read Input Tokens",
-            "type": "integer"
-          },
-          "input_tokens": {
-            "default": 0,
-            "title": "Input Tokens",
-            "type": "integer"
-          },
-          "output_tokens": {
-            "default": 0,
-            "title": "Output Tokens",
-            "type": "integer"
-          }
-        },
-        "title": "TokenUsage",
-        "type": "object"
-      },
       "ToolInfo": {
         "properties": {
           "installed": {
@@ -2809,150 +1980,8 @@
         "title": "ToolInfo",
         "type": "object"
       },
-      "TranscriptFile": {
-        "properties": {
-          "modified": {
-            "title": "Modified",
-            "type": "number"
-          },
-          "path": {
-            "title": "Path",
-            "type": "string"
-          },
-          "size": {
-            "title": "Size",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "path",
-          "size",
-          "modified"
-        ],
-        "title": "TranscriptFile",
-        "type": "object"
-      },
-      "TranscriptListing": {
-        "properties": {
-          "archived": {
-            "default": false,
-            "title": "Archived",
-            "type": "boolean"
-          },
-          "files": {
-            "items": {
-              "$ref": "#/components/schemas/TranscriptFile"
-            },
-            "title": "Files",
-            "type": "array"
-          },
-          "root": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Root"
-          },
-          "truncated": {
-            "title": "Truncated",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "root",
-          "files",
-          "truncated"
-        ],
-        "title": "TranscriptListing",
-        "type": "object"
-      },
-      "UpdateInfo": {
-        "properties": {
-          "behind": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Behind"
-          },
-          "check_error": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Check Error"
-          },
-          "current": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Current"
-          },
-          "last_run": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/UpdateRun"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "running": {
-            "title": "Running",
-            "type": "boolean"
-          },
-          "update_from": {
-            "default": "main",
-            "enum": [
-              "main",
-              "release"
-            ],
-            "title": "Update From",
-            "type": "string"
-          },
-          "upstream": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Upstream"
-          }
-        },
-        "required": [
-          "current",
-          "upstream",
-          "behind",
-          "check_error",
-          "running",
-          "last_run"
-        ],
-        "title": "UpdateInfo",
-        "type": "object"
-      },
       "UpdateRun": {
-        "description": "The latest update, as update.sh reports it.",
+        "description": "The latest update, as scripts/self-update.sh reports it.",
         "properties": {
           "from_commit": {
             "anyOf": [
@@ -3025,6 +2054,91 @@
           "state"
         ],
         "title": "UpdateRun",
+        "type": "object"
+      },
+      "UpdateState": {
+        "properties": {
+          "behind": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Behind"
+          },
+          "check_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check Error"
+          },
+          "current": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current"
+          },
+          "last_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UpdateRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "running": {
+            "title": "Running",
+            "type": "boolean"
+          },
+          "update_from": {
+            "default": "main",
+            "enum": [
+              "main",
+              "release"
+            ],
+            "title": "Update From",
+            "type": "string"
+          },
+          "upstream": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upstream"
+          },
+          "version": {
+            "$ref": "#/components/schemas/VersionInfo"
+          }
+        },
+        "required": [
+          "current",
+          "upstream",
+          "behind",
+          "check_error",
+          "running",
+          "last_run",
+          "version"
+        ],
+        "title": "UpdateState",
         "type": "object"
       },
       "ValidationError": {
@@ -3148,286 +2262,10 @@
   },
   "openapi": "3.1.0",
   "paths": {
-    "/admin/restart": {
+    "/auth": {
       "post": {
-        "operationId": "restart_admin_restart_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Accepted"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Restart"
-      }
-    },
-    "/admin/stop": {
-      "post": {
-        "operationId": "stop_admin_stop_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Accepted"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Stop"
-      }
-    },
-    "/admin/update": {
-      "get": {
-        "operationId": "update_info_admin_update_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UpdateInfo"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Update Info"
-      },
-      "post": {
-        "operationId": "start_update_admin_update_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Accepted"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Start Update"
-      }
-    },
-    "/admin/version": {
-      "get": {
-        "operationId": "version_info_admin_version_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/VersionInfo"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Version Info"
-      }
-    },
-    "/auth/clients": {
-      "get": {
-        "operationId": "list_clients_auth_clients_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/ClientInfo"
-                  },
-                  "title": "Response List Clients Auth Clients Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Clients"
-      },
-      "post": {
-        "description": "Add a client with the service token. Nothing else accepts the service token.",
-        "operationId": "add_client_auth_clients_post",
+        "description": "`Authorization: Bearer <service token>`; answers a client token.",
+        "operationId": "sign_in_with_token_auth_post",
         "parameters": [
           {
             "in": "header",
@@ -3478,12 +2316,61 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Add Client"
+        "summary": "Sign In With Token"
+      }
+    },
+    "/auth/clients": {
+      "get": {
+        "operationId": "clients_auth_clients_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ClientInfo"
+                  },
+                  "title": "Response Clients Auth Clients Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clients"
       }
     },
     "/auth/clients/{client_id}": {
       "delete": {
-        "description": "Revoke a client, this one included (to sign out). Its open sockets close within seconds.",
         "operationId": "revoke_client_auth_clients__client_id__delete",
         "parameters": [
           {
@@ -3532,8 +2419,8 @@
     },
     "/auth/methods": {
       "get": {
-        "description": "The ways to sign in, for the sign-in screen. No token needed. The service token is always one.",
-        "operationId": "login_methods_auth_methods_get",
+        "description": "For the sign-in screen, so no token needed: `token`, then each enabled login plugin by its id.",
+        "operationId": "methods_auth_methods_get",
         "responses": {
           "200": {
             "content": {
@@ -3542,7 +2429,7 @@
                   "items": {
                     "$ref": "#/components/schemas/LoginMethod"
                   },
-                  "title": "Response Login Methods Auth Methods Get",
+                  "title": "Response Methods Auth Methods Get",
                   "type": "array"
                 }
               }
@@ -3550,12 +2437,12 @@
             "description": "Successful Response"
           }
         },
-        "summary": "Login Methods"
+        "summary": "Methods"
       }
     },
     "/auth/renew": {
       "post": {
-        "operationId": "renew_auth_renew_post",
+        "operationId": "renew_token_auth_renew_post",
         "parameters": [
           {
             "in": "header",
@@ -3596,7 +2483,629 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Renew"
+        "summary": "Renew Token"
+      }
+    },
+    "/auth/ticket": {
+      "post": {
+        "description": "A one-use ticket for /core/events or a session's /core/sessions/{id}/terminal, which browsers can't send a header to.",
+        "operationId": "ticket_auth_ticket_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TicketRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ticket"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ticket"
+      }
+    },
+    "/conn/cli_models": {
+      "get": {
+        "description": "Each CLI with the models it lists; `refresh` asks the CLIs again first.",
+        "operationId": "cli_models_conn_cli_models_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/StartTool"
+                  },
+                  "title": "Response Cli Models Conn Cli Models Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cli Models"
+      }
+    },
+    "/conn/default_cli_models": {
+      "get": {
+        "description": "The model each CLI starts with when none is named; null runs the CLI's own default.",
+        "operationId": "default_cli_models_conn_default_cli_models_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "title": "Response Default Cli Models Conn Default Cli Models Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Default Cli Models"
+      },
+      "post": {
+        "description": "Merged per CLI: those not given keep theirs.",
+        "operationId": "set_default_cli_models_conn_default_cli_models_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "title": "Body",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "title": "Response Set Default Cli Models Conn Default Cli Models Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Default Cli Models"
+      }
+    },
+    "/conn/health": {
+      "get": {
+        "operationId": "health_conn_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Health"
+      }
+    },
+    "/conn/info": {
+      "get": {
+        "operationId": "info_conn_info_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Info"
+      }
+    },
+    "/core/past_sessions/{session}": {
+      "delete": {
+        "description": "Its conversation, from its tool's own store, and agentop's records of it.",
+        "operationId": "delete_past_session_core_past_sessions__session__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session",
+            "required": true,
+            "schema": {
+              "title": "Session",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoreDeletedPastSession"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Past Session"
+      },
+      "get": {
+        "operationId": "get_past_session_core_past_sessions__session__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session",
+            "required": true,
+            "schema": {
+              "title": "Session",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorePastSessionDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Past Session"
+      }
+    },
+    "/core/past_sessions/{session}/conversation": {
+      "get": {
+        "description": "Its main conversation, the last `last` messages of it.",
+        "operationId": "past_session_conversation_core_past_sessions__session__conversation_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session",
+            "required": true,
+            "schema": {
+              "title": "Session",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project"
+            }
+          },
+          {
+            "in": "query",
+            "name": "last",
+            "required": false,
+            "schema": {
+              "default": 5000,
+              "title": "Last",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorePastConversation"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Past Session Conversation"
+      }
+    },
+    "/core/past_sessions/{session}/resume": {
+      "post": {
+        "description": "A new running session holding its conversation; answers once the tool's process is up.",
+        "operationId": "resume_past_session_core_past_sessions__session__resume_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session",
+            "required": true,
+            "schema": {
+              "title": "Session",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CoreResumePastSession"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoreSession"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resume Past Session"
       }
     },
     "/core/projects": {
@@ -3811,6 +3320,66 @@
           }
         },
         "summary": "Close Project"
+      }
+    },
+    "/core/projects/{name}/past_sessions": {
+      "get": {
+        "description": "The project's ended sessions agentop started, newest first, whose conversation can still be resumed.",
+        "operationId": "past_sessions_core_projects__name__past_sessions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CorePastSession"
+                  },
+                  "title": "Response Past Sessions Core Projects  Name  Past Sessions Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Past Sessions"
       }
     },
     "/core/projects/{name}/sessions": {
@@ -4078,6 +3647,88 @@
         "summary": "Clear Session"
       }
     },
+    "/core/sessions/{session}/rename": {
+      "post": {
+        "description": "Another display name, unique in its project; the id and tmux session stay.",
+        "operationId": "rename_session_core_sessions__session__rename_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session",
+            "required": true,
+            "schema": {
+              "title": "Session",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CoreRenameSession"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoreSession"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rename Session"
+      }
+    },
     "/core/sessions/{session}/send": {
       "post": {
         "operationId": "send_prompt_core_sessions__session__send_post",
@@ -4301,10 +3952,399 @@
         "summary": "Stop Session"
       }
     },
-    "/fs/dirs": {
+    "/ops/restart": {
+      "post": {
+        "operationId": "restart_ops_restart_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Accepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restart"
+      }
+    },
+    "/ops/signout": {
+      "post": {
+        "description": "Revoke this client's token; its open sockets close within seconds.",
+        "operationId": "sign_out_ops_signout_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sign Out"
+      }
+    },
+    "/ops/stop": {
+      "post": {
+        "operationId": "stop_ops_stop_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Accepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stop"
+      }
+    },
+    "/ops/update": {
       "get": {
-        "description": "Browse the service's filesystem. The path may be on a machine the client cannot see.",
-        "operationId": "list_dirs_fs_dirs_get",
+        "description": "Whether an update is available or running, and the versions it is between.",
+        "operationId": "get_update_ops_update_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Update"
+      },
+      "post": {
+        "operationId": "update_ops_update_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Accepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update"
+      }
+    },
+    "/plugin/list": {
+      "get": {
+        "operationId": "list_plugins_plugin_list_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PluginState"
+                  },
+                  "title": "Response List Plugins Plugin List Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Plugins"
+      }
+    },
+    "/plugin/{name}/disable": {
+      "post": {
+        "operationId": "disable_plugin__name__disable_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Disable"
+      }
+    },
+    "/plugin/{name}/enable": {
+      "post": {
+        "operationId": "enable_plugin__name__enable_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Enable"
+      }
+    },
+    "/ui/dirs": {
+      "get": {
+        "operationId": "list_dirs_ui_dirs_get",
         "parameters": [
           {
             "in": "query",
@@ -4368,584 +4408,10 @@
         "summary": "List Dirs"
       }
     },
-    "/health": {
-      "get": {
-        "operationId": "health_health_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Health"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Health"
-      }
-    },
-    "/history": {
-      "get": {
-        "operationId": "list_history_history_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HistoryListing"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List History"
-      }
-    },
-    "/history/{history_id}": {
-      "delete": {
-        "operationId": "delete_history_history__history_id__delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "history_id",
-            "required": true,
-            "schema": {
-              "title": "History Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Delete History"
-      }
-    },
-    "/history/{history_id}/conversation": {
-      "get": {
-        "operationId": "history_conversation_history__history_id__conversation_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "history_id",
-            "required": true,
-            "schema": {
-              "title": "History Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HistoryConversation"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "History Conversation"
-      }
-    },
-    "/history/{history_id}/resume": {
-      "post": {
-        "operationId": "resume_history_history__history_id__resume_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "history_id",
-            "required": true,
-            "schema": {
-              "title": "History Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SessionModel"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Resume History"
-      }
-    },
-    "/history/{history_id}/stats": {
-      "get": {
-        "operationId": "history_stats_history__history_id__stats_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "history_id",
-            "required": true,
-            "schema": {
-              "title": "History Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HistoryStats"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "History Stats"
-      }
-    },
-    "/plugins": {
-      "get": {
-        "operationId": "list_plugins_plugins_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/PluginInfo"
-                  },
-                  "title": "Response List Plugins Plugins Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Plugins"
-      }
-    },
-    "/plugins/{plugin_id}": {
-      "patch": {
-        "operationId": "patch_plugin_plugins__plugin_id__patch",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "plugin_id",
-            "required": true,
-            "schema": {
-              "title": "Plugin Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PatchPlugin"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PluginInfo"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Patch Plugin"
-      }
-    },
-    "/projects": {
-      "get": {
-        "operationId": "list_projects_projects_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "owner",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Owner"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/ProjectModel"
-                  },
-                  "title": "Response List Projects Projects Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Projects"
-      }
-    },
-    "/projects/{name}": {
-      "get": {
-        "operationId": "get_project_projects__name__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "title": "Name",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProjectModel"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Project"
-      }
-    },
-    "/projects/{name}/coordinator": {
-      "post": {
-        "description": "Get its Coordinator; Projects never start one through this route.",
-        "operationId": "start_coordinator_projects__name__coordinator_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "title": "Name",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SessionModel"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Start Coordinator"
-      }
-    },
-    "/projects/{name}/layout": {
+    "/ui/layout/project/{name}": {
       "get": {
         "description": "As written, so a hand edit with a mistake in one tab still loads; the app reads it leniently.",
-        "operationId": "get_layout_projects__name__layout_get",
+        "operationId": "get_layout_ui_layout_project__name__get",
         "parameters": [
           {
             "in": "path",
@@ -4998,8 +4464,8 @@
         },
         "summary": "Get Layout"
       },
-      "put": {
-        "operationId": "put_layout_projects__name__layout_put",
+      "post": {
+        "operationId": "save_layout_ui_layout_project__name__post",
         "parameters": [
           {
             "in": "path",
@@ -5052,219 +4518,13 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Put Layout"
+        "summary": "Save Layout"
       }
     },
-    "/send": {
-      "post": {
-        "description": "Type a prompt into a session found by name, as `agentop send` does.",
-        "operationId": "send_prompt_send_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SendPrompt"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SentPrompt"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Send Prompt"
-      }
-    },
-    "/service": {
-      "get": {
-        "operationId": "service_service_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ServiceInfo"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Service"
-      }
-    },
-    "/sessions": {
-      "get": {
-        "operationId": "list_sessions_sessions_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/SessionModel"
-                  },
-                  "title": "Response List Sessions Sessions Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Sessions"
-      },
-      "post": {
-        "operationId": "create_session_sessions_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateSession"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SessionModel"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Create Session"
-      }
-    },
-    "/sessions/{session_id}": {
+    "/ui/sessions/{session_id}": {
       "delete": {
-        "operationId": "delete_session_sessions__session_id__delete",
+        "description": "Only one whose agent isn't running (409 otherwise); its conversation stays, as a past session.",
+        "operationId": "dismiss_ui_sessions__session_id__delete",
         "parameters": [
           {
             "in": "path",
@@ -5292,6 +4552,65 @@
             }
           }
         ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dismiss"
+      }
+    },
+    "/ui/sessions/{session_id}/description": {
+      "post": {
+        "description": "The session's row with its new description; an empty one clears it.",
+        "operationId": "set_description_ui_sessions__session_id__description_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Description"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -5312,941 +4631,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Delete Session"
-      },
-      "get": {
-        "operationId": "get_session_sessions__session_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "session_id",
-            "required": true,
-            "schema": {
-              "title": "Session Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SessionModel"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Session"
-      },
-      "patch": {
-        "operationId": "patch_session_sessions__session_id__patch",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "session_id",
-            "required": true,
-            "schema": {
-              "title": "Session Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PatchSession"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SessionModel"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Patch Session"
-      }
-    },
-    "/sessions/{session_id}/changes": {
-      "get": {
-        "operationId": "session_changes_sessions__session_id__changes_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "session_id",
-            "required": true,
-            "schema": {
-              "title": "Session Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GitChanges"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Session Changes"
-      }
-    },
-    "/sessions/{session_id}/clear": {
-      "post": {
-        "description": "A fresh conversation in the session, by its tool's clear command; refused unless its input line is idle.",
-        "operationId": "clear_session_sessions__session_id__clear_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "session_id",
-            "required": true,
-            "schema": {
-              "title": "Session Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SentPrompt"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Clear Session"
-      }
-    },
-    "/sessions/{session_id}/files": {
-      "get": {
-        "operationId": "session_files_sessions__session_id__files_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "session_id",
-            "required": true,
-            "schema": {
-              "title": "Session Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "path",
-            "required": false,
-            "schema": {
-              "default": "",
-              "title": "Path",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FileListing"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Session Files"
-      }
-    },
-    "/sessions/{session_id}/memory": {
-      "get": {
-        "description": "The notes the agent tool keeps for this session's project, such as Claude Code's memory folder.",
-        "operationId": "session_memory_sessions__session_id__memory_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "session_id",
-            "required": true,
-            "schema": {
-              "title": "Session Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "path",
-            "required": false,
-            "schema": {
-              "default": "",
-              "title": "Path",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FileListing"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Session Memory"
-      }
-    },
-    "/sessions/{session_id}/stop": {
-      "post": {
-        "operationId": "stop_session_sessions__session_id__stop_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "session_id",
-            "required": true,
-            "schema": {
-              "title": "Session Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Stop Session"
-      }
-    },
-    "/sessions/{session_id}/transcripts": {
-      "get": {
-        "operationId": "session_transcripts_sessions__session_id__transcripts_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "session_id",
-            "required": true,
-            "schema": {
-              "title": "Session Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TranscriptListing"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Session Transcripts"
-      }
-    },
-    "/start/launch": {
-      "post": {
-        "operationId": "launch_start_launch_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/StartLaunch"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SessionModel"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Launch"
-      }
-    },
-    "/start/models": {
-      "get": {
-        "operationId": "models_start_models_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/StartTool"
-                  },
-                  "title": "Response Models Start Models Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Models"
-      }
-    },
-    "/start/models/refresh": {
-      "post": {
-        "operationId": "refresh_models_start_models_refresh_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/StartTool"
-                  },
-                  "title": "Response Refresh Models Start Models Refresh Post",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Refresh Models"
-      }
-    },
-    "/start/probe": {
-      "post": {
-        "operationId": "probe_start_probe_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/StartProbe"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StartDecision"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Probe"
-      }
-    },
-    "/start/recent": {
-      "get": {
-        "operationId": "recent_start_recent_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/StartRecent"
-                  },
-                  "title": "Response Recent Start Recent Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Recent"
-      }
-    },
-    "/start/settings": {
-      "get": {
-        "operationId": "get_settings_start_settings_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StartSettings"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Settings"
-      },
-      "put": {
-        "operationId": "put_settings_start_settings_put",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/StartSettingsPatch"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StartSettings"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Put Settings"
-      }
-    },
-    "/tickets": {
-      "post": {
-        "operationId": "issue_ticket_tickets_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TicketRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Ticket"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Issue Ticket"
-      }
-    },
-    "/tools": {
-      "get": {
-        "operationId": "tools_tools_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/ToolInfo"
-                  },
-                  "title": "Response Tools Tools Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Tools"
+        "summary": "Set Description"
       }
     }
   }

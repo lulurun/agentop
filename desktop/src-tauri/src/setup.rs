@@ -16,7 +16,7 @@ const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 const TAIL_LINES: usize = 20;
 const AGENT_TOOLS: [&str; 3] = ["claude", "codex", "agy"];
 const PATH_LINE: &str = "export PATH=\"$HOME/.local/bin:$PATH\"";
-/// The steps update.sh reports, in order, each with its row.
+/// The steps scripts/self-update.sh reports, in order, each with its row.
 const UPDATE_STEPS: [(&str, &str); 6] = [
     ("checking", "Find the newest release"),
     ("pulling", "Download it"),

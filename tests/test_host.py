@@ -6,7 +6,7 @@ import pytest
 
 from agentop import agentclis, skills
 from agentop.agentclis.base import AgentCli
-from agentop.service import host
+from agentop.service.v3 import tool_setup
 
 
 class Tool(AgentCli):
@@ -130,12 +130,12 @@ def test_prepare_installs_skills_only_for_installed_tools(bundle, bare_path, tmp
     with_skills = tmp_path / "alpha-skills"
     missing_skills = tmp_path / "beta-skills"
     monkeypatch.setattr(agentclis, "AGENTS", [Tool("a", "alpha", with_skills), Tool("b", "beta", missing_skills)])
-    assert [t.name for t in host.prepare()] == ["a"]
+    assert [t.name for t in tool_setup.prepare()] == ["a"]
     assert (with_skills / "one" / "SKILL.md").is_file()
     assert not missing_skills.exists()
 
 
 def test_prepare_refuses_a_host_with_no_tool(bare_path, monkeypatch):
     monkeypatch.setattr(agentclis, "AGENTS", [Tool("a", "alpha"), Tool("b", "beta")])
-    with pytest.raises(host.NoAgentTools, match="alpha"):
-        host.prepare()
+    with pytest.raises(tool_setup.NoAgentTools, match="alpha"):
+        tool_setup.prepare()

@@ -21,7 +21,7 @@ A doc of its own holds the detail of its part; `0_00_design.md` sums each part u
 
 ## Key facts
 
-- `agentop serve` runs the service at `http://127.0.0.1:9775`: the app at `/`, the API at `/api/v2`. agentop ships no systemd unit or proxy config; running it under one is up to the machine's owner ([docs/1_setup.md](docs/1_setup.md))
+- `agentop serve` runs the service at `http://127.0.0.1:9775`: the app at `/`, the API at `/api/v3`. agentop ships no systemd unit or proxy config; running it under one is up to the machine's owner ([docs/1_setup.md](docs/1_setup.md))
 - Supported agent tools: `claude`, `codex`, `antigravity`
 - Every agentop session belongs to a project, in `~/.agentop/projects/<name>/`; Sessions is the `default` project, and each dialogue is a project too
 - Only sessions started by agentop (managed) can be stopped or sent prompts

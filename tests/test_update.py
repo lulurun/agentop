@@ -1,4 +1,4 @@
-"""update.sh, on throwaway repositories, with a stand-in for the service.
+"""scripts/self-update.sh, on throwaway repositories, with a stand-in for the service.
 
 Nothing here touches the real install: the script is pointed at a clone in
 tmp_path, and "restarting" just publishes that clone's VERSION file for the
@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[1] / "src" / "agentop" / "service" / "update.sh"
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "self-update.sh"
 
 
 def git(cwd, *args):
@@ -269,11 +269,11 @@ def test_from_releases_with_none_yet_changes_nothing(install):
 
 @pytest.fixture
 def versions(monkeypatch):
-    from agentop.service import update
+    from agentop.service.v3 import self_update
 
-    monkeypatch.setattr(update, "_latest", {})
-    monkeypatch.setattr(update, "_running", {})
-    return update
+    monkeypatch.setattr(self_update, "_latest", {})
+    monkeypatch.setattr(self_update, "_running", {})
+    return self_update
 
 
 def test_following_releases_the_latest_is_the_newest_tag_above_what_runs_asked_once_an_hour(install, versions):

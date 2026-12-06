@@ -17,11 +17,11 @@ from agentop.agentclis.claude import ClaudeAgentCli
 from agentop.agentclis.codex import CodexAgentCli
 from agentop.plugins.memory import summaries as sm
 from agentop.plugins.memory.messages import Messages
-from agentop.service.app import create_app
+from agentop.api import create_app
 from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.plugins import DEFAULT_ROOT, PluginHost
 from tests.conftest import signed_in
-from tests.test_plugins import AUTH, TOKEN, QuietStore
+from tests.test_plugins import AUTH, TOKEN, QuietStream
 
 NOW = time.time()
 OLD = NOW - 2 * 3600
@@ -334,7 +334,7 @@ def plugin_client(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(agentclis, "AGENTS", [Writer()])
 
-    store = QuietStore()
+    store = QuietStream()
     host = PluginHost(store, roots=[root], data_dir=tmp_path / "flags")
     app = create_app(Config(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
     with TestClient(app) as client:
@@ -344,7 +344,7 @@ def plugin_client(tmp_path, monkeypatch):
 def wait_for(client, check, timeout=5.0):
     deadline = time.time() + timeout
     while time.time() < deadline:
-        status = client.get("/api/v2/plugins/memory/status", headers=AUTH).json()
+        status = client.get("/api/v3/plugin/memory/status", headers=AUTH).json()
         if check(status):
             return status
         time.sleep(0.05)
@@ -354,25 +354,25 @@ def wait_for(client, check, timeout=5.0):
 def test_the_plugin_summarizes_after_its_sweep_and_finds_the_session(plugin_client):
     status = wait_for(plugin_client, lambda s: s["summaries"]["summaries"] == 1)
     assert status["summaries"]["enabled"] and status["summaries"]["by"] == "claude fake"
-    hits = plugin_client.get("/api/v2/plugins/memory/search/sessions", params={"q": "restaurant"}, headers=AUTH).json()
+    hits = plugin_client.get("/api/v3/plugin/memory/search/sessions", params={"q": "restaurant"}, headers=AUTH).json()
     assert [h["session"] for h in hits] == ["s1"]
-    summary = plugin_client.get("/api/v2/plugins/memory/summary", params={"session": "s1"}, headers=AUTH).json()
+    summary = plugin_client.get("/api/v3/plugin/memory/summary", params={"session": "s1"}, headers=AUTH).json()
     assert summary["title"] == "Lunch plans"
 
 
 def test_the_app_lists_recent_sessions_and_finds_them_by_their_mentions(plugin_client):
     wait_for(plugin_client, lambda s: s["summaries"]["summaries"] == 1)
-    recent = plugin_client.get("/api/v2/plugins/memory/sessions", headers=AUTH).json()
+    recent = plugin_client.get("/api/v3/plugin/memory/sessions", headers=AUTH).json()
     assert [(r["session"], r["title"]) for r in recent] == [("s1", "Lunch plans")]
-    found = plugin_client.get("/api/v2/plugins/memory/recall", params={"q": "before 6am"}, headers=AUTH).json()
+    found = plugin_client.get("/api/v3/plugin/memory/recall", params={"q": "before 6am"}, headers=AUTH).json()
     assert [(h["session"], h["mentions"], h["title"]) for h in found["sessions"]] == [("s1", 1, "Lunch plans")]
     assert [m["session"] for m in found["messages"]] == ["s1"]
 
 
 def test_summaries_can_be_turned_off(plugin_client):
-    status = plugin_client.patch("/api/v2/plugins/memory/summaries", json={"enabled": False}, headers=AUTH).json()
+    status = plugin_client.patch("/api/v3/plugin/memory/summaries", json={"enabled": False}, headers=AUTH).json()
     assert status["summaries"]["enabled"] is False
-    status = plugin_client.get("/api/v2/plugins/memory/status", headers=AUTH).json()
+    status = plugin_client.get("/api/v3/plugin/memory/status", headers=AUTH).json()
     assert status["summaries"]["enabled"] is False
 
 
@@ -432,16 +432,16 @@ def test_a_miss_takes_the_searches_just_before_it_from_the_same_place(tmp_path, 
 
 def test_the_app_searches_and_notes_a_miss(plugin_client):
     wait_for(plugin_client, lambda s: s["summaries"]["summaries"] == 1)
-    found = plugin_client.get("/api/v2/plugins/memory/recall", params={"q": "sushi"}, headers=AUTH).json()
+    found = plugin_client.get("/api/v3/plugin/memory/recall", params={"q": "sushi"}, headers=AUTH).json()
     assert [m["session"] for m in found["messages"]] == ["s1"]
-    plugin_client.get("/api/v2/plugins/memory/recall", params={"q": "ramen"}, headers=AUTH)
-    added = plugin_client.post("/api/v2/plugins/memory/misses", json={"looked_for": "the ramen shop"}, headers=AUTH)
+    plugin_client.get("/api/v3/plugin/memory/recall", params={"q": "ramen"}, headers=AUTH)
+    added = plugin_client.post("/api/v3/plugin/memory/misses", json={"looked_for": "the ramen shop"}, headers=AUTH)
     assert added.status_code == 200 and added.json()["tried"] == ["sushi", "ramen"]
-    bad = plugin_client.post("/api/v2/plugins/memory/misses", json={"looked_for": "x", "kind": "maybe"}, headers=AUTH)
+    bad = plugin_client.post("/api/v3/plugin/memory/misses", json={"looked_for": "x", "kind": "maybe"}, headers=AUTH)
     assert bad.status_code == 400
-    status = plugin_client.get("/api/v2/plugins/memory/status", headers=AUTH).json()
+    status = plugin_client.get("/api/v3/plugin/memory/status", headers=AUTH).json()
     assert status["recall"]["searches"] == 2 and status["recall"]["empty"] == 1 and status["recall"]["misses"] == 1
-    misses = plugin_client.get("/api/v2/plugins/memory/misses", headers=AUTH).json()
+    misses = plugin_client.get("/api/v3/plugin/memory/misses", headers=AUTH).json()
     assert [m["looked_for"] for m in misses] == ["the ramen shop"]
 
 
@@ -468,7 +468,7 @@ def test_the_cli_notes_its_searches_and_a_miss(tmp_path):
 
 def test_a_session_has_its_details_and_summary(plugin_client):
     wait_for(plugin_client, lambda s: s["summaries"]["summaries"] == 1)
-    found = plugin_client.get("/api/v2/plugins/memory/session", params={"session": "s1"}, headers=AUTH).json()
+    found = plugin_client.get("/api/v3/plugin/memory/session", params={"session": "s1"}, headers=AUTH).json()
     assert found["tool"] == "claude" and found["messages"] == 2
     assert found["first_at"] < found["last_at"] and found["summary"]["title"] == "Lunch plans"
-    assert plugin_client.get("/api/v2/plugins/memory/session", params={"session": "nope"}, headers=AUTH).json() is None
+    assert plugin_client.get("/api/v3/plugin/memory/session", params={"session": "nope"}, headers=AUTH).json() is None

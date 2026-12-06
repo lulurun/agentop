@@ -1,6 +1,6 @@
 """Signing clients in (the service token, or an enabled login plugin), their tokens, and the one-use tickets the /api/v3 sockets take.
 
-Clients, tokens and tickets are the service's stores (common/auth.py), shared with /api/v2.
+Clients, tokens and tickets are the service's stores (common/auth.py).
 """
 
 from __future__ import annotations

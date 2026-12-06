@@ -4,7 +4,7 @@
 # AGENTOP_UPDATE_FROM picks what to follow: main (the default) fast-forwards the
 # main branch; release checks out the newest vX.Y.Z tag, and never goes backwards.
 #
-# Started by agentop.service.update, apart from the service, because it restarts
+# Started by agentop.service.v3.self_update, apart from the service, because it restarts
 # the service: in a transient unit under systemd, otherwise as a detached
 # process. The service passes the command that restarts it. Progress goes to
 # state/update-status.json, and detail to logs/update.log, in the agentop folder.
@@ -13,13 +13,13 @@
 # and bash reads a script as it goes. A function is parsed whole before it starts.
 set -uo pipefail
 
-REPO=${AGENTOP_REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}
+REPO=${AGENTOP_REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 DATA=${AGENTOP_HOME:-$HOME/.agentop}
 UNIT=${AGENTOP_UNIT:-agentop-api.service}
 BRANCH=${AGENTOP_BRANCH:-main}
 FROM=${AGENTOP_UPDATE_FROM:-main}
 PYTHON=${AGENTOP_PYTHON:-python3}
-HEALTH_URL=${AGENTOP_HEALTH_URL:-http://127.0.0.1:9775/api/v2/health}
+HEALTH_URL=${AGENTOP_HEALTH_URL:-http://127.0.0.1:9775/api/v3/conn/health}
 HEALTH_TIMEOUT=${AGENTOP_HEALTH_TIMEOUT:-30}
 INSTALL_CMD=${AGENTOP_INSTALL_CMD:-"$PYTHON" -m pip install --quiet -e .}
 REFRESH_CMD=${AGENTOP_REFRESH_CMD:-"$PYTHON" -m agentop.cli cli-models refresh}

@@ -34,14 +34,7 @@ STILL_REACHING_IN = {
     "agentop/plugins/projects/wake.py": {'feed', 'hooks', 'monitor', 'tmux'},
     "agentop/plugins/viewer/__init__.py": {'conversation', 'transcripts'},
     "agentop/projects.py": {'projects'},
-    "agentop/service/api/admin.py": {'tmux'},
-    "agentop/service/api/context.py": {'history'},
-    "agentop/service/api/history.py": {'history', 'records', 'transcripts'},
-    "agentop/service/api/sessions.py": {'transcripts'},
-    "agentop/service/api/sockets.py": {'tmux'},
     "agentop/service/v3/common/plugins.py": {'feed', 'history', 'transcripts'},
-    "agentop/service/store.py": {'records', 'tmux'},
-    "agentop/service/terminal.py": {'driver', 'tmux'},
     "agentop/starting.py": {'records', 'tmux'},
 }
 

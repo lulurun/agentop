@@ -17,10 +17,10 @@ agentop has two parts: the core, which detects and manages agent sessions and se
  │  agentop service        │◄─┤ systemd --user,    │
  │  127.0.0.1:9775         │  │ by hand, or the    │
  │                         │  │ desktop app        │
- │  REST /api/v2           │  └────────────────────┘
+ │  REST /api/v3           │  └────────────────────┘
  │  WS   events, terminal  │
  │  static web app         │
- │  SessionStore, plugins  │
+ │  SessionStream, plugins │
  │    ops / projects /     │
  │    agentop.core         │
  └──────┬──────────────────┘
@@ -66,23 +66,21 @@ src/agentop/
   skills/                Skills `agentop serve` installs for the agent tools
   plugin_manifest.py     What the core reads from a plugin.toml, without running the plugin
   plugin_cli.py          Plugin commands for the CLI
-  service/               The service: app.py (assembly), routes.py (/api/v2 assembly), api/ (its handlers, one module per area), store.py (sessions),
-                         plugins.py (the plugin loader), terminal.py, host.py, update.py, ...
-    v3/                  The v3 service, all of it: app.py (FastAPI, lifespan, serve: `agentop serve --v3`), api.py (/api/v3),
-                         one folder per area as its paths are, each with its routes.py. It may copy /api/v2's code; its own Context;
-                         it uses the service's store, plugin host, client and ticket stores, config and manager, which app.py shares
-                         when it mounts /api/v3 beside /api/v2
-      common/            What the areas share: Context and its dependencies, models, the service's own facts, socket close codes
-      auth/              /auth, sign in with the service token; /auth/ticket, a socket's one-use ticket
-      core/              /core: the core operations, the CLI's; the sockets /core/events and /core/sessions/{id}/terminal (sockets.py, terminal.py)
-      plugin/            /plugin/list, /plugin/{id}/enable, /disable; a plugin's own /plugin/{id}/… is its plugins/{id}/routes.py
-      ops/               /ops/update, /ops/restart, /ops/stop, /ops/signout
-      conn/              /conn/health (no token), /conn/info, /conn/cli_models, /conn/default_cli_models
+  api.py                 The service's FastAPI app: /api/v3, plugin routes, the web app; serve (`agentop serve`)
+  service/v3/            /api/v3, one folder per area as its paths are, each with its routes.py; and
+                         tool_setup.py (agent tools and their skills at start), service_control.py (stop, restart),
+                         self_update.py (runs scripts/self-update.sh), openapi_export.py (prints /api/v3's schema)
+    common/              What the areas share: Context and its dependencies, models, the service's own facts, socket close codes
+    auth/                /auth, sign in with the service token; /auth/ticket, a socket's one-use ticket
+    core/                /core: the core operations, the CLI's; the sockets /core/events and /core/sessions/{id}/terminal (sockets.py, terminal.py)
+    plugin/              /plugin/list, /plugin/{id}/enable, /disable; a plugin's own /plugin/{id}/… is its plugins/{id}/routes.py
+    ops/                 /ops/update, /ops/restart, /ops/stop, /ops/signout
+    conn/                /conn/health (no token), /conn/info, /conn/cli_models, /conn/default_cli_models
   plugins/               attention/, changes/, dialogue/, email_code/, files/, input/, memory/, projects/, viewer/, ...: one folder per plugin
 ui/                      The app: React and TypeScript, built by Vite; ui/src/plugins/ holds plugin UIs
 webdist/                 The built app (ui/, by scripts/build-ui.sh), served at / (not committed)
 desktop/                 The Tauri desktop app: runs this computer's service, shows its UI
-scripts/                 Build and release: build-ui.sh, build-app.sh, release.sh
+scripts/                 Build and release: build-ui.sh, build-app.sh, release.sh; self-update.sh, run by the service
 .github/workflows/       desktop.yml (vX.0.0 tags: builds and publishes agentop-desktop)
 ```
 
@@ -99,7 +97,7 @@ scripts/                 Build and release: build-ui.sh, build-app.sh, release.s
 
 ### Core and plugins
 
-Everything described here is the **core**: always loaded, never switched off. New service-side features are **plugins**, one folder each under `src/agentop/plugins/` (UI under `ui/src/plugins/`), loaded by the core plugin loader, `service/v3/common/plugins.py` (`PluginHost`), which lists them at `/api/v2/plugins` and enables or disables them. A plugin can also add `agentop` commands, from a `cli.py` the CLI loads itself (`plugin_cli.py`), without the service; what both read from a plugin's `plugin.toml` is in `plugin_manifest.py`. A missing, failing, or disabled plugin hides its own feature; Whether a session is idle is the core's: the service runs its monitor whether or not any plugin is on. Plugins hear about sessions through `SessionStore.add_listener`, which turns each refresh into `session.started`, `session.exited`, `session.closed`, and `scan` events. How plugins work is in [0_12_00_plugins.md](0_12_00_plugins.md). Dialogues (section 5 below) are a plugin, in `src/agentop/plugins/dialogue/`.
+Everything described here is the **core**: always loaded, never switched off. New service-side features are **plugins**, one folder each under `src/agentop/plugins/` (UI under `ui/src/plugins/`), loaded by the core plugin loader, `service/v3/common/plugins.py` (`PluginHost`), which lists them at `/api/v3/plugin/list` and enables or disables them. A plugin can also add `agentop` commands, from a `cli.py` the CLI loads itself (`plugin_cli.py`), without the service; what both read from a plugin's `plugin.toml` is in `plugin_manifest.py`. A missing, failing, or disabled plugin hides its own feature; Whether a session is idle is the core's: the service runs its monitor whether or not any plugin is on. Plugins hear about sessions through `SessionStream`, which turns each refresh into `session.started`, `session.exited`, `session.closed`, and `scan` events. How plugins work is in [0_12_00_plugins.md](0_12_00_plugins.md). Dialogues (section 5 below) are a plugin, in `src/agentop/plugins/dialogue/`.
 
 ## 2 Agent layer
 
@@ -133,9 +131,9 @@ The interface, with the default for each thing that differs:
 
 `agentclis/__init__.py` exports `AGENTS`, `get_agent(name)`, `names()` (the CLI's `--tool` choices), `DEFAULT`, the tool used when none is named, and `installed()`, the tools whose program is on the PATH of the user's login shell (where sessions are typed) or of the service.
 
-### 2.3 Getting the host ready (`service/host.py`, `skills/`)
+### 2.3 Getting the host ready (`service/v3/tool_setup.py`, `skills/`)
 
-`agentop serve` calls `host.prepare()` before it listens. It finds the installed tools, and stops with an error when there are none. For each one with a `skills_dir()` (Claude Code and Codex) it installs or updates the skills that ship in `src/agentop/skills/`: each is copied with a `.agentop` marker file, and a copy with the marker is replaced when the skill changes. A folder or link of the user's own with the same name is left alone and logged; a broken link, such as one to where the repo used to keep the skills, is replaced. The installed tools' names go to `GET /api/v2/tools` (`installed`), and the start buffer chooses only among those.
+`agentop serve` calls `host.prepare()` before it listens. It finds the installed tools, and stops with an error when there are none. For each one with a `skills_dir()` (Claude Code and Codex) it installs or updates the skills that ship in `src/agentop/skills/`: each is copied with a `.agentop` marker file, and a copy with the marker is replaced when the skill changes. A folder or link of the user's own with the same name is left alone and logged; a broken link, such as one to where the repo used to keep the skills, is replaced. The installed tools' names go to `GET /api/v3/conn/cli_models` (`installed`), and the start buffer chooses only among those.
 
 ### 2.4 Lifecycle signals (`core/hooks.py`)
 
@@ -199,7 +197,7 @@ See [0_12_02_dialogue.md](0_12_02_dialogue.md) for full detail. The plugin is `s
 
 | Module | Role |
 |--------|------|
-| `__init__.py` | `register(api)`: the routes under `/api/v2/plugins/dialogue/`, and stopping running dialogues when the plugin is turned off (`api.on_disable`) |
+| `__init__.py` | `register(api)`: the routes under `/api/v3/plugin/dialogue/`, and stopping running dialogues when the plugin is turned off (`api.on_disable`) |
 | `cli.py` | `agentop dialogue start / list / stop / remove`, loaded by the CLI through `register_cli` |
 | `model.py` | `Dialogue` and `DialogueMeta` (persisted to `~/.agentop/projects/<name>/`, a project of the plugin's) |
 | `orchestrator.py` | `DialogueOrchestrator` thread: the relay loop |
@@ -213,7 +211,7 @@ The orchestrator is its own process, not part of the service. It survives servic
 
 ## 6 Web layer
 
-`/api/v3` (`service/v3/`, [0_09_api.md](0_09_api.md)) has a folder per area: `auth`, `conn`, `core`, `ops`, `plugin`, and `ui` for what only the app needs (`ui/dirs`, `ui/layout`). `service/app.py` assembles the service: the `/api/v2` API (`service/routes.py`, with a router per area in `service/api/`: clients, admin, sessions, history, projects, sockets; each handler gets the `Context` as a FastAPI dependency), plugin routes under `/api/v2/plugins/<id>/`, and the built app (`webdist/` at the repository's root) at `/`. Requests to `/app/...`, where the app was until 2026-11-14, are redirected there with a relative address, so it also works behind a proxy's path prefix. Every `/api/v2` route except `/health` needs a client's token; the service token only signs a client in, at `POST /auth/clients` (`service/v3/common/auth.py`, [0_06_security.md 1](0_06_security.md#1-rules)). `service/v3/common/instance.py` is the service instance: its `Config` (`config.toml`), its `Identity` (`service.json`: name, instance ID and service token) and the `Instance` holding both with what it knows about itself (version, start commit, tools); both APIs' `Context` holds that one `Instance`. The core's `SessionTracker` keeps the session list, refreshed by a background scan, and publishes changes as core events; `service/v3/common/stream.py` (`SessionStream`) publishes them, by topic (`service/v3/common/events.py`), to the events WebSocket's subscribers and to plugins, and v2's `service/store.py` adds its actions on top ([0_00_design.md 4.3](0_00_design.md#43-sessiontracker-and-sessionstream)). The terminal is a `tmux attach-session` bridged over a WebSocket PTY (`service/terminal.py`). With `readonly=true`, or for a `readonly` session, it attaches with `-f read-only,ignore-size`, drops what the client sends, and takes the window's size, which it tells the client in a `{"type": "size"}` frame; the terminal then scales its font to show the whole window.
+`/api/v3` (`service/v3/`, [0_09_api.md](0_09_api.md)) has a folder per area: `auth`, `conn`, `core`, `ops`, `plugin`, and `ui` for what only the app needs (`ui/dirs`, `ui/layout`, `ui/sessions`). `agentop/api.py` assembles the service: `/api/v3` (`create_api`; each handler gets the `Context` as a FastAPI dependency), plugin routes under `/api/v3/plugin/<id>/`, and the built app (`webdist/` at the repository's root) at `/`. Requests to `/app/...`, where the app was until 2026-11-14, are redirected there with a relative address, so it also works behind a proxy's path prefix. Every route except `/conn/health`, `/auth/methods` and a login plugin's public routes needs a client's token; the service token only signs a client in, at `POST /auth` (`service/v3/common/auth.py`, [0_06_security.md 1](0_06_security.md#1-rules)). `service/v3/common/instance.py` is the service instance: its `Config` (`config.toml`), its `Identity` (`service.json`: name, instance ID and service token) and the `Instance` holding both with what it knows about itself (version, start commit, tools); the `Context` holds that one `Instance`. The core's `SessionTracker` keeps the session list, refreshed by a background scan, and publishes changes as core events; `service/v3/common/stream.py` (`SessionStream`) publishes them, by topic (`service/v3/common/events.py`), to the events WebSocket's subscribers and to plugins ([0_00_design.md 4.3](0_00_design.md#43-sessiontracker-and-sessionstream)). The terminal is a `tmux attach-session` bridged over a WebSocket PTY (`service/v3/core/terminal.py`). With `readonly=true`, or for a `readonly` session, it attaches with `-f read-only,ignore-size`, drops what the client sends, and takes the window's size, which it tells the client in a `{"type": "size"}` frame; the terminal then scales its font to show the whole window.
 
 ## 7 UI layer
 
@@ -242,5 +240,5 @@ Everything else is shared, and nothing outside this directory imports `@tauri-ap
 
 The layout, its names and its keys are in [0_10_ui.md](0_10_ui.md). The middle panel holds a left area and a right area of tabs (`ui/src/tabs.ts`, pure functions over a `Layout` of `left`, `right` and the active area, kept in `store.ts`: a project feature's per connection and project, loaded from and saved to the project's `layout.json` by `layoutfile.ts`; any other feature's per connection and feature in `localStorage`, where the older `{groups}` shape is read as left then right). A tab shows a buffer: a session's terminal, a file through the enabled `file-viewer` plugin, a past session, Status, or a plugin's view. Every tab is opened with `openTab(content, area, mode)`: from the left panel in the left area, from the right panel in the right area, from inside a buffer in its own area (`useArea()` in `Workbench.tsx`), the area made when it isn't there. A tab already open in either area is shown where it is, except with `also` (a row's "Open in the right area"). The active area's tab decides the session in the right panel; a past session's tab shows it there (Details, Transcript, Files) and its conversation as a chat in the buffer, with Resume and Delete in the buffer's bar. Closing a session closes its tabs. The layout keys are read in one capture-phase listener in `App.tsx` (`hotkeys.ts`), ahead of the terminal, which lets them through (`TerminalView.tsx`). The boundaries between the panels and between the areas are `Splitter`s (`components/Splitter.tsx`) in `App.tsx` and `Workbench.tsx`; their bounds and how the side panels fit a narrow window are in `sizes.ts`, and the widths set are kept with the layout (`widthsOf`, `splitOf`, `setPanelWidth` and `setSplit` in `store.ts`).
 
-The right panel lists the working directory (Files) and, as a second tab named after the tool, the notes the agent tool keeps for the session's project, from `GET /api/v2/sessions/{id}/memory` (`AgentCli.memory_folder()`). Only Claude Code keeps them as files for each project: `~/.claude/projects/<folder>/memory/`, where `<folder>` is the one holding the session's log, or before the first log the one named after the working directory with every character other than a letter or digit made `-`. The rest of that folder is the project's logs, not shown. Codex keeps its memories for all projects together (`~/.codex/memories/` and a database) and antigravity as protobuf, so neither has the tab. The agent tool's own log files for the session are listed by `GET /api/v2/sessions/{id}/transcripts` (from `AgentCli.transcript_files()`), which the panel no longer shows. Only files in the working directory, the memory folder, or that list can be read, through the File viewer plugin's route. Changes above it is a plugin (`plugins/changes/`). A file from its list opens as its diff, from the viewer's `/diff` route (`files.git_diff`: in the repository named, one stage of the file or `git diff HEAD`, with no external diff or textconv, an untracked file as wholly added), drawn by `viewer/diff.ts`. The viewer draws a Markdown file in the browser (`ui/src/plugins/viewer/Markdown.tsx`, react-markdown with GitHub's extensions, its HTML cleaned by rehype-sanitize's GitHub list), loaded only when one is opened. The images it names come from the plugin's `/image` route as data, since an `<img>` can't carry the token, and a link to a file beside it opens that file in a tab (`viewer/paths.ts`).
+The right panel lists the working directory (Files) and, as a second tab named after the tool, the notes the agent tool keeps for the session's project, from the Files plugin's `GET /api/v3/plugin/files/list?source=memory` (`AgentCli.memory_folder()`). Only Claude Code keeps them as files for each project: `~/.claude/projects/<folder>/memory/`, where `<folder>` is the one holding the session's log, or before the first log the one named after the working directory with every character other than a letter or digit made `-`. The rest of that folder is the project's logs, not shown. Codex keeps its memories for all projects together (`~/.codex/memories/` and a database) and antigravity as protobuf, so neither has the tab. The agent tool's own log files for the session are listed by the File viewer plugin's `GET /api/v3/plugin/viewer/transcripts` (from `AgentCli.transcript_files()`), which the panel no longer shows. Only files in the working directory, the memory folder, or that list can be read, through the File viewer plugin's route. Changes above it is a plugin (`plugins/changes/`). A file from its list opens as its diff, from the viewer's `/diff` route (`files.git_diff`: in the repository named, one stage of the file or `git diff HEAD`, with no external diff or textconv, an untracked file as wholly added), drawn by `viewer/diff.ts`. The viewer draws a Markdown file in the browser (`ui/src/plugins/viewer/Markdown.tsx`, react-markdown with GitHub's extensions, its HTML cleaned by rehype-sanitize's GitHub list), loaded only when one is opened. The images it names come from the plugin's `/image` route as data, since an `<img>` can't carry the token, and a link to a file beside it opens that file in a tab (`viewer/paths.ts`).
 

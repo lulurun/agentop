@@ -115,41 +115,6 @@ def test_prompts_into_one_session_queue_so_none_lands_between_a_paste_and_its_en
     assert sorted(typed[0::2]) == ["p0", "p1", "p2", "p3"]
 
 
-@pytest.fixture
-def service(monkeypatch):
-    from fastapi.testclient import TestClient
-
-    from agentop.service.app import create_app
-    from agentop.service.v3.common.instance import Config, Identity
-    from tests.conftest import signed_in
-    from tests.test_plugins import TOKEN, QuietStore
-
-    app = create_app(Config(), Identity("service-token", "iid", "test"), QuietStore(), clients=signed_in(TOKEN))
-    with TestClient(app) as client:
-        yield client
-
-
-def test_the_service_sends_by_name_and_says_why_it_cant(service, monkeypatch):
-    from tests.test_plugins import AUTH
-
-    sent = []
-
-    def fake_send(target, text, project=None):
-        if target == "nobody":
-            raise OpsError("I don't see an active session called 'nobody'")
-        sent.append((target, text, project))
-        return Sent("Coordinator-a1", "Coordinator-a1")
-
-    monkeypatch.setattr(ops, "send", fake_send)
-    r = service.post("/api/v2/send", json={"target": "coordinator", "text": "done", "project": "alpha"}, headers=AUTH)
-    assert r.status_code == 200 and r.json() == {"name": "Coordinator-a1", "tmux": "Coordinator-a1"}
-    assert sent == [("coordinator", "done", "alpha")]
-    r = service.post("/api/v2/send", json={"target": "nobody", "text": "done"}, headers=AUTH)
-    assert r.status_code == 409
-    assert r.json()["detail"] == {"message": "I don't see an active session called 'nobody'", "matches": []}
-    assert service.post("/api/v2/send", json={"target": "coordinator", "text": "done"}).status_code == 401
-
-
 def _send_args(**fields):
     import argparse
 

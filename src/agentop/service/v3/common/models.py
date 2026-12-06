@@ -1,4 +1,4 @@
-"""Request and response models for /api/v3, copied from /api/v2's where they are the same, so either can change alone."""
+"""Request and response models for /api/v3."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ class Health(BaseModel):
 
 class ServiceInfo(BaseModel):
     version: str
-    api_version: int = Field(description="Revision of /api/v2. A client built for a lower one should be updated")
+    api_version: int = Field(description="The API's revision. A client built for a lower one should be updated")
     name: str
     commit: str | None = Field(description="The commit this process started from")
     ref: str | None = Field(None, description="The tag or branch this process started from, as `main` or `v2.7.0`")
@@ -44,7 +44,7 @@ class Accepted(BaseModel):
 
 
 class UpdateRun(BaseModel):
-    """The latest update, as update.sh reports it."""
+    """The latest update, as scripts/self-update.sh reports it."""
 
     state: Literal["running", "done", "failed", "rolled_back", "rollback_failed"]
     step: str | None = None

@@ -9,12 +9,12 @@ from fastapi.testclient import TestClient
 
 from agentop import projects
 from agentop.plugins.projects import progress, pursuit, results
-from agentop.service.app import create_app
+from agentop.api import create_app
 from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.plugins import DEFAULT_ROOT, PluginHost
 from tests import test_track
 from tests.conftest import signed_in
-from tests.test_plugins import AUTH, TOKEN, QuietStore
+from tests.test_plugins import AUTH, TOKEN, QuietStream
 from tests.test_track import ag, as_coordinator, folder, report, setup_plan
 
 alpha, sessions, no_service = test_track.alpha, test_track.sessions, test_track.no_service
@@ -176,7 +176,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
     root = tmp_path / "plugins"
     shutil.copytree(DEFAULT_ROOT / "viewer", root / "viewer")
-    store = QuietStore()
+    store = QuietStream()
     host = PluginHost(store, roots=[root], data_dir=tmp_path / "plugin-data")
     app = create_app(Config(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
     found = projects.create("alpha", "projects")
@@ -192,7 +192,7 @@ def client(tmp_path, monkeypatch):
 
 
 def read(client, **params):
-    return client.get("/api/v2/plugins/viewer/file", params={"source": "project", "project": "alpha", **params}, headers=AUTH)
+    return client.get("/api/v3/plugin/viewer/file", params={"source": "project", "project": "alpha", **params}, headers=AUTH)
 
 
 def test_a_project_result_reads_as_text_through_the_file_viewer(client):
@@ -219,6 +219,6 @@ def test_project_reads_stay_inside_the_project_folder(client, params, status):
 
 
 def test_a_session_source_still_needs_a_session(client):
-    response = client.get("/api/v2/plugins/viewer/file", params={"path": "x"}, headers=AUTH)
+    response = client.get("/api/v3/plugin/viewer/file", params={"path": "x"}, headers=AUTH)
     assert response.status_code == 422
-    assert client.get("/api/v2/plugins/viewer/file", params={"path": "x"}).status_code == 401
+    assert client.get("/api/v3/plugin/viewer/file", params={"path": "x"}).status_code == 401

@@ -565,9 +565,9 @@ def test_the_service_route_types_the_event(fake_agents, monkeypatch):
     from tests.test_service_live import run_service
 
     with run_service() as service:
-        base = "/plugins/projects/projects"
+        base = "/plugin/projects/projects"
         assert service.http.post(base, json={"name": "alpha"}).status_code == 201
-        row = next(r for r in service.http.get("/sessions").json() if r["project"] == "alpha")
+        row = next(r for r in service.http.get("/core/projects/alpha/sessions").json())
         service.wait_for(row["id"], "running")
         answer = service.http.post(f"{base}/alpha/wake", json={"text": "[task t1] dev reported", "source": "task.report"})
         assert answer.status_code == 200, answer.text

@@ -80,12 +80,10 @@ class PluginAPI:
         self._plugin = plugin
         self._host = host
         self.id = plugin.id
-        self.router = APIRouter()
+        # Served at /api/v3/plugin/{id}/, behind the client token.
+        self.routes = APIRouter()
         # Routes that need no client token, for signing in. Only a plugin whose
         # manifest names the `login` slot may add them (see sign_in).
-        self.public_router = APIRouter()
-        # The same two for /api/v3, served at /api/v3/plugin/{id}/.
-        self.routes = APIRouter()
         self.public_routes = APIRouter()
         self.log = logging.getLogger(f"{MODULE_PREFIX}.{plugin.id}")
         # The plugin's own folder, for files of its own. Made when first written to.
@@ -206,7 +204,7 @@ class PluginAPI:
             endpoint.__signature__ = signature.replace(parameters=[session, *rest])
             endpoint.__name__ = handler.__name__
             endpoint.__doc__ = handler.__doc__
-            (router or self.router).get(path, **route)(endpoint)
+            (router or self.routes).get(path, **route)(endpoint)
             return handler
 
         return decorate
@@ -331,8 +329,6 @@ class PluginHost:
         self.flags_path = base / "state" / "plugins.json"
         self.plugins: dict[str, Plugin] = {}
         self._app: FastAPI | None = None
-        self._v3_app: FastAPI | None = None
-        self._v3_auth: list = []
         self._auth: list = []
         # Signs a client in and returns its ClientToken body. Set by attach().
         self.sign_in: Callable[[str], dict] | None = None
@@ -347,12 +343,6 @@ class PluginHost:
         self._app = app
         self._auth = auth_dependencies
         self.sign_in = sign_in
-
-    def attach_v3(self, app: FastAPI, auth_dependencies: list, sign_in: Callable[[str], dict] | None = None) -> None:
-        """Where plugins' /api/v3 routes are mounted and the auth they inherit; sign_in when attach() gave none, as a v3-only service."""
-        self._v3_app = app
-        self._v3_auth = auth_dependencies
-        self.sign_in = self.sign_in or sign_in
 
     async def startup(self) -> None:
         self.plugins = {}
@@ -462,7 +452,7 @@ class PluginHost:
         api = PluginAPI(plugin, self)
         try:
             await asyncio.wait_for(asyncio.to_thread(self._import_and_register, plugin, api), REGISTER_TIMEOUT_SECONDS)
-            if (api.public_router.routes or api.public_routes.routes) and LOGIN_SLOT not in plugin.manifest.ui:
+            if api.public_routes.routes and LOGIN_SLOT not in plugin.manifest.ui:
                 raise PermissionError(f"Only a plugin with the '{LOGIN_SLOT}' UI slot may add public routes")
         except TimeoutError:
             self._fail(plugin, f"register() took longer than {REGISTER_TIMEOUT_SECONDS:g}s", publish=False)
@@ -473,17 +463,14 @@ class PluginHost:
             return
         plugin.api = api
         plugin.loaded = True
-        mounts = ((self._app, self._auth, f"/plugins/{plugin.id}", api.router, api.public_router),
-                  (self._v3_app, self._v3_auth, f"/plugin/{plugin.id}", api.routes, api.public_routes))
-        gate = self._gate(plugin.id)
-        for app, auth, prefix, router, public in mounts:
-            if app is None:
-                continue
-            if router.routes:
-                app.include_router(router, prefix=prefix, dependencies=[*auth, Depends(gate)], include_in_schema=False)
-            if public.routes:
-                # No client token: the caller is signing in. Still 404 unless enabled.
-                app.include_router(public, prefix=prefix, dependencies=[Depends(gate)], include_in_schema=False)
+        if self._app is None:
+            return
+        prefix, gate = f"/plugin/{plugin.id}", self._gate(plugin.id)
+        if api.routes.routes:
+            self._app.include_router(api.routes, prefix=prefix, dependencies=[*self._auth, Depends(gate)], include_in_schema=False)
+        if api.public_routes.routes:
+            # No client token: the caller is signing in. Still 404 unless enabled.
+            self._app.include_router(api.public_routes, prefix=prefix, dependencies=[Depends(gate)], include_in_schema=False)
 
     def _import_and_register(self, plugin: Plugin, api: PluginAPI) -> None:
         name = f"{MODULE_PREFIX}.{plugin.id}"

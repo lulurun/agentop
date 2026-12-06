@@ -8,12 +8,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from agentop import plugin_manifest, projects
-from agentop.service.app import create_app
+from agentop.api import create_app
 from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.plugins import DEFAULT_ROOT, PluginHost
 from tests.conftest import signed_in
 from tests.test_changes import make_repo
-from tests.test_plugins import AUTH, TOKEN, QuietStore
+from tests.test_plugins import AUTH, TOKEN, QuietStream
 
 V3 = "/api/v3"
 
@@ -33,7 +33,7 @@ def client(tmp_path, work):
     root = tmp_path / "plugins"
     for plugin in ("changes", "files", "input"):
         shutil.copytree(DEFAULT_ROOT / plugin, root / plugin)
-    store = QuietStore()
+    store = QuietStream()
     host = PluginHost(store, roots=[root], data_dir=tmp_path / "home")
     app = create_app(Config(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
     with TestClient(app) as c:
@@ -126,8 +126,9 @@ def test_files_hides_a_projects_own_records(client):
     assert client.get(V3 + "/plugin/files/content?project=alpha&path=readme.md", headers=AUTH).json()["text"] == "hi\n"
 
 
-def test_plugin_v3_routes_are_not_under_v2(client):
-    assert client.get("/api/v2/plugins/files/list?session=one", headers=AUTH).status_code == 404
+def test_there_is_no_api_v2(client):
+    for path in ("/api/v2/plugins/files/list?session=one", "/api/v2/health", "/api/v2/sessions"):
+        assert client.get(path, headers=AUTH).status_code == 404
 
 
 def test_reception_model_is_chosen_and_checked(client, monkeypatch):
@@ -159,13 +160,13 @@ def test_a_renamed_plugin_keeps_its_flag_and_folder(tmp_path):
 
 @pytest.fixture
 def alone(tmp_path):
-    from agentop.service import v3
+    from agentop.api import create_app
 
     root = tmp_path / "plugins"
     shutil.copytree(DEFAULT_ROOT / "files", root / "files")
-    store = QuietStore()
+    store = QuietStream()
     host = PluginHost(store, roots=[root], data_dir=tmp_path / "home")
-    app = v3.create_app(Config(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
+    app = create_app(Config(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
     with TestClient(app) as c:
         yield c
 
@@ -193,7 +194,7 @@ def test_alone_the_events_socket_takes_a_v3_ticket(alone):
 def with_login(tmp_path):
     root = tmp_path / "plugins"
     shutil.copytree(DEFAULT_ROOT / "email_code", root / "email_code")
-    store = QuietStore()
+    store = QuietStream()
     host = PluginHost(store, roots=[root], data_dir=tmp_path / "home")
     app = create_app(Config(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
     with TestClient(app) as c:

@@ -39,7 +39,7 @@ My own first version of this was manual: one agent per tmux session, named after
 
 - **Session.** One agent CLI running in one tmux session; its id is the tmux session name. A session agentop started is **managed**; one agentop finds already running is **external**, listed by `agentop list` but not in the app. Managed sessions can be stopped, resumed, and sent text.
 - **Ownership.** tmux owns the agents; agentop attaches to them.
-- **Service.** `agentop serve` runs on each machine that runs agents. It keeps the session list, bridges terminals over WebSocket, and serves the `/api/v2` API and the app at `/`. The service token signs a browser or app in; each one then gets its own token, which by default runs out after 12 hours unused and after 30 days in all; the app renews it while in use.
+- **Service.** `agentop serve` runs on each machine that runs agents. It keeps the session list, bridges terminals over WebSocket, and serves the `/api/v3` API and the app at `/`. The service token signs a browser or app in; each one then gets its own token, which by default runs out after 12 hours unused and after 30 days in all; the app renews it while in use.
 - **App.** One UI, served by the service, in a browser or in the Tauri desktop app, which runs this computer's service while it is open. Sessions sit on the left, the agent's live terminal in the middle, details (token usage, changed files) on the right. The terminal is a real `tmux attach`, so everything the agent's TUI does works as it does in your own terminal. The layout adapts to a phone-width screen.
 - **Connections.** The app can add any agentop service it can reach, on this machine or another, and switch between them. It shows the connected service's status and can restart or update it.
 - **Project.** A goal, with a Coordinator session pursuing it: you tell the Coordinator what you want, and it works out the approach and drives other agent sessions, starting them and routing work between them, until the project is done. Sessions is the `default` project, with no goal and no Coordinator, which you drive yourself for random tasks. Each project's sessions share a folder, and every managed session belongs to one project.
@@ -51,7 +51,7 @@ My own first version of this was manual: one agent per tmux session, named after
 Everything above is the **core**. It is always loaded and cannot be switched off. New features are built as **plugins**:
 
 - Each plugin is one folder under `src/agentop/plugins/`, with its UI under `ui/src/plugins/`, and a `plugin.toml` manifest.
-- A core loader finds them at service start and loads each one on its own. A plugin gets a narrow API: its own routes under `/api/v2/plugins/<id>/`, core events, supervised background tasks, a hook for being turned off, its own data folder, and `agentop` commands of its own.
+- A core loader finds them at service start and loads each one on its own. A plugin gets a narrow API: its own routes under `/api/v3/plugin/<id>/`, core events, supervised background tasks, a hook for being turned off, its own data folder, and `agentop` commands of its own.
 - Plugin UI goes into fixed slots in the app, such as a badge on a session row, a feature in the header, or a section in the service's Status tab. Status → Plugins switches each plugin on or off for that service.
 - **Plugins can be disabled independently.** Sessions, terminals, and service control keep working; status-driven Projects checks and dialogue turn completion depend on the Waiting for input plugin.
 

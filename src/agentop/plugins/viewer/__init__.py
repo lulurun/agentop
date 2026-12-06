@@ -105,7 +105,7 @@ def register(api):
         except ValueError as exc:
             raise HTTPException(415, str(exc)) from None
 
-    @api.router.get("/file")
+    @api.routes.get("/file")
     async def read_file(path: str, source: Source = "workdir", session: str | None = None, project: str | None = None):
         target, result = await located(where(session, project, source), path, read_text)
         return {
@@ -117,7 +117,7 @@ def register(api):
         }
 
     # As data for the page to put in the <img>: an <img> request can't carry the token header.
-    @api.router.get("/image")
+    @api.routes.get("/image")
     async def read_image_file(path: str, source: Source = "workdir", session: str | None = None, project: str | None = None):
         """An image file, or one a Markdown file shows, from the same places /file reads."""
         target, result = await located(where(session, project, source), path, read_image)
@@ -133,7 +133,13 @@ def register(api):
         result = await asyncio.to_thread(files.git_diff, str(root), path, repo=repo, stage=stage, old=old)
         return {"path": path, "absolute": str(target), **result}
 
-    @api.router.get("/conversation")
+    @api.routes.get("/transcripts")
+    async def list_transcripts(session: str):
+        """The session's transcripts, for `source=transcript`."""
+        row = session_row(session)
+        return await asyncio.to_thread(transcripts.list_transcripts, row.get("tool"), row.get("session_id"))
+
+    @api.routes.get("/conversation")
     async def read_conversation(session: str, path: str):
         """A transcript's prompts and replies, oldest first."""
         row = session_row(session)

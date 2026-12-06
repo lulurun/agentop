@@ -143,16 +143,16 @@ def register(api):
             "recall": recall_log.status(),
         }
 
-    @api.router.get("/status")
+    @api.routes.get("/status")
     async def get_status():
         return await asyncio.to_thread(status)
 
-    @api.router.post("/sweep")
+    @api.routes.post("/sweep")
     async def sweep_now():
         await asyncio.to_thread(sweep)
         return await asyncio.to_thread(status)
 
-    @api.router.patch("/summaries")
+    @api.routes.patch("/summaries")
     async def set_summaries(enabled: bool = Body(..., embed=True)):
         """Turn session summaries on or off. Off keeps the ones already made."""
         data = api.store.load() or {}
@@ -162,31 +162,31 @@ def register(api):
             wanted.set()  # start on the backlog now, not at the next sweep
         return await asyncio.to_thread(status)
 
-    @api.router.get("/sessions")
+    @api.routes.get("/sessions")
     async def recent_sessions(limit: int = 50, offset: int = 0, tool: str | None = None, since: float | None = None):
         """Sessions by their last message, newest first."""
         return await asyncio.to_thread(summaries.recent, max(1, min(limit, 200)), max(0, offset), tool, since)
 
-    @api.router.get("/search/sessions")
+    @api.routes.get("/search/sessions")
     async def search_sessions(
         q: str, limit: int = 5, tool: str | None = None, project: str | None = None, since: float | None = None
     ):
         """Sessions whose summary holds every word of `q`, best match first."""
         return await asyncio.to_thread(summaries.search, q, max(1, min(limit, 100)), tool, project, since)
 
-    @api.router.get("/summary")
+    @api.routes.get("/summary")
     async def summary(session: str, tool: str | None = None):
         """A session's summary, or null when it has none yet."""
         return await asyncio.to_thread(summaries.get, tool, session)
 
-    @api.router.get("/search")
+    @api.routes.get("/search")
     async def search(
         q: str, limit: int = 20, tool: str | None = None, project: str | None = None, since: float | None = None
     ):
         """Messages holding every word of `q`, best match first. `since` is seconds since the epoch."""
         return await asyncio.to_thread(messages.search, q, max(1, min(limit, 200)), tool, project, since)
 
-    @api.router.get("/recall")
+    @api.routes.get("/recall")
     async def recall(
         q: str, limit: int = 50, tool: str | None = None, project: str | None = None, since: float | None = None
     ):
@@ -209,7 +209,7 @@ def register(api):
 
         return await asyncio.to_thread(run)
 
-    @api.router.post("/misses")
+    @api.routes.post("/misses")
     async def add_miss(looked_for: str = Body(...), kind: str = Body("nothing"), tried: list[str] | None = Body(None)):
         """Note that a recall didn't find what was wanted (nothing, or the wrong thing)."""
         if kind not in KINDS:
@@ -218,12 +218,12 @@ def register(api):
             raise HTTPException(400, "Say what you were looking for")
         return await asyncio.to_thread(recall_log.miss, looked_for, kind, "app", tried)
 
-    @api.router.get("/misses")
+    @api.routes.get("/misses")
     async def get_misses(limit: int = 50):
         """The latest recall misses, newest first."""
         return await asyncio.to_thread(recall_log.misses, max(1, min(limit, 500)))
 
-    @api.router.get("/session")
+    @api.routes.get("/session")
     async def session_info(session: str, tool: str | None = None):
         """A session's details and its summary, or null when no message of it is recorded."""
 
@@ -235,7 +235,7 @@ def register(api):
 
         return await asyncio.to_thread(run)
 
-    @api.router.get("/conversation")
+    @api.routes.get("/conversation")
     async def conversation(session: str, tool: str | None = None, around: int | None = None, radius: int = 6):
         """A session's messages, oldest first; with `around`, the ones near that message."""
         return await asyncio.to_thread(messages.conversation, tool, session, around, max(0, min(radius, 200)))

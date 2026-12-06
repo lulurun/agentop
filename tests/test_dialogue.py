@@ -21,7 +21,7 @@ from agentop import paths, projects  # noqa: E402
 from agentop.core.tmux import CapturePane, Session  # noqa: E402
 from tests.test_service_live import run_service  # noqa: E402
 
-BASE = "/plugins/dialogue/dialogues"
+BASE = "/plugin/dialogue/dialogues"
 
 
 @pytest.fixture
@@ -104,7 +104,7 @@ def test_turning_it_off_stops_running_dialogues_and_keeps_them(service):
     running = seed_dialogue("debate_topic_run00001", status="running")
     done = seed_dialogue("debate_topic_done0001", status="completed")
 
-    assert service.http.patch("/plugins/dialogue", json={"enabled": False}).json()["state"] == "disabled"
+    assert service.http.post("/plugin/dialogue/disable").json()["state"] == "disabled"
     assert service.http.get(BASE).status_code == 404
 
     deadline = time.monotonic() + 5
@@ -114,7 +114,7 @@ def test_turning_it_off_stops_running_dialogues_and_keeps_them(service):
     assert status_of(done) == "completed"
 
     # Saved dialogues come back with it.
-    assert service.http.patch("/plugins/dialogue", json={"enabled": True}).json()["state"] == "enabled"
+    assert service.http.post("/plugin/dialogue/enable").json()["state"] == "enabled"
     assert {d["id"] for d in service.http.get(BASE).json()} == {running.name, done.name}
 
 
@@ -158,7 +158,7 @@ def test_the_orchestrator_process_loads_without_the_service(tmux_server):
 
 
 def test_scenarios_list_their_brief_fields(service):
-    scenarios = {s["id"]: s for s in service.http.get("/plugins/dialogue/scenarios").json()}
+    scenarios = {s["id"]: s for s in service.http.get("/plugin/dialogue/scenarios").json()}
     main = scenarios["implementation-requirements"]
     assert main["fields"][0] == "title" and "acceptance_criteria" in main["fields"]
     assert main["name_a"] == "ProductOwner" and not main["shelf"]
@@ -245,9 +245,9 @@ def test_an_ordinary_terminal_can_be_opened_read_only(service):
 
     created = service.create()
     service.wait_for(created["id"], "running")
-    assert service.http.get(f"/sessions/{created['id']}").json()["readonly"] is False
+    assert service.http.get(f"/core/sessions/{created['id']}").json()["readonly"] is False
     ticket = service.ticket("terminal", created["id"])
-    url = f"ws://127.0.0.1:{service.port}/api/v2/ws/sessions/{created['id']}/terminal?ticket={ticket}&readonly=true"
+    url = f"ws://127.0.0.1:{service.port}/api/v3/core/sessions/{created['id']}/terminal?ticket={ticket}&readonly=true"
     with connect(url) as ws:
         read_until(ws, "fake agent ready")
         ws.send(b"not-sent\r")

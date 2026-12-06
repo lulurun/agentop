@@ -48,21 +48,21 @@ def register(api) -> None:
             raise HTTPException(404, "No such project")
         return found
 
-    @api.router.get("/projects")
+    @api.routes.get("/projects")
     async def list_projects():
         return projects.list_projects(api.id)
 
-    @api.router.get("/projects/closed")
+    @api.routes.get("/projects/closed")
     async def closed_projects():
         return await asyncio.to_thread(projects.list_closed, api.id)
 
-    @api.router.post("/projects/{name}/reopen", status_code=201)
+    @api.routes.post("/projects/{name}/reopen", status_code=201)
     async def reopen_project(name: str):
         if not any(p["name"] == name for p in await asyncio.to_thread(projects.list_closed, api.id)):
             raise HTTPException(404, "No such closed project")
         return await create_project(NewProject(name=name))
 
-    @api.router.post("/projects", status_code=201)
+    @api.routes.post("/projects", status_code=201)
     async def create_project(body: NewProject):
         """A new project, or a closed one's kept folder taken back as it is."""
         name = body.name.strip()
@@ -76,7 +76,7 @@ def register(api) -> None:
         except projects.ProjectError as exc:
             raise HTTPException(400, str(exc)) from None
 
-    @api.router.post("/projects/{name}/coordinator", status_code=202)
+    @api.routes.post("/projects/{name}/coordinator", status_code=202)
     async def start_coordinator(name: str):
         own(name)
         row = await api.start_coordinator(name)
@@ -84,7 +84,7 @@ def register(api) -> None:
             raise HTTPException(409, "No agent tool is installed")
         return row
 
-    @api.router.get("/projects/{name}/pursuit")
+    @api.routes.get("/projects/{name}/pursuit")
     async def pursuit_state(name: str):
         own(name)
         latest = pursuit.latest_review(name)
@@ -94,13 +94,13 @@ def register(api) -> None:
             "latest_review": str(latest) if latest else None,
         }
 
-    @api.router.get("/projects/{name}/progress")
+    @api.routes.get("/projects/{name}/progress")
     async def progress_state(name: str, generation: int | None = Query(None, ge=1)):
         """One direction's documents, tasks and notes, read only; the current direction by default."""
         own(name)
         return await asyncio.to_thread(progress.read, name, generation)
 
-    @api.router.post("/projects/{name}/wake")
+    @api.routes.post("/projects/{name}/wake")
     async def wake_coordinator(name: str, body: Wake):
         """A task event for the Coordinator, typed as it is; here so it queues with other prompts."""
         own(name)

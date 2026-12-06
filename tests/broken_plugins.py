@@ -58,7 +58,7 @@ BROKEN = {
 
 # Each loads, then fails while running.
 FAILS_LATER = {
-    "route-raises": "def register(api):\n    @api.router.get('/boom')\n    def boom():\n        raise RuntimeError('route boom')\n",
+    "route-raises": "def register(api):\n    @api.routes.get('/boom')\n    def boom():\n        raise RuntimeError('route boom')\n",
     "task-crashes": "async def crash():\n    raise RuntimeError('task boom')\n\ndef register(api):\n    api.task(crash)\n",
     "handler-raises": "def register(api):\n    def handler(rows):\n        raise RuntimeError('handler boom')\n    api.on('scan', handler)\n",
     # Claims a UI slot but has no UI in the app.

@@ -2,6 +2,8 @@
 
 How Sessions starts and tidies its sessions, and how agentop learns which models each installed tool supports: the owner types a first prompt, and agentop works out the tool, model, name and working directory, starts the session with that prompt, and later closes sessions left idle. It changes Sessions (the `default` project) only; a project's sessions are started by its Coordinator as before ([0_13_projects.md](0_13_projects.md)). Where it sits in agentop is in [0_00_design.md section 4.7](0_00_design.md#47-starting-from-a-prompt).
 
+Its routes (`/start/…`) were `/api/v2`'s and went with it; the start is to come back as a plugin ([0_09_api.md 9](0_09_api.md#9-not-in-the-api-yet)). The catalogue is at `GET /api/v3/conn/cli_models`.
+
 ## 1 Why
 
 - **Convenience.** New session asked for a tool, a folder and a name before any work could be said. Most of that can be read from the work itself.
@@ -21,7 +23,7 @@ How Sessions starts and tidies its sessions, and how agentop learns which models
 
 ## 3 The probe
 
-`POST /api/v2/start/probe {prompt}` runs the probe tool's one-shot command (`AgentCli.ask`) with:
+`POST /start/probe {prompt}` runs the probe tool's one-shot command (`AgentCli.ask`) with:
 
 - the prompt, cut to 6,000 characters;
 - the installed tools and the catalogue's model IDs, labels and descriptions;
@@ -47,7 +49,7 @@ Each tool's `--version` is kept too. Each command has 25 seconds (`--timeout`); 
 
 Each tool's entry has `status`: `ok`; `error` (with a one-line `error`, with tokens and email addresses taken out; the models from the last good ask are kept, `stale: true`, and `ok_at` says when); `missing` (not on PATH: no models); or `unsupported`. `source` names how the list was got. A model's **tier** is inferred from the tool's own words, and is only a hint: an effort suffix (`(Low)` light, `(Medium)`/`(High)` standard, `(XHigh)`/`(Max)`/`(Thinking)` complex), else its description (`complex`, `most capable`, `toughest` complex; `fastest`, `quick`, `affordable`, `easier`, or `fast` together with `simpler` light), else standard.
 
-**When it is refreshed.** As `agentop serve` starts, in the background so a slow tool never holds the start up; when a client bootstraps against a running service (`POST /api/v2/start/models/refresh`); after the desktop installer installs agentop; after `agentop service update` installs (a discovery failure doesn't fail either installation or update); and by `agentop cli-models refresh`. Refreshes in the service share one round: a start and any bootstrap that come while it runs join it rather than queue another. `agentop cli-models refresh` always asks anew. The first read with no catalogue saved yet (`GET /start/models`, Relay's `agents`) waits for a bounded refresh; with one saved, reads answer at once from it. Sessions reads installation status from the refreshed catalogue, so newly installed or removed CLIs do not require a service restart.
+**When it is refreshed.** As `agentop serve` starts, in the background so a slow tool never holds the start up; when a client bootstraps against a running service (`POST /start/models/refresh`); after the desktop installer installs agentop; after `agentop service update` installs (a discovery failure doesn't fail either installation or update); and by `agentop cli-models refresh`. Refreshes in the service share one round: a start and any bootstrap that come while it runs join it rather than queue another. `agentop cli-models refresh` always asks anew. The first read with no catalogue saved yet (`GET /start/models`, Relay's `agents`) waits for a bounded refresh; with one saved, reads answer at once from it. Sessions reads installation status from the refreshed catalogue, so newly installed or removed CLIs do not require a service restart.
 
 **Who uses it.** Sessions and Project Relay offer and accept only what a tool listed (`AgentCli.listed_models()`); a tool that has listed nothing offers only its configured default (`model: null`). The builtin roster in each tool's module (`builtin_models`) is kept only for older callers when nothing is listed: `agentop start --model` and the Coordinator's `task start` validate against the list when there is one, else against it. Model names match ignoring case and punctuation, by label, ID or alias ("opus", "Opus 5.5", "claude-opus-5-5", "gpt 6.2 sol").
 
@@ -96,4 +98,4 @@ The New session button opens the start buffer in Sessions' left area. It has the
 3. When the folder isn't known, the row asks for it instead of counting down: the best candidates as buttons, and a field.
 4. On launch the session starts with the task as its first prompt, or with none, and opens in a tab next to the buffer, unless the owner has started typing another prompt. The temporary row disappears. The sidebar lists the session.
 
-`GET /api/v2/start/recent` lists the rows, `GET /api/v2/start/models` the catalogue: per tool `installed`, `can_probe`, `ask_model` (the probe's default model on it), `models` (`{id, label, tier, aliases, description}`, only what it listed), `quota` (shown only), and `discovery` (`status`, `source`, `version`, `queried_at`, `ok_at`, `stale`, `error`, `default_model`). `POST /api/v2/start/models/refresh` refreshes (joining one in flight) and answers the same. `GET`/`PUT /api/v2/start/settings` are the settings.
+`GET /start/recent` lists the rows, `GET /start/models` the catalogue: per tool `installed`, `can_probe`, `ask_model` (the probe's default model on it), `models` (`{id, label, tier, aliases, description}`, only what it listed), `quota` (shown only), and `discovery` (`status`, `source`, `version`, `queried_at`, `ok_at`, `stale`, `error`, `default_model`). `POST /start/models/refresh` refreshes (joining one in flight) and answers the same. `GET`/`PUT /start/settings` are the settings.

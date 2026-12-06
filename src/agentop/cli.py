@@ -409,12 +409,10 @@ def cmd_cli_models(args):
 
 
 def cmd_serve(args):
-    from agentop.service import app
+    from agentop import api
     from agentop.service.v3.common.instance import Config
 
-    if args.v3:
-        from agentop.service import v3 as app
-    app.serve(
+    api.serve(
         Config.load(
             host=args.host,
             port=args.port,
@@ -514,7 +512,7 @@ def _service_api(config, method, path, body=None, timeout=10):
 
     scheme = "https" if config.tls else "http"
     host = "127.0.0.1" if config.host in ("0.0.0.0", "::") else config.host
-    base = f"{scheme}://{host}:{config.port}/api/v2"
+    base = f"{scheme}://{host}:{config.port}/api/v3"
     # Its own certificate may be self-signed, and this is the service on this machine.
     context = ssl._create_unverified_context() if config.tls else None
 
@@ -537,7 +535,7 @@ def _service_api(config, method, path, body=None, timeout=10):
 
     added = call(
         "POST",
-        "/auth/clients",
+        "/auth",
         Identity.load_or_create().token,
         {"name": "agentop CLI", "ttl_seconds": CLI_CLIENT_TTL_SECONDS},
     )
@@ -568,7 +566,7 @@ def cmd_service_status(args):
     from agentop.service.v3.common.instance import Config
 
     config = Config.load()
-    answer = _service_api(config, "GET", "/service")
+    answer = _service_api(config, "GET", "/conn/info")
     if answer is None:
         print(f"Nothing is answering on {config.host}:{config.port}. {_NOT_ANSWERING}")
         return
@@ -587,23 +585,23 @@ def cmd_service_control(args):
     from agentop.service.v3.common.instance import Config
 
     # The service knows who runs it, systemd or agentop serve, and acts on itself.
-    _admin(Config.load(), "POST", f"/admin/{args.service_command}")
+    _admin(Config.load(), "POST", f"/ops/{args.service_command}")
 
 
 def cmd_service_update(args):
     import time
 
-    from agentop.service import update
+    from agentop.service.v3 import self_update
     from agentop.service.v3.common.instance import Config
 
     # The service starts it, since only the service knows how to restart itself.
-    previous = update.read_status()
-    _admin(Config.load(), "POST", "/admin/update")
+    previous = self_update.read_status()
+    _admin(Config.load(), "POST", "/ops/update")
 
     shown = None
     while True:
         time.sleep(1)
-        run = update.read_status()
+        run = self_update.read_status()
         if not run or run == previous:
             continue
         if run["state"] == "running":
@@ -841,8 +839,6 @@ def main():
         choices=["main", "release"],
         help="What Update follows: the main branch (default), or the newest vX.Y.Z release tag",
     )
-    p_serve.add_argument("--v3", action="store_true",
-                         help="Run the /api/v3 service alone, without /api/v2 (in development: the current app needs /api/v2)")
 
     # open
     sub.add_parser("open", help="Open the web app in a browser, signed in")

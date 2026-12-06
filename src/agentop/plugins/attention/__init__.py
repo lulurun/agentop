@@ -22,7 +22,7 @@ def register(api):
 
     api.on_disable(reset)
 
-    @api.router.get("/state")
+    @api.routes.get("/state")
     def state():
         watcher = monitor.watcher
         return {"waiting": monitor.waiting(), "stats": watcher.stats, "quiet_seconds": watcher.quiet_seconds}

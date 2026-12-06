@@ -20,6 +20,4 @@ def register(api) -> None:
         api.log.warning("Not set up, so no code can be sent: %s", exc)
 
     send, verify = routes.handlers(api, codes)
-    api.public_router.post("/send")(send)
-    api.public_router.post("/verify")(verify)
     routes.add_routes(api, send, verify)

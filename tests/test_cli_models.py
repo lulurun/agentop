@@ -1,6 +1,5 @@
 """The CLI model catalogue: asking each installed tool, keeping what it said through failures, and using it."""
 
-import asyncio
 import json
 import os
 import stat
@@ -217,7 +216,8 @@ def test_every_refresh_command_asks_again(monkeypatch, capsys):
 
 
 def test_the_service_start_refreshes_without_waiting(monkeypatch):
-    from agentop.service import app, host, manager
+    from agentop import api
+    from agentop.service.v3 import service_control, tool_setup
 
     release = threading.Event()
     asked = threading.Event()
@@ -236,13 +236,13 @@ def test_the_service_start_refreshes_without_waiting(monkeypatch):
     import uvicorn
 
     monkeypatch.setattr(cli_models, "refresh", slow_refresh)
-    monkeypatch.setattr(host, "prepare", lambda: [ClaudeAgentCli()])
+    monkeypatch.setattr(tool_setup, "prepare", lambda: [ClaudeAgentCli()])
     monkeypatch.setattr(uvicorn, "Server", Server)
-    monkeypatch.setattr(app, "create_app", lambda *a, **k: object())
-    monkeypatch.setattr(manager, "serving_here", lambda exit: None)
-    monkeypatch.setattr(app.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(api, "create_app", lambda *a, **k: object())
+    monkeypatch.setattr(service_control, "serving_here", lambda exit: None)
+    monkeypatch.setattr(api.signal, "signal", lambda *a: None)
     started = time.monotonic()
-    app.serve(SimpleNamespace(is_loopback=True, tls=None, client_ttl_seconds=1, client_max_age_seconds=1, host="127.0.0.1",
+    api.serve(SimpleNamespace(is_loopback=True, tls=None, client_ttl_seconds=1, client_max_age_seconds=1, host="127.0.0.1",
                               port=0, tls_cert=None, tls_key=None))
     assert asked.wait(5) and time.monotonic() - started < 5
     release.set()
@@ -260,16 +260,6 @@ def test_project_relay_offers_and_accepts_the_discovered_models(tools):
     relay_cli = import_module("agentop.plugins.project-relay.cli")
     chosen = relay_cli.recommend(SimpleNamespace(tier="light"))
     assert chosen["model"] in {"claude-haiku-9", "gpt-9-luna", "gemini-9-low"}
-
-
-def test_start_uses_refreshed_installations_instead_of_service_start_snapshot(private_cli_catalogue):
-    from agentop.service.api.start import _available
-
-    private_cli_catalogue.write_text(json.dumps({"tools": {
-        "claude": {"installed": False, "status": "missing", "models": []},
-        "codex": {"installed": True, "status": "ok", "models": []},
-    }}))
-    assert asyncio.run(_available(SimpleNamespace(available=["claude"]))) == ["codex"]
 
 
 def test_a_cli_without_any_listed_models_cannot_probe(private_cli_catalogue):

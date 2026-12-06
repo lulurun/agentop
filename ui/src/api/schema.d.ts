@@ -1879,7 +1879,7 @@ export interface components {
         };
         /**
          * UpdateRun
-         * @description The latest update, as update.sh reports it.
+         * @description The latest update, as scripts/self-update.sh reports it.
          */
         UpdateRun: {
             /** From Commit */

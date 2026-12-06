@@ -91,7 +91,7 @@ Search in the app, laid out as [0_10_ui.md](0_10_ui.md) says, with no left panel
 
 ## 8 Routes
 
-Under `/api/v2/plugins/memory/`:
+Under `/api/v3/plugin/memory/`:
 
 | Method | Path | What |
 |--------|------|------|

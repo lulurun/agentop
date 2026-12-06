@@ -52,7 +52,7 @@ class ByHand:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        self.base = f"http://127.0.0.1:{self.port}/api/v2"
+        self.base = f"http://127.0.0.1:{self.port}/api/v3"
 
     def start(self):
         self.wait_up()
@@ -60,13 +60,13 @@ class ByHand:
         import json
 
         added = httpx.post(
-            f"{self.base}/auth/clients", json={"name": "test"}, headers={"Authorization": f"Bearer {json.loads(token)['token']}"}
+            f"{self.base}/auth", json={"name": "test"}, headers={"Authorization": f"Bearer {json.loads(token)['token']}"}
         )
         self.http = httpx.Client(base_url=self.base, headers={"Authorization": f"Bearer {added.json()['token']}"}, timeout=10)
 
     def answers(self) -> bool:
         try:
-            return httpx.get(f"{self.base}/health", timeout=1).status_code == 200
+            return httpx.get(f"{self.base}/conn/health", timeout=1).status_code == 200
         except httpx.HTTPError:
             return False
 
@@ -128,13 +128,13 @@ def by_hand(tmp_path):
 
 def test_restart_keeps_the_process_and_runs_the_code_again(by_hand):
     s = by_hand()
-    before = s.http.get("/service").json()
+    before = s.http.get("/conn/info").json()
     assert before["manager"] == "self"
     assert before["capabilities"] == {"stop": True, "restart": True, "update": True}
-    assert s.http.post("/admin/restart").status_code == 202
+    assert s.http.post("/ops/restart").status_code == 202
     s.wait_down()
     s.wait_up()
-    after = s.http.get("/service").json()
+    after = s.http.get("/conn/info").json()
     assert after["pid"] == before["pid"] == s.process.pid
     assert after["started_at"] > before["started_at"]
     assert s.process.poll() is None
@@ -142,7 +142,7 @@ def test_restart_keeps_the_process_and_runs_the_code_again(by_hand):
 
 def test_stop_ends_the_process(by_hand):
     s = by_hand()
-    assert s.http.post("/admin/stop").status_code == 202
+    assert s.http.post("/ops/stop").status_code == 202
     assert s.process.wait(15) == 0
 
 
@@ -158,17 +158,17 @@ def test_the_cli_restarts_and_stops_it_through_the_service(by_hand):
     status = cli("status")
     assert "by-hand: running" in status.stdout and "Started with agentop serve." in status.stdout
     assert cli("start").returncode != 0
-    before = s.http.get("/service").json()["started_at"]
+    before = s.http.get("/conn/info").json()["started_at"]
     assert cli("restart").returncode == 0
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
         try:
-            if s.http.get("/service").json()["started_at"] != before:
+            if s.http.get("/conn/info").json()["started_at"] != before:
                 break
         except httpx.HTTPError:
             pass
         time.sleep(0.1)
-    assert s.http.get("/service").json()["started_at"] != before
+    assert s.http.get("/conn/info").json()["started_at"] != before
     assert cli("stop").returncode == 0
     assert s.process.wait(15) == 0
     assert "Nothing is answering" in cli("status").stdout
@@ -184,41 +184,41 @@ def test_an_update_restarts_it_and_ends(by_hand, tmp_path):
     marker = tmp_path / "restarted"
     script = stand_in(tmp_path, f'eval "$AGENTOP_RESTART_CMD" && touch {marker}')
     s = by_hand(AGENTOP_UPDATE_SCRIPT=str(script))
-    before = s.http.get("/service").json()["started_at"]
-    assert s.http.post("/admin/update").status_code == 202
+    before = s.http.get("/conn/info").json()["started_at"]
+    assert s.http.post("/ops/update").status_code == 202
     deadline = time.monotonic() + 20
     while not marker.exists() and time.monotonic() < deadline:
         time.sleep(0.1)
     assert marker.exists()
     s.wait_up()
-    assert s.http.get("/service").json()["started_at"] > before
+    assert s.http.get("/conn/info").json()["started_at"] > before
     # The updater was this process's child before the restart. It is reaped, not left running.
     deadline = time.monotonic() + 10
-    while s.http.get("/admin/update").json()["running"] and time.monotonic() < deadline:
+    while s.http.get("/ops/update").json()["running"] and time.monotonic() < deadline:
         time.sleep(0.2)
-    assert s.http.get("/admin/update").json()["running"] is False
+    assert s.http.get("/ops/update").json()["running"] is False
 
 
 def test_an_update_is_running_until_its_script_ends(by_hand, tmp_path):
     release = tmp_path / "release"
     script = stand_in(tmp_path, f"while [ ! -f {release} ]; do sleep 0.1; done")
     s = by_hand(AGENTOP_UPDATE_SCRIPT=str(script))
-    assert s.http.post("/admin/update").status_code == 202
-    assert s.http.get("/admin/update").json()["running"] is True
-    second = s.http.post("/admin/update")
+    assert s.http.post("/ops/update").status_code == 202
+    assert s.http.get("/ops/update").json()["running"] is True
+    second = s.http.post("/ops/update")
     assert second.status_code == 409 and "already running" in second.json()["detail"]
     release.touch()
     deadline = time.monotonic() + 10
-    while s.http.get("/admin/update").json()["running"] and time.monotonic() < deadline:
+    while s.http.get("/ops/update").json()["running"] and time.monotonic() < deadline:
         time.sleep(0.1)
-    assert s.http.get("/admin/update").json()["running"] is False
+    assert s.http.get("/ops/update").json()["running"] is False
 
 
 def test_if_the_new_version_died_the_updater_starts_it_again(by_hand, tmp_path):
     saved = tmp_path / "restart-command"
     script = stand_in(tmp_path, f'printf %s "$AGENTOP_RESTART_CMD" > {saved}')
     s = by_hand(AGENTOP_UPDATE_SCRIPT=str(script))
-    assert s.http.post("/admin/update").status_code == 202
+    assert s.http.post("/ops/update").status_code == 202
     deadline = time.monotonic() + 10
     while not saved.exists() and time.monotonic() < deadline:
         time.sleep(0.1)
@@ -235,7 +235,7 @@ def test_if_the_new_version_died_the_updater_starts_it_again(by_hand, tmp_path):
         start_new_session=True,
     )
     s.wait_up()
-    pid = s.http.get("/service").json()["pid"]
+    pid = s.http.get("/conn/info").json()["pid"]
     assert pid != s.process.pid
     os.kill(pid, signal.SIGTERM)
     assert s.recovery.wait(timeout=15) == 0

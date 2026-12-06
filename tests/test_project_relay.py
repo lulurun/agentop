@@ -259,7 +259,8 @@ def snapshot_state():
 
 
 def test_default_off_and_legacy_isolation(local):
-    from agentop.service.store import SessionStore, StoreError
+    from agentop import ops
+    from agentop.ops import OpsError
 
     legacy = projects.create("legacy", "projects")
     coordinator.write_instructions(legacy)
@@ -280,8 +281,8 @@ def test_default_off_and_legacy_isolation(local):
     assert [p["name"] for p in projects.list_projects("projects")] == ["legacy"]
     assert not projects.has_coordinator("pilot") and projects.has_coordinator("legacy")
     local.run("coordinator", "status", "--project", "pilot", code=1)
-    with pytest.raises(StoreError, match="has no Coordinator"):
-        asyncio.run(SessionStore().ensure_coordinator("pilot", ["codex"], creating=True))
+    with pytest.raises(OpsError, match="has no Coordinator"):
+        ops.ensure_coordinator("pilot", ["codex"], [], creating=True)
     assert "Coordinator is the session" not in local.prompts[relay["paxton_session"]]
 
     local.set_flags(**{"project-relay": False})
@@ -296,12 +297,12 @@ def test_service_discovers_and_enables_the_cli_only_plugin(local, monkeypatch):
     from agentop.core import transcripts
     from agentop.plugin_manifest import DEFAULT_ROOT
     from agentop.service.v3.common.plugins import PluginHost
-    from agentop.service.store import SessionStore
+    from agentop.service.v3.common.stream import SessionStream
 
     monkeypatch.setattr(transcripts, "archive_roots", transcripts.archive_roots)
 
     async def check():
-        host = PluginHost(SessionStore())
+        host = PluginHost(SessionStream())
         monkeypatch.setattr(host, "_folders", lambda: [DEFAULT_ROOT / "project-relay"])
         host.attach(FastAPI(), [])
         await host.startup()
@@ -411,8 +412,8 @@ def served_after_startup(names):
     from agentop.plugin_manifest import DEFAULT_ROOT
     from agentop.service.v3.common import plugins as plugin_mod
     from agentop.core import SessionTracker
-    from agentop.service import store as store_mod
-    from agentop.service.app import create_app
+    from agentop.service.v3.common.stream import SessionStream
+    from agentop.api import create_app
     from agentop.service.v3.common.instance import Config, Identity
     from tests.conftest import signed_in
 
@@ -421,15 +422,15 @@ def served_after_startup(names):
         patch.setattr(SessionTracker, '_collect', staticmethod(
             lambda with_meta: (dict.fromkeys(names, 0), registry.load()['sessions'], [])))
         patch.setattr(plugin_mod.PluginAPI, 'task', lambda self, factory: None)
-        store = store_mod.SessionStore(tick_seconds=3600)
+        store = SessionStream(tick_seconds=3600)
         host = plugin_mod.PluginHost(store, roots=[DEFAULT_ROOT], data_dir=paths.data_dir())
         patch.setattr(host, '_folders', lambda: [DEFAULT_ROOT / 'project-relay'])
         app = create_app(Config(), Identity('service-token', 'iid', 'test'), store, host, clients=signed_in('test-token'))
         # The loader imports Relay afresh; the rest of the test keeps the modules this fixture patched.
         modules = {name: module for name, module in sys.modules.items() if name.startswith('agentop.plugins.project-relay')}
         try:
-            with TestClient(app) as client:
-                rows = client.get('/api/v2/sessions', headers={'Authorization': 'Bearer test-token'}).json()
+            with TestClient(app):
+                rows = store.list()
         finally:
             for name in [name for name in sys.modules if name.startswith('agentop.plugins.project-relay')]:
                 del sys.modules[name]
@@ -1067,7 +1068,7 @@ def test_recovery_service_rechecks_a_queued_report_after_restart(local, monkeypa
 
     from agentop.plugin_manifest import DEFAULT_ROOT
     from agentop.service.v3.common.plugins import PluginHost
-    from agentop.service.store import SessionStore
+    from agentop.service.v3.common.stream import SessionStream
 
     p = pilot(local)
     local.here.session = p.fox
@@ -1080,7 +1081,7 @@ def test_recovery_service_rechecks_a_queued_report_after_restart(local, monkeypa
     local.set_flags(**{'project-relay': False})
 
     async def check():
-        host = PluginHost(SessionStore())
+        host = PluginHost(SessionStream())
         monkeypatch.setattr(host, '_folders', lambda: [DEFAULT_ROOT / 'project-relay'])
         host.attach(FastAPI(), [])
         await host.startup()
@@ -1116,7 +1117,7 @@ def test_legacy_cli_dispatch_report_and_accept_alongside_relay(local, monkeypatc
     notifications = []
 
     def service(_config, method, path, body, **kwargs):
-        assert (method, path) == ('POST', '/plugins/projects/projects/legacy/wake')
+        assert (method, path) == ('POST', '/plugin/projects/projects/legacy/wake')
         notifications.append(body)
         return 200, {}
 
@@ -1228,26 +1229,26 @@ def test_owner_http_routes_share_creation_and_keep_reads_passive(local, monkeypa
     from fastapi.testclient import TestClient
 
     from agentop.plugin_manifest import DEFAULT_ROOT
-    from agentop.service.app import create_app
+    from agentop.api import create_app
     from agentop.service.v3.common.instance import Config, Identity
     from agentop.service.v3.common.plugins import PluginHost
     from tests.conftest import signed_in
-    from tests.test_plugins import QuietStore
+    from tests.test_plugins import QuietStream
 
-    store = QuietStore()
+    store = QuietStream()
     host = PluginHost(store, roots=[DEFAULT_ROOT], data_dir=paths.data_dir())
     monkeypatch.setattr(host, '_folders', lambda: [DEFAULT_ROOT / 'project-relay', DEFAULT_ROOT / 'projects'])
     app = create_app(Config(), Identity('service-token', 'iid', 'test'), store, host,
                      clients=signed_in('test-token'))
     auth = {'Authorization': 'Bearer test-token'}
-    base = '/api/v2/plugins/project-relay'
+    base = '/api/v3/plugin/project-relay'
     body = {'name': 'pilot', 'paxton': {'tool': 'codex', 'model': 'GPT-6.2-Sol'},
             'fox': {'tool': 'claude', 'model': None}}
     with TestClient(app) as client:
         assert client.get(f'{base}/agents', headers=auth).status_code == 404
-        enabled = client.patch('/api/v2/plugins/project-relay', json={'enabled': True}, headers=auth)
+        enabled = client.post('/api/v3/plugin/project-relay/enable', headers=auth)
         assert enabled.status_code == 200, enabled.text
-        assert enabled.json()['ui'] == ['feature']
+        assert enabled.json()['params']['ui'] == ['feature']
         assert client.get(f'{base}/agents').status_code == 401
         agents = client.get(f'{base}/agents', headers=auth).json()
         assert {row['tool'] for row in agents} == {'codex', 'claude'}
@@ -1270,12 +1271,12 @@ def test_owner_http_routes_share_creation_and_keep_reads_passive(local, monkeypa
         assert client.post(f'{base}/projects', json=body, headers=auth).json()['paxton_session'] == created.json()['paxton_session']
         assert client.post(f'{base}/projects', json={**body, 'fox': {'tool': 'codex'}}, headers=auth).status_code == 409
         assert [p['name'] for p in client.get(f'{base}/projects', headers=auth).json()] == ['pilot']
-        assert [p['name'] for p in client.get('/api/v2/plugins/projects/projects', headers=auth).json()] == ['legacy']
+        assert [p['name'] for p in client.get('/api/v3/plugin/projects/projects', headers=auth).json()] == ['legacy']
         for suffix in ('status', 'progress'):
             assert client.get(f'{base}/projects/pilot/{suffix}', headers=auth).status_code == 200
             assert client.get(f'{base}/projects/legacy/{suffix}', headers=auth).status_code == 404
             assert client.get(f'{base}/projects/missing/{suffix}', headers=auth).status_code == 404
-        assert client.get('/api/v2/plugins/projects/projects/pilot/progress', headers=auth).status_code == 404
+        assert client.get('/api/v3/plugin/projects/projects/pilot/progress', headers=auth).status_code == 404
         assert client.get(f'{base}/projects/pilot/progress?generation=0', headers=auth).status_code == 422
         local.here.session = None
         local.run('project-relay', 'status', '--project', 'pilot', '--json')
@@ -1303,7 +1304,7 @@ def test_owner_http_routes_share_creation_and_keep_reads_passive(local, monkeypa
         assert client.post(f'{base}/projects/pilot/reopen', headers=auth).status_code == 409
         assert [launch.role for launch in local.launches].count('Fox') == 0
         projects.close('legacy')
-        assert client.patch('/api/v2/plugins/projects', json={'enabled': False}, headers=auth).status_code == 200
+        assert client.post('/api/v3/plugin/projects/disable', headers=auth).status_code == 200
         assert [p['name'] for p in client.get(f'{base}/projects/closed', headers=auth).json()] == ['legacy']
         selections = {role: body[role] for role in ('paxton', 'fox')}
         assert client.post(f'{base}/projects/legacy/migrate', json=selections).status_code == 401
@@ -1317,7 +1318,7 @@ def test_owner_http_routes_share_creation_and_keep_reads_passive(local, monkeypa
         assert client.get(f'{base}/projects/closed', headers=auth).json() == []
         assert client.get(f'{base}/projects/legacy/status', headers=auth).json()['run_state'] == 'idle'
         assert client.post(f'{base}/projects/legacy/migrate', headers=auth, json=selections).json() == converted.json()
-        assert client.patch('/api/v2/plugins/project-relay', json={'enabled': False}, headers=auth).status_code == 200
+        assert client.post('/api/v3/plugin/project-relay/disable', headers=auth).status_code == 200
         assert client.get(f'{base}/projects/pilot/status', headers=auth).status_code == 404
 
 

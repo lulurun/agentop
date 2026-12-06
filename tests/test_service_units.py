@@ -6,7 +6,6 @@ import pytest
 from agentop.service.v3.common import auth
 from agentop.service.v3.common.instance import Config, Identity, parse_duration
 from agentop.core.tracker import merge_sessions
-from agentop.service.store import _default_name
 
 NOW = 1000.0
 
@@ -20,7 +19,6 @@ def test_running_row_from_scan_and_tmux():
         [scan_row("a-1", {"session": "a-1"}, runtime_seconds=10)],
         {"a-1": 2},
         {"a-1": {"managed": True, "display_name": "a", "created_at": 5.0}},
-        {},
         {"a-1": {"ai_title": "Title"}},
         NOW,
     )
@@ -31,61 +29,41 @@ def test_running_row_from_scan_and_tmux():
 
 
 def test_tmux_alive_without_process_is_exited():
-    rows = merge_sessions([], {"a-1": 0}, {"a-1": {"managed": True, "status": "running"}}, {}, {}, NOW)
+    rows = merge_sessions([], {"a-1": 0}, {"a-1": {"managed": True, "status": "running"}}, {}, NOW)
     assert rows["a-1"]["status"] == "exited" and rows["a-1"]["attachable"]
 
 
 def test_human_input_policy_is_metadata_without_blocking_agent_delivery():
     record = {"managed": True, "human_input": "guarded", "human_input_notice": "Talk to Paxton"}
-    row = merge_sessions([scan_row("fox", {"session": "fox"})], {"fox": 0}, {"fox": record}, {}, {}, NOW)["fox"]
+    row = merge_sessions([scan_row("fox", {"session": "fox"})], {"fox": 0}, {"fox": record}, {}, NOW)["fox"]
     assert row["human_input"] == "guarded" and row["human_input_notice"] == "Talk to Paxton"
     assert not row["readonly"]
 
 
 def test_tmux_gone_without_process_is_removed():
-    assert merge_sessions([], {}, {"a-1": {"managed": True, "status": "running"}}, {}, {}, NOW) == {}
+    assert merge_sessions([], {}, {"a-1": {"managed": True, "status": "running"}}, {}, NOW) == {}
 
 
 def test_a_stranger_tmux_session_is_not_listed():
-    assert merge_sessions([], {"mine": 0}, {}, {}, {}, NOW) == {}
+    assert merge_sessions([], {"mine": 0}, {}, {}, NOW) == {}
 
 
 def test_failed_stays_with_or_without_tmux():
     record = {"status": "failed", "error": "boom"}
-    with_tmux = merge_sessions([], {"a-1": 0}, {"a-1": record}, {}, {}, NOW)["a-1"]
-    without = merge_sessions([], {}, {"a-1": record}, {}, {}, NOW)["a-1"]
+    with_tmux = merge_sessions([], {"a-1": 0}, {"a-1": record}, {}, NOW)["a-1"]
+    without = merge_sessions([], {}, {"a-1": record}, {}, NOW)["a-1"]
     assert with_tmux["status"] == "failed" and with_tmux["attachable"] and with_tmux["error"] == "boom"
     assert without["status"] == "failed" and not without["attachable"]
 
 
-def test_starting_wins_even_once_the_process_is_visible():
-    rows = merge_sessions(
-        [scan_row("a-1", {"session": "a-1"})], {"a-1": 0}, {}, {"a-1": {"step": "confirming"}}, {}, NOW
-    )
-    assert rows["a-1"]["status"] == "starting" and rows["a-1"]["step"] == "confirming"
-
-
-def test_starting_before_tmux_exists():
-    rows = merge_sessions([], {}, {}, {"a-1": {"step": "creating", "tool": "claude"}}, {}, NOW)
-    assert rows["a-1"]["status"] == "starting" and not rows["a-1"]["attachable"]
-
-
 def test_external_process_outside_tmux_is_not_attachable():
-    row = merge_sessions([scan_row("claude-9", managed=False)], {}, {}, {}, {}, NOW)["claude-9"]
+    row = merge_sessions([scan_row("claude-9", managed=False)], {}, {}, {}, NOW)["claude-9"]
     assert row["status"] == "running" and not row["attachable"] and not row["managed"]
 
 
 def test_external_tmux_session_can_differ_from_the_id():
-    row = merge_sessions([scan_row("claude-9", {"session": "work"}, managed=False)], {"work": 1}, {}, {}, {}, NOW)
+    row = merge_sessions([scan_row("claude-9", {"session": "work"}, managed=False)], {"work": 1}, {}, {}, NOW)
     assert row["claude-9"]["tmux"] == {"session": "work", "clients": 1}
-
-
-@pytest.mark.parametrize(
-    "cwd, expected",
-    [("/home/me/my.project", "my-project"), ("/", "session"), ("/a/" + "x" * 50, "x" * 32), ("/a/日本語", "session")],
-)
-def test_default_name(cwd, expected):
-    assert _default_name(cwd) == expected
 
 
 def test_ticket_is_single_use():
@@ -270,18 +248,18 @@ def test_is_loopback(host, expected):
 
 
 def test_serve_refuses_plain_http_on_a_non_loopback_address(monkeypatch):
-    from agentop.service import app
+    from agentop import api
 
-    monkeypatch.setattr(app.host, "prepare", lambda: pytest.fail("should refuse before preparing the host"))
+    monkeypatch.setattr(api.tool_setup, "prepare", lambda: pytest.fail("should refuse before preparing the host"))
     with pytest.raises(SystemExit):
-        app.serve(Config(host="0.0.0.0"))
+        api.serve(Config(host="0.0.0.0"))
 
 
 def test_generated_api_schema_is_current():
     """If this fails, run `npm run gen:api` in ui/ and commit the result."""
     from pathlib import Path
 
-    from agentop.service.openapi import render
+    from agentop.service.v3.openapi_export import render
 
     assert (Path(__file__).parent.parent / "ui/openapi.json").read_text() == render()
 
@@ -310,7 +288,7 @@ def test_pages_are_revalidated_and_hashed_assets_are_kept(tmp_path):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from agentop.service.app import AppFiles
+    from agentop.api import AppFiles
 
     (tmp_path / "assets").mkdir()
     (tmp_path / "index.html").write_text("<!doctype html>")
@@ -324,13 +302,13 @@ def test_pages_are_revalidated_and_hashed_assets_are_kept(tmp_path):
 
 
 def test_started_commit_stays_when_the_checkout_moves(monkeypatch):
-    from agentop.service.api import admin
+    from agentop.service.v3.common.instance import Instance
 
-    monkeypatch.setattr(admin, "_started", {})
-    monkeypatch.setattr(admin, "_git_commit", lambda: "aaaaaaa")
-    assert admin.started_commit() == "aaaaaaa"
-    monkeypatch.setattr(admin, "_git_commit", lambda: "bbbbbbb")
-    assert admin.started_commit() == "aaaaaaa"
+    instance = Instance(Config(), Identity("t", "i", "box"))
+    monkeypatch.setattr(Instance, "checkout_commit", classmethod(lambda cls: "aaaaaaa"))
+    assert instance.started_commit() == "aaaaaaa"
+    monkeypatch.setattr(Instance, "checkout_commit", classmethod(lambda cls: "bbbbbbb"))
+    assert instance.started_commit() == "aaaaaaa"
 
 
 def test_service_status_shows_the_ref_and_commit_not_the_package_version(monkeypatch, capsys):

@@ -70,10 +70,9 @@ A narrow object, not the service internals:
 
 | Facility | Rule |
 |----------|------|
-| `api.router` | A FastAPI router mounted at `/api/v2/plugins/{id}/`. It inherits token auth. A plugin cannot add routes anywhere else |
-| `api.public_router` | Routes with no client token, for signing in. Only a plugin whose manifest names the `login` slot may add them; any other that does fails to load ([0_06_security.md 4](0_06_security.md#4-ways-to-sign-in)) |
-| `api.routes`, `api.public_routes` | The same two for `/api/v3`, mounted at `/api/v3/plugin/{id}/`. A plugin adds them in its `routes.py` (`add_routes(api)`), one module per plugin |
-| `api.work_dir_route(path, router=None)` | A GET route given the folder `?session=` works in; `router=api.routes` puts it under `/api/v3` |
+| `api.routes` | A FastAPI router mounted at `/api/v3/plugin/{id}/`. It inherits token auth. A plugin cannot add routes anywhere else |
+| `api.public_routes` | Routes with no client token, for signing in. Only a plugin whose manifest names the `login` slot may add them; any other that does fails to load ([0_06_security.md 4](0_06_security.md#4-ways-to-sign-in)) |
+| `api.work_dir_route(path, router=None)` | A GET route on `api.routes`, given the folder `?session=` works in |
 | `api.sign_in(name)` | Signs in an ordinary client and returns its token, for a login plugin's public routes |
 | `api.on(event, handler)` | Core events: `session.started`, `session.exited`, `session.closed`, `scan`. The handler is a plain function, called with the session row (or, for `scan`, the session list). It runs in a thread off the event loop, with a time limit (10s), isolated: an exception is logged and counted, and never reaches the core, which never waits for its result |
 | `api.task(fn)` | A supervised background task. `fn` is an async function, not a coroutine, so the task can be started again when the plugin is enabled again. If it raises, the plugin goes to `failed` |
@@ -115,36 +114,33 @@ Flags live in `~/.agentop/state/plugins.json`: `{"attention": {"enabled": false}
 ### Routes
 
 ```
-GET   /api/v2/plugins          → [{id, name, version, description, state, error, ui}]
-PATCH /api/v2/plugins/{id}     {enabled: bool} → the updated entry
-*     /api/v2/plugins/{id}/…   the plugin's own routes, 404 unless enabled
-GET   /api/v2/auth/methods     no token: the service token, then each enabled login plugin
-
 GET   /api/v3/plugin/list            → [{id, name, enabled, state, error, params: {version, description, plugin_api, default_enabled, ui, cli}}]
 POST  /api/v3/plugin/{id}/enable     → the updated entry; /disable likewise
 *     /api/v3/plugin/{id}/…          the plugin's api.routes, 404 unless enabled
+GET   /api/v3/auth/methods           no token: the service token, then each enabled login plugin
 ```
 
-`/api/v3` is laid out as its folders are: `service/v3/plugin/routes.py` serves `/plugin/list` and the switches, and each plugin's own `/plugin/{id}/…` routes are in `src/agentop/plugins/{id}/routes.py`. The v3 routes so far:
+`/api/v3` is laid out as its folders are: `service/v3/plugin/routes.py` serves `/plugin/list` and the switches, and each plugin's own `/plugin/{id}/…` routes are its own, some in `src/agentop/plugins/{id}/routes.py`. Some of them:
 
 | Path | Module |
 |------|--------|
 | `GET /plugin/changes/repos?session=` (every repository), `/changes?session=[&repo=]` (one repository's, else every changed one's), `/diff?session=&path=[&repo=&stage=&old=]` | `plugins/changes/routes.py` |
 | `GET /plugin/files/list?session=|project=[&path=&source=workdir|memory]`, `/content?…&path=` | `plugins/files/routes.py` |
+| `GET /plugin/viewer/file`, `/image`, `/diff`, `/conversation`, `/transcripts?session=` (the session's transcript files) | `plugins/viewer/__init__.py` |
 | `POST /plugin/email_code/send {name}`, `/auth {request, code, name}` (public) | `plugins/email_code/routes.py` |
 | `GET /plugin/input/reception_model`, `POST {tool, model}` (both null: reception picks) | `plugins/input/routes.py` |
 
-All require the token, except a login plugin's public routes and `/auth/methods`. `GET /api/v2/service` carries a `plugins` count, and every change to the list is pushed on the events socket as `{"type": "plugins"}`, so open clients update without polling. `/api/v2/health` stays plugin-free, so a connection's checks never depend on a plugin.
+All require the token, except a login plugin's public routes and `/auth/methods`. `GET /api/v3/conn/info` carries a `plugins` count, and every change to the list is pushed on the events socket as `{"type": "plugins"}`, so open clients update without polling. `/api/v3/conn/health` stays plugin-free, so a connection's checks never depend on a plugin.
 
 ### UI
 
 The web and desktop builds are static, and the desktop app has a strict script CSP, so a service never sends UI code. Plugin UI ships in the app build under `ui/src/plugins/`, and the app turns it on per service:
 
-- After connecting, the app reads `GET /api/v2/plugins`, and again each time its events socket opens and on every `plugins` event. Plugins differ by service, so the list is kept per connection.
+- After connecting, the app reads `GET /api/v3/plugin/list`, and again each time its events socket opens and on every `plugins` event. Plugins differ by service, so the list is kept per connection.
 - A plugin's UI shows only when **both** the service lists it as `enabled` **and** the app has a matching module. If either side is missing (an older app, an older service, a removed or failed plugin), the feature is hidden.
 - Plugin UI goes into fixed **slots** (`ui/src/plugins/types.ts`). A manifest naming any other slot is invalid. Core layout code renders each slot from the plugin list and never names a plugin.
 - Each slot is wrapped in an error boundary. A plugin component that throws hides itself; the rest of the page keeps rendering.
-- Plugin UI calls its own routes only through a client scoped to `/api/v2/plugins/{id}/`.
+- Plugin UI calls its own routes only through a client scoped to `/api/v3/plugin/{id}/`.
 - A plugin's UI is `ui/src/plugins/{id}/index.tsx`, exporting `plugin`. Each component gets a context with the plugin's info, its scoped client, and `onEvent` for its `api.emit` messages. The app finds these modules at build time (`ui/src/plugins/registry.ts`).
 
 | Slot | `plugin` key | Where it draws |

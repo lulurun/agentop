@@ -94,12 +94,12 @@ def register(api):
     def switch(row: dict) -> dict:
         return {"enabled": reception.enabled(api.store.load(), row), "default": reception.default_on(row)}
 
-    @api.router.get("/sessions/{session_id}/reception")
+    @api.routes.get("/sessions/{session_id}/reception")
     async def get_reception(session_id: str):
         row, _ = target(session_id)
         return await asyncio.to_thread(switch, row)
 
-    @api.router.patch("/sessions/{session_id}/reception")
+    @api.routes.patch("/sessions/{session_id}/reception")
     async def set_reception(session_id: str, body: Switch):
         row, _ = target(session_id)
 
@@ -109,12 +109,12 @@ def register(api):
 
         return await asyncio.to_thread(change)
 
-    @api.router.get("/sessions/{session_id}/context")
+    @api.routes.get("/sessions/{session_id}/context")
     async def get_context(session_id: str):
         row, _ = target(session_id)
         return await asyncio.to_thread(context_usage, row)
 
-    @api.router.post("/sessions/{session_id}/check")
+    @api.routes.post("/sessions/{session_id}/check")
     async def check_prompt(session_id: str, body: Check):
         row, _ = target(session_id)
 
@@ -143,7 +143,7 @@ def register(api):
             elif time.monotonic() - since >= SETTLE_SECONDS:
                 return
 
-    @api.router.post("/sessions/{session_id}/prompt")
+    @api.routes.post("/sessions/{session_id}/prompt")
     async def send_prompt(session_id: str, body: Prompt):
         row, tmux_name = target(session_id)
         agent = get_agent(row.get("tool") or "")
@@ -170,7 +170,7 @@ def register(api):
             raise HTTPException(502, f"The prompt didn't reach the session: {exc}") from exc
         return {"ok": True}
 
-    @api.router.post("/sessions/{session_id}/keys")
+    @api.routes.post("/sessions/{session_id}/keys")
     async def send_keys(session_id: str, body: Keys):
         unknown = [k for k in body.keys if k not in KEYS]
         if unknown:

@@ -13,10 +13,10 @@ from fastapi.testclient import TestClient
 
 from agentop import plugin_manifest
 from agentop.service.v3.common import plugins as plugin_mod
-from agentop.service.app import create_app
+from agentop.api import create_app
 from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.plugins import PluginHost
-from agentop.service.store import SessionStore
+from agentop.service.v3.common.stream import SessionStream
 from tests.broken_plugins import BROKEN, FAILS_LATER, install, write_plugin
 from tests.conftest import signed_in
 
@@ -24,8 +24,8 @@ TOKEN = "test-token"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
 
 
-class QuietStore(SessionStore):
-    """A store with no scanning: tests set the session list themselves."""
+class QuietStream(SessionStream):
+    """A stream with no scanning: tests set the session list themselves."""
 
     async def startup(self):
         pass
@@ -49,20 +49,20 @@ from pathlib import Path
 OUT = Path(os.environ["PLUGIN_TEST_OUT"])
 
 def register(api):
-    @api.router.get("/hello")
+    @api.routes.get("/hello")
     def hello():
         return {"hello": api.id}
 
-    @api.router.post("/emit")
+    @api.routes.post("/emit")
     def emit():
         api.emit({"n": 1})
         return {"ok": True}
 
-    @api.router.get("/count")
+    @api.routes.get("/count")
     def count():
         return {"sessions": len(api.sessions())}
 
-    @api.router.post("/save")
+    @api.routes.post("/save")
     def save():
         api.store.save({"saved": True})
         return api.store.load()
@@ -104,7 +104,7 @@ def env(tmp_path, monkeypatch):
             self.out = out
 
         def client(self):
-            store = QuietStore()
+            store = QuietStream()
             host = PluginHost(store, roots=self.roots, data_dir=self.data)
             app = create_app(Config(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
             client = TestClient(app)
@@ -115,7 +115,7 @@ def env(tmp_path, monkeypatch):
 
 
 def by_id(client):
-    response = client.get("/api/v2/plugins", headers=AUTH)
+    response = client.get("/api/v3/plugin/list", headers=AUTH)
     assert response.status_code == 200
     return {p["id"]: p for p in response.json()}
 
@@ -144,40 +144,34 @@ def test_no_plugins_folder_is_just_the_core(env, tmp_path):
     env.root.rmdir()
     with env.client() as client:
         assert by_id(client) == {}
-        assert client.get("/api/v2/sessions", headers=AUTH).status_code == 200
-        assert client.get("/api/v2/service", headers=AUTH).json()["plugins"] == 0
+        assert client.get("/api/v3/core/projects", headers=AUTH).status_code == 200
+        assert client.get("/api/v3/conn/info", headers=AUTH).json()["plugins"] == 0
 
 
 def test_a_good_plugin_loads_and_serves_behind_the_token(env):
     write_plugin(env.root, "good", GOOD, ui=["session-badge"])
     with env.client() as client:
         info = by_id(client)["good"]
-        assert info == {
-            "id": "good",
-            "name": "Good",
-            "version": "0.1.0",
-            "description": "The good plugin",
-            "state": "enabled",
-            "error": None,
-            "ui": ["session-badge"],
-        }
-        assert client.get("/api/v2/plugins/good/hello", headers=AUTH).json() == {"hello": "good"}
-        assert client.get("/api/v2/plugins/good/hello").status_code == 401
-        assert client.get("/api/v2/service", headers=AUTH).json()["plugins"] == 1
+        params = info.pop("params")
+        assert info == {"id": "good", "name": "Good", "enabled": True, "state": "enabled", "error": None}
+        assert (params["version"], params["description"], params["ui"]) == ("0.1.0", "The good plugin", ["session-badge"])
+        assert client.get("/api/v3/plugin/good/hello", headers=AUTH).json() == {"hello": "good"}
+        assert client.get("/api/v3/plugin/good/hello").status_code == 401
+        assert client.get("/api/v3/conn/info", headers=AUTH).json()["plugins"] == 1
 
 
 def test_plugin_routes_are_not_in_the_api_schema(env):
     write_plugin(env.root, "good", GOOD)
     with env.client() as client:
-        schema = client.app.routes  # the v2 mount
-        v2 = next(r for r in schema if getattr(r, "path", "") == "/api/v2").app
-        assert not any("/plugins/good" in p for p in v2.openapi()["paths"])
+        api = next(r for r in client.app.routes if getattr(r, "path", "") == "/api/v3").app
+        assert client.get("/api/v3/plugin/good/hello", headers=AUTH).status_code == 200
+        assert not any("/plugin/good" in p for p in api.openapi()["paths"])
 
 
 def test_store_is_a_json_file_in_the_plugins_folder(env):
     write_plugin(env.root, "good", GOOD)
     with env.client() as client:
-        assert client.post("/api/v2/plugins/good/save", headers=AUTH).json() == {"saved": True}
+        assert client.post("/api/v3/plugin/good/save", headers=AUTH).json() == {"saved": True}
     assert json.loads((env.data / "plugins" / "good" / "store.json").read_text()) == {"saved": True}
 
 
@@ -185,21 +179,21 @@ def test_sessions_is_a_snapshot(env):
     write_plugin(env.root, "good", GOOD)
     with env.client() as client:
         client.portal.call(client.store.set_rows, {"a-1": session("a-1", "running")})
-        assert client.get("/api/v2/plugins/good/count", headers=AUTH).json() == {"sessions": 1}
+        assert client.get("/api/v3/plugin/good/count", headers=AUTH).json() == {"sessions": 1}
 
 
 def test_a_plugin_can_import_its_own_modules(env):
-    folder = write_plugin(env.root, "multi", "from .helpers import ANSWER\n\ndef register(api):\n    api.router.get('/answer')(lambda: ANSWER)\n")
+    folder = write_plugin(env.root, "multi", "from .helpers import ANSWER\n\ndef register(api):\n    api.routes.get('/answer')(lambda: ANSWER)\n")
     (folder / "helpers.py").write_text("ANSWER = 42\n")
     with env.client() as client:
-        assert client.get("/api/v2/plugins/multi/answer", headers=AUTH).json() == 42
+        assert client.get("/api/v3/plugin/multi/answer", headers=AUTH).json() == 42
 
 
 # ---------------------------------------------------------------------- login methods
 
 LOGIN = """
 def register(api):
-    @api.public_router.post("/sign-in")
+    @api.public_routes.post("/sign-in")
     def sign_in(body: dict):
         if body.get("secret") != "open sesame":
             from fastapi import HTTPException
@@ -210,31 +204,31 @@ def register(api):
 
 def test_the_service_token_is_always_a_login_method(env):
     with env.client() as client:
-        assert client.get("/api/v2/auth/methods").json() == [{"id": "token", "name": "Service token"}]
+        assert client.get("/api/v3/auth/methods").json() == [{"id": "token", "name": "Service token"}]
 
 
 def test_a_login_plugin_signs_in_an_ordinary_client_without_a_token(env):
     write_plugin(env.root, "secret", LOGIN, ui=["login"])
     with env.client() as client:
-        methods = client.get("/api/v2/auth/methods").json()
+        methods = client.get("/api/v3/auth/methods").json()
         assert methods == [{"id": "token", "name": "Service token"}, {"id": "secret", "name": "Secret"}]
-        assert client.post("/api/v2/plugins/secret/sign-in", json={"secret": "wrong"}).status_code == 401
-        body = client.post("/api/v2/plugins/secret/sign-in", json={"secret": "open sesame"}).json()
+        assert client.post("/api/v3/plugin/secret/sign-in", json={"secret": "wrong"}).status_code == 401
+        body = client.post("/api/v3/plugin/secret/sign-in", json={"secret": "open sesame"}).json()
         assert set(body) == {"client_id", "token", "expires_in", "ttl"}
         mine = {"Authorization": f"Bearer {body['token']}"}
-        assert client.get("/api/v2/sessions", headers=mine).status_code == 200
-        listed = client.get("/api/v2/auth/clients", headers=mine).json()
+        assert client.get("/api/v3/core/projects", headers=mine).status_code == 200
+        listed = client.get("/api/v3/auth/clients", headers=mine).json()
         assert [c["name"] for c in listed if c["current"]] == ["Phone"]
         # Renewed and revoked like any client.
-        assert client.post("/api/v2/auth/renew", headers=mine).status_code == 200
+        assert client.post("/api/v3/auth/renew", headers=mine).status_code == 200
 
 
 def test_a_disabled_login_plugin_is_no_way_in(env):
     write_plugin(env.root, "secret", LOGIN, ui=["login"])
     with env.client() as client:
-        client.patch("/api/v2/plugins/secret", json={"enabled": False}, headers=AUTH)
-        assert [m["id"] for m in client.get("/api/v2/auth/methods").json()] == ["token"]
-        assert client.post("/api/v2/plugins/secret/sign-in", json={"secret": "open sesame"}).status_code == 404
+        client.post("/api/v3/plugin/secret/disable", headers=AUTH)
+        assert [m["id"] for m in client.get("/api/v3/auth/methods").json()] == ["token"]
+        assert client.post("/api/v3/plugin/secret/sign-in", json={"secret": "open sesame"}).status_code == 404
 
 
 def test_only_a_login_plugin_may_have_public_routes(env):
@@ -242,8 +236,8 @@ def test_only_a_login_plugin_may_have_public_routes(env):
     with env.client() as client:
         info = by_id(client)["sneaky"]
         assert info["state"] == "failed" and "login" in info["error"]
-        assert client.post("/api/v2/plugins/sneaky/sign-in", json={"secret": "open sesame"}).status_code == 404
-        assert [m["id"] for m in client.get("/api/v2/auth/methods").json()] == ["token"]
+        assert client.post("/api/v3/plugin/sneaky/sign-in", json={"secret": "open sesame"}).status_code == 404
+        assert [m["id"] for m in client.get("/api/v3/auth/methods").json()] == ["token"]
 
 
 # ---------------------------------------------------------------------- enable and disable
@@ -254,9 +248,9 @@ def test_disable_hides_routes_stops_tasks_and_saves_the_flag(env):
     stopped = env.out.parent / "task-stopped"
     with env.client() as client:
         wait_until((env.out.parent / "task-started").exists)
-        response = client.patch("/api/v2/plugins/good", json={"enabled": False}, headers=AUTH)
+        response = client.post("/api/v3/plugin/good/disable", headers=AUTH)
         assert response.json()["state"] == "disabled"
-        assert client.get("/api/v2/plugins/good/hello", headers=AUTH).status_code == 404
+        assert client.get("/api/v3/plugin/good/hello", headers=AUTH).status_code == 404
         assert stopped.exists()
     assert json.loads((env.data / "state" / "plugins.json").read_text()) == {"good": {"enabled": False}}
 
@@ -264,33 +258,33 @@ def test_disable_hides_routes_stops_tasks_and_saves_the_flag(env):
 def test_enable_brings_routes_and_tasks_back(env):
     write_plugin(env.root, "good", GOOD)
     with env.client() as client:
-        client.patch("/api/v2/plugins/good", json={"enabled": False}, headers=AUTH)
+        client.post("/api/v3/plugin/good/disable", headers=AUTH)
         (env.out.parent / "task-started").unlink()
-        response = client.patch("/api/v2/plugins/good", json={"enabled": True}, headers=AUTH)
+        response = client.post("/api/v3/plugin/good/enable", headers=AUTH)
         assert response.json()["state"] == "enabled"
-        assert client.get("/api/v2/plugins/good/hello", headers=AUTH).status_code == 200
+        assert client.get("/api/v3/plugin/good/hello", headers=AUTH).status_code == 200
         wait_until((env.out.parent / "task-started").exists)
 
 
 def test_the_saved_flag_wins_over_the_default_after_a_restart(env):
     write_plugin(env.root, "good", GOOD)
     with env.client() as client:
-        client.patch("/api/v2/plugins/good", json={"enabled": False}, headers=AUTH)
+        client.post("/api/v3/plugin/good/disable", headers=AUTH)
     with env.client() as client:
         assert by_id(client)["good"]["state"] == "disabled"
 
 
 def test_a_plugin_disabled_at_start_is_not_imported_until_enabled(env):
     marker = env.out.parent / "imported"
-    code = f"from pathlib import Path\nPath({str(marker)!r}).write_text('yes')\n\ndef register(api):\n    api.router.get('/x')(lambda: 1)\n"
+    code = f"from pathlib import Path\nPath({str(marker)!r}).write_text('yes')\n\ndef register(api):\n    api.routes.get('/x')(lambda: 1)\n"
     write_plugin(env.root, "lazy", code, default_enabled=False)
     with env.client() as client:
         assert by_id(client)["lazy"]["state"] == "disabled"
         assert not marker.exists()
-        assert client.get("/api/v2/plugins/lazy/x", headers=AUTH).status_code == 404
-        client.patch("/api/v2/plugins/lazy", json={"enabled": True}, headers=AUTH)
+        assert client.get("/api/v3/plugin/lazy/x", headers=AUTH).status_code == 404
+        client.post("/api/v3/plugin/lazy/enable", headers=AUTH)
         assert marker.exists()
-        assert client.get("/api/v2/plugins/lazy/x", headers=AUTH).json() == 1
+        assert client.get("/api/v3/plugin/lazy/x", headers=AUTH).json() == 1
 
 
 WINDS_DOWN = """
@@ -300,7 +294,7 @@ from pathlib import Path
 OUT = Path(os.environ["PLUGIN_TEST_OUT"])
 
 def register(api):
-    api.router.get("/x")(lambda: 1)
+    api.routes.get("/x")(lambda: 1)
     api.on_disable(lambda: OUT.write_text("wound down"))
 """
 
@@ -308,7 +302,7 @@ def register(api):
 def test_turning_a_plugin_off_calls_its_on_disable(env):
     write_plugin(env.root, "winder", WINDS_DOWN)
     with env.client() as client:
-        client.patch("/api/v2/plugins/winder", json={"enabled": False}, headers=AUTH)
+        client.post("/api/v3/plugin/winder/disable", headers=AUTH)
         wait_until(env.out.exists)
     assert env.out.read_text() == "wound down"
 
@@ -316,20 +310,20 @@ def test_turning_a_plugin_off_calls_its_on_disable(env):
 def test_stopping_the_service_does_not_call_on_disable(env):
     write_plugin(env.root, "winder", WINDS_DOWN)
     with env.client() as client:
-        assert client.get("/api/v2/plugins/winder/x", headers=AUTH).json() == 1
+        assert client.get("/api/v3/plugin/winder/x", headers=AUTH).json() == 1
     assert not env.out.exists()
 
 
 def test_a_failing_on_disable_still_turns_the_plugin_off(env):
     write_plugin(env.root, "winder", "def register(api):\n    api.on_disable(lambda: 1 / 0)\n")
     with env.client() as client:
-        assert client.patch("/api/v2/plugins/winder", json={"enabled": False}, headers=AUTH).json()["state"] == "disabled"
+        assert client.post("/api/v3/plugin/winder/disable", headers=AUTH).json()["state"] == "disabled"
 
 
 def test_unknown_plugin_is_404(env):
     with env.client() as client:
-        assert client.patch("/api/v2/plugins/nope", json={"enabled": True}, headers=AUTH).status_code == 404
-        assert client.patch("/api/v2/plugins/nope", json={"enabled": True}).status_code == 401
+        assert client.post("/api/v3/plugin/nope/enable", headers=AUTH).status_code == 404
+        assert client.post("/api/v3/plugin/nope/enable").status_code == 401
 
 
 # ---------------------------------------------------------------------- events
@@ -350,7 +344,7 @@ def test_session_events_reach_handlers(env):
 def test_disabled_plugins_hear_nothing(env):
     write_plugin(env.root, "good", GOOD)
     with env.client() as client:
-        client.patch("/api/v2/plugins/good", json={"enabled": False}, headers=AUTH)
+        client.post("/api/v3/plugin/good/disable", headers=AUTH)
         client.portal.call(client.store.set_rows, {"a-1": session("a-1", "running")})
         time.sleep(0.2)
         assert lines(env.out) == []
@@ -359,12 +353,12 @@ def test_disabled_plugins_hear_nothing(env):
 def test_emit_and_list_changes_reach_the_events_socket(env):
     write_plugin(env.root, "good", GOOD)
     with env.client() as client:
-        ticket = client.post("/api/v2/tickets", json={"purpose": "events"}, headers=AUTH).json()["ticket"]
-        with client.websocket_connect(f"/api/v2/ws/events?ticket={ticket}") as ws:
+        ticket = client.post("/api/v3/auth/ticket", json={"purpose": "events"}, headers=AUTH).json()["ticket"]
+        with client.websocket_connect(f"/api/v3/core/events?ticket={ticket}") as ws:
             assert ws.receive_json()["type"] == "snapshot"
-            client.post("/api/v2/plugins/good/emit", headers=AUTH)
+            client.post("/api/v3/plugin/good/emit", headers=AUTH)
             assert ws.receive_json() == {"type": "plugin", "id": "good", "data": {"n": 1}}
-            client.patch("/api/v2/plugins/good", json={"enabled": False}, headers=AUTH)
+            client.post("/api/v3/plugin/good/disable", headers=AUTH)
             assert ws.receive_json() == {"type": "plugins"}
 
 
@@ -381,7 +375,7 @@ def test_a_broken_plugin_fails_with_its_reason(env, plugin_id):
         assert plugins[plugin_id]["state"] == "failed"
         assert reason in plugins[plugin_id]["error"]
         assert plugins["good"]["state"] == "enabled"
-        assert client.get("/api/v2/sessions", headers=AUTH).status_code == 200
+        assert client.get("/api/v3/core/projects", headers=AUTH).status_code == 200
 
 
 def test_a_plugin_for_another_api_version_is_incompatible(env):
@@ -390,14 +384,14 @@ def test_a_plugin_for_another_api_version_is_incompatible(env):
         info = by_id(client)["future"]
         assert info["state"] == "incompatible"
         assert "Update agentop" in info["error"]
-        assert client.patch("/api/v2/plugins/future", json={"enabled": True}, headers=AUTH).json()["state"] == "incompatible"
+        assert client.post("/api/v3/plugin/future/enable", headers=AUTH).json()["state"] == "incompatible"
 
 
 def test_a_failed_plugin_needs_a_restart_to_retry(env):
     write_plugin(env.root, "register-raises", BROKEN["register-raises"][0])
     with env.client() as client:
-        client.patch("/api/v2/plugins/register-raises", json={"enabled": False}, headers=AUTH)
-        info = client.patch("/api/v2/plugins/register-raises", json={"enabled": True}, headers=AUTH).json()
+        client.post("/api/v3/plugin/register-raises/disable", headers=AUTH)
+        info = client.post("/api/v3/plugin/register-raises/enable", headers=AUTH).json()
         assert info["state"] == "failed"
         assert "Restart the service" in info["error"]
 
@@ -406,9 +400,9 @@ def test_a_failing_route_is_a_500_and_nothing_else(env):
     write_plugin(env.root, "route-raises", FAILS_LATER["route-raises"])
     with env.client() as client:
         client_500 = TestClient(client.app, raise_server_exceptions=False)
-        assert client_500.get("/api/v2/plugins/route-raises/boom", headers=AUTH).status_code == 500
+        assert client_500.get("/api/v3/plugin/route-raises/boom", headers=AUTH).status_code == 500
         assert by_id(client)["route-raises"]["state"] == "enabled"
-        assert client.get("/api/v2/sessions", headers=AUTH).status_code == 200
+        assert client.get("/api/v3/core/projects", headers=AUTH).status_code == 200
 
 
 def test_a_crashing_task_fails_the_plugin(env):
@@ -447,9 +441,9 @@ def test_every_broken_plugin_at_once_leaves_the_core_working(env):
         plugins = by_id(client)
         assert {p["state"] for i, p in plugins.items() if i != "good"} == {"failed"}
         assert plugins["good"]["state"] == "enabled"
-        assert client.get("/api/v2/plugins/good/hello", headers=AUTH).status_code == 200
-        assert client.get("/api/v2/sessions", headers=AUTH).status_code == 200
-        assert client.get("/api/v2/health").json()["status"] == "ok"
+        assert client.get("/api/v3/plugin/good/hello", headers=AUTH).status_code == 200
+        assert client.get("/api/v3/core/projects", headers=AUTH).status_code == 200
+        assert client.get("/api/v3/conn/health").json()["status"] == "ok"
 
 
 def test_folders_that_are_not_plugins_are_skipped(env):
@@ -486,14 +480,14 @@ def test_plugins_load_from_every_folder_and_the_first_of_a_name_wins(env, tmp_pa
 def test_the_service_finds_the_built_in_plugins_and_the_extra_folders(tmp_path, monkeypatch):
     install(tmp_path / "broken")
     monkeypatch.setenv(plugin_manifest.DIRS_ENV, str(tmp_path / "broken"))
-    host = PluginHost(QuietStore(), data_dir=tmp_path / "home")
+    host = PluginHost(QuietStream(), data_dir=tmp_path / "home")
     names = [folder.name for folder in host._folders()]
     assert {"dialogue", "memory", "viewer"} <= set(names)
     assert set(BROKEN) | set(FAILS_LATER) <= set(names)
 
 
 def test_flags_that_cannot_be_parsed_are_moved_aside(tmp_path):
-    host = PluginHost(QuietStore(), data_dir=tmp_path / "home")
+    host = PluginHost(QuietStream(), data_dir=tmp_path / "home")
     host.flags_path.parent.mkdir(parents=True)
     host.flags_path.write_text('{"memory": {"enabled": tr')
     host._write_flag("viewer", True)
@@ -503,7 +497,7 @@ def test_flags_that_cannot_be_parsed_are_moved_aside(tmp_path):
 
 
 def test_flags_that_cannot_be_read_are_not_written(tmp_path, monkeypatch):
-    host = PluginHost(QuietStore(), data_dir=tmp_path / "home")
+    host = PluginHost(QuietStream(), data_dir=tmp_path / "home")
     host._write_flag("memory", False)
     monkeypatch.setattr(Path, "read_text", lambda self, *a, **k: (_ for _ in ()).throw(PermissionError("denied")))
     with pytest.raises(PermissionError):
@@ -531,11 +525,12 @@ def test_records_a_plugin_changes_while_registering_are_served_first(env, tmp_pa
     write_plugin(env.root, "policy", POLICY)
 
     def served(client):
-        return {row["id"]: row for row in client.get("/api/v2/sessions", headers=AUTH).json()}["guarded-1"]
+        """The row the events socket publishes."""
+        return client.store.get("guarded-1")
 
     def app():
         # No tick runs during the test: only the startup and enable paths may publish.
-        store = SessionStore(tick_seconds=3600)
+        store = SessionStream(tick_seconds=3600)
         host = PluginHost(store, roots=env.roots, data_dir=env.data)
         client = TestClient(create_app(Config(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN)))
         client.store = store
@@ -547,10 +542,10 @@ def test_records_a_plugin_changes_while_registering_are_served_first(env, tmp_pa
         # What a new events socket is sent first.
         first = client.store.snapshot_event()
         assert {s["id"]: s for s in first["sessions"]}["guarded-1"]["human_input"] == "locked"
-        assert client.patch("/api/v2/plugins/policy", json={"enabled": False}, headers=AUTH).status_code == 200
+        assert client.post("/api/v3/plugin/policy/disable", headers=AUTH).status_code == 200
 
     registry.upsert_session("guarded-1", {"human_input": None, "human_input_notice": None})
     with app() as client:
         assert served(client)["human_input"] == "normal"
-        assert client.patch("/api/v2/plugins/policy", json={"enabled": True}, headers=AUTH).status_code == 200
+        assert client.post("/api/v3/plugin/policy/enable", headers=AUTH).status_code == 200
         assert served(client)["human_input"] == "locked"

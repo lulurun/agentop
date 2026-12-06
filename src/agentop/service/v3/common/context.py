@@ -1,7 +1,4 @@
-"""What every /api/v3 handler gets: the service's Context, and the signed-in client, as FastAPI dependencies.
-
-Mounted beside /api/v2, app.py gives it the same Instance, stores and stream (v2's SessionStore is one), so clients, tickets and sessions are shared.
-"""
+"""What every /api/v3 handler gets: the service's Context, and the signed-in client, as FastAPI dependencies."""
 
 from __future__ import annotations
 

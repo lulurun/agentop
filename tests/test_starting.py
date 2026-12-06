@@ -3,7 +3,6 @@
 import json
 import threading
 import time
-from pathlib import Path
 
 import pytest
 
@@ -339,23 +338,3 @@ def test_agy_answers_through_its_print_flag_and_its_conversation_goes(tmp_path, 
     assert agy.ask_answer(out) == '{"ok": true}' and not brain.exists()
     assert agy.matches("agy", "agy --model m --output-format json -p=hi") is False
     assert agy.matches("agy", "agy --dangerously-skip-permissions") is True
-
-
-def test_launch_starts_with_the_prompt_and_records_it(fake_agents, monkeypatch):
-    from tests.test_service_live import run_service
-
-    monkeypatch.setattr(starting, "quotas", lambda installed: {})
-    with run_service() as live:
-        cwd = str(Path.home())
-        r = live.http.post("/start/launch", json={"prompt": "hello there", "tool": "fakeagent", "cwd": cwd, "name": "Say Hello", "title": "Say hello"})
-        assert r.status_code == 202, r.text
-        created = r.json()
-        assert created["display_name"] == "say-hello" and created["description"] == "Say hello"
-        live.wait_for(created["id"], "running")
-        recent = live.http.get("/start/recent").json()
-        assert recent[0]["session"] == created["id"] and recent[0]["title"] == "Say hello"
-        r = live.http.post("/start/launch", json={"prompt": "", "tool": "fakeagent", "cwd": cwd, "name": "Waits", "changed": ["prompt"]})
-        assert r.status_code == 202, r.text
-        live.wait_for(r.json()["id"], "running")
-        tools = {t["name"]: t for t in live.http.get("/start/models").json()}
-        assert tools["fakeagent"]["models"] == [] and "can_probe" in tools["fakeagent"]

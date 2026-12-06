@@ -53,7 +53,7 @@ systemctl --user restart agentop-api
 
 Restarting leaves tmux sessions running.
 
-Monitors check the service at `GET /api/v2/health`, which needs no token.
+Monitors check the service at `GET /api/v3/conn/health`, which needs no token.
 
 Print the address to paste into Connect to a service:
 
@@ -217,7 +217,7 @@ private half of the updater key whose public half is in `tauri.conf.json`.
 ## Exposing a service
 
 `agentop serve` binds `127.0.0.1` unless told otherwise, and that is the safe
-default. Everything under `/api/v2` except `/health` needs a client's token, which
+default. Everything under `/api/v3` except `/conn/health` needs a client's token, which
 the service token signs in. But tokens are all there is: whoever holds the service
 token, or a live client token, can type into every agent on the machine, including
 agents started with skip-permissions flags. See [Secure setup](../README.md#secure-setup).

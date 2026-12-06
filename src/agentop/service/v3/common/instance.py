@@ -22,7 +22,8 @@ from agentop.core import Sessions
 from agentop.jsonfile import write_json_atomic
 from agentop.paths import data_dir
 
-from ... import API_VERSION, manager
+from ... import API_VERSION
+from .. import service_control
 
 REPO_ROOT = Path(__file__).resolve().parents[5]
 WEB_INDEX = REPO_ROOT / "webdist" / "index.html"
@@ -245,8 +246,8 @@ class Instance:
         self.note_start()
         return self._started["ref"]
 
-    def capabilities(self) -> tuple[manager.ServiceManager, dict[str, bool]]:
-        current = manager.for_process(os.getpid())
+    def capabilities(self) -> tuple[service_control.ServiceManager, dict[str, bool]]:
+        current = service_control.for_process(os.getpid())
         updatable = current.can_control and self.install_kind() == "git"
         return current, {"stop": current.can_control, "restart": current.can_control, "update": updatable}
 

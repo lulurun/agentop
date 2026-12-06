@@ -45,7 +45,7 @@ The core drives only the agents it started. Agents run by hand, in a terminal ag
 ### 1.1 Layers
 
 ```
- callers      cli.py · service/ (API, WebSockets, SessionStore) · plugins (changes, viewer, dialogue, projects, project-relay, input, attention, memory, ...)
+ callers      cli.py · service/ (API, WebSockets, SessionStream) · plugins (changes, viewer, dialogue, projects, project-relay, input, attention, memory, ...)
    │            call ops and the core; plugins also get the service's PluginAPI (routes, store, events)
  ops          agentop.ops: convenient operations, each a series of core calls; no state of its own
    │
@@ -405,7 +405,7 @@ A collection of convenient operations. Each is a short series of `agentop.core` 
 
 ### 8.2 The core operations: the CLI and `/api/v3/core`
 
-The CLI and the API offer the same operations, each one function in `ops` that returns a plain dict: `agentop … --json` prints exactly what the route answers. A session is named by its id, or by its name in a project (`--project` / `?project=`; the CLI also takes `<project>/<name>`). `/api/v2/core` has the operations up to Stop; the rest are v3's only. The routes are in [0_09_api.md 4](0_09_api.md#4-projects-and-sessions-core).
+The CLI and the API offer the same operations, each one function in `ops` that returns a plain dict: `agentop … --json` prints exactly what the route answers. A session is named by its id, or by its name in a project (`--project` / `?project=`; the CLI also takes `<project>/<name>`). The routes are in [0_09_api.md 4](0_09_api.md#4-projects-and-sessions-core).
 
 | Operation | CLI | API | `ops` |
 |-----------|-----|-----|-------|
@@ -468,41 +468,22 @@ agentop read deploy --last       # the last reply, from the transcript or the sc
 
 `wait` uses `session.wait(IDLE, after=...)`: events from the service's socket when the service runs, else a monitor in the CLI process for that one session.
 
-### 8.4 The API service (`/api/v2`)
+### 8.4 The API service (`/api/v3`)
 
-`SessionStore` stops building session state from a scan diff and becomes a view of `Sessions.list()` and `Sessions.list_past()`, with each session's `state`. Its background tick keeps only the slow work: token usage and titles (`with_meta`), and idle closing (`ops.close_idle`).
-
-The app's input bar goes through the service: the browser calls `POST /send`, and the route calls `ops.send`, the same op `agentop send` runs. The terminal's own keystrokes go through the terminal WebSocket (8.5).
-
-| Route | Today | With the core |
-|-------|-------|---------------|
-| `GET /sessions`, `GET /sessions/{id}` | store rows from scans | `ops.list_sessions()`, `Sessions.get(id)`; its state is `session.state` |
-| `POST /sessions`, `POST /start/launch` | `ops.start` → `AgentCli.start_session` | `to_thread(ops.start, ..., on_progress=store.set_step)`; 202 as now |
-| `POST /sessions/{id}/stop`, `DELETE /sessions/{id}` | `ops.stop` → `AgentInstance` | `to_thread(ops.stop, id)`; the record becomes history |
-| `POST /send` (input bar, other sessions) | `ops.send` → `agent.deliver` | `to_thread(ops.send, ...)`; `NotReady` → 409 with the reason |
-| Input bar keys (Escape, Enter, arrows) | `Session.send_keys` in the input plugin | `session.send_keys(...)` |
-| `POST /sessions/{id}/clear` (new) | none (`ops.clear` is CLI-only on `spec`) | `to_thread(ops.clear, id)`; 409 when not idle |
-| `GET /sessions/{id}/messages` (new, optional) | the File viewer reads the transcript file | `session.messages(since=n)` |
-| `/files`, `/changes` (plugins) | from the store row's `cwd` | `api.work_dir_route`: the session's `work_dir` (5.4) |
-| `/memory`, `/transcripts` | `AgentCli`, `transcripts.py` | `AgentCli.memory_folder`; `session`/`past.transcript_files()` |
-| `GET /history` | `history.past_sessions` over the store's rows | `ops.history(project)` |
-| `GET /history/{id}/stats`, `/conversation` | `transcripts.transcript_stats`, `read_conversation` | `Sessions.get_past(id).stats()`, `.messages()` |
-| `POST /history/{id}/resume` | `ops.resume_session` | `to_thread(ops.resume, id)` |
-| `DELETE /history/{id}` | `ops.delete_saved_session` | `ops.delete_history(id)` |
-| `/start/probe`, `/start/models` | `starting.py`, `cli_models.py` | unchanged: not the core's |
+Every `/api/v3/core` route calls the same `ops` function as its CLI command, in a thread, and answers its dict ([0_09_api.md 4](0_09_api.md#4-projects-and-sessions-core)). `SessionStream` holds no actions: it is a view of the tracker's rows, each with its `state`, and its background tick keeps only the slow work: token usage and titles (`with_meta`), and idle closing (`ops.close_idle`). What only the app needs is under `/ui`; files, changes, transcripts and memory are plugins' (`api.work_dir_route`, 5.4).
 
 Plugins keep their `PluginAPI`. `api.status_feed` is replaced by `api.core`, the same module, so a plugin writes `api.core.Sessions.on("change", ...)` and can be given a fake core in tests.
 
-### 8.5 The events WebSocket (`/ws/events`)
+### 8.5 The events WebSocket (`/core/events`)
 
-The store registers once at startup and turns core events into the frames the app already reads, so the UI changes little:
+The stream registers once at startup and turns core events into the frames the app already reads, so the UI changes little:
 
 ```python
 for name in ("start", "stop", "clear", "change", "send_message"):
     Sessions.on(name, lambda event: loop.call_soon_threadsafe(store.on_core_event, event))
 ```
 
-| Core event | Frame on `/ws/events` | Plugin listener event (`api.on`) |
+| Core event | Frame on `/core/events` | Plugin listener event (`api.on`) |
 |------------|----------------------|----------------------------------|
 | `start` | `session.upserted` (`NON_IDLE`, "starting") | `session.started` |
 | `change` | `session.upserted`, with `state: {state, since, source, detail}` | `session.state` (new) |
@@ -512,9 +493,9 @@ for name in ("start", "stop", "clear", "change", "send_message"):
 
 Status no longer waits for a scan tick, so idle and non-idle reach the app as soon as the monitor sees them. The `scan` listener event stays for plugins that want the whole list, sent from the store's tick.
 
-### 8.6 The terminal WebSocket (`/ws/sessions/{id}/terminal`)
+### 8.6 The terminal WebSocket (`/core/sessions/{id}/terminal`)
 
-The terminal stays a PTY running `tmux attach-session`, bridged in `service/terminal.py`. It streams everything the agent draws, as it draws it. It is the one caller that types raw bytes, so it uses the two low-level exports and nothing else:
+The terminal stays a PTY running `tmux attach-session`, bridged in `service/v3/core/terminal.py`. It streams everything the agent draws, as it draws it. It is the one caller that types raw bytes, so it uses the two low-level exports and nothing else:
 
 ```python
 argv = Sessions.attach_argv(id, read_only=read_only)               # the tmux command, exact target, private socket
@@ -602,8 +583,8 @@ Done on the `core-refactor` branch, a commit each, `tests/` at its baseline afte
 | 6, partly | `ops.send`, `ops.clear`, `ops.ask`, `ops.wait`, `ops.clear_and_send` go through `core.Agent`; `agentop send`, Projects' wakes and Relay call `ops.send` directly; `POST /sessions/{id}/clear` |
 | 7, partly | `api.work_dir_route` and `api.inside`; Changes and the diff view take a folder. The Dialogue's `Actor` is the plugin's, on `Sessions.state_info` |
 | Objects | The interface of sections 3 and 5: `Sessions` (`core/sessions.py`, was `core/api.py`'s functions) and `Projects` (`core/projects.py`, was `agentop/projects.py`); `Session` (was `Agent`), `PastSession`, `Project`, `SessionInfo`, `ProjectInfo`, `SessionState` (was `State`), `StateInfo` (was `Status`) and `ProjectState` in `core/models.py`. `core/driver.py` is the `Driver` interface and registry (was `core/drivers/base.py`); each CLI's driver is in `agentop/drivers/`. `ops.start` and `ops.resume_session` start through `Sessions.start`. `agentop/projects.py` re-exports the record functions, as dicts, for the callers not moved yet |
-| CLI and API | The core operations of 8.2, in `ops`, behind both the CLI and `/api/v2/core` (`service/api/core.py`) and `/api/v3/core` (`service/v3/core/routes.py`), with the same dicts; `agentop show`, `agentop state` and `agentop project sessions` are new; `agentop project create/close` are the core's, and the Projects plugin's are `agentop coordinator create/close-project` |
-| Tracker | `core/tracker.py`'s `SessionTracker` does the service's scan and publishes it as core events: `update`, `remove`, `scan`, and `start`/`stop` for sessions other processes start or end (`events.first_start` announces each start once). v3's `SessionStream` only listens and pushes; v2's `SessionStore` is a `SessionStream` with its actions. Plugins' Coordinator starts are `ops.ensure_coordinator`, idle closing is `ops.close_idle` |
+| CLI and API | The core operations of 8.2, in `ops`, behind both the CLI and `/api/v3/core` (`service/v3/core/routes.py`), with the same dicts; `agentop show`, `agentop state` and `agentop project sessions` are new; `agentop project create/close` are the core's, and the Projects plugin's are `agentop coordinator create/close-project` |
+| Tracker | `core/tracker.py`'s `SessionTracker` does the service's scan and publishes it as core events: `update`, `remove`, `scan`, and `start`/`stop` for sessions other processes start or end (`events.first_start` announces each start once). The service's `SessionStream` only listens and pushes. Plugins' Coordinator starts are `ops.ensure_coordinator`, idle closing is `ops.close_idle` |
 
 Where it differs from the sections above:
 
@@ -611,14 +592,13 @@ Where it differs from the sections above:
 - **The dict functions stay** in `agentop/projects.py` (`get` returning a dict or `None`, `list_projects`, `folder`, `meta_dir`, ...): some fifty callers still use them. New code uses `Projects` and `Project`.
 - **`stop` events** come from the service, when a running session leaves its list, not from `Agent.stop` in whichever process called it.
 - **Events stay in the process** that emits them: a handler in the CLI hears only the CLI's own. The service's `change` reaches other processes only as the state on the feed socket.
-- **The app's History** (`GET /history`) still applies `history_window`; the records are pruned by count, and `agentop past-session list` lists them all.
 
 Left to do:
 
-- Port the files in `STILL_REACHING_IN` (`tests/test_boundaries.py`) onto `agentop.core`: the CLI, the service's store, terminal and routes, `starting.py`, the Input bar, Projects (wake, checker, CLI) and Project Relay (boundary, workers, recovery, migration). Relay's pinned-pane typing and stopping is the largest; it should become the guarded `Agent.send_message` and `Agent.stop` of 3.2.
-- Move the app onto `/api/v2/core` (8.2), then drop the routes it replaces.
+- Port the files in `STILL_REACHING_IN` (`tests/test_boundaries.py`) onto `agentop.core`: the CLI, the service's terminal, `starting.py`, the Input bar, Projects (wake, checker, CLI) and Project Relay (boundary, workers, recovery, migration). Relay's pinned-pane typing and stopping is the largest; it should become the guarded `Agent.send_message` and `Agent.stop` of 3.2.
+- Move the app onto `/api/v3` (8.2); `/api/v2` is gone.
 - Port the callers of `agentop/projects.py`'s dict functions to `Projects` and `Project`, then remove it.
-- The rest of section 6: `ops.resume` on `PastSession.resume`, `ops.stop` on `Sessions.stop`, `close_idle` and `make_room` out of the store.
+- The rest of section 6: `ops.resume` on `PastSession.resume`, `ops.stop` on `Sessions.stop`, `max_active_sessions` applied to `/api/v3` starts.
 - Session rows and the API still call a session's folder `cwd`; renaming it `work_dir` reaches the UI and the API schema.
 - Run `spec/` against real Claude Code and Codex: `tests/` runs a fake agent.
 

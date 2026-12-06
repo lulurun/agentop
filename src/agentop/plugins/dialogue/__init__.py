@@ -44,15 +44,15 @@ def register(api) -> None:
             raise HTTPException(404, "No such dialogue")
         return dialogue_id
 
-    @api.router.get("/dialogues")
+    @api.routes.get("/dialogues")
     async def list_dialogues():
         return await asyncio.to_thread(ops.list_dialogues)
 
-    @api.router.get("/scenarios")
+    @api.routes.get("/scenarios")
     async def list_scenarios():
         return await asyncio.to_thread(ops.list_scenarios)
 
-    @api.router.post("/dialogues", status_code=202)
+    @api.routes.post("/dialogues", status_code=202)
     async def create_dialogue(body: NewDialogue):
         try:
             meta = await asyncio.to_thread(
@@ -78,7 +78,7 @@ def register(api) -> None:
             api.log.exception("Dialogue %s: its Coordinator didn't start", meta.id)
         return {"id": meta._dir().name}
 
-    @api.router.post("/dialogues/{dialogue_id}/coordinator", status_code=202)
+    @api.routes.post("/dialogues/{dialogue_id}/coordinator", status_code=202)
     async def dialogue_coordinator(dialogue_id: str):
         """The dialogue's Coordinator: running, resumed, or started now (an older dialogue gets one when first opened)."""
         from agentop import projects
@@ -92,42 +92,42 @@ def register(api) -> None:
             raise HTTPException(409, "No agent tool is installed")
         return row
 
-    @api.router.get("/dialogues/{dialogue_id}/turns")
+    @api.routes.get("/dialogues/{dialogue_id}/turns")
     async def dialogue_turns(dialogue_id: str):
         turns = await asyncio.to_thread(ops.get_turns, exact_name(dialogue_id))
         if turns is None:
             raise HTTPException(404, "No such dialogue")
         return turns
 
-    @api.router.get("/dialogues/{dialogue_id}/files")
+    @api.routes.get("/dialogues/{dialogue_id}/files")
     async def dialogue_files(dialogue_id: str):
         rows = await asyncio.to_thread(ops.list_files, exact_name(dialogue_id))
         if rows is None:
             raise HTTPException(404, "No such dialogue")
         return rows
 
-    @api.router.get("/dialogues/{dialogue_id}/file")
+    @api.routes.get("/dialogues/{dialogue_id}/file")
     async def dialogue_file(dialogue_id: str, path: str):
         found = await asyncio.to_thread(ops.read_file, exact_name(dialogue_id), path)
         if found is None:
             raise HTTPException(404, "No such file")
         return found
 
-    @api.router.get("/dialogues/{dialogue_id}")
+    @api.routes.get("/dialogues/{dialogue_id}")
     async def get_dialogue(dialogue_id: str):
         detail = await asyncio.to_thread(ops.get_dialogue, exact_name(dialogue_id))
         if detail is None:
             raise HTTPException(404, "No such dialogue")
         return detail
 
-    @api.router.post("/dialogues/{dialogue_id}/stop")
+    @api.routes.post("/dialogues/{dialogue_id}/stop")
     async def stop_dialogue(dialogue_id: str):
         result = await asyncio.to_thread(ops.stop_dialogue, exact_name(dialogue_id))
         if not result.get("ok"):
             raise HTTPException(404, result.get("error"))
         return result
 
-    @api.router.delete("/dialogues/{dialogue_id}")
+    @api.routes.delete("/dialogues/{dialogue_id}")
     async def remove_dialogue(dialogue_id: str):
         result = await asyncio.to_thread(ops.remove_dialogue, exact_name(dialogue_id))
         if not result.get("ok"):

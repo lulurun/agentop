@@ -12,7 +12,7 @@ The app has a Dialogues feature (section 8): a wizard starts one, and each one's
 
 Dialogues are one way of using agents, not what an agent is, so they are a plugin ([design 12.1](0_00_design.md#121-core-and-plugins)). They were also the test of the plugin system: if the loader and its API can carry dialogues, they can carry the features after it.
 
-- **What the plugin holds:** the model, orchestrator, parser, status and scenarios, the routes under `/api/v2/plugins/dialogue/`, the `agentop dialogue` commands (through `register_cli`), the Dialogues feature, and the "dialogue" badge on session rows.
+- **What the plugin holds:** the model, orchestrator, parser, status and scenarios, the routes under `/api/v3/plugin/dialogue/`, the `agentop dialogue` commands (through `register_cli`), the Dialogues feature, and the "dialogue" badge on session rows.
 - **What the core keeps:** nothing dialogue-specific, only the generic pieces dialogues need: starting a session in a project under a given short name, with the `readonly` and `counted` flags; `Actor` send and receive; stop. A dialogue's agents (`dia{id}a`, `dia{id}b`) are ordinary managed sessions in the dialogue's project.
 - **Done when**, and still true: the core test suites pass with both dialogue folders deleted.
 
@@ -220,7 +220,7 @@ The Dialogues feature (`ui/src/plugins/dialogue/`), laid out as [0_10_ui.md](0_1
 - **An agent's tab** shows its tmux session live and read-only while the dialogue runs (the service attaches with `tmux attach -f read-only,ignore-size` and drops anything typed, and the terminal scales its font to show the whole window). Once the dialogue has ended it shows the agent's messages from `turns.jsonl`, drawn as Markdown.
 - **The right panel** shows the dialogue's status, scenario, agents, times and folder; its stats (turns, messages and words per agent, how long it took, what ended it, format retries); its artifacts (the files under `deliverables/`) and its brief and progress, each opening in a tab; Open the Coordinator; and Stop and Remove. Remove asks first, then stops the agents if they run and deletes the folder.
 
-Routes, under `/api/v2/plugins/dialogue/`:
+Routes, under `/api/v3/plugin/dialogue/`:
 
 | Method | Path | What |
 |--------|------|------|

@@ -1,4 +1,4 @@
-"""Starts update.sh and reports on it. See docs/0_00_design.md, section 7.3.
+"""Starts scripts/self-update.sh and reports on it. See docs/0_00_design.md, section 7.3.
 
 An update restarts the service, so it has to outlive the service. Under systemd
 it runs in a transient unit of its own, since stopping the service's unit could
@@ -20,9 +20,10 @@ from pathlib import Path
 
 from agentop.paths import data_dir, state_dir
 
-from .manager import ServiceManager
+from .service_control import ServiceManager
 
-SCRIPT = Path(__file__).with_name("update.sh")
+# The repository's scripts/: an update is only offered for a git checkout.
+SCRIPT = Path(__file__).resolve().parents[4] / "scripts" / "self-update.sh"
 UPDATE_UNIT = "agentop-update"
 FETCH_TIMEOUT_SECONDS = 20
 CHECK_CACHE_SECONDS = 60

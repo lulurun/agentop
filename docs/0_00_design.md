@@ -97,12 +97,12 @@ Connecting runs these checks in order, and each failure has its own message:
 
 | Step | Failure shown to the user |
 |------|---------------------------|
-| 1. `GET /api/v2/health` | "Can't reach this service" with likely causes. A browser reports network, CORS, and mixed-content failures as the same error, so the app cannot tell them apart |
+| 1. `GET /api/v3/conn/health` | "Can't reach this service" with likely causes. A browser reports network, CORS, and mixed-content failures as the same error, so the app cannot tell them apart |
 | 2. Response is agentop | "This is not an agentop service" |
 | 3. Sign in with the service token, if the app has no live client token | "Enter the token", "Token rejected", or "Refused for now" |
-| 4. `GET /api/v2/service` with the token | "Signed out" |
+| 4. `GET /api/v3/conn/info` with the token | "Signed out" |
 
-**Versions.** The path is the compatibility promise: `/api/v2` only ever gains routes and fields, and an incompatible change gets a new path, `/api/v3`. So a client never refuses a v2 service over its version. `/service` returns `api_version`, the revision of `/api/v2`, which grows with each addition. When it is higher than the revision the app was built for, the header shows that the app is out of date: the web app offers a reload, which loads the newer app from the service. In the desktop app the message is that this computer's service is older than the one shown, and should be updated. A client newer than its service must cope with routes the service doesn't have yet, as the `/admin` fallback in [7.3](#73-update) does.
+**Versions.** The path is the compatibility promise: `/api/v3` only ever gains routes and fields, and an incompatible change gets a new path. So a client never refuses a service over its version. `/conn/info` returns `api_version`, the revision of the API, which grows with each addition. When it is higher than the revision the app was built for, the header shows that the app is out of date: the web app offers a reload, which loads the newer app from the service. In the desktop app the message is that this computer's service is older than the one shown, and should be updated. A client newer than its service must cope with routes the service doesn't have yet.
 
 **Switching.** The active view uses the selected connection's session snapshot. The app keeps the metadata stream of each connected service open across switches and runs the connection checks when the user first selects a saved service. Each connection remembers its selected session. Session identity is scoped to `(connection id, session id)`. The [frontend SDK](0_03_01_frontend-sdk.md#core-interface) reads the same snapshots as the UI.
 
@@ -148,32 +148,30 @@ A failed session stays listed until it is dismissed, even if its tmux session ha
 | `running` | Agent process alive | Terminal |
 | `exited` | Agent quit, its shell remains in tmux | Terminal, with a banner offering Resume or Close |
 | `failed` | Start did not succeed; `error` says why | Error message, plus the terminal if tmux exists, so the user sees `command not found` |
-| `ended` | tmux session gone | Removed from the list; appears in History |
+| `ended` | tmux session gone | Removed from the list; appears in Past sessions |
 
-Sessions agentop started are **managed**. Agents found running outside agentop (`managed: false`) are in `GET /sessions` and `agentop list`, but the app doesn't show them. Only managed sessions can be stopped or sent prompts. The plugin that starts a session can make it `readonly` (watched only, takes no prompts) or not `counted` (outside `max_active_sessions`), as a dialogue's agents are.
+Sessions agentop started are **managed**. Agents found running outside agentop (`managed: false`) are in `GET /api/v3/core/projects/{name}/sessions` and `agentop list`, but the app doesn't show them. Only managed sessions can be stopped or sent prompts. The plugin that starts a session can make it `readonly` (watched only, takes no prompts) or not `counted` (outside `max_active_sessions`), as a dialogue's agents are.
 
 ### 4.2 Start flow
 
 ```
-UI                        Service                       tmux
- │ POST /api/v2/sessions    │                             │
- │ {tool, cwd, name}        │ validate; record starting   │
- │◄── 202 {id, starting} ───┤                             │
- │ add row, show loading    │ background task:            │
- │                          │  new-session ───────────────►
- │◄ event step=launching ───┤  send launch command ───────►
- │◄ event step=waiting ─────┤  poll for agent process     │
- │◄ event step=confirming ──┤  post_start_hook            │
- │◄ event status=running ───┤                             │
- │ WS attach ───────────────► tmux attach ────────────────►
- │◄════ terminal bytes ═════╪═════════════════════════════╡
+UI                          Service                       tmux
+ │ POST /api/v3/core/         │                             │
+ │  projects/{p}/sessions     │ validate                    │
+ │ {tool, name, work_dir}     │  new-session ───────────────►
+ │                            │  send launch command ───────►
+ │                            │  poll for agent process     │
+ │                            │  post_start_hook            │
+ │◄── 201 {id, running} ──────┤                             │
+ │ WS attach ─────────────────► tmux attach ────────────────►
+ │◄════ terminal bytes ═══════╪═════════════════════════════╡
 ```
 
-- Validation errors (unknown tool, missing directory, bad name) return 4xx synchronously. Everything slower happens after the 202.
+- Validation errors (unknown tool, missing directory, bad name) answer 400 at once. The 201 comes once the agent runs; a start that fails answers 409 naming its tmux session, which stays `failed` with its terminal, so the user sees why.
 - `AgentCli` takes an optional `on_progress(step)` callback and keeps its synchronous contract, so `agentop start` and dialogues use the same code.
 - `post_start_hook` stops as soon as the agent is ready (its ready marker, the input prompt, is on screen), not only when it sees a trust prompt. A 10s timeout is the fallback. With real Claude Code, `POST` returns in about 40ms and the session is `running` at about 1.4s.
 - Start timeout: 30s without an agent process sets `failed`, or within a second or so when the shell reports the command is missing. The tmux session stays open for inspection until the user closes it.
-- Resume uses the same endpoint and flow: `POST /api/v2/sessions` with `{resume: {session_id}, tool, cwd, name}`.
+- Resume is `POST /api/v3/core/past_sessions/{id}/resume`, the same flow with the tool's resume command.
 - If the service restarts during a start, the record is marked `failed` on boot, unless reconciliation finds the agent alive.
 - Every Claude session runs with `--dangerously-skip-permissions`, and in the `default` project also with `--remote-control` ([0_06_security.md 3.1](0_06_security.md#31-what-the-service-allows)).
 
@@ -189,23 +187,23 @@ The core's `SessionTracker` (`core/tracker.py`) runs in the service and merges t
 
 A background tick (2s; a scan of a dozen sessions costs about 0.12s) reconciles the sources and publishes what changed as core events (`Sessions.on`): each row's `update` and `remove`, a `scan` of all rows, `start` and `stop` for sessions other processes start or end (core events stay in the process that emits them, so this is how the service hears them), and the monitor's `change` (idle). It also runs the status feed socket. `AgentCli` metadata (token usage, AI title) is refreshed on a slower 10s tick, passed in as the tracker's scan (`ops.get_sessions`), since the core can't use `AgentCli`.
 
-v3's `SessionStream` (`service/v3/common/stream.py`) listens to the tracker's `scan` and pushes each difference to the events socket's clients and, as `session.started`, `session.exited`, `session.closed` and `scan`, to plugins. It acts on no session: every action is an `/api/v3` route calling `ops` and the core, and idle closing is `ops.close_idle` on a one-minute timer. The terminal endpoint checks tmux directly and never trusts a cached list. v2's `SessionStore` (`service/store.py`) is a `SessionStream` with the actions `/api/v2` still takes from it, its starts running in the background as `starting` rows; `agentop serve` runs one, shared by both APIs.
+v3's `SessionStream` (`service/v3/common/stream.py`) listens to the tracker's `scan` and pushes each difference to the events socket's clients and, as `session.started`, `session.exited`, `session.closed` and `scan`, to plugins. It acts on no session: every action is an `/api/v3` route calling `ops` and the core, and idle closing is `ops.close_idle` on a one-minute timer. The terminal endpoint checks tmux directly and never trusts a cached list.
 
 ### 4.4 Session records
 
 One JSON file, `~/.agentop/state/sessions.json`, keyed by tmux session name, under one lock file, because the CLI and the service both write. Every record names its project. Fields beyond the basics: `work_dir`, `display_name`, `status`, `step`, `error`, `created_at`, `ended_at`, the agent's own session ID, and the plugin flags. Ended sessions are kept by count: the newest 100 for `default`, 50 for each other project. The details are in [0_03_architecture.md 4.2](0_03_architecture.md#42-session-records-corerecordspy).
 
-### 4.5 History
+### 4.5 Past sessions
 
-The app's History lists only what is worth reopening: sessions agentop started, used recently.
+The app's Past sessions lists only what is worth reopening: sessions agentop started, used recently.
 
 - **What is listed.** A past session is a managed one, not `readonly`, no longer live, whose tool still has its transcript, last written within `history_window` (`config.toml`, default `"30d"`). The tools' own files don't say who started a session, so agentop's registry marks a session as agentop's, with the tool's own session ID (`agent_session_id`):
   - Claude is started with an ID agentop picks (`--session-id <uuid>`), recorded at launch.
-  - Codex and Antigravity take no ID at launch. agentop records the agent's pid and start time; while it runs the store reads its ID from the tool, and if it ended unseen (the service was down), History finds it from the tool's own records, which outlive the process: Codex's `logs_2.sqlite`, and the Antigravity CLI log of that run.
+  - Codex and Antigravity take no ID at launch. agentop records the agent's pid and start time; while it runs the store reads its ID from the tool, and if it ended unseen (the service was down), the past-session listing finds it from the tool's own records, which outlive the process: Codex's `logs_2.sqlite`, and the Antigravity CLI log of that run.
   - A resume records the ID it resumes. The record keeps the latest ID the tool reports, so `/clear` is followed.
 - **Resuming keeps the name**: the session comes back under the same record and name. If a live session in the project has taken the name meanwhile, Resume asks for another.
-- **What a transcript holds** (`GET /history/{id}/stats`): the prompts and replies of the main conversation, tokens summed over every file the tool keeps for it, subagents included, and the files' size on disk, from the Memory archive when the tool has deleted them. Each tool's `AgentCli.token_usage` reads its own records.
-- **The active-session limit.** At most `max_active_sessions` (default 20) counted sessions agentop started are active at once, in every state until closed. The service refuses a start or resume past it (409), and the app disables Resume. A start from Sessions' start buffer first closes the `default` session idle longest ([4.7](#47-starting-from-a-prompt)).
+- **What a transcript holds** (`GET /api/v3/core/past_sessions/{id}`): the prompts and replies of the main conversation, tokens summed over every file the tool keeps for it, subagents included, and the files' size on disk, from the Memory archive when the tool has deleted them. Each tool's `AgentCli.token_usage` reads its own records.
+- **The active-session limit.** At most `max_active_sessions` (default 20) counted sessions agentop started are active at once, in every state until closed. `/conn/info` reports it as `max_active_sessions`; `/api/v3` starts don't apply it yet. A start from Sessions' start buffer first closes the `default` session idle longest ([4.7](#47-starting-from-a-prompt)).
 - `agentop past-session` (the CLI) and `/api/v3/core/past_sessions` list, show, resume and delete the same sessions, one project at a time and without the `history_window` limit: the record file keeps only the newest ended sessions anyway. Their resume takes a free variant of a taken name (`dev-2`) instead of asking ([0_09_api.md 4](0_09_api.md#4-projects-and-sessions-core)).
 
 How History looks in the app is in [0_10_ui.md](0_10_ui.md#sessions).
@@ -223,7 +221,7 @@ How History looks in the app is in [0_10_ui.md](0_10_ui.md#sessions).
 
 `agentop clear <session>` starts a fresh conversation in the same running agent ([0_08_cli.md 1.3b](0_08_cli.md#13b-clear)). Each tool's adapter holds its command, how it is submitted, and how an idle, empty input line looks; nothing is typed otherwise.
 
-**One queue.** `agentop send` goes through the service, `POST /api/v2/send` (it types the prompt itself only when no service answers), so it and the Input bar type in one process, where a lock per tmux session makes a prompt wait for the one before it and never land between another's paste and its Enter.
+**One queue.** `agentop send`, `POST /api/v3/core/sessions/{id}/send` and the Input bar type through the same lock per tmux session, so a prompt waits for the one before it and never lands between another's paste and its Enter.
 
 A prompt sent to a busy session is queued by the tool itself. Delivery only when the target is idle was considered and is on hold ([backlog](9_backlog.md#declined-or-on-hold)); a draft the user is typing is kept apart by the Input bar ([0_12_04_input.md](0_12_04_input.md)).
 
@@ -316,7 +314,7 @@ class ServiceManager(Protocol):
 
 ### 7.2 Who can do what
 
-Stop, restart, and update are admin actions on the service's own API: `POST /api/v2/admin/stop`, `/admin/restart`, and `/admin/update`. Every client calls them the same way, the web app, the desktop app, and the CLI, whether the service runs under systemd or not. The service knows which (7.1) and runs the right command on itself.
+Stop, restart, and update are admin actions on the service's own API: `POST /api/v3/ops/stop`, `/ops/restart`, and `/ops/update`. Every client calls them the same way, the web app, the desktop app, and the CLI, whether the service runs under systemd or not. The service knows which (7.1) and runs the right command on itself.
 
 A stopped service has no API to answer it, so no client can start a service through it. The desktop app is the one exception, for this computer's service only: it runs that service, so it shows Start. Otherwise, when a service is stopped or can't be reached, the main window shows a red dot and says how to start it on that machine: `agentop serve`, or the system service that runs it.
 
@@ -324,21 +322,21 @@ Stopping the service does not stop agents. The confirmation dialog says so and n
 
 ### 7.3 Update
 
-An install is a git checkout, the only install kind update supports. `GET /api/v2/service` reports `install_kind`; other kinds report update as unsupported.
+An install is a git checkout, the only install kind update supports. `GET /api/v3/conn/info` reports `install_kind`; other kinds report update as unsupported.
 
 Update must outlive the service it restarts, so it runs apart from it: in a transient unit under systemd (`systemd-run --user --unit=agentop-update --collect`), since stopping a unit can take its children with it, and otherwise as a detached process whose PID is kept in `update.pid`. The service passes it the command that restarts it: `systemctl --user restart` for a unit, or a signal for a service started by hand. That command waits until the old process stops answering, and if the process is gone because the new version failed to start, starts it again in the background with the same command line, logging to `serve.log`.
 
-`src/agentop/service/update.sh` follows `update_from` (`main` or `release`, [7.4](#74-releases-and-the-update-indicator)) and writes progress to `~/.agentop/state/update-status.json`:
+`scripts/self-update.sh` follows `update_from` (`main` or `release`, [7.4](#74-releases-and-the-update-indicator)) and writes progress to `~/.agentop/state/update-status.json`:
 
 1. Refuse if the tree is dirty, has commits not on the remote, or, following `main`, is not on `main`.
 2. Fetch, then fast-forward `main`, or check out the newest `vX.Y.Z` tag (never backwards: an install ahead of the newest tag waits for a newer one).
 3. `pip install -e .`, then build the web app, but only when `ui/` changed between the two commits, and `npm ci` only when its lockfile did.
-4. Restart the service, then poll `/api/v2/health` for 30s.
+4. Restart the service, then poll `/api/v3/conn/health` for 30s.
 5. On any failure: check out the recorded commit, reinstall, rebuild, restart, and record the failure.
 
-`GET /api/v2/admin/update` reports commits available and the status of the last run. Terminals drop briefly and reconnect automatically; agents are not interrupted.
+`GET /api/v3/ops/update` reports commits available and the status of the last run. Terminals drop briefly and reconnect automatically; agents are not interrupted.
 
-`/health`, `/service` and `/admin/update` stay compatible across versions, so that an older service can always be updated from a newer client. A service from before `/admin` has these actions under `/service/`, and the client falls back to them on a 404.
+`/conn/health`, `/conn/info` and `/ops/update` stay compatible across versions, so that an older service can always be updated from a newer client.
 
 ### 7.4 Releases and the update indicator
 
@@ -361,7 +359,7 @@ agentop has one release series: `v*` tags, such as `v2.1.0`, made by `scripts/re
 
 **Who finds an update.** The UI asks only the service that served the page: in the desktop app this computer's service, in a browser the one at the page's own address. Other connected services are never asked; each one's Status has its own Update.
 
-The service answers `GET /admin/version`: `current`, what it runs, and `latest`, what Update would bring, in the same form, so that equal means nothing to do. Following releases they are `X.Y.Z` (`current` from the checkout's `pyproject.toml`, `latest` the newest tag on the git remote); following `main` they are 10-character commits (`HEAD`, and `main` on the remote). `current` is read once, when the service starts; the remote is asked at most once an hour. The answer also carries `ui_build`, the entry script of the app the service serves now.
+`GET /api/v3/ops/update` carries `version`: `current`, what it runs, and `latest`, what Update would bring, in the same form, so that equal means nothing to do. Following releases they are `X.Y.Z` (`current` from the checkout's `pyproject.toml`, `latest` the newest tag on the git remote); following `main` they are 10-character commits (`HEAD`, and `main` on the remote). `current` is read once, when the service starts; the remote is asked at most once an hour. The answer also carries `ui_build`, the entry script of the app the service serves now.
 
 The UI keeps the first answer it gets as the page's own version, and asks again hourly and whenever the service restarts. Then, in this order:
 
@@ -383,79 +381,11 @@ Every command and option is in [0_08_cli.md](0_08_cli.md). The CLI is a peer of 
 
 ## 9 API
 
-`/api/v3`, the API new clients use, is in [0_09_api.md](0_09_api.md). The app still uses `/api/v2`, summed up here. All routes below are under `/api/v2`. Plugin routes are under `/api/v2/plugins/{id}/`, listed in each plugin's doc.
+The service's HTTP and WebSocket API is `/api/v3`, in [0_09_api.md](0_09_api.md): `/auth` (signing in, tickets, clients), `/conn` (health, the service's info), `/core` (projects, sessions, past sessions, and the two sockets), `/ops` (restart, stop, update), `/plugin` (the plugin list, and each plugin's own routes under `/plugin/{id}/`), and `/ui`, what only the app needs. An agent session uses the CLI, never the API.
 
-| Method | Path | Purpose |
-|--------|------|---------|
-| `GET` | `/health` | `{"status": "ok"}` and nothing else (no auth) |
-| `GET` | `/service` | Name, version, `api_version`, commit, uptime, PID, tmux version, manager, capabilities, `install_kind`, whether TLS is on, plugin count |
-| `POST` | `/admin/restart`, `/admin/stop` | Restart or stop this service ([7.2](#72-who-can-do-what)) |
-| `GET`, `POST` | `/admin/update` | Check and status; start an update |
-| `GET` | `/admin/version` | What the service runs and what Update would bring ([7.4](#74-releases-and-the-update-indicator)) |
-| `GET`, `POST` | `/auth/methods`, `/auth/clients` | Ways to sign in (no auth); sign a client in with the service token ([0_06_security.md 1](0_06_security.md#1-rules)) |
-| `POST` | `/auth/renew` | A new client token |
-| `GET`, `DELETE` | `/auth/clients`, `/auth/clients/{id}` | List signed-in clients; revoke one |
-| `POST` | `/tickets` | Issue a WebSocket ticket |
-| `GET` | `/tools` | Supported tools, and whether each is installed |
-| `GET` | `/fs/dirs?path=` | Directory listing for the working-directory picker |
-| `GET` | `/sessions` | List |
-| `POST` | `/sessions` | Create or resume; returns 202 |
-| `GET`, `PATCH` | `/sessions/{id}` | Detail; set `display_name`, `description` |
-| `POST` | `/sessions/{id}/stop` | Graceful stop, as `agentop stop` |
-| `DELETE` | `/sessions/{id}` | Kill tmux and remove an `exited` or `failed` session |
-| `GET` | `/sessions/{id}/files?path=` | One directory of the working tree |
-| `GET` | `/sessions/{id}/changes` | Git branch, dirty state, changed files |
-| `GET` | `/sessions/{id}/memory`, `/sessions/{id}/transcripts` | The agent tool's notes for the project; its transcript files |
-| `POST` | `/send` | Type a prompt into a session, as `agentop send` ([4.6](#46-sending-between-sessions)) |
-| `GET` | `/history` | Past sessions agentop started, used within `history_window`, and the active-session limit ([4.5](#45-history)) |
-| `GET` | `/history/{id}/stats`, `/history/{id}/conversation` | What a past session's transcript holds; its main conversation |
-| `POST`, `DELETE` | `/history/{id}/resume`, `/history/{id}` | Resume a past session (409 at the limit), or delete its transcript from its tool |
-| `GET` | `/projects`, `/projects/{name}` | Projects ([13](#13-projects)) |
-| `GET`, `PUT` | `/projects/{name}/layout` | The app's layout of a project, its `.project/layout.json` ([0_10_ui.md](0_10_ui.md#project-layouts)); `default` is Sessions' |
-| `POST` | `/projects/{name}/coordinator` | The project's Coordinator: running, or resumed or started now |
-| `GET`, `PATCH` | `/plugins`, `/plugins/{id}` | The plugin list; enable or disable one ([0_12_00_plugins.md](0_12_00_plugins.md#routes)) |
-| `WS` | `/ws/events?ticket=` | Change stream |
-| `WS` | `/ws/sessions/{id}/terminal?ticket=&cols=&rows=` | Terminal ([5.1](#51-pty-bridge)) |
+The working-directory picker uses `GET /ui/dirs` rather than a native dialog, because the path is on the service's machine, which may not be the machine showing the UI. It also keeps web and desktop identical.
 
-The working-directory picker uses `/fs/dirs` rather than a native dialog, because the path is on the service's machine, which may not be the machine showing the UI. It also keeps web and desktop identical.
-
-The events socket sends a full `snapshot` on connect, then `session.upserted`, `session.removed`, `service.updated`, `plugins`, and a plugin's own `plugin` events. Reconnecting simply yields a new snapshot, so the client needs no replay logic. Events of a type the app doesn't know are ignored.
-
-`/api/v3` serves the same two sockets, with the same frames and close codes, at `/core/events?ticket=` and `/core/sessions/{id}/terminal?ticket=&cols=&rows=`; their tickets come from `POST /api/v3/auth/ticket {purpose, session_id}`. Tickets and clients are the service's, so either version's ticket opens either version's socket, once.
-
-Session object:
-
-```jsonc
-{
-  "id": "fix-auth-a1b2c3",
-  "display_name": "fix-auth",
-  "description": "",
-  "tool": "claude",
-  "status": "running",            // starting | running | exited | failed
-  "step": null,                   // creating | launching | waiting | confirming
-  "error": null,
-  "managed": true,
-  "project": "default",           // null for an agent started elsewhere
-  "readonly": false,
-  "counted": true,
-  "attachable": true,
-  "cwd": "/home/me/project",
-  "created_at": 1794012345,
-  "pid": 12345,
-  "runtime_seconds": 300,
-  "memory_mb": 412.5,
-  "ai_title": "Fix auth token refresh",
-  "session_id": "…",
-  "token_usage": {
-    "input_tokens": 0,
-    "output_tokens": 0,
-    "cache_creation_input_tokens": 0,
-    "cache_read_input_tokens": 0
-  },
-  "bridge_url": null,
-  "tmux": { "session": "fix-auth-a1b2c3", "clients": 1 }
-}
-```
+The events socket sends a full `snapshot` on connect, then each change; reconnecting simply yields a new snapshot, so the client needs no replay logic. Events of a type the client doesn't know are ignored ([0_09_api.md 8.1](0_09_api.md#81-events-ws-coreeventstickettopics)).
 
 ## 10 UI
 
@@ -474,7 +404,7 @@ How to install, run and build it is in [1_setup.md](1_setup.md#desktop-app).
 
 The desktop app is a thin wrapper around this computer's service:
 
-1. **On open**, it checks whether a service answers `GET /api/v2/health` on the configured port (`config.toml`, default 9775).
+1. **On open**, it checks whether a service answers `GET /api/v3/conn/health` on the configured port (`config.toml`, default 9775).
    - If one does (a unit, or `agentop serve` by hand), it uses it and **leaves it running** when it closes.
    - Otherwise it starts its own copy, `~/.agentop-desktop/venv/bin/agentop serve --host 127.0.0.1 --port <port> --update-from release`, through the user's login shell (`$SHELL -ilc 'exec … serve …'`), because an app opened from the desktop gets a short `PATH` that may lack tmux and the agent tools. Without the copy, the start page runs first-run setup. `AGENTOP_BIN` overrides it and skips setup. Output goes to `~/.agentop/logs/desktop-serve.log`. It always binds loopback.
    - The app shows a start page, bundled in the app, until the service answers. If it doesn't start, the page says why and offers Try again and Run setup again.
@@ -505,7 +435,7 @@ How plugins work (manifest, loader, the `register(api)` API, CLI commands, enabl
 
 ### 12.1 Core and plugins
 
-**Where the line comes from.** The core is the owner's manual workflow from before agentop, automated. Back then they ran each agent CLI in a tmux window, Claude Code with `--remote-control` so the work could go on from a phone. `tmux ls` was the session list. Which session did which task was kept in their head. To hand work to another session, they copied the context and pasted it in. agentop's core does the same things: it starts agents in tmux (Claude with remote control in Sessions), lists them with names and summaries, attaches their terminals, resumes them from History, and delivers a prompt from one session to another (`agentop send`). Because that workflow is how the owner works, the core must always work: with no plugins, or with any plugin broken.
+**Where the line comes from.** The core is the owner's manual workflow from before agentop, automated. Back then they ran each agent CLI in a tmux window, Claude Code with `--remote-control` so the work could go on from a phone. `tmux ls` was the session list. Which session did which task was kept in their head. To hand work to another session, they copied the context and pasted it in. agentop's core does the same things: it starts agents in tmux (Claude with remote control in Sessions), lists them with names and summaries, attaches their terminals, resumes them from Past sessions, and delivers a prompt from one session to another (`agentop send`). Because that workflow is how the owner works, the core must always work: with no plugins, or with any plugin broken.
 
 Plugins are the features built on top that save effort beyond what the manual workflow did: having a Coordinator run a project, dialogues between agents, waiting-for-input marks, a searchable memory. None of them is needed to work the old way.
 

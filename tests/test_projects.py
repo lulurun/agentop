@@ -7,7 +7,7 @@ import pytest
 from agentop import coordinator, ops, projects
 from agentop.core import records as registry
 from agentop.coordinator_skill import PATH as COORDINATOR_SKILL_SOURCE
-from agentop.core.tmux import CapturePane, Session
+from agentop.core.tmux import CapturePane
 from tests.test_service_live import run_service
 
 
@@ -152,45 +152,15 @@ def test_a_session_outside_the_folder_is_told_about_its_project(fake_agents, qui
     assert registry.load()["sessions"][name]["project"] == "alpha"
 
 
-def test_the_coordinator_starts_once_with_its_welcome_and_is_resumed_after(fake_agents, quick_boot):
-    # Not the projects plugin's: its skill makes the welcome too long to wait for here.
-    projects.create("alpha", "someplugin")
-    with run_service() as service:
-        assert service.http.post("/projects/default/coordinator").status_code == 400
-        first = service.http.post("/projects/alpha/coordinator")
-        assert first.status_code == 202, first.text
-        row = first.json()
-        assert (row["display_name"], row["project"]) == ("Coordinator", "alpha")
-        assert row["cwd"] == str(projects.folder("alpha"))
-        service.wait_for(row["id"], "running")
-        wait_for_screen(row["id"], "got: You have just been started as a Coordinator")
-        assert (projects.folder("alpha") / "AGENTS.md").is_file()
-        # Already running: the same one.
-        assert service.http.post("/projects/alpha/coordinator").json()["id"] == row["id"]
-        assert service.http.post("/projects/nope/coordinator").status_code == 404
-
-        registry.upsert_session(row["id"], {"agent_session_id": "COORD-1"})
-        assert service.http.post(f"/sessions/{row['id']}/stop").status_code == 200
-        assert not Session.has(row["id"])
-        deadline = time.monotonic() + 5
-        while service.http.get(f"/sessions/{row['id']}").status_code == 200:
-            assert time.monotonic() < deadline
-            time.sleep(0.1)
-
-        again = service.http.post("/projects/alpha/coordinator").json()
-        assert again["id"] != row["id"] and again["display_name"] == "Coordinator"
-        assert registry.load()["sessions"][again["id"]]["agent_session_id"] == "COORD-1"
-
-
 def test_the_projects_plugin_makes_closes_and_loads_again_its_own(fake_agents, quick_boot):
     with run_service() as service:
-        base = "/plugins/projects/projects"
+        base = "/plugin/projects/projects"
         assert service.http.post(base, json={"name": "Bad Name"}).status_code == 400
         made = service.http.post(base, json={"name": "alpha"})
         assert made.status_code == 201, made.text
         assert [p["name"] for p in service.http.get(base).json()] == ["alpha"]
         coordinator_row = next(
-            r for r in service.http.get("/sessions").json() if r["project"] == "alpha" and r["display_name"] == "Coordinator"
+            r for r in service.http.get("/core/projects/alpha/sessions").json() if r["display_name"] == "Coordinator"
         )
         service.wait_for(coordinator_row["id"], "running")
         wait_for_screen(coordinator_row["id"], "Your job is pursuit")
@@ -204,18 +174,14 @@ def test_the_projects_plugin_makes_closes_and_loads_again_its_own(fake_agents, q
         assert service.http.post(f"{base}/alpha/coordinator").json()["id"] == coordinator_row["id"]
 
         registry.upsert_session(coordinator_row["id"], {"agent_session_id": "ALPHA-COORD-1"})
-        assert service.http.post(f"/sessions/{coordinator_row['id']}/stop").status_code == 200
-        deadline = time.monotonic() + 5
-        while service.http.get(f"/sessions/{coordinator_row['id']}").status_code == 200:
-            assert time.monotonic() < deadline
-            time.sleep(0.1)
-        for route in (f"{base}/alpha/coordinator", "/projects/alpha/coordinator"):
-            refused = service.http.post(route)
-            assert refused.status_code == 409, refused.text
+        assert service.http.post(f"/core/sessions/{coordinator_row['id']}/stop").status_code == 200
+        service.wait_gone(coordinator_row["id"], timeout=5)
+        refused = service.http.post(f"{base}/alpha/coordinator")
+        assert refused.status_code == 409, refused.text
         for _ in range(3):
             assert service.http.get(base).json()[0]["name"] == "alpha"
-            assert service.http.get("/projects/alpha").status_code == 200
-            assert not any(r["project"] == "alpha" for r in service.http.get("/sessions").json())
+            assert service.http.get("/core/projects/alpha").status_code == 200
+            assert service.http.get("/core/projects/alpha/sessions").json() == []
         assert service.http.post(f"{base}/alpha/close").status_code in (404, 405)
         assert service.http.post(f"{base}/default/close").status_code in (404, 405)
         assert service.http.post(f"{base}/nope/coordinator").status_code == 404
@@ -225,13 +191,12 @@ def test_the_projects_plugin_makes_closes_and_loads_again_its_own(fake_agents, q
     # Service startup and its scans preserve a project without a Coordinator.
     with run_service() as service:
         assert service.http.get(base).json()[0]["name"] == "alpha"
-        assert not any(r["project"] == "alpha" for r in service.http.get("/sessions").json())
-        assert service.http.post("/projects/alpha/coordinator").status_code == 409
+        assert service.http.get("/core/projects/alpha/sessions").json() == []
+        assert service.http.post(f"{base}/alpha/coordinator").status_code == 409
 
         # A closed project's kept folder, created again, is loaded as it is and its Coordinator resumes.
         (projects.folder("alpha") / "track/1/CLOSED.md").write_text("# Closed\n\n- 2026-11-25 10:00 closed by `Coordinator` of alpha\n")
         projects.close("alpha")
-        assert service.http.post("/projects/alpha/coordinator").status_code == 404
         assert service.http.get(base).json() == []
         closed = service.http.get(f"{base}/closed").json()
         assert [p["name"] for p in closed] == ["alpha"]
@@ -240,8 +205,8 @@ def test_the_projects_plugin_makes_closes_and_loads_again_its_own(fake_agents, q
         assert again.status_code == 201, again.text
         assert service.http.get(f"{base}/closed").json() == []
         assert service.http.post(f"{base}/alpha/reopen").status_code == 404
-        row = next(r for r in service.http.get("/sessions").json()
-                   if r["project"] == "alpha" and r["display_name"] == "Coordinator" and r["id"] != coordinator_row["id"])
+        row = next(r for r in service.http.get("/core/projects/alpha/sessions").json()
+                   if r["display_name"] == "Coordinator" and r["id"] != coordinator_row["id"])
         service.wait_for(row["id"], "running")
         wait_for_screen(row["id"], "You are resuming this project's Coordinator session")
         assert registry.load()["sessions"][row["id"]]["agent_session_id"] == "ALPHA-COORD-1"
@@ -251,52 +216,44 @@ def test_the_projects_plugin_makes_closes_and_loads_again_its_own(fake_agents, q
 
 @pytest.mark.parametrize("status", [None, "exited", "failed"])
 def test_stale_coordinator_requests_cannot_start_or_resume_projects(tmp_path, monkeypatch, status):
-    import asyncio
-
-    from agentop.service.store import SessionStore, StoreError
+    from agentop import ops
+    from agentop.ops import OpsError
 
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
     found = projects.create("alpha", "projects")
-    store = SessionStore()
-    if status:
-        store._sessions["coord-1"] = {"id": "coord-1", "project": "alpha", "display_name": "Coordinator", "status": status}
+    rows = [{"id": "coord-1", "project": "alpha", "display_name": "Coordinator", "status": status}] if status else []
 
     def unexpected(*args, **kwargs):
         pytest.fail("a stale request must not write instructions, close, create or resume")
 
     monkeypatch.setattr(coordinator, "write_instructions", unexpected)
-    monkeypatch.setattr(store, "create", unexpected)
-    monkeypatch.setattr(store, "close", unexpected)
+    monkeypatch.setattr(ops, "start", unexpected)
+    monkeypatch.setattr(ops, "resume_session", unexpected)
+    for _ in range(2):
+        with pytest.raises(OpsError):
+            ops.ensure_coordinator("alpha", ["codex"], rows)
 
-    async def check():
-        for _ in range(2):
-            with pytest.raises(StoreError) as refused:
-                await store.ensure_coordinator("alpha", ["codex"])
-            assert refused.value.status == 409
-        # The project closes while a request is reading its metadata.
-        def closing(name):
-            (projects.meta_dir(name) / "project.json").unlink()
-            return found
+    # The project closes while a request is reading its metadata.
+    def closing(name):
+        (projects.meta_dir(name) / "project.json").unlink()
+        return found
 
-        monkeypatch.setattr(projects, "get", closing)
-        with pytest.raises(StoreError) as refused:
-            await store.ensure_coordinator("alpha", ["codex"])
-        assert refused.value.status == 409
-
-    asyncio.run(check())
+    monkeypatch.setattr(projects, "get", closing)
+    with pytest.raises(OpsError):
+        ops.ensure_coordinator("alpha", ["codex"], rows)
     assert not (projects.folder("alpha") / "AGENTS.md").exists()
 
 
 def test_a_chosen_coordinator_tool_is_checked_first_then_started(fake_agents, quick_boot):
     with run_service() as service:
-        base = "/plugins/projects/projects"
+        base = "/plugin/projects/projects"
         for tool in ("brokenagent", "nope", ""):
             refused = service.http.post(base, json={"name": "beta", "tool": tool})
             assert refused.status_code == 400, refused.text
         assert projects.get("beta") is None and not projects.folder("beta").exists()
 
         def coordinator_of(name):
-            return next(r for r in service.http.get("/sessions").json() if r["project"] == name and r["display_name"] == "Coordinator")
+            return next(r for r in service.stream.list() if r["project"] == name and r["display_name"] == "Coordinator")
 
         # Picked by default, fakeagent would start; the chosen tool wins.
         assert service.http.post(base, json={"name": "beta", "tool": "slowagent"}).status_code == 201
@@ -315,40 +272,31 @@ def test_a_chosen_coordinator_tool_is_checked_first_then_started(fake_agents, qu
 
 
 def test_a_kept_project_resumes_its_coordinator_only_with_the_same_tool(tmp_path, monkeypatch):
-    import asyncio
+    from types import SimpleNamespace
 
-    from agentop.service.store import SessionStore, StoreError
+    from agentop import ops
+    from agentop.ops import OpsError
 
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
     projects.create("alpha", "projects")
     registry.upsert_session("old-coord", {
         "project": "alpha", "display_name": "Coordinator", "tool": "codex", "agent_session_id": "OLD-1", "created_at": 1,
     })
-    store = SessionStore()
     started = []
-
-    async def create(tool, cwd, name=None, resume_id=None, **kwargs):
-        started.append((tool, resume_id))
-        return {"tool": tool}
-
-    monkeypatch.setattr(store, "create", create)
+    monkeypatch.setattr(ops, "resume_session", lambda tool, resume_id, *a, **k: started.append((tool, resume_id)) or SimpleNamespace(name=tool))
+    monkeypatch.setattr(ops, "start", lambda tool, *a, **k: started.append((tool, None)) or SimpleNamespace(name=tool))
+    monkeypatch.setattr(ops, "first_prompt", lambda *a, **k: None)
     monkeypatch.setattr(coordinator, "write_instructions", lambda found: None)
 
-    async def check():
-        await store.ensure_coordinator("alpha", ["codex", "claude"], creating=True)
-        await store.ensure_coordinator("alpha", ["codex", "claude"], creating=True, tool="codex")
-        await store.ensure_coordinator("alpha", ["codex", "claude"], creating=True, tool="claude")
-        with pytest.raises(StoreError) as refused:
-            await store.ensure_coordinator("alpha", ["codex"], creating=True, tool="claude")
-        assert refused.value.status == 400
-        store._sessions["coord-1"] = {"id": "coord-1", "project": "alpha", "display_name": "Coordinator",
-                                      "status": "running", "tool": "codex"}
-        with pytest.raises(StoreError) as refused:
-            await store.ensure_coordinator("alpha", ["codex", "claude"], creating=True, tool="claude")
-        assert refused.value.status == 409
-        assert (await store.ensure_coordinator("alpha", ["codex", "claude"], creating=True, tool="codex"))["id"] == "coord-1"
-
-    asyncio.run(check())
+    ops.ensure_coordinator("alpha", ["codex", "claude"], [], creating=True)
+    ops.ensure_coordinator("alpha", ["codex", "claude"], [], creating=True, tool="codex")
+    ops.ensure_coordinator("alpha", ["codex", "claude"], [], creating=True, tool="claude")
+    with pytest.raises(OpsError, match="not an installed"):
+        ops.ensure_coordinator("alpha", ["codex"], [], creating=True, tool="claude")
+    running = [{"id": "coord-1", "project": "alpha", "display_name": "Coordinator", "status": "running", "tool": "codex"}]
+    with pytest.raises(OpsError, match="still running with codex"):
+        ops.ensure_coordinator("alpha", ["codex", "claude"], running, creating=True, tool="claude")
+    assert ops.ensure_coordinator("alpha", ["codex", "claude"], running, creating=True, tool="codex") == "coord-1"
     assert started == [("codex", "OLD-1"), ("codex", "OLD-1"), ("claude", None)]
 
 

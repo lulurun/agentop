@@ -6,24 +6,24 @@ import pytest
 from fastapi.testclient import TestClient
 
 from agentop.core import Projects
-from agentop.service.app import create_app
+from agentop.api import create_app
 from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.plugins import PluginHost
 from tests.conftest import signed_in
-from tests.test_plugins import AUTH, TOKEN, QuietStore
+from tests.test_plugins import AUTH, TOKEN, QuietStream
 from tests.test_projects import wait_for_screen
 from tests.test_track import ag
 
 
 @pytest.fixture
 def api(tmp_path, fake_agents):
-    store = QuietStore()
+    store = QuietStream()
     host = PluginHost(store, roots=[], data_dir=tmp_path / "plugin-data")
     app = create_app(Config(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
     with TestClient(app) as client:
-        def call(method, path, *, v3=False, raw=False, **kw):
-            """A /core route, or with `raw` a path from the service's root."""
-            return client.request(method, path if raw else f"/api/{'v3' if v3 else 'v2'}/core{path}", headers=AUTH, **kw)
+        def call(method, path, *, raw=False, **kw):
+            """A /api/v3/core route, or with `raw` a path from the service's root."""
+            return client.request(method, path if raw else f"/api/v3/core{path}", headers=AUTH, **kw)
 
         yield call
 
@@ -102,14 +102,14 @@ def test_a_running_session_is_renamed_in_its_project_the_same_way(api, capsys, t
     cli(capsys, "project", "create", "alpha")
     first = cli(capsys, "start", "dev", "--tool", "fakeagent", "--project", "alpha", "--cwd", str(tmp_path))
     cli(capsys, "start", "ops", "--tool", "fakeagent", "--project", "alpha", "--cwd", str(tmp_path))
-    renamed = api("POST", "/sessions/dev/rename", v3=True, params={"project": "alpha"}, json={"name": "web"})
+    renamed = api("POST", "/sessions/dev/rename", params={"project": "alpha"}, json={"name": "web"})
     assert renamed.status_code == 200, renamed.text
     assert (renamed.json()["id"], renamed.json()["display_name"], renamed.json()["tmux"]) == (first["id"], "web", first["tmux"])
-    assert api("GET", "/sessions/web", v3=True, params={"project": "alpha"}).json()["id"] == first["id"]
-    assert api("POST", "/sessions/web/rename", v3=True, params={"project": "alpha"}, json={"name": "OPS"}).status_code == 400
-    assert api("POST", "/sessions/web/rename", v3=True, params={"project": "alpha"}, json={"name": "no spaces"}).status_code == 400
+    assert api("GET", "/sessions/web", params={"project": "alpha"}).json()["id"] == first["id"]
+    assert api("POST", "/sessions/web/rename", params={"project": "alpha"}, json={"name": "OPS"}).status_code == 400
+    assert api("POST", "/sessions/web/rename", params={"project": "alpha"}, json={"name": "no spaces"}).status_code == 400
     assert cli(capsys, "rename", "web", "back", "--project", "alpha")["display_name"] == "back"
-    assert api("POST", "/sessions/nobody/rename", v3=True, params={"project": "alpha"}, json={"name": "x"}).status_code == 404
+    assert api("POST", "/sessions/nobody/rename", params={"project": "alpha"}, json={"name": "x"}).status_code == 404
 
 
 def test_past_sessions_are_listed_shown_resumed_and_deleted_the_same_way(api, capsys, tmp_path, fake_agents, monkeypatch):
@@ -126,34 +126,34 @@ def test_past_sessions_are_listed_shown_resumed_and_deleted_the_same_way(api, ca
         records.upsert_session(started["id"], {"agent_session_id": conversation, "human_input": "locked" if name == "dev" else None})
         cli(capsys, "stop", name, "--project", "alpha")
 
-    listed = api("GET", "/projects/alpha/past_sessions", v3=True).json()
+    listed = api("GET", "/projects/alpha/past_sessions").json()
     assert cli(capsys, "past-session", "list", "--project", "alpha") == listed
     assert {p["display_name"] for p in listed} == {"dev", "ops"}
-    assert api("GET", "/projects/default/past_sessions", v3=True).json() == []
-    shown = api("GET", "/past_sessions/dev", v3=True, params={"project": "alpha"}).json()
+    assert api("GET", "/projects/default/past_sessions").json() == []
+    shown = api("GET", "/past_sessions/dev", params={"project": "alpha"}).json()
     assert shown["conversation_id"] == "conv-1" and shown["stats"] == {"prompts": 2}
     assert cli(capsys, "past-session", "show", "alpha/dev") == shown
-    assert api("GET", "/past_sessions/nobody", v3=True, params={"project": "alpha"}).status_code == 404
+    assert api("GET", "/past_sessions/nobody", params={"project": "alpha"}).status_code == 404
     from agentop.core.conversation import Message
 
     said = [Message("r", "user", f"m{i}", float(i)) for i in range(3)]
     monkeypatch.setattr(transcripts, "read_conversation", lambda tool, conversation: said)
-    talk = api("GET", "/past_sessions/dev/conversation", v3=True, params={"project": "alpha", "last": 2}).json()
+    talk = api("GET", "/past_sessions/dev/conversation", params={"project": "alpha", "last": 2}).json()
     assert talk == {"id": shown["id"], "total": 3, "messages": [{"role": "user", "text": "m1", "at": 1.0}, {"role": "user", "text": "m2", "at": 2.0}]}
     assert cli(capsys, "past-session", "conversation", "dev", "--project", "alpha", "--last", "2") == talk
 
     # A running session already has its name: the resume takes a free one.
     cli(capsys, "start", "dev", "--tool", "fakeagent", "--project", "alpha", "--cwd", str(tmp_path))
-    resumed = api("POST", "/past_sessions/dev/resume", v3=True, params={"project": "alpha"}, json={})
+    resumed = api("POST", "/past_sessions/dev/resume", params={"project": "alpha"}, json={})
     assert resumed.status_code == 201, resumed.text
     assert (resumed.json()["display_name"], resumed.json()["conversation_id"]) == ("dev-2", "conv-1")
     assert records.load()["sessions"][resumed.json()["id"]]["human_input"] == "locked"
-    assert api("POST", "/past_sessions/ops/resume", v3=True, params={"project": "alpha"}, json={"name": "dev"}).status_code == 400
-    assert [p["display_name"] for p in api("GET", "/projects/alpha/past_sessions", v3=True).json()] == ["ops"]
+    assert api("POST", "/past_sessions/ops/resume", params={"project": "alpha"}, json={"name": "dev"}).status_code == 400
+    assert [p["display_name"] for p in api("GET", "/projects/alpha/past_sessions").json()] == ["ops"]
 
     gone = cli(capsys, "past-session", "delete", "ops", "--project", "alpha")
     assert (gone["display_name"], gone["conversation_id"]) == ("ops", "conv-2") and deleted == ["conv-2"]
-    assert api("GET", "/projects/alpha/past_sessions", v3=True).json() == []
+    assert api("GET", "/projects/alpha/past_sessions").json() == []
 
 
 def test_the_app_sets_a_description_and_takes_an_ended_session_off_the_list(api, capsys, tmp_path):

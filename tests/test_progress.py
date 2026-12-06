@@ -12,12 +12,12 @@ from fastapi.testclient import TestClient
 
 from agentop import projects
 from agentop.plugins.projects import progress, pursuit, track
-from agentop.service.app import create_app
+from agentop.api import create_app
 from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.plugins import PluginHost
 from tests import test_track
 from tests.conftest import signed_in
-from tests.test_plugins import QuietStore
+from tests.test_plugins import QuietStream
 from tests.test_track import ag, folder, report, setup_plan, start
 
 alpha, sessions, no_service = test_track.alpha, test_track.sessions, test_track.no_service
@@ -223,7 +223,7 @@ def test_files_outside_the_project_are_not_read(alpha, capsys, tmp_path):
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
-    store = QuietStore()
+    store = QuietStream()
     host = PluginHost(store, roots=[PLUGINS], data_dir=tmp_path / "plugin-data")
     app = create_app(Config(), Identity("service-token", "iid", "test"), store, host, clients=signed_in("test-token"))
     with TestClient(app) as test_client:
@@ -234,7 +234,7 @@ def test_the_route_is_authenticated_and_scoped_to_the_plugins_projects(client):
     found = projects.create("alpha", "projects")
     track.write_first(found["name"])
     projects.create("theirs", "someplugin")
-    base = "/api/v2/plugins/projects/projects"
+    base = "/api/v3/plugin/projects/projects"
     assert client.get(f"{base}/alpha/progress").status_code == 401
     ok = client.get(f"{base}/alpha/progress", headers=AUTH)
     assert ok.status_code == 200, ok.text

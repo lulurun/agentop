@@ -70,7 +70,6 @@ def merge_sessions(
     scan: list[dict],
     tmux_sessions: dict[str, int],
     records: dict[str, dict],
-    starting: dict[str, dict],
     meta: dict[str, dict],
     now: float,
 ) -> dict[str, dict]:
@@ -113,11 +112,6 @@ def merge_sessions(
 
     for session_id, row in rows.items():
         row.update(meta.get(session_id, {}))
-
-    for session_id, record in starting.items():
-        row = rows.get(session_id) or _base_row(session_id, record, tmux_sessions)
-        row.update(status="starting", step=record.get("step"), error=None)
-        rows[session_id] = row
 
     return rows
 
@@ -182,8 +176,6 @@ class SessionTracker:
         self.last_scan: list[dict] = []
         self.last_updated = 0.0
         self._rows: dict[str, dict] = {}
-        # Starts this process runs in the background itself; merged in as `starting` rows.
-        self._starting: dict[str, dict] = {}
         self._meta: dict[str, dict] = {}
         # Held for a whole refresh, so a finished start can never be overwritten
         # by a merge of data collected before it finished.
@@ -227,7 +219,7 @@ class SessionTracker:
     async def _reconcile_interrupted_starts(self) -> None:
         """A start cannot survive a restart: its record says `starting`, with nothing running it."""
         records = (await asyncio.to_thread(registry.load))["sessions"]
-        interrupted = [k for k, v in records.items() if v.get("status") == "starting" and k not in self._starting]
+        interrupted = [k for k, v in records.items() if v.get("status") == "starting"]
         for session_id in interrupted:
             if self._rows.get(session_id, {}).get("pid"):
                 fields = {"status": "running", "step": None}
@@ -245,27 +237,6 @@ class SessionTracker:
                 await self.refresh(with_meta=self._ticks % META_EVERY_TICKS == 0)
             except Exception:
                 LOG.exception("Session refresh failed")
-
-    # ------------------------------------------------------------------ starts run here
-
-    def begin_start(self, session_id: str, record: dict) -> None:
-        """Show a start this process is running as a `starting` row from the next refresh on."""
-        self._starting[session_id] = record
-
-    def set_step(self, session_id: str, step: str) -> dict | None:
-        """Note a running start's step; answers its row, now showing it, or None."""
-        record, row = self._starting.get(session_id), self._rows.get(session_id)
-        if record is None or row is None:
-            return None
-        record["step"] = row["step"] = step
-        events.emit("update", session_id, row=copy.deepcopy(row))
-        return copy.deepcopy(row)
-
-    def end_start(self, session_id: str) -> None:
-        self._starting.pop(session_id, None)
-
-    def starting_project(self, session_id: str) -> str | None:
-        return (self._starting.get(session_id) or {}).get("project")
 
     # ------------------------------------------------------------------ reading
 
@@ -298,7 +269,7 @@ class SessionTracker:
         self.last_scan = scan
         self.last_updated = time.time()
 
-        rows = merge_sessions(scan, tmux_sessions, records, self._starting, self._meta, time.time())
+        rows = merge_sessions(scan, tmux_sessions, records, self._meta, time.time())
         self._meta = {k: v for k, v in self._meta.items() if k in rows}
         if with_meta:
             for name, fields in agent_fields(rows, records).items():

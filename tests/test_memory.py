@@ -13,10 +13,10 @@ from agentop.agentclis.antigravity import AntigravityAgentCli
 from agentop.agentclis.claude import ClaudeAgentCli
 from agentop.agentclis.codex import CodexAgentCli
 from agentop.plugins.memory.archive import Archive, Source
-from agentop.service.app import create_app
+from agentop.api import create_app
 from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.plugins import DEFAULT_ROOT, PluginHost
-from tests.test_plugins import AUTH, TOKEN, QuietStore
+from tests.test_plugins import AUTH, TOKEN, QuietStream
 from tests.conftest import signed_in
 
 
@@ -137,7 +137,7 @@ def client(tmp_path, home, monkeypatch):
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path / "state"))
     # The plugin loads its own copy of the module, so the sources are moved through HOME.
     monkeypatch.setenv("HOME", str(home))
-    store = QuietStore()
+    store = QuietStream()
     host = PluginHost(store, roots=[root], data_dir=tmp_path / "flags")
     app = create_app(Config(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
     with TestClient(app) as test_client:
@@ -147,7 +147,7 @@ def client(tmp_path, home, monkeypatch):
 def test_the_plugin_sweeps_at_start_and_on_request(client, tmp_path, home):
     deadline = time.time() + 5
     while time.time() < deadline:
-        status = client.get("/api/v2/plugins/memory/status", headers=AUTH).json()
+        status = client.get("/api/v3/plugin/memory/status", headers=AUTH).json()
         if status["last_sweep"]:
             break
         time.sleep(0.05)
@@ -155,7 +155,7 @@ def test_the_plugin_sweeps_at_start_and_on_request(client, tmp_path, home):
     assert status["folder"] == str(tmp_path / "flags" / "plugins" / "memory" / "archive")
 
     (home / ".codex" / "sessions" / "2026" / "rollout-2.jsonl").write_text("{}\n")
-    status = client.post("/api/v2/plugins/memory/sweep", headers=AUTH).json()
+    status = client.post("/api/v3/plugin/memory/sweep", headers=AUTH).json()
     assert status["files"] == 4
     assert status["last_sweep"]["copied"] == 1
 
@@ -165,7 +165,7 @@ def test_the_plugin_offers_its_archive_while_it_is_on(client, tmp_path):
 
     folder = tmp_path / "flags" / "plugins" / "memory" / "archive"
     assert transcripts.archive_roots() == [folder]
-    assert client.patch("/api/v2/plugins/memory", json={"enabled": False}, headers=AUTH).status_code == 200
+    assert client.post("/api/v3/plugin/memory/disable", headers=AUTH).status_code == 200
     assert transcripts.archive_roots() == []
 
 
@@ -173,10 +173,10 @@ def test_the_plugin_searches_what_it_has_recorded(client, home):
     log = home / ".claude" / "projects" / "-proj" / "s1.jsonl"
     record = {"type": "user", "uuid": "u9", "sessionId": "s1", "message": {"role": "user", "content": "the atama link"}}
     log.write_text(json.dumps(record) + "\n")
-    client.post("/api/v2/plugins/memory/sweep", headers=AUTH)
-    hits = client.get("/api/v2/plugins/memory/search", params={"q": "atama"}, headers=AUTH).json()
+    client.post("/api/v3/plugin/memory/sweep", headers=AUTH)
+    hits = client.get("/api/v3/plugin/memory/search", params={"q": "atama"}, headers=AUTH).json()
     assert [h["snippet"] for h in hits] == ["the atama link"]
-    messages = client.get("/api/v2/plugins/memory/conversation", params={"session": "s1"}, headers=AUTH).json()
+    messages = client.get("/api/v3/plugin/memory/conversation", params={"session": "s1"}, headers=AUTH).json()
     assert [m["text"] for m in messages] == ["the atama link"]
 
 

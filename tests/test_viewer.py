@@ -12,10 +12,10 @@ from agentop import agentclis
 from agentop.agentclis.base import AgentCli
 from agentop import files
 from agentop.core import transcripts
-from agentop.service.app import create_app
+from agentop.api import create_app
 from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.plugins import DEFAULT_ROOT, PluginHost
-from tests.test_plugins import AUTH, TOKEN, QuietStore
+from tests.test_plugins import AUTH, TOKEN, QuietStream
 from tests.conftest import signed_in
 
 
@@ -135,12 +135,13 @@ def test_changes_report_where_the_directory_sits_in_the_repository(tmp_path):
 def client(tmp_path, agent):
     root = tmp_path / "plugins"
     shutil.copytree(DEFAULT_ROOT / "viewer", root / "viewer")
+    shutil.copytree(DEFAULT_ROOT / "files", root / "files")
     work = tmp_path / "work"
     (work / "src").mkdir(parents=True)
     (work / "src" / "a.py").write_text("print(1)\n")
     (work / "blob.bin").write_bytes(b"\0\1\2")
     (tmp_path / "outside.txt").write_text("no")
-    store = QuietStore()
+    store = QuietStream()
     host = PluginHost(store, roots=[root], data_dir=tmp_path / "home")
     app = create_app(Config(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
     with TestClient(app) as test_client:
@@ -160,12 +161,12 @@ def client(tmp_path, agent):
 
 def read(client, **params):
     return client.get(
-        "/api/v2/plugins/viewer/file", params={"session": "one", **params}, headers=AUTH
+        "/api/v3/plugin/viewer/file", params={"session": "one", **params}, headers=AUTH
     )
 
 
 def test_core_lists_a_sessions_transcripts(client):
-    response = client.get("/api/v2/sessions/one/transcripts", headers=AUTH)
+    response = client.get("/api/v3/plugin/viewer/transcripts", params={"session": "one"}, headers=AUTH)
     assert response.status_code == 200
     assert [f["path"] for f in response.json()["files"]] == [
         "s1.jsonl",
@@ -211,7 +212,7 @@ def test_a_changed_file_reads_as_a_diff(client):
     for args in (["init"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@x", "commit", "-m", "x"]):
         subprocess.run(["git", "-C", str(work), *args], check=True, capture_output=True)
     (work / "src" / "a.py").write_text("print(2)\n")
-    diff = lambda path: client.get("/api/v2/plugins/viewer/diff", params={"session": "one", "path": path}, headers=AUTH)
+    diff = lambda path: client.get("/api/v3/plugin/viewer/diff", params={"session": "one", "path": path}, headers=AUTH)
     body = diff("src/a.py").json()
     assert "-print(1)\n+print(2)\n" in body["text"]
     assert body["absolute"] == str(work / "src" / "a.py")
@@ -223,7 +224,7 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 16
 
 
 def image(client, **params):
-    return client.get("/api/v2/plugins/viewer/image", params={"session": "one", **params}, headers=AUTH)
+    return client.get("/api/v3/plugin/viewer/image", params={"session": "one", **params}, headers=AUTH)
 
 
 def test_an_image_comes_as_data(client):
@@ -317,7 +318,8 @@ def claude_client(tmp_path, monkeypatch):
     monkeypatch.setattr(agentclis, "AGENTS", [claude if a.name == "claude" else a for a in agentclis.AGENTS])
     root = tmp_path / "plugins"
     shutil.copytree(DEFAULT_ROOT / "viewer", root / "viewer")
-    store = QuietStore()
+    shutil.copytree(DEFAULT_ROOT / "files", root / "files")
+    store = QuietStream()
     host = PluginHost(store, roots=[root], data_dir=tmp_path / "home")
     app = create_app(Config(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
     with TestClient(app) as test_client:
@@ -337,13 +339,13 @@ def claude_client(tmp_path, monkeypatch):
 
 def test_a_transcript_reads_as_a_conversation(claude_client):
     file = claude_client.get(
-        "/api/v2/plugins/viewer/file",
+        "/api/v3/plugin/viewer/file",
         params={"session": "one", "path": "c1.jsonl", "source": "transcript"},
         headers=AUTH,
     )
     assert file.json()["conversation"] is True
     response = claude_client.get(
-        "/api/v2/plugins/viewer/conversation",
+        "/api/v3/plugin/viewer/conversation",
         params={"session": "one", "path": "c1.jsonl"},
         headers=AUTH,
     )
@@ -358,7 +360,7 @@ def test_a_transcript_reads_as_a_conversation(claude_client):
 def test_only_a_listed_transcript_reads_as_a_conversation(claude_client):
     for path in ("notes.txt", "../c1.jsonl", "other.jsonl"):
         response = claude_client.get(
-            "/api/v2/plugins/viewer/conversation",
+            "/api/v3/plugin/viewer/conversation",
             params={"session": "one", "path": path},
             headers=AUTH,
         )
@@ -369,11 +371,11 @@ def test_claudes_memory_folder_is_listed_and_read(claude_client, tmp_path):
     memory = tmp_path / ".claude" / "projects" / "-work" / "memory"
     memory.mkdir()
     (memory / "MEMORY.md").write_text("- a note\n")
-    listing = claude_client.get("/api/v2/sessions/one/memory", headers=AUTH).json()
+    listing = claude_client.get("/api/v3/plugin/files/list", params={"session": "one", "source": "memory"}, headers=AUTH).json()
     assert listing["root"] == str(memory)
     assert [e["name"] for e in listing["entries"]] == ["MEMORY.md"]
     read = lambda path: claude_client.get(
-        "/api/v2/plugins/viewer/file", params={"session": "one", "path": path, "source": "memory"}, headers=AUTH
+        "/api/v3/plugin/viewer/file", params={"session": "one", "path": path, "source": "memory"}, headers=AUTH
     )
     assert read("MEMORY.md").json()["text"] == "- a note\n"
     # The logs beside it are not the notes.
@@ -392,12 +394,12 @@ def test_claudes_memory_folder_before_the_first_log_is_in_the_one_named_after_cw
 
 
 def test_a_tool_without_a_memory_folder_has_none(client):
-    assert client.get("/api/v2/sessions/one/memory", headers=AUTH).json()["entries"] == []
+    assert client.get("/api/v3/plugin/files/list", params={"session": "one", "source": "memory"}, headers=AUTH).status_code == 404
     response = client.get(
-        "/api/v2/plugins/viewer/file", params={"session": "one", "path": "s1.jsonl", "source": "memory"}, headers=AUTH
+        "/api/v3/plugin/viewer/file", params={"session": "one", "path": "s1.jsonl", "source": "memory"}, headers=AUTH
     )
     assert response.status_code == 404
 
 
 def test_a_claude_project_without_notes_has_no_memory_folder(claude_client):
-    assert claude_client.get("/api/v2/sessions/one/memory", headers=AUTH).json()["entries"] == []
+    assert claude_client.get("/api/v3/plugin/files/list", params={"session": "one", "source": "memory"}, headers=AUTH).status_code == 404

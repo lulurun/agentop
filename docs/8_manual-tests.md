@@ -120,7 +120,7 @@ The app runs this computer's service ([design 11](0_00_design.md#11-desktop-app)
 |----|-------|----------|--------|
 | H1 | With no service running on the PC, open the app (AppImage, or the `.app` on macOS) | The start page, then the app on this computer's service, signed in. `ss -ltnp` (Linux) or `lsof -iTCP -sTCP:LISTEN` (macOS) shows it on `127.0.0.1` only | Seen working (macOS, v1.2.0) |
 | H2 | Run the desktop app and the web app side by side | Same sessions, same state, same features | Not run |
-| H3 | Close the app, then run `tmux ls` and `curl 127.0.0.1:9775/api/v2/health` | The sessions are listed; the service doesn't answer. `desktop-serve.log` ends with a clean shutdown | Not run |
+| H3 | Close the app, then run `tmux ls` and `curl 127.0.0.1:9775/api/v3/conn/health` | The sessions are listed; the service doesn't answer. `desktop-serve.log` ends with a clean shutdown | Not run |
 | H4 | Start `agentop serve` by hand, open the app, then close it | The app uses that service, and it keeps running after the app closes | Not run |
 | H5 | Add the devhost through `https://agentop.example.com`, through an `ssh -L` tunnel on another port, and through a plain LAN address | All three connect; switching among them works | Not run |
 | H6 | Stop the service from its panel | "The service on this computer stopped", with Start; Start brings it back, and the sessions are there | Not run |

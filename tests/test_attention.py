@@ -9,11 +9,11 @@ from fastapi.testclient import TestClient
 from agentop.core import tmux
 from agentop.core import monitor as attention
 from agentop.core.monitor import Watcher
-from agentop.service.app import create_app
+from agentop.api import create_app
 from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.plugins import DEFAULT_ROOT, PluginHost
 from tests.conftest import signed_in
-from tests.test_plugins import AUTH, TOKEN, QuietStore
+from tests.test_plugins import AUTH, TOKEN, QuietStream
 
 
 class FakeTmux:
@@ -137,7 +137,7 @@ def test_an_overlapping_tick_is_skipped(watcher):
 def client(tmp_path):
     root = tmp_path / "plugins"
     shutil.copytree(DEFAULT_ROOT / "attention", root / "attention")
-    store = QuietStore()
+    store = QuietStream()
     host = PluginHost(store, roots=[root], data_dir=tmp_path / "home")
     app = create_app(Config(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
     with TestClient(app) as test_client:
@@ -145,15 +145,15 @@ def client(tmp_path):
 
 
 def test_the_plugin_reports_its_state_and_cost(client):
-    state = client.get("/api/v2/plugins/attention/state", headers=AUTH).json()
+    state = client.get("/api/v3/plugin/attention/state", headers=AUTH).json()
     assert state["waiting"] == {}
     assert state["quiet_seconds"] == attention.QUIET_SECONDS
     assert set(state["stats"]) == {"at", "sessions", "captured", "ms", "skipped"}
 
 
 def test_turning_it_off_stops_it(client):
-    assert client.patch("/api/v2/plugins/attention", json={"enabled": False}, headers=AUTH).json()["state"] == "disabled"
-    assert client.get("/api/v2/plugins/attention/state", headers=AUTH).status_code == 404
+    assert client.post("/api/v3/plugin/attention/disable", headers=AUTH).json()["state"] == "disabled"
+    assert client.get("/api/v3/plugin/attention/state", headers=AUTH).status_code == 404
 
 
 @pytest.mark.skipif(shutil.which("tmux") is None, reason="needs tmux")
