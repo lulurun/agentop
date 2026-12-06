@@ -216,20 +216,11 @@ const SELECTED_KEY = "agentop.selected";
 const TABS_KEY = "agentop.tabs";
 const FEATURE_KEY = "agentop.workspace";
 const SCOPES_KEY = "agentop.scopes";
-/** Where Projects kept its chosen project before the core did. */
-const OLD_PROJECTS_KEY = "agentop.projects.current";
-
-/** The chosen project per connection and feature; Projects' from before the core kept it too. */
+/** The chosen project per connection and feature. */
 export function loadScopes(storage: Pick<Storage, "getItem"> = localStorage): AppState["scopes"] {
   try {
     const saved = JSON.parse(storage.getItem(SCOPES_KEY) ?? "null");
-    if (saved && typeof saved === "object") return saved;
-    const old = JSON.parse(storage.getItem(OLD_PROJECTS_KEY) ?? "{}");
-    const scopes: AppState["scopes"] = {};
-    for (const [connection, name] of Object.entries(old ?? {})) {
-      if (typeof name === "string") scopes[connection] = { "plugin:projects": name };
-    }
-    return scopes;
+    return saved && typeof saved === "object" ? saved : {};
   } catch {
     return {};
   }

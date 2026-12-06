@@ -2,10 +2,8 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 import { create } from "zustand";
 import { isShown, useActiveClient, useApp, type ViewOwner } from "../../store";
 import type { PluginContext } from "../types";
-import { ClosedProjects } from "../projects/ClosedProjects";
-import { state } from "./state";
-
-const { EMPTY_DRAFT, FEATURE, isCreator, listing, NAME_PATTERN, openProject, preferredTool, updateDraft, useDrafts } = state;
+import { ClosedProjects } from "./ClosedProjects";
+import { EMPTY_DRAFT, FEATURE, isCreator, listing, NAME_PATTERN, openProject, preferredTool, updateDraft, useDrafts } from "./state";
 type Selection = { tool: string; model: string };
 type Roles = Record<"paxton" | "fox", Selection>;
 export type Agent = { tool: string; installed: boolean; models: { id: string | null; label: string }[] };
@@ -98,7 +96,7 @@ export function NewProject({ plugin }: { plugin: PluginContext }) {
         {draft.error && <p className="form-error" role="alert">{draft.error}</p>}
         <div className="placard-actions"><button type="submit" className="primary" disabled={!ready}>{draft.busy ? (draft.reopening ? "Reopening…" : "Creating…") : "Create"}</button></div>
       </form>
-      <ClosedProjects plugin={plugin} state={state} busy={draft.busy} migration={valid("paxton") && valid("fox") ? { paxton: pair("paxton"), fox: pair("fox") } : undefined} />
+      <ClosedProjects plugin={plugin} busy={draft.busy} />
     </section>
   );
 }

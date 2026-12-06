@@ -6,7 +6,7 @@ import type { PluginContext } from "../types";
 import { DetailsPanel } from "../../components/DetailsPanel";
 import { Workbench } from "../../components/Workbench";
 import { useApp, layoutOf } from "../../store";
-import { plugin as projectsPlugin } from "./index";
+import { plugin as relayPlugin } from "./index";
 import { ProgressViewer } from "./ProgressViewer";
 import { actionCompletion, when, byAction, byLatestClosure, canOpen, chosenAfter, latestOnly, pick, progressPath, resultMeta, type Progress, type ResultFile, type TaskRow } from "./progress";
 
@@ -34,7 +34,7 @@ function progress(fields: Partial<Progress> = {}): Progress {
 }
 
 const session = (fields: Partial<Session> = {}) =>
-  ({ id: "s1", managed: true, display_name: "Coordinator", project: "alpha", ...fields }) as Session;
+  ({ id: "s1", managed: true, display_name: "Paxton", project: "alpha", ...fields }) as Session;
 
 describe("helpers", () => {
   it("encodes the project and asks for a direction only when one is picked", () => {
@@ -69,7 +69,7 @@ let container: HTMLDivElement;
 let root: Root;
 let calls: Pending[];
 const plugin = {
-  id: "projects",
+  id: "relay",
   client: { get: (path: string) => new Promise((resolve, reject) => calls.push({ path, resolve, reject })) },
 } as unknown as PluginContext;
 
@@ -100,17 +100,19 @@ afterEach(() => {
   container.remove();
 });
 
-describe("Projects workbench", () => {
-  it("shows the project's permanent Coordinator and Progress tabs, and keeps the side panel available", async () => {
+describe("Relay workbench", () => {
+  it("shows the project's permanent Paxton and Progress tabs, and keeps the side panel available", async () => {
     const original = useApp.getState();
-    const feature = "plugin:projects";
-    const info = { id: "projects", state: "enabled", ui: ["feature"] } as PluginInfo;
-    const coordinator = session({ status: "running" });
+    const feature = "plugin:relay";
+    const info = { id: "relay", state: "enabled", ui: ["feature"] } as PluginInfo;
+    const paxton = session({ status: "running" });
     const worker = session({ id: "s2", display_name: "worker", status: "running" });
-    const projectClient = { ...plugin, client: { ...plugin.client, get: async () => [{ name: "alpha", folder: "/alpha" }] } } as PluginContext;
+    const status = { run_state: "idle", inbox_unread: 0, roles: { paxton: { tool: "codex", effective_model: "default" } } };
+    const projectClient = { ...plugin, client: { ...plugin.client,
+      get: async (path: string) => path.endsWith("/status") ? status : [{ name: "alpha", folder: "/alpha" }] } } as PluginContext;
     const client = vi.spyOn(ServiceClient.prototype, "plugin").mockReturnValue(plugin.client);
-    const Right = projectsPlugin.feature!.right!;
-    const Left = projectsPlugin.feature!.left!;
+    const Right = relayPlugin.feature!.right!;
+    const Left = relayPlugin.feature!.left!;
     const pane = (side: string) => container.querySelector<HTMLElement>(`[data-test-panel="${side}"]`)!;
     // Picking a project reads its layout.json first; this one has none.
     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
@@ -120,8 +122,8 @@ describe("Projects workbench", () => {
         connections: [{ id: original.activeId, label: "Local", url: "http://localhost", token: "" }],
         features: { [original.activeId]: feature },
         layouts: {}, selected: {}, folded: [], plugins: [info], pluginsLoaded: true,
-        sessions: { s1: coordinator, s2: worker },
-        act: (async () => [coordinator, worker]) as typeof original.act,
+        sessions: { s1: paxton, s2: worker },
+        act: (async () => [paxton, worker]) as typeof original.act,
       }));
       act(() => root.render(createElement("div", null,
         createElement("aside", { "data-test-panel": "left" }, createElement(Left, { plugin: projectClient })),
@@ -133,15 +135,15 @@ describe("Projects workbench", () => {
       await settle();
       const leftArea = q('[data-area="left"]')!;
       const rightArea = q('[data-area="right"]')!;
-      expect([...leftArea.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(["Coordinator: alpha"]);
+      expect([...leftArea.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(["Paxton: alpha"]);
       expect([...rightArea.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(["Progress: alpha"]);
-      // The Coordinator tab shows its session's terminal, and selects it for Details.
+      // The Paxton tab shows its session's terminal, and selects it for Details.
       expect(leftArea.textContent).toContain("Terminal");
       expect(byText("button", "Progress Viewer")).toBeUndefined();
       expect(layoutOf(useApp.getState()).right?.tabs).toHaveLength(1);
       expect(container.querySelectorAll(".tab-close")).toHaveLength(0);
-      expect(pane("right").textContent).toContain("Coordinator");
-      expect(pane("right").querySelector(".panel-section:last-child")?.getAttribute("aria-label")).toBe("Actions");
+      expect(pane("right").textContent).toContain("Paxton");
+      expect(pane("right").querySelector(".panel-section[aria-label=\"Actions\"]")).not.toBeNull();
       for (const side of ["left", "right"]) expect(pane(side).querySelector('[role="tablist"]')).toBeNull();
       expect(calls.map((c) => c.path)).toEqual(["/projects/alpha/progress"]);
       calls[0].resolve(progress());
@@ -154,9 +156,9 @@ describe("Projects workbench", () => {
       expect(q('[role="menu"]')).toBeNull();
       expect(q('[data-area="right"] [role="tab"]')?.textContent).toBe("Progress: alpha");
       act(() => useApp.getState().select(worker.id));
-      expect([...q('[data-area="left"]')!.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(["Coordinator: alpha", "worker"]);
+      expect([...q('[data-area="left"]')!.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(["Paxton: alpha", "worker"]);
       expect(byText("button", "Progress Viewer")).toBeUndefined();
-      expect(pane("right").querySelector(".panel-section:last-child")?.getAttribute("aria-label")).toBe("Actions");
+      expect(pane("right").querySelector(".panel-section[aria-label=\"Actions\"]")).not.toBeNull();
     } finally {
       act(() => root.render(null));
       act(() => useApp.setState(original));
@@ -360,7 +362,7 @@ describe("Progress Viewer", () => {
 
       click(byText("button", "P2_M1A1_tests.txt"));
       expect(openTabIn).toHaveBeenCalledWith(
-        { connection: original.activeId, feature: "plugin:projects", project: "alpha" },
+        { connection: original.activeId, feature: "plugin:relay", project: "alpha" },
         { kind: "file", file: { sessionId: "alpha", source: "project", path: "results/P2_M1A1_tests.txt" } },
         "right",
         "replace",
@@ -437,9 +439,9 @@ describe("Progress Viewer", () => {
       })),
       completed: [task("P13_M1A1-1", { closed_at: closed })],
       notes: [
-        { id: "P13_M2A1 note 1", action: "M2A1", by: "coordinator", recorded: "2026-11-29 20:48", recorded_at: changed, body: "Direction changed to 14." },
-        { id: "P13_M1A2 note 1", action: "M1A2", by: "coordinator", recorded: "2026-11-29 19:24", recorded_at: closed - 30, body: "Verified." },
-        { id: "P13_M1A1 note 1", action: "M1A1", by: "coordinator", recorded: "2026-11-29 18:59", recorded_at: closed - 1500, body: "Started." },
+        { id: "P13_M2A1 note 1", action: "M2A1", by: "fox", recorded: "2026-11-29 20:48", recorded_at: changed, body: "Direction changed to 14." },
+        { id: "P13_M1A2 note 1", action: "M1A2", by: "fox", recorded: "2026-11-29 19:24", recorded_at: closed - 30, body: "Verified." },
+        { id: "P13_M1A1 note 1", action: "M1A1", by: "fox", recorded: "2026-11-29 18:59", recorded_at: closed - 1500, body: "Started." },
         { id: "P13_M3A2 note 1", action: "M3A2", by: "owner", recorded: "", recorded_at: changed + 100, body: "Plan only." },
       ],
     });

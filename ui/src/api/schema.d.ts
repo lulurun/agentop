@@ -499,26 +499,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/projects/{name}/coordinator": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Start Coordinator
-         * @description Get its Coordinator; Projects never start one through this route.
-         */
-        post: operations["start_coordinator_projects__name__coordinator_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/projects/{name}/layout": {
         parameters: {
             query?: never;
@@ -2969,39 +2949,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectModel"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    start_coordinator_projects__name__coordinator_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                name: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionModel"];
                 };
             };
             /** @description Validation Error */

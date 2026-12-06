@@ -63,7 +63,7 @@ export interface PluginView {
   /** The label of one of its tabs, from the tab's `viewKey`. Without it the tab shows `label: viewKey`. */
   tabLabel?(viewKey: string): string;
   Component: ComponentType<{ plugin: PluginContext; viewKey?: string }>;
-  /** The session whose terminal the tab shows instead of `Component` while there is one, as a project's Coordinator. */
+  /** The session whose terminal the tab shows instead of `Component` while there is one, as a Relay project's Paxton. */
   session?(viewKey: string, sessions: Record<string, Session>): string | undefined;
 }
 
@@ -77,7 +77,7 @@ export interface PluginFeature {
   /** The view of its default tab, pinned first in the left area as Sessions' start buffer is. */
   home?: string;
   /**
-   * Its tabs and panels are per project, as Projects' and Dialogues' are: the core keeps one
+   * Its tabs and panels are per project, as Relay's and Dialogues' are: the core keeps one
    * layout for each, in the project's `layout.json`, and shows the one picked with `setProject`.
    */
   projects?: boolean;

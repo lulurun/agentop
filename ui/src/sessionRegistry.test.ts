@@ -18,14 +18,14 @@ it("keeps host, prefix, project and exact name independent, preserves readonly a
     sdk.register({ hostId, sessionId, name: "Worker", where, project });
   register("a", "one", "Sessions");
   register("b", "one", "Sessions");
-  register("a", "two", "Projects", "xyz");
+  register("a", "two", "Relay", "xyz");
   register("a", "one", "Project Relay", "xyz");
   register("a", "dialogue", "Dialogue", "conversation");
   expect(sdk.getSession("A", "Worker")?.sessionId).toBe("one");
   expect(sdk.getSession("B", "Worker")?.hostId).toBe("b");
-  expect(sdk.getSession("a", "Worker", { where: "Projects", project: "xyz" })?.sessionId).toBe("two");
+  expect(sdk.getSession("a", "Worker", { where: "Relay", project: "xyz" })?.sessionId).toBe("two");
   expect(sdk.getSession("a", "Worker", { where: "Project Relay", project: "xyz" })?.sessionId).toBe("one");
-  expect(sdk.getSession("a", "Worker", { where: "Projects", project: "other" })).toBeUndefined();
+  expect(sdk.getSession("a", "Worker", { where: "Relay", project: "other" })).toBeUndefined();
   expect(sdk.getSession("a", "worker")).toBeUndefined();
   expect(sdk.getSession("a", "Worker", { where: "Dialogue", project: "conversation" })?.writable).toBe(false);
   const duplicate = register("a", "two", "Sessions");

@@ -526,7 +526,7 @@ test("Active sessions counts only the shown project's sessions", async ({ page }
   await expect(page.getByRole("heading", { name: /Start a session/ })).toBeVisible();
   const [connection] = await savedConnections(page);
   const auth = { Authorization: `Bearer ${connection.token}` };
-  expect((await page.request.post(`${s.url}/api/v2/plugins/projects/projects`, { headers: auth, data: { name: "elsewhere" } })).ok()).toBe(true);
+  expect((await page.request.post(`${s.url}/api/v3/core/projects`, { headers: auth, data: { name: "elsewhere" } })).ok()).toBe(true);
   for (const name of ["away-1", "away-2"]) {
     const started = await page.request.post(`${s.url}/api/v2/sessions`, {
       headers: auth,

@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Connection } from "./connections";
-import { openCoordinatorFor, openFile, selectDialogue } from "./plugins/dialogue/state";
-import { openProject } from "./plugins/projects/index";
+import { openHostFor, openFile, selectDialogue } from "./plugins/dialogue/state";
+import { openProject } from "./plugins/relay/index";
 import { UI_PLUGINS } from "./plugins/registry";
 import { currentFeature, layoutIn, layoutOf, panelsOf, parseLayouts, selectedId, splitOf, tabSession, useApp, widthsOf } from "./store";
 import { areasOf, type TabContent } from "./tabs";
 
-const PROJECTS = "plugin:projects" as const;
+const RELAY = "plugin:relay" as const;
 const DIALOGUES = "plugin:dialogue" as const;
-/** The core's per-project layouts, on a project feature without fixed tabs: Projects' own are tested below. */
+/** The core's per-project layouts, on a project feature without fixed tabs: Relay's own are tested below. */
 const LAYOUT = DIALOGUES;
 
 /** Each connection's service: its projects' layout.json files, and replies held back when asked. */
@@ -20,7 +20,7 @@ let holdReads: ((url: string) => boolean) | null = null;
 /** Any other request held back, by `METHOD origin/path`. */
 let holdRequests: ((request: string) => boolean) | null = null;
 const held: (() => void)[] = [];
-/** Each service's sessions, for `GET /sessions` and the Coordinator routes. */
+/** Each service's sessions, for `GET /sessions` and the dialogue Host route. */
 const rows = new Map<string, Record<string, unknown>[]>();
 
 function serviceAt(url: string) {
@@ -38,8 +38,8 @@ beforeEach(() => {
       if (holdRequests?.(`${method} ${origin}${pathname}`)) await new Promise<void>((resolve) => held.push(resolve));
       const listed = rows.get(origin) ?? [];
       if (method === "GET" && pathname === "/api/v2/sessions") return new Response(JSON.stringify(listed), { status: 200 });
-      const coordinator = pathname.match(/^\/api\/v2\/plugins\/dialogue\/dialogues\/([^/]+)\/coordinator$/);
-      const found = coordinator && listed.find((r) => r.project === decodeURIComponent(coordinator[1]));
+      const host = pathname.match(/^\/api\/v2\/plugins\/dialogue\/dialogues\/([^/]+)\/host$/);
+      const found = host && listed.find((r) => r.project === decodeURIComponent(host[1]));
       if (method === "POST" && found) return new Response(JSON.stringify(found), { status: 202 });
       return new Response(JSON.stringify({ detail: "Not Found" }), { status: 404 });
     }
@@ -70,7 +70,7 @@ afterEach(() => {
 
 let n = 0;
 /** A fresh connection, so the store's per-connection memory of earlier tests doesn't count. */
-function connect(feature: string = PROJECTS): { id: string; url: string } {
+function connect(feature: string = RELAY): { id: string; url: string } {
   n += 1;
   const id = `c${n}`;
   const url = `http://svc${n}.test`;
@@ -416,9 +416,9 @@ const tabsIn = (connection: string, feature: string, project?: string) =>
     g.tabs.map((t) => (t.content.kind === "plugin" ? `${t.content.view}:${t.content.key}` : t.content.kind === "session" ? `session:${t.content.sessionId}` : t.content.kind)),
   );
 const release = () => held.splice(0).forEach((r) => r());
-/** The focused area's active tab of a Projects project, as `tabsIn` names it. */
+/** The focused area's active tab of a Relay project, as `tabsIn` names it. */
 const activeIn = (connection: string, project: string) => {
-  const layout = layoutIn(useApp.getState(), { connection, feature: PROJECTS, project });
+  const layout = layoutIn(useApp.getState(), { connection, feature: RELAY, project });
   const tab = layout[layout.focused]?.tabs.find((t) => t.id === layout[layout.focused]!.active);
   return tab?.content.kind === "plugin" ? `${tab.content.view}:${tab.content.key}` : tab?.content.kind;
 };
@@ -492,30 +492,30 @@ describe("a plugin's action that waits lands only in the view it began in", () =
     expect(currentFeature(app())).toBe("sessions");
   });
 
-  it("Dialogues: Open the Coordinator, answered after another dialogue is picked, opens it in its own dialogue", async () => {
+  it("Dialogues: Open the Host, answered after another dialogue is picked, opens it in its own dialogue", async () => {
     const { id, url } = connect(DIALOGUES);
     const app = useApp.getState;
-    rows.set(new URL(url).origin, [{ id: "coord-1", project: "d-mine", display_name: "Coordinator", status: "running" }]);
-    holdRequests = (r) => r.startsWith("POST") && r.endsWith("/coordinator");
+    rows.set(new URL(url).origin, [{ id: "host-1", project: "d-mine", display_name: "Host", status: "running" }]);
+    holdRequests = (r) => r.startsWith("POST") && r.endsWith("/host");
     // What the right panel's button does, with the owner it captures.
     await app().setProject(DIALOGUES, "d-mine");
-    const asking = openCoordinatorFor("d-mine");
+    const asking = openHostFor("d-mine");
     await until(() => held.length === 1);
     await app().setProject(DIALOGUES, "d-other");
     release();
     await asking;
     await until(() => tabsIn(id, DIALOGUES, "d-mine").length === 1);
-    expect(tabsIn(id, DIALOGUES, "d-mine")).toEqual(["session:coord-1"]);
+    expect(tabsIn(id, DIALOGUES, "d-mine")).toEqual(["session:host-1"]);
     expect(tabsIn(id, DIALOGUES, "d-other")).toEqual([]);
     expect(app().scopes[id]?.[DIALOGUES]).toBe("d-other");
   });
 
-  it("Projects: the Coordinator asked for after going to Sessions is made active in its project, never in Sessions", async () => {
-    const { id } = connect(PROJECTS);
+  it("Relay: the Paxton asked for after going to Sessions is made active in its project, never in Sessions", async () => {
+    const { id } = connect(RELAY);
     const app = useApp.getState;
-    await app().setProject(PROJECTS, "alpha");
+    await app().setProject(RELAY, "alpha");
     app().openTab(file("x.py"), "left");
-    await app().setProject(PROJECTS, "beta");
+    await app().setProject(RELAY, "beta");
     holdReads = (key) => key.endsWith("/alpha");
     const opening = openProject(id, "alpha", true);
     await until(() => held.length === 1);
@@ -524,46 +524,46 @@ describe("a plugin's action that waits lands only in the view it began in", () =
     holdReads = null;
     release();
     await opening;
-    expect(tabsIn(id, PROJECTS, "alpha")).toEqual(["coordinator:alpha", "file", "progress:alpha"]);
-    expect(activeIn(id, "alpha")).toBe("coordinator:alpha");
+    expect(tabsIn(id, RELAY, "alpha")).toEqual(["paxton:alpha", "file", "progress:alpha"]);
+    expect(activeIn(id, "alpha")).toBe("paxton:alpha");
     expect(tabsIn(id, "sessions", "default")).toEqual(["start"]);
     expect(currentFeature(app())).toBe("sessions");
   });
 
-  it("Projects: picking another project meanwhile keeps it shown, and the first one's Coordinator is active only there", async () => {
-    const { id } = connect(PROJECTS);
+  it("Relay: picking another project meanwhile keeps it shown, and the first one's Paxton is active only there", async () => {
+    const { id } = connect(RELAY);
     const app = useApp.getState;
-    await app().setProject(PROJECTS, "alpha");
+    await app().setProject(RELAY, "alpha");
     app().openTab(file("x.py"), "left");
-    await app().setProject(PROJECTS, "beta");
+    await app().setProject(RELAY, "beta");
     app().openTab(file("y.py"), "left");
     holdReads = (key) => key.endsWith("/alpha");
     const opening = openProject(id, "alpha", true);
     await until(() => held.length === 1);
     holdReads = null;
-    await app().setProject(PROJECTS, "beta");
+    await app().setProject(RELAY, "beta");
     release();
     await opening;
-    expect(activeIn(id, "alpha")).toBe("coordinator:alpha");
+    expect(activeIn(id, "alpha")).toBe("paxton:alpha");
     // The user's own pick wins: beta was entered last, and its tab stays active.
-    await until(() => app().scopes[id]?.[PROJECTS] === "beta");
-    expect(tabsIn(id, PROJECTS, "beta")).toEqual(["coordinator:beta", "file", "progress:beta"]);
+    await until(() => app().scopes[id]?.[RELAY] === "beta");
+    expect(tabsIn(id, RELAY, "beta")).toEqual(["paxton:beta", "file", "progress:beta"]);
     expect(activeIn(id, "beta")).toBe("file");
   });
 
-  it("Projects: switching service meanwhile leaves the other service's project of the same name alone", async () => {
-    const one = connect(PROJECTS);
+  it("Relay: switching service meanwhile leaves the other service's project of the same name alone", async () => {
+    const one = connect(RELAY);
     const app = useApp.getState;
     holdReads = (key) => key.endsWith("/alpha") && key.includes(new URL(one.url).host);
     const opening = openProject(one.id, "alpha", true);
     await until(() => held.length === 1);
     holdReads = null;
-    const two = connect(PROJECTS);
-    await app().setProject(PROJECTS, "alpha");
+    const two = connect(RELAY);
+    await app().setProject(RELAY, "alpha");
     app().openTab(file("two.py"), "left");
     release();
     await opening;
-    expect(activeIn(one.id, "alpha")).toBe("coordinator:alpha");
+    expect(activeIn(one.id, "alpha")).toBe("paxton:alpha");
     expect(activeIn(two.id, "alpha")).toBe("file");
     expect(app().activeId).toBe(two.id);
   });
@@ -578,10 +578,10 @@ describe("a plugin's action that waits lands only in the view it began in", () =
   });
 });
 
-describe("Projects' permanent Coordinator and Progress tabs", () => {
-  const coordinator = (id: string, status = "running", created_at = 1, project = "alpha") =>
-    ({ id, project, display_name: "Coordinator", managed: true, status, created_at, attachable: true }) as never;
-  const owner = (connection: string, project = "alpha") => ({ connection, feature: PROJECTS, project });
+describe("Relay's permanent Paxton and Progress tabs", () => {
+  const paxton = (id: string, status = "running", created_at = 1, project = "alpha") =>
+    ({ id, project, display_name: "Paxton", managed: true, status, created_at, attachable: true }) as never;
+  const owner = (connection: string, project = "alpha") => ({ connection, feature: RELAY, project });
   const posts = () => requests.filter((r) => r.startsWith("POST"));
   const fixedIn = (connection: string, project = "alpha") =>
     areasOf(layoutIn(useApp.getState(), owner(connection, project))).flatMap(([area, g]) =>
@@ -589,56 +589,56 @@ describe("Projects' permanent Coordinator and Progress tabs", () => {
     );
 
   it("a new project has exactly one of each, in its own area, labelled for the project", async () => {
-    const { id } = connect(PROJECTS);
+    const { id } = connect(RELAY);
     const app = useApp.getState;
     await openProject(id, "alpha");
-    expect(fixedIn(id)).toEqual(["left coordinator:alpha", "right progress:alpha"]);
+    expect(fixedIn(id)).toEqual(["left paxton:alpha", "right progress:alpha"]);
     const layout = layoutOf(app());
     expect([layout.left?.hidden, layout.right?.hidden]).toEqual([undefined, undefined]);
-    const views = UI_PLUGINS.projects.feature!.views;
-    expect(views.coordinator.tabLabel!("alpha")).toBe("Coordinator: alpha");
+    const views = UI_PLUGINS.relay.feature!.views;
+    expect(views.paxton.tabLabel!("alpha")).toBe("Paxton: alpha");
     expect(views.progress.tabLabel!("alpha")).toBe("Progress: alpha");
     // Another project gets its own pair, and alpha's are not in it.
     await openProject(id, "beta");
-    expect(fixedIn(id, "beta")).toEqual(["left coordinator:beta", "right progress:beta"]);
+    expect(fixedIn(id, "beta")).toEqual(["left paxton:beta", "right progress:beta"]);
     expect(posts()).toEqual([]);
   });
 
-  it("a saved layout from before gains them, keeping its other tabs, sizes and panels, with no second Coordinator", async () => {
-    const { id, url } = connect(PROJECTS);
+  it("a saved layout from before gains them, keeping its other tabs, sizes and panels, with no second Paxton", async () => {
+    const { id, url } = connect(RELAY);
     const app = useApp.getState;
-    const progress = { kind: "plugin", plugin: "projects", view: "progress", key: "alpha" };
+    const progress = { kind: "plugin", plugin: "relay", view: "progress", key: "alpha" };
     serviceAt(new URL(url).origin).set("alpha", {
       version: 1,
       "left-panel": { open: false, width: 320 },
       "mid-panel": {
-        left: { open: true, tabs: [{ id: "x", content: file("x.py") }, { id: "c", content: { kind: "session", sessionId: "coord-1" } }, { id: "p", content: progress }], active: "c" },
+        left: { open: true, tabs: [{ id: "x", content: file("x.py") }, { id: "c", content: { kind: "session", sessionId: "pax-1" } }, { id: "p", content: progress }], active: "c" },
         right: { open: false, tabs: [{ id: "n", content: file("notes.md") }], active: "n" },
         split: 0.3,
       },
       "right-panel": { open: true, width: 410 },
       focused: "left",
     });
-    useApp.setState({ sessions: { "coord-1": coordinator("coord-1") }, sessionsLoaded: true });
+    useApp.setState({ sessions: { "pax-1": paxton("pax-1") }, sessionsLoaded: true });
     await openProject(id, "alpha");
     const layout = layoutOf(app());
-    expect(layout.left!.tabs.map((t) => (t.content.kind === "file" ? t.content.file.path : t.content.kind === "plugin" ? t.content.view : t.content.kind))).toEqual(["coordinator", "x.py"]);
+    expect(layout.left!.tabs.map((t) => (t.content.kind === "file" ? t.content.file.path : t.content.kind === "plugin" ? t.content.view : t.content.kind))).toEqual(["paxton", "x.py"]);
     expect(layout.right!.tabs.map((t) => (t.content.kind === "file" ? t.content.file.path : t.content.kind === "plugin" ? t.content.view : t.content.kind))).toEqual(["progress", "notes.md"]);
-    // The Coordinator's old session tab was the active one: its fixed tab is now.
-    expect(activeIn(id, "alpha")).toBe("coordinator:alpha");
-    expect(selectedId(app())).toBe("coord-1");
+    // The Paxton's old session tab was the active one: its fixed tab is now.
+    expect(activeIn(id, "alpha")).toBe("paxton:alpha");
+    expect(selectedId(app())).toBe("pax-1");
     // Entering shows both areas; the side panels and sizes are as saved.
     expect(layout.right!.hidden).toBeUndefined();
     expect(panelsOf(app()).leftOpen).toBe(false);
     expect(widthsOf(app())).toMatchObject({ leftWidth: 320, rightWidth: 410 });
-    expect(splitOf(app(), PROJECTS)).toBe(0.3);
+    expect(splitOf(app(), RELAY)).toBe(0.3);
     await until(() => saved(url, "alpha")?.["mid-panel"].right.tabs.length === 2);
     expect(saved(url, "alpha")!["mid-panel"].left.tabs.map((t: any) => t.content.kind)).toEqual(["plugin", "file"]);
     expect(posts().filter((r) => !r.includes("/layout"))).toEqual([]);
   });
 
   it("can't be closed, moved or replaced in any ordinary way, while the other tabs can", async () => {
-    const { id } = connect(PROJECTS);
+    const { id } = connect(RELAY);
     const app = useApp.getState;
     await openProject(id, "alpha");
     app().openTab(file("a.py"), "left", "tab");
@@ -647,75 +647,75 @@ describe("Projects' permanent Coordinator and Progress tabs", () => {
     const fixedLeft = left().tabs[0].id;
     const fixedRight = right().tabs[0].id;
 
-    app().closeTab(PROJECTS, "left", fixedLeft);
-    app().closeTab(PROJECTS, "right", fixedRight);
-    app().moveTab(PROJECTS, "left", fixedLeft);
-    app().moveTab(PROJECTS, "right", fixedRight);
-    app().activateTab(PROJECTS, "left", fixedLeft);
+    app().closeTab(RELAY, "left", fixedLeft);
+    app().closeTab(RELAY, "right", fixedRight);
+    app().moveTab(RELAY, "left", fixedLeft);
+    app().moveTab(RELAY, "right", fixedRight);
+    app().activateTab(RELAY, "left", fixedLeft);
     app().closeActiveTab();
-    app().activateTab(PROJECTS, "right", fixedRight);
+    app().activateTab(RELAY, "right", fixedRight);
     app().closeActiveTab();
     // Another project's Progress, opened in place of the one there, takes a tab of its own.
-    app().openTab({ kind: "plugin", plugin: "projects", view: "progress", key: "beta" }, "right", "replace");
+    app().openTab({ kind: "plugin", plugin: "relay", view: "progress", key: "beta" }, "right", "replace");
     // A plugin closing every tab it has, or the Progress Viewer button, never takes them away nor adds a second.
-    app().closeTabs(PROJECTS, (c) => c.kind === "plugin" && c.view !== "progress");
-    app().openTab({ kind: "plugin", plugin: "projects", view: "progress", key: "alpha" }, "right", "tab");
-    app().openTab({ kind: "plugin", plugin: "projects", view: "coordinator", key: "alpha" }, "right", "tab");
-    expect(fixedIn(id)).toEqual(["left coordinator:alpha", "right progress:alpha"]);
+    app().closeTabs(RELAY, (c) => c.kind === "plugin" && c.view !== "progress");
+    app().openTab({ kind: "plugin", plugin: "relay", view: "progress", key: "alpha" }, "right", "tab");
+    app().openTab({ kind: "plugin", plugin: "relay", view: "paxton", key: "alpha" }, "right", "tab");
+    expect(fixedIn(id)).toEqual(["left paxton:alpha", "right progress:alpha"]);
 
     // The ordinary file tab moves and closes as before.
     const a = left().tabs.find((t) => t.content.kind === "file")!;
-    app().moveTab(PROJECTS, "left", a.id);
+    app().moveTab(RELAY, "left", a.id);
     expect(right().tabs.some((t) => t.id === a.id)).toBe(true);
-    app().closeTab(PROJECTS, "right", a.id);
+    app().closeTab(RELAY, "right", a.id);
     expect(shownFiles()).toEqual(["plugin"]);
   });
 
-  it("stands for whichever Coordinator the project has, and says so when it has none", async () => {
-    const { id } = connect(PROJECTS);
+  it("stands for whichever Paxton the project has, and says so when it has none", async () => {
+    const { id } = connect(RELAY);
     const app = useApp.getState;
     await openProject(id, "alpha", true);
     const fixed = layoutOf(app()).left!.tabs[0].content;
     expect(tabSession(app().sessions, fixed)).toBeUndefined();
     expect(selectedId(app())).toBeUndefined();
 
-    useApp.setState({ sessions: { "coord-1": coordinator("coord-1", "starting") }, sessionsLoaded: true });
-    expect(selectedId(app())).toBe("coord-1");
+    useApp.setState({ sessions: { "pax-1": paxton("pax-1", "starting") }, sessionsLoaded: true });
+    expect(selectedId(app())).toBe("pax-1");
     // Replaced: the new one is running, the old one has exited.
-    useApp.setState({ sessions: { "coord-1": coordinator("coord-1", "exited", 1), "coord-2": coordinator("coord-2", "running", 2), other: coordinator("other", "running", 3, "beta") } });
-    expect(selectedId(app())).toBe("coord-2");
-    // Opening it from the session list shows it in the Coordinator tab, not in a second one.
+    useApp.setState({ sessions: { "pax-1": paxton("pax-1", "exited", 1), "pax-2": paxton("pax-2", "running", 2), other: paxton("other", "running", 3, "beta") } });
+    expect(selectedId(app())).toBe("pax-2");
+    // Opening it from the session list shows it in the Paxton tab, not in a second one.
     app().openTab(file("b.py"), "left", "tab");
-    app().select("coord-2");
+    app().select("pax-2");
     expect(layoutOf(app()).left!.tabs.filter((t) => t.content.kind === "session")).toEqual([]);
-    expect(activeIn(id, "alpha")).toBe("coordinator:alpha");
-    // A tab opened for a new Coordinator before the sessions listed it folds into the fixed tab once they do.
-    app().openTabIn(owner(id), { kind: "session", sessionId: "coord-3" }, "left", "tab");
+    expect(activeIn(id, "alpha")).toBe("paxton:alpha");
+    // A tab opened for a new Paxton before the sessions listed it folds into the fixed tab once they do.
+    app().openTabIn(owner(id), { kind: "session", sessionId: "pax-3" }, "left", "tab");
     expect(layoutOf(app()).left!.tabs.some((t) => t.content.kind === "session")).toBe(true);
-    useApp.setState((s) => ({ sessions: { ...s.sessions, "coord-3": coordinator("coord-3", "running", 4) } }));
+    useApp.setState((s) => ({ sessions: { ...s.sessions, "pax-3": paxton("pax-3", "running", 4) } }));
     app().tidyIn(owner(id));
     expect(layoutOf(app()).left!.tabs.some((t) => t.content.kind === "session")).toBe(false);
-    expect(selectedId(app())).toBe("coord-3");
+    expect(selectedId(app())).toBe("pax-3");
     // Gone altogether: the tab stays, standing for nothing.
     useApp.setState({ sessions: {} });
     app().tidyIn(owner(id));
-    expect(fixedIn(id)).toEqual(["left coordinator:alpha", "right progress:alpha"]);
+    expect(fixedIn(id)).toEqual(["left paxton:alpha", "right progress:alpha"]);
     expect(selectedId(app())).toBeUndefined();
     expect(posts().filter((r) => !r.includes("/layout"))).toEqual([]);
   });
 
   it("leave the area toggles alone after entering, until the project is entered again", async () => {
-    const { id } = connect(PROJECTS);
+    const { id } = connect(RELAY);
     const app = useApp.getState;
     await openProject(id, "alpha");
     app().toggleArea("right");
     expect(layoutOf(app()).right!.hidden).toBe(true);
     app().openTab(file("x.py"), "left", "tab");
     app().tidyIn(owner(id));
-    useApp.setState({ sessions: { "coord-1": coordinator("coord-1") }, sessionsLoaded: true });
+    useApp.setState({ sessions: { "pax-1": paxton("pax-1") }, sessionsLoaded: true });
     app().tidyIn(owner(id));
     expect(layoutOf(app()).right!.hidden).toBe(true);
-    expect(fixedIn(id)).toEqual(["left coordinator:alpha", "right progress:alpha"]);
+    expect(fixedIn(id)).toEqual(["left paxton:alpha", "right progress:alpha"]);
     // The right area's own toggle opens it; the left one can then be shut.
     app().toggleArea("right");
     app().toggleArea("left");
@@ -726,12 +726,12 @@ describe("Projects' permanent Coordinator and Progress tabs", () => {
   });
 
   it("keeps the New project buffer usable with no project chosen, without fixed tabs", async () => {
-    const { id } = connect(PROJECTS);
+    const { id } = connect(RELAY);
     const app = useApp.getState;
-    await app().setProject(PROJECTS, null);
-    app().openTab({ kind: "plugin", plugin: "projects", view: "new" }, "left");
-    expect(tabsIn(id, PROJECTS)).toEqual(["new:undefined"]);
-    app().closeTab(PROJECTS, "left", layoutOf(app()).left!.tabs[0].id);
-    expect(tabsIn(id, PROJECTS)).toEqual([]);
+    await app().setProject(RELAY, null);
+    app().openTab({ kind: "plugin", plugin: "relay", view: "new" }, "left");
+    expect(tabsIn(id, RELAY)).toEqual(["new:undefined"]);
+    app().closeTab(RELAY, "left", layoutOf(app()).left!.tabs[0].id);
+    expect(tabsIn(id, RELAY)).toEqual([]);
   });
 });
