@@ -217,15 +217,15 @@ def _here() -> tuple[str, str, str] | None:
 
 def _project(args, closed_too: bool = False) -> str:
     """The project the command is for; with closed_too, a closed one's kept folder with a track/ also does."""
-    from agentop import projects
+    from agentop.core import Projects
 
     name = args.project or (_here() or (None, None, None))[1]
     if not name:
         _fail("run this inside a project's session, or give --project")
-    found = projects.get(name)
-    if closed_too and found is None and projects.is_valid_name(name) and track.closed_state(name):
+    found = Projects.find(name)
+    if closed_too and found is None and Projects.is_valid_name(name) and track.closed_state(name):
         return name
-    if found is None or found.get("owner") != "projects":
+    if found is None or found.owner != "projects":
         _fail(f"{name} is not a Projects project")
     return name
 
@@ -248,11 +248,11 @@ def _send(target: str, text: str, project: str) -> bool:
 
 def _wake(project: str, text: str, source: str) -> bool:
     """Type a task event into the Coordinator as it is: through the service, else here."""
-    from agentop import projects
+    from agentop import coordinator
     from agentop.cli import _service_api
+    from agentop.core.tmux import PasteError
     from agentop.results import OpsError
     from agentop.service.v3.common.instance import Config
-    from agentop.core.tmux import PasteError
 
     body = {"text": text, "source": source}
     answer = _service_api(Config.load(), "POST", f"/plugin/projects/projects/{project}/wake", body, timeout=90)
@@ -262,13 +262,13 @@ def _wake(project: str, text: str, source: str) -> bool:
         print(f"Warning: it didn't reach the Coordinator: {answer[1].get('detail') or answer[0]}", file=sys.stderr)
         return False
     try:
-        row = _ops().find_session(projects.COORDINATOR, project=project)
+        row = _ops().find_session(coordinator.COORDINATOR, project=project)
     except OpsError as exc:
         print(f"Warning: it didn't reach the Coordinator: {exc}", file=sys.stderr)
         return False
     pane = wake.pane_of(row) if row.get("managed") else None
     if pane is None:
-        return _send(projects.COORDINATOR, pursuit.wake_note(project, source) + text, project)
+        return _send(coordinator.COORDINATOR, pursuit.wake_note(project, source) + text, project)
     try:
         wake.deliver_event(project, pane, text, source)
     except PasteError as exc:
@@ -439,8 +439,8 @@ def _ago(at: float) -> str:
 def _feed_state(project: str, session: str) -> str:
     """A task session's state in the status feed and how long it has held, as `input 4m`, else `unknown`."""
     from agentop.core import records as registry
+    from agentop.core.status.feed import fetch
     from agentop.paths import state_dir
-    from agentop.core.feed import fetch
 
     names = [name for name, r in registry.load().get("sessions", {}).items()
              if r.get("managed") and r.get("project") == project and (r.get("display_name") or "").lower() == session.lower()]
@@ -513,11 +513,11 @@ def run_task(args, parser) -> None:
 
 
 def run_yield(args) -> None:
-    from agentop import projects
+    from agentop import coordinator
 
     project = _project(args)
     here = _here()
-    if here and here[2] != projects.COORDINATOR:
+    if here and here[2] != coordinator.COORDINATOR:
         _fail("only the Coordinator yields; a task's session reports with agentop coordinator task report")
     fields = {k: getattr(args, k, "") for k in (
         "evidence", "question", "recommend", "default", "meanwhile", "need", "tried", "next", "note")}
@@ -533,7 +533,7 @@ def run_yield(args) -> None:
     except pursuit.PursuitError as exc:
         _fail(f"{exc}. If it can't be fixed now, the next action is the fix.")
     if event.get("next"):
-        print(f"Next is in {pursuit.next_path(project).relative_to(track.projects.folder(project))}.")
+        print(f"Next is in {pursuit.next_path(project).relative_to(track.Projects.folder(project))}.")
     if args.kind == "done" and not keep:
         print("Recorded. End your turn with a short message to the owner. Once the turn has ended and it is safe, "
               "agentop clears your context and types nothing; the next report or owner prompt starts from your Next.")
@@ -712,7 +712,7 @@ def status_text(project: str) -> str:
     n = track.generation(project)
     if not n:
         out.append("There is no track/ yet.")
-        state = track.projects.folder(project) / pursuit.STATE_FILE
+        state = track.Projects.folder(project) / pursuit.STATE_FILE
         if state.is_file():
             out += [f"This project still keeps {pursuit.STATE_FILE}; its checks apply until agentop coordinator direction new:",
                     "", state.read_text().rstrip()]
@@ -754,7 +754,7 @@ def _closed_section(project: str) -> list[str]:
     path = track.closed_path(project)
     lines = [line for line in path.read_text().splitlines() if line.startswith("- ")]
     now = "closed" if " closed by " in state else "reopened"
-    return [f"# Closed ({path.relative_to(track.projects.folder(project))}): {now} now", "", *lines, ""]
+    return [f"# Closed ({path.relative_to(track.Projects.folder(project))}): {now} now", "", *lines, ""]
 
 
 def _change_section(project: str) -> list[str]:
@@ -784,7 +784,14 @@ def _ops_module():
 
 def _projects_plugin_on() -> bool:
     from agentop import paths
-    from agentop.plugin_manifest import ManifestError, is_enabled, plugin_folders, plugin_roots, read_flags, read_manifest
+    from agentop.plugin_manifest import (
+        ManifestError,
+        is_enabled,
+        plugin_folders,
+        plugin_roots,
+        read_flags,
+        read_manifest,
+    )
 
     for folder in plugin_folders(plugin_roots()):
         try:
@@ -797,27 +804,28 @@ def _projects_plugin_on() -> bool:
 
 
 def coordinator_create(args):
-    from agentop import harnesses, coordinator, projects
+    from agentop import harnesses, ops
+    from agentop.core import ProjectError, Projects
     from agentop.plugins.projects.texts import INSTRUCTIONS, WELCOME
     from agentop.results import OpsError
 
     if not _projects_plugin_on():
         print("Error: the Projects plugin is off. Turn it on in Status → Plugins", file=sys.stderr)
         sys.exit(1)
-    kept = projects.kept(args.name)
+    kept = Projects.kept(args.name)
     try:
-        found = projects.create(args.name, "projects", WELCOME, INSTRUCTIONS)
-    except projects.ProjectError as exc:
+        found = Projects.create(args.name, owner="projects", welcome=WELCOME, instructions=INSTRUCTIONS)
+    except ProjectError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
     if kept:
         reopened = track.reopen(args.name, "the owner, with agentop coordinator create")
-        print(f"Project {args.name}, loaded from its kept folder{' and marked reopened' if reopened else ''}: {found['folder']}")
+        print(f"Project {args.name}, loaded from its kept folder{' and marked reopened' if reopened else ''}: {found.dir}")
     else:
-        print(f"Project {args.name}: {found['folder']}")
+        print(f"Project {args.name}: {found.dir}")
     print("Starting its Coordinator …")
     try:
-        name = coordinator.start_now(found, [a.name for a in harnesses.installed(harnesses.AGENTS)])
+        name = ops.start_coordinator(found, [a.name for a in harnesses.installed(harnesses.AGENTS)])
     except OpsError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
@@ -828,14 +836,15 @@ def coordinator_create(args):
 
 
 def coordinator_close_project(args):
-    from agentop import projects
+    from agentop import coordinator
+    from agentop.core import Projects
 
-    found = projects.get(args.name)
-    if found is None or found.get("owner") != "projects":
+    found = Projects.find(args.name)
+    if found is None or found.owner != "projects":
         print(f"Error: no project called {args.name} (only the Projects plugin's are closed here)", file=sys.stderr)
         sys.exit(1)
     here = _ops_module().current_session()
-    if not here or here[1] != args.name or here[2] != projects.COORDINATOR:
+    if not here or here[1] != args.name or here[2] != coordinator.COORDINATOR:
         print(f"Error: only {args.name}'s Coordinator closes it: ask it there", file=sys.stderr)
         sys.exit(1)
     pursuit.request_close(args.name, args.note or "")
@@ -848,10 +857,10 @@ def coordinator_close_project(args):
         marked = track.mark(args.name, "closed", f"`{here[2]}` of {here[1]}", args.note or "")
         # Read before the entry goes: a closed project's sessions are no longer listed.
         live = _ops_module().get_sessions(with_meta=False)
-        projects.close(args.name)
+        found.close(while_running=True)
         pursuit.log(args.name, "close.complete")
-    print(f"Closed {args.name}: marked in {marked.relative_to(projects.folder(args.name))}, and gone from agentop project list.")
-    print(f"Its folder, files and other sessions are kept as they are: {found['folder']}")
+    print(f"Closed {args.name}: marked in {marked.relative_to(Projects.folder(args.name))}, and gone from agentop project list.")
+    print(f"Its folder, files and other sessions are kept as they are: {found.dir}")
     print(f"  agentop coordinator create {args.name} loads it again.")
     # Last, and from a process of its own: it ends the session this command runs in.
     print("Closing this session now.", flush=True)

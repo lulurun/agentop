@@ -7,35 +7,14 @@ import json
 import re
 import shutil
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
 from agentop import oneshot
-from agentop.results import SavedSession
 from agentop.core import harness as core
-
-TIERS = ("light", "standard", "complex")
-
-
-@dataclass(frozen=True)
-class Model:
-    label: str
-    id: str
-    tier: str
-    # Other names the tool takes for it, such as Claude's "opus".
-    aliases: tuple[str, ...] = ()
-    description: str = ""
-
-
-@dataclass(frozen=True)
-class ModelList:
-    """What a tool said it supports, and how it was asked."""
-
-    models: tuple[Model, ...]
-    source: str
-    default: Optional[str] = None
-
+from agentop.harnesses import catalogue
+from agentop.harnesses.models import TIERS, Model, ModelList, QuotaWindow  # noqa: F401
+from agentop.results import SavedSession
 
 # Run the tool's program with these arguments and stdin; returns stdout, raises RuntimeError.
 CliRunner = Callable[[list[str], Optional[str]], str]
@@ -62,13 +41,6 @@ def infer_tier(label: str, description: str = "") -> str:
 def normalize(name: str) -> str:
     """A model name as compared: lower case, punctuation as spaces ("GPT-6.2-Sol" is "gpt 6 2 sol")."""
     return " ".join(re.findall(r"[a-z0-9]+", name.lower()))
-
-
-@dataclass(frozen=True)
-class QuotaWindow:
-    name: str
-    used_percent: float
-    resets_at: Optional[float] = None
 
 
 def files_under(base: Path) -> Iterator[Path]:
@@ -125,8 +97,6 @@ class Harness(core.Harness):
         """Only the models the tool itself listed (the catalogue): what Sessions and Project Relay offer."""
         if self._models is not None:
             return self._models
-        from agentop.harnesses import catalogue
-
         return catalogue.models_for(self.name)
 
     @models.setter

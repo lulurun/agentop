@@ -8,15 +8,14 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from agentop import harnesses
-from agentop.harnesses.base import Harness
-from agentop import files
-from agentop.core import transcripts
+from agentop import files, harnesses
 from agentop.api import create_app
+from agentop.core import transcripts
+from agentop.harnesses.base import Harness
 from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.plugins import DEFAULT_ROOT, PluginHost
-from tests.test_plugins import AUTH, TOKEN, QuietStream
 from tests.conftest import signed_in
+from tests.test_plugins import AUTH, TOKEN, QuietStream
 
 
 class FakeAgent(Harness):

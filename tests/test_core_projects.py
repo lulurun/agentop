@@ -58,12 +58,12 @@ def test_a_projects_sessions_are_started_found_and_moved(fake_agents, tmp_path):
 
 
 def test_a_projects_ended_sessions_are_its_past_sessions(fake_agents, tmp_path, monkeypatch):
-    from agentop.core import records, sessions
+    from agentop.core import past_session, records
 
     alpha = Projects.create("alpha", owner="projects")
     session = alpha.start_session("fakeagent", display_name="dev")
     records.upsert_session(session.id, {"agent_session_id": "conv-1"})
-    monkeypatch.setattr(sessions.history, "last_active", lambda tool, conversation: 1000.0)
+    monkeypatch.setattr(past_session.history, "last_active", lambda tool, conversation: 1000.0)
     session.stop()
     assert alpha.sessions == []
     [past] = alpha.past_sessions

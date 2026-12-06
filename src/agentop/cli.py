@@ -109,11 +109,12 @@ def _own_project(args) -> str:
 
 def _tracked_coordinator(project: str) -> bool:
     """Whether this runs in a Projects project's Coordinator, which delegates through `agentop coordinator task start`."""
-    from agentop import projects
+    from agentop import coordinator
+    from agentop.core import Projects
 
     here = _ops().current_session()
-    found = projects.get(project)
-    return bool(here and here[1] == project and here[2] == projects.COORDINATOR and found and found.get("owner") == "projects")
+    found = Projects.find(project)
+    return bool(here and here[1] == project and here[2] == coordinator.COORDINATOR and found and found.owner == "projects")
 
 
 def _fail(exc) -> None:
@@ -300,14 +301,14 @@ def cmd_clear(args):
 
 def cmd_send(args):
     text = sys.stdin.read() if args.prompt in (None, "-") else args.prompt
-    from agentop import projects
-    from agentop.core import Sessions
+    from agentop import coordinator
+    from agentop.core import Projects, Sessions
 
     here = _ops().current_session()
     sender = None if args.no_header else (f"{here[1]}/{here[2]}" if here else Sessions.current_id())
     project = _own_project(args)
-    found = projects.get(project) if project and args.target == projects.COORDINATOR else None
-    if found and found.get("owner") == "projects":
+    found = Projects.find(project) if project and args.target == coordinator.COORDINATOR else None
+    if found and found.owner == "projects":
         from agentop.plugins.projects import pursuit
 
         text = pursuit.wake_note(project) + text

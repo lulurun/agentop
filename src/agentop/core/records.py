@@ -12,16 +12,16 @@ import logging
 import re
 import threading
 import time
-from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
 
+from agentop.core import project_records
 from agentop.jsonfile import move_aside, write_json_atomic
 from agentop.paths import projects_dir, state_dir
 
 LOG = logging.getLogger(__name__)
 
-DEFAULT_PROJECT = "default"
+DEFAULT_PROJECT = project_records.DEFAULT
 VERSION = 2
 # Ended sessions kept for each project, newest first: History lists them from here.
 KEEP_ENDED = {DEFAULT_PROJECT: 100}
@@ -31,14 +31,22 @@ _lock = threading.Lock()
 # The date and time agentop used to add to a resumed session's name.
 _RESUMED_AT = re.compile(r"\s+\d{4}-\d{2}-\d{2} \d{2}:\d{2}$")
 
-# Set by agentop.projects, which knows what a project is: whether one is open (a closed one's
-# records are kept but not listed), and a check before a record goes into one.
-is_open: Callable[[str], bool] = lambda project: True
-check_project: Callable[[str], None] = lambda project: None
-
 
 class RegistryError(RuntimeError):
     """The record file can't be read, so it isn't written: a write would replace every record with nothing."""
+
+
+def is_open(project: str) -> bool:
+    """Whether a project is open: a closed one's records are kept but not listed."""
+    return project == DEFAULT_PROJECT or project_records.exists(project)
+
+
+def check_project(project: str) -> None:
+    """Before a record goes into a project: the default one is made on first use, any other must exist."""
+    if project == DEFAULT_PROJECT:
+        project_records.ensure_default()
+    elif not project_records.exists(project):
+        raise RegistryError(f"No project called {project}")
 
 
 def path() -> Path:

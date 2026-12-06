@@ -9,8 +9,8 @@ import pytest
 
 from agentop import ops
 from agentop.core import records as registry
-from agentop.results import OpsError, StartFailed
 from agentop.core.tmux import CapturePane, Session
+from agentop.results import OpsError, StartFailed
 
 
 @pytest.fixture
@@ -65,7 +65,8 @@ def test_start_uses_the_same_name_throughout(fake_agents, cwd):
 
 @pytest.mark.parametrize(("tool", "hook_count"), [("claude", 9), ("codex", 7)])
 def test_hooks_are_loaded_by_the_pane_shell(tool, hook_count, monkeypatch, tmp_path):
-    from agentop.core import launch as launcher, hooks as signals
+    from agentop.core import launch as launcher
+    from agentop.core.status import hooks as signals
     from agentop.harnesses.base import Harness
 
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))

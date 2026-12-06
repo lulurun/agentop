@@ -8,16 +8,16 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from agentop.plugins.memory import archive as archive_mod
+from agentop.api import create_app
 from agentop.harnesses.antigravity import AntigravityHarness
 from agentop.harnesses.claude import ClaudeHarness
 from agentop.harnesses.codex import CodexHarness
+from agentop.plugins.memory import archive as archive_mod
 from agentop.plugins.memory.archive import Archive, Source
-from agentop.api import create_app
 from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.plugins import DEFAULT_ROOT, PluginHost
-from tests.test_plugins import AUTH, TOKEN, QuietStream
 from tests.conftest import signed_in
+from tests.test_plugins import AUTH, TOKEN, QuietStream
 
 
 @pytest.fixture

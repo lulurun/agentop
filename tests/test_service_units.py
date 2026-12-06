@@ -3,9 +3,9 @@ import stat
 
 import pytest
 
+from agentop.core.tracker import merge_sessions
 from agentop.service.v3.common import auth
 from agentop.service.v3.common.instance import Config, Identity, parse_duration
-from agentop.core.tracker import merge_sessions
 
 NOW = 1000.0
 

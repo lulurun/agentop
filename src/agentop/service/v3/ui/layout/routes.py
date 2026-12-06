@@ -6,23 +6,28 @@ import asyncio
 
 from fastapi import APIRouter, HTTPException, Response
 
-from agentop import projects
+from agentop.core import Project, Projects
 
 from .models import ProjectLayout
 
 router = APIRouter(prefix="/layout")
 
 
-async def _project(name: str) -> str:
-    if name != projects.DEFAULT and not await asyncio.to_thread(projects.exists, name):
+def _find(name: str) -> Project | None:
+    return Projects.default() if name == Projects.DEFAULT else Projects.find(name)
+
+
+async def _project(name: str) -> Project:
+    found = await asyncio.to_thread(_find, name)
+    if found is None:
         raise HTTPException(404, "No such project")
-    return name
+    return found
 
 
 @router.get("/project/{name}", responses={200: {"description": "The saved layout as written"}, 204: {"description": "None saved"}})
 async def get_layout(name: str):
     """As written, so a hand edit with a mistake in one tab still loads; the app reads it leniently."""
-    found = await asyncio.to_thread(projects.read_layout, await _project(name))
+    found = await asyncio.to_thread((await _project(name)).layout)
     return Response(status_code=204) if found is None else found
 
 
@@ -38,5 +43,5 @@ async def save_layout(name: str, layout: ProjectLayout):
             if "file" in content:
                 content["file"] = {k: v for k, v in content["file"].items() if v is not None}
             tab["content"] = content
-    await asyncio.to_thread(projects.write_layout, await _project(name), data)
+    await asyncio.to_thread((await _project(name)).set_layout, data)
     return Response(status_code=204)

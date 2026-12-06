@@ -2,17 +2,19 @@
 
 import json
 
-from agentop import jsonfile, projects
+from agentop import coordinator, jsonfile
+from agentop.core import Projects, ProjectState
 from agentop.core import records as registry
+from agentop.core.tmux import Session
 from agentop.plugins.projects import pursuit, track
 from agentop.results import OpsError
-from agentop.core.tmux import Session
 
 from . import relay
 
 
 def closed_projects() -> list[dict]:
-    return sorted(relay.list_projects(closed=True) + projects.list_closed("projects"), key=lambda p: p["name"])
+    closed = relay.list_projects(closed=True) + Projects.list(owner="projects", state=ProjectState.CLOSED)
+    return [p.to_dict() for p in sorted(closed, key=lambda p: p.name)]
 
 
 def _instructions(name: str) -> str:
@@ -38,24 +40,25 @@ no approval to execute unfinished legacy work. Agentop manages `.project/` recor
 
 def migrate(name: str, selections: dict) -> dict:
     """Convert a closed Projects folder, or retry starting Paxton after a completed conversion."""
-    if name == projects.DEFAULT or not projects.is_valid_name(name) or not projects.meta_dir(name).is_dir():
+    if name == Projects.DEFAULT or not Projects.is_valid_name(name) or not Projects.meta_dir(name).is_dir():
         raise relay.Conflict("No such closed Projects project")
     settings = {role: relay.pair(**selections[role]) for role in relay.ROLE_NAMES}
     with relay.locked(name):
-        with pursuit._locked(name), projects.locked():
-            project = projects.get(name)
+        with pursuit._locked(name), Projects.locked():
+            project = Projects.find(name)
             if project is not None:
-                if project.get("owner") != projects.RELAY or project.get("migration", {}).get("from") != "projects":
+                if project.owner != coordinator.RELAY or project.record.get("migration", {}).get("from") != "projects":
                     raise relay.Conflict("Only closed Projects projects can be migrated")
-                if project.get("settings") != settings:
+                if project.settings != settings:
                     raise relay.Conflict("This project was migrated with different tool/model selections")
                 data = relay.state(name)
                 if data["run_state"] == "closed":
                     raise relay.Conflict("This project is already migrated; use Reopen")
             else:
-                source = next((p for p in projects.list_closed("projects") if p["name"] == name), None)
-                if source is None:
+                closed = next((p for p in Projects.list(owner="projects", state=ProjectState.CLOSED) if p.name == name), None)
+                if closed is None:
                     raise relay.Conflict("No such closed Projects project")
+                source = closed.to_dict()
                 if any(t["status"] == "open" for t in pursuit.load_tasks(name, strict=True)):
                     raise relay.Conflict("Resolve the legacy project's open tasks before migrating")
                 live = Session.list_all()
@@ -65,7 +68,7 @@ def migrate(name: str, selections: dict) -> dict:
                            if row["project"] == name}
                 if any(row.get("managed") and session in live for session, row in records.items()):
                     raise relay.Conflict("Stop the legacy project's running sessions before migrating")
-                meta = projects.meta_dir(name)
+                meta = Projects.meta_dir(name)
                 data = relay.state(name)
                 if (meta / "relay.json").exists() and data.get("migration", {}).get("from") != "projects":
                     raise relay.Conflict("The legacy folder already contains unrelated Relay state")
@@ -77,11 +80,11 @@ def migrate(name: str, selections: dict) -> dict:
                 if not (meta / "closed.json").exists():
                     jsonfile.write_json_atomic(meta / "closed.json", source)
                 for filename in ("AGENTS.md", "CLAUDE.md", "COORDINATOR_SKILL.md"):
-                    original = projects.folder(name) / filename
+                    original = Projects.folder(name) / filename
                     saved = backup / filename
                     if original.exists() and not saved.exists():
                         saved.write_bytes(original.read_bytes())
-                layout_path = projects.layout_path(name)
+                layout_path = Projects.layout_path(name)
                 if layout_path.exists():
                     saved_layout = backup / "layout.json"
                     if not saved_layout.exists():
@@ -98,17 +101,17 @@ def migrate(name: str, selections: dict) -> dict:
                             for tab in tabs if isinstance(tabs, list) else []:
                                 content = tab.get("content") if isinstance(tab, dict) else None
                                 if isinstance(content, dict) and content.get("kind") == "plugin" and content.get("plugin") == "projects":
-                                    content["plugin"] = projects.RELAY
+                                    content["plugin"] = coordinator.RELAY
                         jsonfile.write_json_atomic(layout_path, layout)
                 migration = {"from": "projects", "legacy_generation": track.generation(name)}
                 data.update(migration=migration, initial_generation=migration["legacy_generation"] + 1)
                 relay.save(name, data)
-                (projects.folder(name) / "AGENTS.md").write_text(_instructions(name))
-                (projects.folder(name) / "CLAUDE.md").write_text("@AGENTS.md\n")
+                (Projects.folder(name) / "AGENTS.md").write_text(_instructions(name))
+                (Projects.folder(name) / "CLAUDE.md").write_text("@AGENTS.md\n")
                 track.reopen(name, "the owner, migrating to Project Relay")
-                record = {**source, "owner": projects.RELAY, "settings": settings, "migration": migration,
+                record = {**source, "owner": coordinator.RELAY, "settings": settings, "migration": migration,
                           "welcome": "", "instructions": ""}
                 jsonfile.write_json_atomic(meta / "project.json", record)
-                project = projects.get(name)
+                project = Projects.get(name)
         paxton = relay.ensure_role(project, data, "paxton")
-    return {"project": name, "folder": project["folder"], "selections": settings, "paxton_session": paxton["session"]}
+    return {"project": name, "folder": str(project.dir), "selections": settings, "paxton_session": paxton["session"]}

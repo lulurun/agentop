@@ -2,7 +2,7 @@ import json
 import subprocess
 import sys
 
-from agentop.core import hooks as signals
+from agentop.core.status import hooks as signals
 
 
 def test_lifecycle_and_ignored_notifications():
@@ -63,7 +63,7 @@ def test_interruption_fallback_requires_seen_busy():
 
 
 def test_watcher_uses_events_instead_of_screen_changes(tmp_path, monkeypatch):
-    from agentop.core.monitor import Watcher
+    from agentop.core.status.monitor import Watcher
 
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
     signals.launch_flags("claude", "agent")

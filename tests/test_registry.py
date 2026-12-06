@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from agentop.core import Projects
 from agentop.core import records as registry
 
 
@@ -81,17 +82,16 @@ def test_a_registry_that_cannot_be_read_is_not_written(tmp_path, monkeypatch):
 
 
 def test_each_project_keeps_its_own_records(tmp_path, monkeypatch):
-    from agentop import projects
 
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
-    projects.create("alpha", "projects")
+    Projects.create("alpha", owner="projects")
     registry.upsert_session("a-1", {"managed": True, "project": "alpha"})
     registry.upsert_session("d-1", {"managed": True})
     registry.upsert_session("a-1", {"display_name": "dev", "project": "default"})  # a record stays where it is
     assert registry.load()["sessions"]["a-1"] == {"managed": True, "display_name": "dev", "project": "alpha"}
     with pytest.raises(registry.RegistryError):
         registry.upsert_session("n-1", {"project": "nope"})
-    projects.close("alpha")
+    Projects.get("alpha").close(while_running=True)
     assert "a-1" not in registry.load()["sessions"]
     assert registry.load(closed=True)["sessions"]["a-1"]["project"] == "alpha"
 
@@ -99,18 +99,18 @@ def test_each_project_keeps_its_own_records(tmp_path, monkeypatch):
 def test_each_projects_own_file_moves_into_the_one_file(tmp_path, monkeypatch):
     import json
 
-    from agentop import projects
+    from agentop.core import Projects
 
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
-    projects.create("alpha", "projects")
+    Projects.create("alpha", owner="projects")
     for project, name in (("alpha", "a-1"), ("default", "d-1")):
-        old = projects.meta_dir(project) / "sessions.json"
+        old = Projects.meta_dir(project) / "sessions.json"
         old.parent.mkdir(parents=True, exist_ok=True)
         old.write_text(json.dumps({"sessions": {name: {"managed": True, "cwd": "/w"}}}))
     sessions = registry.load()["sessions"]
     assert sessions["a-1"]["project"] == "alpha" and sessions["d-1"]["project"] == "default"
     assert sessions["a-1"]["work_dir"] == "/w" and "cwd" not in sessions["a-1"]
-    assert (projects.meta_dir("alpha") / "sessions.json.migrated").exists()
+    assert (Projects.meta_dir("alpha") / "sessions.json.migrated").exists()
     assert json.loads(registry.path().read_text())["version"] == registry.VERSION
 
 

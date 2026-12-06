@@ -39,16 +39,21 @@ src/agentop/
   harnesses/             One module per agent tool: everything that differs between tools; catalogue.py, which tools
                          this host has and the models each lists, in ~/.agentop/harness_catalogue.json (docs/0_04_start.md 4.1)
   core/                  The sessions' core (docs/0_02_core.md): agents in tmux, their status and records. Only its
-                         interface, agentop.core (api.py), is for the rest of agentop
-    api.py               start, stop, clear, send, get, list, history_list, update, on; Agent, PastSession, Status
+                         interface, agentop.core, is for the rest of agentop
+    models.py            Plain data: states, infos, results, errors; imports nothing of the core
+    session.py           Session, and starting, listing (the scan of agentop's tmux sessions) and stopping one
+    past_session.py      PastSession: an ended session, to read, resume or delete
+    project.py           Project; project_records.py its record on disk
+    sessions.py          Sessions: every session; projects.py, Projects: every project
+    harness.py           The Harness interface each tool implements, its typing lock and registry
     launch.py            Starts an agent in its own tmux session, the same way for every tool
-    control.py           Stops one: Ctrl-C, /exit, then its tmux session
-    live.py              The agent processes running in agentop's tmux sessions
     records.py           The record of every session agentop started: state/sessions.json
     history.py           Ended sessions, to list, resume or delete
-    hooks.py             The tools' lifecycle hooks, read back as a status; signal_hook.py is the hook itself
-    monitor.py           Ticks hooks and screens into each session's status, idle or non_idle
-    feed.py              Publishes status, in the service and on its socket for other processes
+    status/              A session's status, idle or non_idle:
+      hooks.py           The tools' lifecycle hooks, read back as a status; signal_hook.py is the hook itself
+      monitor.py         Ticks hooks and screens into each session's status
+      feed.py            Publishes status, in the service and on its socket for other processes
+    tracker.py           The service's scan, published as core events
     events.py            The core's hooks: start, stop, clear, send_message, change
     transcripts.py       A session's transcript files, from the tool or a plugin's archive, and History's stats
     conversation.py      What every transcript reader shares (Message, JSONL, .zst)
@@ -134,7 +139,7 @@ The interface, with the default for each thing that differs:
 
 `agentop serve` makes the harness catalogue before it listens when there is none, then calls `harnesses.prepare()`. It reads the installed tools from the catalogue, and stops with an error when there are none. For each one with a `skills_dir()` (Claude Code and Codex) it installs or updates the skills that ship in `src/agentop/skills/`: each is copied with a `.agentop` marker file, and a copy with the marker is replaced when the skill changes. A folder or link of the user's own with the same name is left alone and logged; a broken link, such as one to where the repo used to keep the skills, is replaced. The installed tools' names go to `GET /api/v3/conn/harnesses` (`installed`), and the start buffer chooses only among those.
 
-### 2.4 Lifecycle signals (`core/hooks.py`)
+### 2.4 Lifecycle signals (`core/status/hooks.py`)
 
 At launch, Claude receives `--settings` hooks and Codex receives session-level hook flags. The hook writes only event name, tool name, kind and time to a session-specific file, never a decision or prompt content. Codex is launched with its hook-trust bypass, so the owner should only run agentop in environments where the hook sources are trusted. The reader maps events to idle, working, input and done; a screen check covers some interruptions and approvals. With no events it falls back to the previous screen detector. The hook settings and event sequences should be checked with `tools/test_status.py` after a CLI update.
 
@@ -146,7 +151,7 @@ The Dialogue plugin's `Actor` (`plugins/dialogue/actor.py`) types a turn with th
 
 ## 4 Session management
 
-### 4.1 Running sessions (`core/live.py`)
+### 4.1 Running sessions (`core/session.py`'s scan)
 
 Stateless: on every call it lists the panes of agentop's tmux sessions (the recorded ones, and any `agentop_` one) and finds the agent process under each with its Harness's `matches`. Agents agentop didn't start are not listed. Ops adds each tool's session metadata (`Harness.get_session_meta`).
 
@@ -182,9 +187,9 @@ Business logic layer called by both the service and `agentop/cli.py`. It returns
 
 | Function | What it does |
 |----------|-------------|
-| `get_sessions()` | The running sessions (`core/live.py`) with their records and tool metadata |
+| `get_sessions()` | `Sessions.list()` as rows, with their records' fields and tool metadata |
 | `start()` | Launch an agent via its Harness's `start_session()`, and record it |
-| `stop()` | Ctrl-C, /exit, then the tmux session (`core/control.py`) |
+| `stop()` | Ctrl-C, /exit, then the tmux session (`core/session.py`'s `stop_agent`) |
 | `find_session()` | The one live session a name means, ignoring case and the `-<suffix>` (`deploy` is `Deploy-2953204`) |
 | `send()` | Type a prompt into a managed session through `core.Agent.send_message` (`agentop send`, in its own process) |
 | `clear()` | A fresh conversation, through `core.Agent.clear` (`agentop clear`, `POST /sessions/{id}/clear`) |

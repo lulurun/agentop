@@ -13,9 +13,25 @@ from typing import Optional
 
 import psutil
 
-from agentop.core.conversation import TRANSCRIPT, Message, Reader, epoch, json_lines, texts
+from agentop.core.conversation import (
+    TRANSCRIPT,
+    Message,
+    Reader,
+    epoch,
+    json_lines,
+    texts,
+)
+from agentop.core.tmux import CapturePane, Session
 from agentop.harnesses import usage
-from agentop.harnesses.base import Harness, CliRunner, Model, ModelList, files_under, infer_tier, tail_records
+from agentop.harnesses.base import (
+    CliRunner,
+    Harness,
+    Model,
+    ModelList,
+    files_under,
+    infer_tier,
+    tail_records,
+)
 from agentop.results import SavedSession, saved_session
 
 # ---------------------------------------------------------------- transcripts as conversations
@@ -238,8 +254,6 @@ class ClaudeHarness(Harness):
         The ready marker is checked first, because a resumed conversation can
         have the word "trust" on screen.
         """
-        from agentop.core.tmux import CapturePane, Session
-
         moved = False
         for tick in range(40):
             time.sleep(0.25)

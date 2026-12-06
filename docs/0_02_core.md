@@ -49,7 +49,7 @@ The core drives only the agents it started. Agents run by hand, in a terminal ag
    │            call ops and the core; plugins also get the service's PluginAPI (routes, store, events)
  ops          agentop.ops: convenient operations, each a series of core calls; no state of its own
    │
- core         agentop.core: Sessions and Projects, and the objects in core/models.py
+ core         agentop.core: Sessions and Projects, the objects Session, PastSession and Project, and the data in core/models.py
    │            core/tmux.py runs every tmux command; core/harness.py is the Harness interface and its defaults
  harnesses    agentop.harnesses: one Harness per agent CLI (claude.py, codex.py, antigravity.py), registered with the core
 ```
@@ -60,12 +60,17 @@ Helpers beside ops that aren't about running agents (`starting.py`'s probe and r
 
 | Module | What it holds |
 |--------|---------------|
-| `core/models.py` | Every object and enum: `Session`, `PastSession`, `Project`, their `SessionInfo` and `ProjectInfo`, `SessionState`, `ProjectState`, `StateInfo`, `ClearResult`, and the errors `SessionNotFound`, `ProjectNotFound`, `NotReady` |
+| `core/models.py` | Plain data, importing nothing from the core: `SessionInfo`, `ProjectInfo`, `SessionState`, `ProjectState`, `StateInfo`, `SessionStatus`, `ClearResult`, and the errors `SessionNotFound`, `ProjectNotFound`, `NotReady`, `ProjectError` |
+| `core/session.py` | `Session`, and how one starts, is listed, changed and stopped (Ctrl-C, `/exit`, then its tmux session) |
+| `core/past_session.py` | `PastSession`, and the list of ended sessions |
+| `core/project.py` | `Project` |
 | `core/sessions.py` | `Sessions`: start, list, get, send_to, the ended ones, states, hooks |
-| `core/projects.py` | `Projects`: list, get, create; and the project records on disk |
+| `core/projects.py` | `Projects`: list, get, create |
+| `core/project_records.py` | Each project's record on disk, as dicts |
 | `core/tmux.py` | Every tmux operation: sessions, panes, pasting, capturing, attaching, the private socket |
 | `core/harness.py` | `Harness`: the interface each agent CLI implements, with the default behaviour, the typing lock, and the registry of harnesses |
-| `core/launch.py`, `control.py`, `hooks.py`, `monitor.py`, `feed.py`, `events.py`, `records.py`, `history.py`, `transcripts.py`, `conversation.py`, `live.py` | The parts the objects are built from; private to the core |
+| `core/status/` | A session's status: `hooks.py` (the tools' hooks, and `signal_hook.py`, the hook itself), `monitor.py` (hooks and screens into idle or non_idle), `feed.py` (publishes it, and its socket) |
+| `core/launch.py`, `events.py`, `records.py`, `history.py`, `transcripts.py`, `conversation.py`, `tracker.py` | The parts the objects are built from; private to the core |
 | `agentop/harnesses/` | `ClaudeHarness`, `CodexHarness`, `AntigravityHarness`: each CLI's implementation of `Harness` |
 
 ## 2 The boundary
@@ -77,6 +82,7 @@ Helpers beside ops that aren't about running agents (`starting.py`'s probe and r
 3. The core knows a tool only through its registered `Harness`. `agentop.harnesses` registers the shipped ones when it is imported.
 4. The core stores a session's `readonly` and `counted` flags but acts on them only in `Sessions.send_to` (nothing is sent to a read-only one): the rest of the policy is ops'.
 5. The `spec/` suite (lifecycle, send matrix, busy and idle) is the core's acceptance test. It exercises exactly start, send, read, clear, state and stop through the CLI; each step of the migration keeps it green.
+6. Inside the core, imports go one way, each at the top of its file: `models.py` (plain data) is imported by everything and imports nothing of the core; `tmux`, `records`, `project_records`, `status/`, `harness` and the other parts sit above it; then `session.py`, `past_session.py`, `project.py`; then `sessions.py` and `projects.py`.
 
 ### 2.2 What stays outside
 
@@ -90,7 +96,6 @@ Helpers beside ops that aren't about running agents (`starting.py`'s probe and r
 | The Memory archive (copies of transcripts the tools delete) | `plugins/memory` | `Sessions.add_transcript_archive(roots)`; the core's transcript lookup falls back to it |
 | Attention ("waiting for you") | `plugins/attention` | a listener on `Sessions.on("change")` |
 | Dialogue, Projects wake, Project Relay, Input bar | plugins | `Session.send`, `Session.clear`, `Session.wait`, hooks |
-| Projects' records as dicts, for the callers not moved yet | `agentop/projects.py` | re-exports `core/projects.py`'s functions |
 
 ## 3 Sessions
 
@@ -380,7 +385,7 @@ A collection of convenient operations. Each is a short series of `agentop.core` 
 | Now | After |
 |-----|-------|
 | `ops.start` → `Harness.start_session` → `launcher.launch` | `ops.start` → `project.start_session` (name) → `Sessions.start` (record, launch) |
-| `ops.stop` builds an `AgentInstance` | `Sessions.stop(id)`; `ops.stop_detached` → `Sessions.stop(id, detached=True)` |
+| `ops.stop` calls the core's `stop_agent` | `Sessions.stop(id)`; `ops.stop_detached` → `Sessions.stop(id, detached=True)` |
 | `ops.send` → `agent.deliver` | policy, then `session.send` (`session.send_to` between sessions) |
 | `agentop send` → the CLI's `deliver()`, through the service when it runs | `ops.send` in the CLI's own process (8.3) |
 | Dialogue `Actor.send` / `receive` over the feed socket | Not yet: `session.send`, `session.wait(IDLE, after=sent, stop=...)`, `session.last_reply()` |
@@ -586,11 +591,12 @@ Done on the `core-refactor` branch, a commit each, `tests/` at its baseline afte
 | Harnesses | `agentop/drivers/` and `agentclis/` are one package, `agentop/harnesses/`, one module per tool; `core/driver.py`'s `Driver` is `core/harness.py`'s `Harness`, and `Sessions.driver` is `Sessions.harness` |
 | CLI and API | The core operations of 8.2, in `ops`, behind both the CLI and `/api/v3/core` (`service/v3/core/routes.py`), with the same dicts; `agentop show`, `agentop state` and `agentop project sessions` are new; `agentop project create/close` are the core's, and the Projects plugin's are `agentop coordinator create/close-project` |
 | Tracker | `core/tracker.py`'s `SessionTracker` does the service's scan and publishes it as core events: `update`, `remove`, `scan`, and `start`/`stop` for sessions other processes start or end (`events.first_start` announces each start once). The service's `SessionStream` only listens and pushes. Plugins' Coordinator starts are `ops.ensure_coordinator`, idle closing is `ops.close_idle` |
+| Files | `models.py` is plain data and imports nothing of the core; `Session` is in `session.py` with start, the scan (was `live.py`) and stop (was `control.py`'s `AgentInstance`), `PastSession` in `past_session.py`, `Project` in `project.py`, project records in `project_records.py`. The status code is in `core/status/`. Imports in the core and harnesses are at the top of each file, one way, and `tests/test_boundaries.py` keeps them there |
+| Projects | Every caller uses `Projects` and `Project`; `agentop/projects.py` and its dict functions are gone. `Projects` also holds what goes by a name, open or not (`folder`, `meta_dir`, `exists`, `kept`, `is_valid_name`, `locked`, `DEFAULT`, `CORE`, `META_DIR`); `Project.to_dict()` is the record as the API shows it. The Coordinator's `COORDINATOR`, `RELAY` and `has_coordinator` are `agentop.coordinator`'s |
 
 Where it differs from the sections above:
 
-- **Module names.** The status code is `core/hooks.py`, `core/monitor.py`, `core/feed.py`, not a `core/status/` folder. `core/live.py` is new: the listing that replaced the scanner.
-- **The dict functions stay** in `agentop/projects.py` (`get` returning a dict or `None`, `list_projects`, `folder`, `meta_dir`, ...): some fifty callers still use them. New code uses `Projects` and `Project`.
+- **Module names.** The listing that replaced the scanner is `session.py`'s scan; `ops.get_sessions` is `Sessions.list()` as rows. `core/signal_hook.py` and `agentop/signal_hook.py` stay as forwarders to `core/status/signal_hook.py`, since running sessions' hook settings name them.
 - **`stop` events** come from the service, when a running session leaves its list, not from `Agent.stop` in whichever process called it.
 - **Events stay in the process** that emits them: a handler in the CLI hears only the CLI's own. The service's `change` reaches other processes only as the state on the feed socket.
 
@@ -598,7 +604,6 @@ Left to do:
 
 - Port the files in `STILL_REACHING_IN` (`tests/test_boundaries.py`) onto `agentop.core`: the CLI, the service's terminal, `starting.py`, the Input bar, Projects (wake, checker, CLI) and Project Relay (boundary, workers, recovery, migration). Relay's pinned-pane typing and stopping is the largest; it should become the guarded `Agent.send_message` and `Agent.stop` of 3.2.
 - Move the app onto `/api/v3` (8.2); `/api/v2` is gone.
-- Port the callers of `agentop/projects.py`'s dict functions to `Projects` and `Project`, then remove it.
 - The rest of section 6: `ops.resume` on `PastSession.resume`, `ops.stop` on `Sessions.stop`, `max_active_sessions` applied to `/api/v3` starts.
 - Session rows and the API still call a session's folder `cwd`; renaming it `work_dir` reaches the UI and the API schema.
 - Run `spec/` against real Claude Code and Codex: `tests/` runs a fake agent.

@@ -12,8 +12,8 @@ import time
 import uuid
 from pathlib import Path
 
-from agentop import harnesses, projects
-from agentop.core import transcripts
+from agentop import coordinator, harnesses
+from agentop.core import Projects, transcripts
 
 # A one-line prompt this short ("please continue", "yes", "2") follows what came before.
 SHORT_PROMPT = 40
@@ -43,15 +43,15 @@ Answer with JSON only, no other text:
 
 def key(row: dict) -> str:
     """The switch's key: stable across a resume, which keeps the session's project and name."""
-    return f"{row.get('project') or projects.DEFAULT}/{row.get('display_name') or row['id']}"
+    return f"{row.get('project') or Projects.DEFAULT}/{row.get('display_name') or row['id']}"
 
 
 def owned_by_projects(row: dict) -> bool:
     project = row.get("project")
-    if not project or project == projects.DEFAULT:
+    if not project or project == Projects.DEFAULT:
         return False
-    found = projects.get(project)
-    return bool(found and found.get("owner") == "projects")
+    found = Projects.find(project)
+    return bool(found and found.owner == "projects")
 
 
 def default_on(row: dict) -> bool:
@@ -220,8 +220,8 @@ def check(row: dict, text: str, work_dir: Path, ask=None, saved: dict | None = N
     if prompts < MIN_PROMPTS:
         return {**result, "reason": "little context yet"}
     state = ""
-    if row.get("display_name") == projects.COORDINATOR and owned_by_projects(row):
-        state = state_excerpt(projects.folder(row["project"]))
+    if row.get("display_name") == coordinator.COORDINATOR and owned_by_projects(row):
+        state = state_excerpt(Projects.folder(row["project"]))
     prompt = build_prompt(row, conversation, state, text)
     if ask is None:
         agent, model_id = model(saved)
@@ -241,9 +241,9 @@ def check(row: dict, text: str, work_dir: Path, ask=None, saved: dict | None = N
 
 def resume_note(row: dict) -> str:
     """What goes before the prompt after a clear: a Coordinator is told to read its notes first."""
-    if row.get("display_name") != projects.COORDINATOR or not row.get("project"):
+    if row.get("display_name") != coordinator.COORDINATOR or not row.get("project"):
         return ""
-    folder = Path(row.get("cwd") or projects.folder(row["project"]))
+    folder = Path(row.get("cwd") or Projects.folder(row["project"]))
     tracked = owned_by_projects(row)
     notes = ("AGENTS.md", "COORDINATOR_SKILL.md") if tracked else ("AGENTS.md", "COORDINATOR_SKILL.md", "STATE.md")
     files = [name for name in notes if (folder / name).exists()]
@@ -260,7 +260,7 @@ def resume_note(row: dict) -> str:
 
 def wake_note(row: dict) -> str:
     """The note for a Projects Coordinator whose yield cleared its context, on the first prompt after it."""
-    if row.get("display_name") != projects.COORDINATOR or not owned_by_projects(row):
+    if row.get("display_name") != coordinator.COORDINATOR or not owned_by_projects(row):
         return ""
     from agentop.plugins.projects import pursuit
 

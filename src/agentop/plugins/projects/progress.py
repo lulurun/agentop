@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from itertools import islice
 from pathlib import Path
 
-from agentop import projects
+from agentop.core import Projects
 
 from . import results, track
 
@@ -48,7 +48,7 @@ _EVAL_PREFIX = re.compile(rf"- round ({_N}) (rejected|accepted|failed): ")
 @contextmanager
 def _shared_lock(project: str):
     """The pursuit lock, shared, so a reader never sees a task between its tasks.json and track writes."""
-    path = projects.meta_dir(project) / "pursuit.lock"
+    path = Projects.meta_dir(project) / "pursuit.lock"
     try:
         fd = os.open(path, os.O_RDONLY)
     except OSError:
@@ -63,7 +63,7 @@ def _shared_lock(project: str):
 
 class _Reader:
     def __init__(self, project: str):
-        self.base = projects.folder(project).resolve()
+        self.base = Projects.folder(project).resolve()
         self.issues: list[str] = []
 
     def name(self, path: Path) -> str:
@@ -602,7 +602,7 @@ def _journal(reader: _Reader, project: str, n: int) -> dict[str, list[dict]]:
 
 def _snapshot(reader: _Reader, project: str) -> list[dict] | None:
     """tasks.json's tasks, or None when it is missing or unreadable."""
-    path = projects.meta_dir(project) / "tasks.json"
+    path = Projects.meta_dir(project) / "tasks.json"
     f = reader._open(path)
     if f is None:
         return None
@@ -769,7 +769,7 @@ def _read(project: str, wanted: int | None) -> dict:
     }
     stored = _snapshot(reader, project)
     if not found:
-        result["legacy"] = bool(stored) or (projects.folder(project) / track.STATE_FILE).is_file()
+        result["legacy"] = bool(stored) or (Projects.folder(project) / track.STATE_FILE).is_file()
         return result
 
     folder = track.gen_dir(project, n)

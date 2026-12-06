@@ -182,7 +182,7 @@ The core's `SessionTracker` (`core/tracker.py`) runs in the service and merges t
 | Source | Provides |
 |--------|----------|
 | tmux | Whether a session exists |
-| `core/live.py` | The agent process in each of agentop's tmux sessions: PID, memory, runtime |
+| `core/session.py`'s scan | The agent process in each of agentop's tmux sessions: PID, memory, runtime |
 | Session records | Managed flag, project, tool, work dir, display name, description, status, flags, created time |
 
 A background tick (2s; a scan of a dozen sessions costs about 0.12s) reconciles the sources and publishes what changed as core events (`Sessions.on`): each row's `update` and `remove`, a `scan` of all rows, `start` and `stop` for sessions other processes start or end (core events stay in the process that emits them, so this is how the service hears them), and the monitor's `change` (idle). It also runs the status feed socket. `Harness` metadata (token usage, AI title) is refreshed on a slower 10s tick, passed in as the tracker's scan (`ops.get_sessions`), since the core can't use `Harness`.

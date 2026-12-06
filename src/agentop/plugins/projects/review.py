@@ -6,7 +6,7 @@ import statistics
 import time
 from pathlib import Path
 
-from agentop import projects
+from agentop.core import Projects
 
 from . import pursuit
 
@@ -189,7 +189,7 @@ def run(project: str, since: float | None = None, write: bool = True) -> tuple[s
     text = render(project, m, found, before)
     path = None
     if write:
-        folder = projects.folder(project) / pursuit.REVIEWS_DIR
+        folder = Projects.folder(project) / pursuit.REVIEWS_DIR
         folder.mkdir(exist_ok=True)
         path = folder / f"{time.strftime('%Y-%m-%d-%H%M%S', time.localtime(m['until']))}.md"
         path.write_text(text)

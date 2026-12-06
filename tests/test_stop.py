@@ -4,11 +4,12 @@ import time
 
 import pytest
 
-from agentop.core import control as agent_instance, tmux
-from agentop.core.control import AgentInstance
-from agentop.results import StopResult
+from agentop import ops
+from agentop.core import session as core_session
+from agentop.core import tmux
+from agentop.core.session import agent_running, stop_agent
 from agentop.core.tmux import PasteError, Session, StopPane
-from tests.conftest import FakeAgent
+from agentop.results import StopResult
 
 # Ignores Ctrl-C like a real agent CLI, logs each line it reads, and quits on /exit.
 POLITE = """trap '' INT
@@ -31,20 +32,18 @@ def launch(tmp_path, name, script):
     path.write_text(script.format(log=tmp_path / f"{name}.log"))
     assert Session.new(name, str(tmp_path))
     Session.send_keys(name, f"sh {path}", "Enter")
-    instance = AgentInstance(FakeAgent(), name)
     deadline = time.monotonic() + 5
-    while not instance.agent_running():
+    while not agent_running(name):
         assert time.monotonic() < deadline, "the agent never started"
         time.sleep(0.1)
     time.sleep(0.3)  # let it reach `read`
-    return instance
 
 
 def test_a_draft_is_cleared_before_exit(tmux_server, tmp_path):
-    instance = launch(tmp_path, "polite", POLITE)
+    launch(tmp_path, "polite", POLITE)
     Session.send_keys("polite", "half a draft")
 
-    result = instance.stop()
+    result = stop_agent("polite")
 
     assert result == StopResult(sent_exit=True, exited=True, forced=False, tmux_killed=True)
     assert (tmp_path / "polite.log").read_text().splitlines() == ["/exit"]
@@ -52,10 +51,10 @@ def test_a_draft_is_cleared_before_exit(tmux_server, tmp_path):
 
 
 def test_an_agent_that_wont_exit_is_forced(tmux_server, tmp_path, monkeypatch):
-    monkeypatch.setattr(agent_instance, "_EXIT_TIMEOUT", 1.0)
-    instance = launch(tmp_path, "stubborn", STUBBORN)
+    monkeypatch.setattr(core_session, "_EXIT_TIMEOUT", 1.0)
+    launch(tmp_path, "stubborn", STUBBORN)
 
-    result = instance.stop()
+    result = stop_agent("stubborn")
 
     assert result == StopResult(sent_exit=True, exited=False, forced=True, tmux_killed=True)
     assert not Session.has("stubborn")
@@ -64,26 +63,23 @@ def test_an_agent_that_wont_exit_is_forced(tmux_server, tmp_path, monkeypatch):
 def test_an_agent_that_quits_on_ctrl_c_is_not_sent_exit(fake_agents, tmp_path):
     assert Session.new("quick", str(tmp_path))
     Session.send_keys("quick", "fakeagent", "Enter")
-    instance = AgentInstance(FakeAgent(), "quick")
     deadline = time.monotonic() + 5
-    while not instance.agent_running():
+    while not agent_running("quick"):
         assert time.monotonic() < deadline
         time.sleep(0.1)
 
-    result = instance.stop()
+    result = stop_agent("quick")
 
     assert result == StopResult(sent_exit=False, exited=True, forced=False, tmux_killed=True)
 
 
 def test_a_session_with_no_agent_is_just_closed(tmux_server, tmp_path):
     assert Session.new("idle", str(tmp_path))
-    result = AgentInstance(FakeAgent(), "idle").stop()
+    result = stop_agent("idle")
     assert result == StopResult(sent_exit=False, exited=True, forced=False, tmux_killed=True)
 
 
 def test_a_session_stopped_from_a_process_of_its_own_still_goes(tmux_server, tmp_path):
-    from agentop import ops
-
     launch(tmp_path, "self", POLITE)
     ops.stop_detached("self", [{"name": "self", "managed": True, "tool": "claude"}])
     deadline = time.monotonic() + 20
@@ -94,10 +90,11 @@ def test_a_session_stopped_from_a_process_of_its_own_still_goes(tmux_server, tmp
 
 
 def test_pinned_stop_quits_the_original_pane_and_refuses_a_replacement(tmux_server, tmp_path):
-    original = launch(tmp_path, "original", POLITE)
+    launch(tmp_path, "original", POLITE)
     pane = StopPane.active("original")
     assert pane is not None and pane.present()
-    assert original.stop(pane=pane, agent_alive=original.agent_running) == StopResult(True, True, False, True)
+    alive = lambda: agent_running("original")  # noqa: E731
+    assert stop_agent("original", pane=pane, agent_alive=alive) == StopResult(True, True, False, True)
     assert (tmp_path / "original.log").read_text().splitlines() == ["/exit"]
     assert not Session.has("original") and pane.present() is False
 

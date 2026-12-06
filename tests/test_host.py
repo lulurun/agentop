@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 
 from agentop import harnesses, skills
-from agentop.harnesses.base import Harness
 from agentop.harnesses import catalogue
+from agentop.harnesses.base import Harness
 
 
 class Tool(Harness):

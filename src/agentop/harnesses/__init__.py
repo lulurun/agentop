@@ -11,6 +11,7 @@ from typing import Optional
 
 from agentop import skills
 from agentop.core import harness as core_harness
+from agentop.harnesses import catalogue
 from agentop.harnesses.antigravity import AntigravityHarness
 from agentop.harnesses.base import Harness
 from agentop.harnesses.claude import ClaudeHarness
@@ -46,8 +47,6 @@ def names() -> list[str]:
 
 def installed(agents: Iterable[Harness] | None = None) -> list[Harness]:
     """The tools the catalogue found on this host, each with its `executable`. Raises catalogue.NotSetUp without one."""
-    from agentop.harnesses import catalogue
-
     tools = catalogue.load().get("tools")
     if tools is None:
         raise catalogue.NotSetUp()

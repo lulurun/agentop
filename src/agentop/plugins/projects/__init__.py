@@ -10,9 +10,10 @@ def register(api) -> None:
     from fastapi import HTTPException, Query
     from pydantic import BaseModel
 
-    from agentop import ops, projects
-    from agentop.harnesses import get_agent
+    from agentop import coordinator, ops
+    from agentop.core import Project, ProjectError, Projects, ProjectState
     from agentop.core.tmux import PasteError
+    from agentop.harnesses import get_agent
 
     from . import progress, pursuit, review, track, wake
     from .checker import Checker
@@ -42,23 +43,24 @@ def register(api) -> None:
         text: str
         source: str = "task.report"
 
-    def own(name: str) -> dict:
-        found = projects.get(name)
-        if found is None or found.get("owner") != api.id:
+    def own(name: str) -> Project:
+        found = Projects.find(name)
+        if found is None or found.owner != api.id:
             raise HTTPException(404, "No such project")
         return found
 
     @api.routes.get("/projects")
     async def list_projects():
-        return projects.list_projects(api.id)
+        return [p.to_dict() for p in Projects.list(owner=api.id)]
 
     @api.routes.get("/projects/closed")
     async def closed_projects():
-        return await asyncio.to_thread(projects.list_closed, api.id)
+        closed = await asyncio.to_thread(Projects.list, owner=api.id, state=ProjectState.CLOSED)
+        return [p.to_dict() for p in closed]
 
     @api.routes.post("/projects/{name}/reopen", status_code=201)
     async def reopen_project(name: str):
-        if not any(p["name"] == name for p in await asyncio.to_thread(projects.list_closed, api.id)):
+        if not any(p.name == name for p in await asyncio.to_thread(Projects.list, owner=api.id, state=ProjectState.CLOSED)):
             raise HTTPException(404, "No such closed project")
         return await create_project(NewProject(name=name))
 
@@ -70,10 +72,10 @@ def register(api) -> None:
             # Before the kept folder is marked reopened, so a refused tool changes nothing.
             if body.tool is not None:
                 await api.check_coordinator_tool(name, body.tool)
-            if await asyncio.to_thread(projects.kept, name):
+            if await asyncio.to_thread(Projects.kept, name):
                 await asyncio.to_thread(track.reopen, name, BY_OWNER)
             return await api.create_project(name, WELCOME, INSTRUCTIONS, body.tool)
-        except projects.ProjectError as exc:
+        except ProjectError as exc:
             raise HTTPException(400, str(exc)) from None
 
     @api.routes.post("/projects/{name}/coordinator", status_code=202)
@@ -105,7 +107,7 @@ def register(api) -> None:
         """A task event for the Coordinator, typed as it is; here so it queues with other prompts."""
         own(name)
         row = next((r for r in api.sessions() if r.get("project") == name and r.get("managed")
-                    and r.get("status") == "running" and r.get("display_name") == projects.COORDINATOR), None)
+                    and r.get("status") == "running" and r.get("display_name") == coordinator.COORDINATOR), None)
         if row is None:
             raise HTTPException(409, f"{name} has no running Coordinator")
         pane = wake.pane_of(row, api.status_feed.latest)
@@ -119,7 +121,7 @@ def register(api) -> None:
         return {"outcome": outcome}
 
     def stop_all() -> None:
-        mine = {p["name"] for p in projects.list_projects(api.id)}
+        mine = {p.name for p in Projects.list(owner=api.id)}
         for row in api.sessions():
             if row.get("project") in mine and row.get("managed") and row["status"] == "running":
                 try:

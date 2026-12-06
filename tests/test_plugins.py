@@ -12,8 +12,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from agentop import plugin_manifest
-from agentop.service.v3.common import plugins as plugin_mod
 from agentop.api import create_app
+from agentop.service.v3.common import plugins as plugin_mod
 from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.plugins import PluginHost
 from agentop.service.v3.common.stream import SessionStream
@@ -515,8 +515,8 @@ def register(api):
 
 
 def test_records_a_plugin_changes_while_registering_are_served_first(env, tmp_path, monkeypatch):
-    from agentop.core import records as registry
     from agentop.core import SessionTracker
+    from agentop.core import records as registry
 
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path / "agentop-home"))
     registry.upsert_session("guarded-1", {"project": "default", "managed": True, "status": "running", "display_name": "w"})

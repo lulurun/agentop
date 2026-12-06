@@ -9,9 +9,10 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from agentop import projects
+from agentop import coordinator
+from agentop.core import Projects
+from agentop.core.status.feed import SessionStatus
 from agentop.service.v3.common.instance import parse_duration
-from agentop.core.feed import SessionStatus
 
 from . import pursuit, wake
 
@@ -35,7 +36,7 @@ class Turn:
 
 
 def thresholds(project: dict | None) -> dict[str, float | None]:
-    """The project's thresholds in seconds, None where turned off."""
+    """The thresholds in a project's record, in seconds, None where turned off."""
     out = {}
     for key, default in THRESHOLDS.items():
         value = (project or {}).get(key, default)
@@ -114,11 +115,11 @@ class Checker:
         rows = []
         for row in sessions:
             project = row.get("project")
-            if not row.get("managed") or row.get("readonly") or not project or project == projects.DEFAULT:
+            if not row.get("managed") or row.get("readonly") or not project or project == Projects.DEFAULT:
                 continue
             if project not in owned:
-                found = projects.get(project)
-                owned[project] = thresholds(found) if found and found.get("owner") == "projects" else None
+                found = Projects.find(project)
+                owned[project] = thresholds(found.record) if found and found.owner == "projects" else None
             if owned[project] is not None:
                 rows.append(row)
         self._rows = rows
@@ -137,7 +138,7 @@ class Checker:
             del self.turns[sid]
         for row in rows:
             turn = self.turns.setdefault(row["id"], Turn())
-            if row.get("display_name") != projects.COORDINATOR:
+            if row.get("display_name") != coordinator.COORDINATOR:
                 self._task_session(row, turn, owned[row["project"]], now)
                 continue
             status = wake.known(self.statuses.get(row["id"]))
@@ -190,14 +191,14 @@ class Checker:
                 f"{head} ended its turn {age(waited)} ago without reporting round {n}. "
                 "Inspect its recent session output and decide whether to wait, nudge it, or fail the task."
             )
-        coordinator = next(
-            (r for r in self._rows if r.get("project") == project and r.get("display_name") == projects.COORDINATOR),
+        coordinator_row = next(
+            (r for r in self._rows if r.get("project") == project and r.get("display_name") == coordinator.COORDINATOR),
             None,
         )
-        if coordinator is None:
+        if coordinator_row is None:
             pursuit.log(project, kind, task=task["id"], session=session, seconds=round(waited), told=False)
             return True
-        if not self._tell_coordinator(project, coordinator, text, kind):
+        if not self._tell_coordinator(project, coordinator_row, text, kind):
             return False
         pursuit.log(project, kind, task=task["id"], session=session, seconds=round(waited), told=True)
         return True

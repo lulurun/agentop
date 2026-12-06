@@ -11,8 +11,9 @@ from typing import TYPE_CHECKING
 
 import psutil
 
-from agentop.results import StartFailed, StartResult
+from agentop.core.status.hooks import launch_flags
 from agentop.core.tmux import CapturePane, Session
+from agentop.results import StartFailed, StartResult
 
 if TYPE_CHECKING:
     from agentop.core.harness import Harness
@@ -33,8 +34,6 @@ def launch(
     if params:
         cmd = agent._build_cmd(cmd, params)
     name = name or agent.new_session_name(short_name)
-
-    from agentop.core.hooks import launch_flags
 
     if agent.name == "codex" and "--dangerously-bypass-hook-trust" not in cmd:
         cmd += " --dangerously-bypass-hook-trust"

@@ -1,26 +1,27 @@
 def register(api) -> None:
     import asyncio
 
-    from agentop import projects
+    from agentop import coordinator
+    from agentop.core import Projects
 
     from . import recovery, relay, role_instructions, workflow
     from .http import register_routes
 
     register_routes(api)
 
-    for project in projects.list_projects(projects.RELAY):
+    for project in Projects.list(owner=coordinator.RELAY):
         try:
-            with relay.locked(project['name'], wait=False):
-                relay.sync_input_policies(project['name'], relay.state(project['name']))
+            with relay.locked(project.name, wait=False):
+                relay.sync_input_policies(project.name, relay.state(project.name))
                 role_instructions.write(project)
         except (BlockingIOError, OSError, ValueError) as exc:
-            api.log.warning('Cannot initialize Project Relay %s: %s', project['name'], exc)
+            api.log.warning('Cannot initialize Project Relay %s: %s', project.name, exc)
 
     def tick():
-        for project in projects.list_projects(projects.RELAY):
+        for project in Projects.list(owner=coordinator.RELAY):
             if not relay.enabled():
                 return
-            name = project['name']
+            name = project.name
             try:
                 with relay.locked(name, wait=False):
                     data = relay.state(name)

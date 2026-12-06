@@ -6,10 +6,10 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from agentop.core import tmux
-from agentop.core import monitor as attention
-from agentop.core.monitor import Watcher
 from agentop.api import create_app
+from agentop.core import tmux
+from agentop.core.status import monitor as attention
+from agentop.core.status.monitor import Watcher
 from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.plugins import DEFAULT_ROOT, PluginHost
 from tests.conftest import signed_in

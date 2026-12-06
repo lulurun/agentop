@@ -1,8 +1,7 @@
 import json
 from datetime import UTC, datetime
 
-from agentop.harnesses import session_files
-from agentop.harnesses import get_agent
+from agentop.harnesses import get_agent, session_files
 
 
 def stamp(at):

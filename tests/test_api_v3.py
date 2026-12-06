@@ -7,8 +7,9 @@ import sys
 import pytest
 from fastapi.testclient import TestClient
 
-from agentop import plugin_manifest, projects
+from agentop import plugin_manifest
 from agentop.api import create_app
+from agentop.core import Projects
 from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.plugins import DEFAULT_ROOT, PluginHost
 from tests.conftest import signed_in
@@ -118,11 +119,11 @@ def test_files_lists_and_reads_inside_the_folder_only(client):
 
 
 def test_files_hides_a_projects_own_records(client):
-    projects.create("alpha", projects.DEFAULT)
-    (projects.folder("alpha") / "readme.md").write_text("hi\n")
+    Projects.create("alpha", owner=Projects.DEFAULT)
+    (Projects.folder("alpha") / "readme.md").write_text("hi\n")
     names = {e["name"] for e in client.get(V3 + "/plugin/files/list?project=alpha", headers=AUTH).json()["entries"]}
-    assert "readme.md" in names and projects.META_DIR not in names
-    assert client.get(V3 + f"/plugin/files/list?project=alpha&path={projects.META_DIR}", headers=AUTH).status_code == 403
+    assert "readme.md" in names and Projects.META_DIR not in names
+    assert client.get(V3 + f"/plugin/files/list?project=alpha&path={Projects.META_DIR}", headers=AUTH).status_code == 403
     assert client.get(V3 + "/plugin/files/content?project=alpha&path=readme.md", headers=AUTH).json()["text"] == "hi\n"
 
 
@@ -241,7 +242,7 @@ def test_event_subscribers_get_only_their_topics():
     stream = SessionStream()
     stream._sessions = {"one": {"id": "one", "status": "running"}}
     assert stream.snapshot_event()["states"]["one"]["state"] == "NON_IDLE"
-    from agentop.core import feed
+    from agentop.core.status import feed
 
     stream.feed.publish(feed.SessionStatus.of("one", "done", 4.0, "hook", "Stop"))
     assert stream.snapshot_event()["states"] == {"one": {"id": "one", "state": "IDLE", "since": 4.0, "source": "hook", "detail": "done"}}

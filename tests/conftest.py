@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 
 from agentop import harnesses
-from agentop.core import harness as core_harness, tmux
+from agentop.core import harness as core_harness
+from agentop.core import tmux
 from agentop.harnesses.base import Harness
 
 

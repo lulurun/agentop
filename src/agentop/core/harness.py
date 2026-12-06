@@ -21,9 +21,9 @@ from typing import Optional
 
 from agentop.core import launch as launcher
 from agentop.core.conversation import Reader
-from agentop.paths import state_dir
-from agentop.results import StartFailed, StartResult
 from agentop.core.tmux import PasteError, PromptPane, Session
+from agentop.paths import state_dir
+from agentop.results import OpsError, StartFailed, StartResult
 
 ProgressCallback = Callable[[str], None]
 
@@ -385,6 +385,14 @@ def register(*harnesses: Harness) -> None:
 
 def get(name: str) -> Harness | None:
     return _registered.get(name)
+
+
+def require(name: str) -> Harness:
+    """The tool's harness. Raises OpsError for a tool with none."""
+    found = get(name)
+    if found is None:
+        raise OpsError(f"Unknown tool: {name}")
+    return found
 
 
 def registered() -> list[Harness]:

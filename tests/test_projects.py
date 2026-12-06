@@ -4,9 +4,10 @@ import time
 
 import pytest
 
-from agentop import coordinator, ops, projects
-from agentop.core import records as registry
+from agentop import coordinator, ops
 from agentop.coordinator_skill import PATH as COORDINATOR_SKILL_SOURCE
+from agentop.core import Project, ProjectError, Projects, ProjectState
+from agentop.core import records as registry
 from agentop.core.tmux import CapturePane
 from tests.test_service_live import run_service
 
@@ -33,8 +34,8 @@ def test_the_coordinator_is_codex_then_claude_then_any():
 
 def test_the_project_skill_is_only_for_projects_plugin_coordinators():
     phrase = "You own the project's objective. Your job is pursuit"
-    project = {"name": "alpha", "folder": "/tmp/alpha", "owner": "projects"}
-    dialogue = {"name": "debate", "folder": "/tmp/debate", "owner": "dialogue"}
+    project = Project("alpha", {"owner": "projects"})
+    dialogue = Project("debate", {"owner": "dialogue"})
 
     assert phrase not in coordinator.instructions(project)
     assert "COORDINATOR_SKILL.md" in coordinator.instructions(project)
@@ -62,38 +63,38 @@ def test_the_project_skill_is_only_for_projects_plugin_coordinators():
 
 def test_names_and_the_default_project(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
-    assert projects.is_valid_name("my-app_2") and not projects.is_valid_name("My App") and not projects.is_valid_name("")
-    assert projects.ensure_default()["owner"] == projects.CORE
-    projects.create("alpha", "projects", welcome="plan things")
-    assert (projects.folder("alpha") / "code").is_dir()
-    with pytest.raises(projects.ProjectError):
-        projects.create("alpha", "projects")
-    assert [p["name"] for p in projects.list_projects("projects")] == ["alpha"]
-    with pytest.raises(projects.ProjectError):
-        projects.close(projects.DEFAULT)
-    assert not projects.kept("alpha")
-    projects.close("alpha")
-    assert projects.get("alpha") is None and projects.folder("alpha").is_dir() and projects.kept("alpha")
-    assert [p["name"] for p in projects.list_closed("projects")] == ["alpha"]
-    assert projects.list_closed("dialogue") == []
-    projects.create("alpha", "projects")
-    assert projects.list_closed("projects") == []
-    assert not hasattr(projects, "remove")
+    assert Projects.is_valid_name("my-app_2") and not Projects.is_valid_name("My App") and not Projects.is_valid_name("")
+    assert Projects.default().owner == Projects.CORE
+    Projects.create("alpha", owner="projects", welcome="plan things")
+    assert (Projects.folder("alpha") / "code").is_dir()
+    with pytest.raises(ProjectError):
+        Projects.create("alpha", owner="projects")
+    assert [p.name for p in Projects.list(owner="projects")] == ["alpha"]
+    with pytest.raises(ProjectError):
+        Projects.default().close(while_running=True)
+    assert not Projects.kept("alpha")
+    Projects.get("alpha").close(while_running=True)
+    assert Projects.find("alpha") is None and Projects.folder("alpha").is_dir() and Projects.kept("alpha")
+    assert [p.name for p in Projects.list(owner="projects", state=ProjectState.CLOSED)] == ["alpha"]
+    assert Projects.list(owner="dialogue", state=ProjectState.CLOSED) == []
+    Projects.create("alpha", owner="projects")
+    assert Projects.list(owner="projects", state=ProjectState.CLOSED) == []
+    assert not hasattr(Projects, "remove")
 
 
 def test_the_instructions_are_written_once(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
-    found = projects.create("alpha", "projects", instructions="Run the alpha project.")
+    found = Projects.create("alpha", owner="projects", instructions="Run the alpha project.")
     coordinator.write_instructions(found)
-    agents = projects.folder("alpha") / "AGENTS.md"
+    agents = Projects.folder("alpha") / "AGENTS.md"
     assert "Coordinator of alpha" in agents.read_text() and "Run the alpha project." in agents.read_text()
-    assert f"{projects.folder('alpha')}/code/<source-tree>" in agents.read_text()
+    assert f"{Projects.folder('alpha')}/code/<source-tree>" in agents.read_text()
     assert "You own the project's objective" not in agents.read_text()
-    assert (projects.folder("alpha") / "CLAUDE.md").read_text() == "@AGENTS.md\n"
-    assert (projects.folder("alpha") / coordinator.COORDINATOR_SKILL_FILE).read_text() == COORDINATOR_SKILL_SOURCE.read_text()
-    assert not (projects.folder("alpha") / "STATE.md").exists()
-    assert "# Direction 1" in (projects.folder("alpha") / "track/1/DIRECTION.md").read_text()
-    assert "## M1 " in (projects.folder("alpha") / "track/1/PLAN.md").read_text()
+    assert (Projects.folder("alpha") / "CLAUDE.md").read_text() == "@AGENTS.md\n"
+    assert (Projects.folder("alpha") / coordinator.COORDINATOR_SKILL_FILE).read_text() == COORDINATOR_SKILL_SOURCE.read_text()
+    assert not (Projects.folder("alpha") / "STATE.md").exists()
+    assert "# Direction 1" in (Projects.folder("alpha") / "track/1/DIRECTION.md").read_text()
+    assert "## M1 " in (Projects.folder("alpha") / "track/1/PLAN.md").read_text()
     # The owner's text stays; only agentop's rules block is added, then kept up to date.
     agents.write_text("the owner's own")
     coordinator.write_instructions(found)
@@ -102,23 +103,23 @@ def test_the_instructions_are_written_once(tmp_path, monkeypatch):
     agents.write_text(text.replace("## Coordinator rules", "## Old rules"))
     coordinator.write_instructions(found)
     assert agents.read_text() == text
-    dialogue = projects.create("talk", "dialogue")
+    dialogue = Projects.create("talk", owner="dialogue")
     coordinator.write_instructions(dialogue)
-    (projects.folder("talk") / "AGENTS.md").write_text("the dialogue's own")
+    (Projects.folder("talk") / "AGENTS.md").write_text("the dialogue's own")
     coordinator.write_instructions(dialogue)
-    assert (projects.folder("talk") / "AGENTS.md").read_text() == "the dialogue's own"
+    assert (Projects.folder("talk") / "AGENTS.md").read_text() == "the dialogue's own"
 
 
 def test_a_session_inside_the_project_needs_no_extra_directory(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
-    projects.create("alpha", "projects")
-    repo = projects.folder("alpha") / "code" / "app"
+    Projects.create("alpha", owner="projects")
+    repo = Projects.folder("alpha") / "code" / "app"
     repo.mkdir()
 
-    assert ops._launch_params({}, str(projects.folder("alpha")), "alpha") == {}
+    assert ops._launch_params({}, str(Projects.folder("alpha")), "alpha") == {}
     assert ops._launch_params({}, str(repo), "alpha") == {}
     assert ops._launch_params({}, str(tmp_path / "outside"), "alpha") == {
-        "add_dir": str(projects.folder("alpha"))
+        "add_dir": str(Projects.folder("alpha"))
     }
 
 
@@ -126,8 +127,8 @@ def test_only_default_sessions_get_remote_control(tmp_path, monkeypatch):
     from agentop.harnesses.claude import ClaudeHarness
 
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
-    projects.create("alpha", "projects")
-    assert ops._launch_params({}, str(tmp_path / "repo"), projects.DEFAULT) == {"remote_control": True}
+    Projects.create("alpha", owner="projects")
+    assert ops._launch_params({}, str(tmp_path / "repo"), Projects.DEFAULT) == {"remote_control": True}
     assert "remote_control" not in ops._launch_params({}, str(tmp_path / "repo"), "alpha")
     claude = ClaudeHarness()
     assert "--remote-control" not in claude.launch_cmd and "--remote-control" not in claude.get_resume_cmd("S")
@@ -143,7 +144,7 @@ def test_a_default_session_gets_no_project_header(fake_agents, quick_boot, tmp_p
 
 
 def test_a_session_outside_the_folder_is_told_about_its_project(fake_agents, quick_boot, tmp_path):
-    projects.create("alpha", "projects")
+    Projects.create("alpha", owner="projects")
     name = ops.start("fakeagent", str(tmp_path), "dev", project="alpha").name
     ops.first_prompt(name, "build it")
     wait_for_screen(name, "[agentop project alpha] You are `dev`")
@@ -164,11 +165,11 @@ def test_the_projects_plugin_makes_closes_and_loads_again_its_own(fake_agents, q
         )
         service.wait_for(coordinator_row["id"], "running")
         wait_for_screen(coordinator_row["id"], "Your job is pursuit")
-        assert "Run the alpha" not in (projects.folder("alpha") / "AGENTS.md").read_text()
-        assert "You run this project" in (projects.folder("alpha") / "AGENTS.md").read_text()
-        skill = projects.folder("alpha") / coordinator.COORDINATOR_SKILL_FILE
+        assert "Run the alpha" not in (Projects.folder("alpha") / "AGENTS.md").read_text()
+        assert "You run this project" in (Projects.folder("alpha") / "AGENTS.md").read_text()
+        skill = Projects.folder("alpha") / coordinator.COORDINATOR_SKILL_FILE
         assert skill.is_file()
-        instructions = (projects.folder("alpha") / "AGENTS.md").read_text()
+        instructions = (Projects.folder("alpha") / "AGENTS.md").read_text()
         assert "git status --porcelain=v1 --untracked-files=all" not in instructions
         assert "git status --porcelain=v1 --untracked-files=all" in skill.read_text()
         assert service.http.post(f"{base}/alpha/coordinator").json()["id"] == coordinator_row["id"]
@@ -186,7 +187,7 @@ def test_the_projects_plugin_makes_closes_and_loads_again_its_own(fake_agents, q
         assert service.http.post(f"{base}/default/close").status_code in (404, 405)
         assert service.http.post(f"{base}/nope/coordinator").status_code == 404
         assert service.http.delete(f"{base}/alpha").status_code in (404, 405)
-        assert projects.get("alpha") is not None
+        assert Projects.find("alpha") is not None
 
     # Service startup and its scans preserve a project without a Coordinator.
     with run_service() as service:
@@ -195,8 +196,8 @@ def test_the_projects_plugin_makes_closes_and_loads_again_its_own(fake_agents, q
         assert service.http.post(f"{base}/alpha/coordinator").status_code == 409
 
         # A closed project's kept folder, created again, is loaded as it is and its Coordinator resumes.
-        (projects.folder("alpha") / "track/1/CLOSED.md").write_text("# Closed\n\n- 2026-11-25 10:00 closed by `Coordinator` of alpha\n")
-        projects.close("alpha")
+        (Projects.folder("alpha") / "track/1/CLOSED.md").write_text("# Closed\n\n- 2026-11-25 10:00 closed by `Coordinator` of alpha\n")
+        Projects.get("alpha").close(while_running=True)
         assert service.http.get(base).json() == []
         closed = service.http.get(f"{base}/closed").json()
         assert [p["name"] for p in closed] == ["alpha"]
@@ -210,7 +211,7 @@ def test_the_projects_plugin_makes_closes_and_loads_again_its_own(fake_agents, q
         service.wait_for(row["id"], "running")
         wait_for_screen(row["id"], "You are resuming this project's Coordinator session")
         assert registry.load()["sessions"][row["id"]]["agent_session_id"] == "ALPHA-COORD-1"
-        assert (projects.folder("alpha") / "track/1/CLOSED.md").read_text().splitlines()[-1].endswith(
+        assert (Projects.folder("alpha") / "track/1/CLOSED.md").read_text().splitlines()[-1].endswith(
             "reopened by the owner, in the app")
 
 
@@ -220,7 +221,7 @@ def test_stale_coordinator_requests_cannot_start_or_resume_projects(tmp_path, mo
     from agentop.ops import OpsError
 
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
-    found = projects.create("alpha", "projects")
+    found = Projects.create("alpha", owner="projects")
     rows = [{"id": "coord-1", "project": "alpha", "display_name": "Coordinator", "status": status}] if status else []
 
     def unexpected(*args, **kwargs):
@@ -235,13 +236,13 @@ def test_stale_coordinator_requests_cannot_start_or_resume_projects(tmp_path, mo
 
     # The project closes while a request is reading its metadata.
     def closing(name):
-        (projects.meta_dir(name) / "project.json").unlink()
+        (Projects.meta_dir(name) / "project.json").unlink()
         return found
 
-    monkeypatch.setattr(projects, "get", closing)
+    monkeypatch.setattr(Projects, "get", staticmethod(closing))
     with pytest.raises(OpsError):
         ops.ensure_coordinator("alpha", ["codex"], rows)
-    assert not (projects.folder("alpha") / "AGENTS.md").exists()
+    assert not (Projects.folder("alpha") / "AGENTS.md").exists()
 
 
 def test_a_chosen_coordinator_tool_is_checked_first_then_started(fake_agents, quick_boot):
@@ -250,7 +251,7 @@ def test_a_chosen_coordinator_tool_is_checked_first_then_started(fake_agents, qu
         for tool in ("brokenagent", "nope", ""):
             refused = service.http.post(base, json={"name": "beta", "tool": tool})
             assert refused.status_code == 400, refused.text
-        assert projects.get("beta") is None and not projects.folder("beta").exists()
+        assert Projects.find("beta") is None and not Projects.folder("beta").exists()
 
         def coordinator_of(name):
             return next(r for r in service.stream.list() if r["project"] == name and r["display_name"] == "Coordinator")
@@ -262,13 +263,13 @@ def test_a_chosen_coordinator_tool_is_checked_first_then_started(fake_agents, qu
         assert coordinator_of("gamma")["tool"] == "fakeagent"
 
         # A kept folder: a refused tool leaves its closed track as it was.
-        projects.close("gamma")
-        closed = projects.folder("gamma") / "track/1/CLOSED.md"
+        Projects.get("gamma").close(while_running=True)
+        closed = Projects.folder("gamma") / "track/1/CLOSED.md"
         closed.parent.mkdir(parents=True, exist_ok=True)
         closed.write_text("# Closed\n\n- 2026-11-25 10:00 closed by `Coordinator` of gamma\n")
         assert service.http.post(base, json={"name": "gamma", "tool": "nope"}).status_code == 400
         assert "reopened" not in closed.read_text()
-        assert projects.get("gamma") is None
+        assert Projects.find("gamma") is None
 
 
 def test_a_kept_project_resumes_its_coordinator_only_with_the_same_tool(tmp_path, monkeypatch):
@@ -278,7 +279,7 @@ def test_a_kept_project_resumes_its_coordinator_only_with_the_same_tool(tmp_path
     from agentop.ops import OpsError
 
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
-    projects.create("alpha", "projects")
+    Projects.create("alpha", owner="projects")
     registry.upsert_session("old-coord", {
         "project": "alpha", "display_name": "Coordinator", "tool": "codex", "agent_session_id": "OLD-1", "created_at": 1,
     })
@@ -302,11 +303,11 @@ def test_a_kept_project_resumes_its_coordinator_only_with_the_same_tool(tmp_path
 
 def test_closed_projects_from_before_close_records(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
-    projects.create("old", "projects")
-    coordinator.write_instructions(projects.get("old"))
-    projects.close("old")
-    (projects.meta_dir("old") / "closed.json").unlink()
-    projects.folder("unrelated").mkdir()
-    projects.create("dialogue", "dialogue")
-    projects.close("dialogue")
-    assert [p["name"] for p in projects.list_closed("projects")] == ["old"]
+    Projects.create("old", owner="projects")
+    coordinator.write_instructions(Projects.find("old"))
+    Projects.get("old").close(while_running=True)
+    (Projects.meta_dir("old") / "closed.json").unlink()
+    Projects.folder("unrelated").mkdir()
+    Projects.create("dialogue", owner="dialogue")
+    Projects.get("dialogue").close(while_running=True)
+    assert [p.name for p in Projects.list(owner="projects", state=ProjectState.CLOSED)] == ["old"]

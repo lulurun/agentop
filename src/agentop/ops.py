@@ -6,16 +6,28 @@ import json
 import logging
 import os
 import re
+import subprocess
+import sys
 import time
 from contextlib import nullcontext
 from dataclasses import asdict
+from pathlib import Path
 
-from agentop import projects
+from agentop import coordinator, starting
 from agentop.core import (
-    PastSession, Project, ProjectNotFound, Projects, Session, SessionNotFound, Sessions, StateInfo,
+    PastSession,
+    Project,
+    ProjectError,
+    Projects,
+    Session,
+    SessionNotFound,
+    Sessions,
+    StateInfo,
 )
-from agentop.core import live, records as registry
-from agentop.core.control import AgentInstance
+from agentop.core import records as registry
+from agentop.core.session import stop_agent
+from agentop.core.tmux import PasteError, StopPane
+from agentop.core.tmux import Session as TmuxSession
 from agentop.harnesses import get_agent
 from agentop.harnesses.base import Harness
 from agentop.results import (
@@ -24,7 +36,6 @@ from agentop.results import (
     StartResult,
     StopResult,
 )
-from agentop.core.tmux import PasteError, StopPane
 
 # Goes into a tmux session name, where "." and ":" separate target parts.
 LOG = logging.getLogger(__name__)
@@ -37,24 +48,20 @@ def is_valid_short_name(name: str) -> bool:
 
 
 def get_sessions(with_meta: bool = True) -> list[dict]:
-    """Every running session agentop started, with its record's fields."""
-    reg = registry.load()
-    reg_sessions = reg.get("sessions", {})
-    managed_names = {k for k, v in reg_sessions.items() if v.get("managed")}
-    sessions = live.sessions(managed_names)
-    for s in sessions:
-        agent = get_agent(s["tool"])
-        if with_meta and agent and s["cwd"]:
-            s.update(agent.get_session_meta(s["pid"], s["cwd"]))
-        reg_data = reg_sessions.get(s["name"], {})
-        if reg_data.get("description"):
-            s["description"] = reg_data["description"]
-        if s.get("managed"):
-            s["project"] = reg_data.get("project") or projects.DEFAULT
-            s["display_name"] = reg_data.get("display_name") or _bare(s["name"])
-            s["readonly"] = bool(reg_data.get("readonly"))
-    return sessions
-
+    """Every running session agentop started, as a row with its record's fields and, `with_meta`, its tool's."""
+    rows = []
+    for session in Sessions.list():
+        row = dict(session.row)
+        agent = get_agent(session.tool)
+        if with_meta and agent and row["cwd"]:
+            row.update(agent.get_session_meta(row["pid"], row["cwd"]))
+        if session.description:
+            row["description"] = session.description
+        row["project"] = session.project
+        row["display_name"] = session.record.get("display_name") or _bare(session.id)
+        row["readonly"] = session.readonly
+        rows.append(row)
+    return rows
 
 def current_session() -> tuple[str, str, str] | None:
     """The agentop session this process runs in, as (tmux name, project, name), or None outside one."""
@@ -62,7 +69,7 @@ def current_session() -> tuple[str, str, str] | None:
     if not tmux_name:
         return None
     record = registry.load()["sessions"][tmux_name]
-    return tmux_name, record.get("project") or projects.DEFAULT, record.get("display_name") or _bare(tmux_name)
+    return tmux_name, record.get("project") or Projects.DEFAULT, record.get("display_name") or _bare(tmux_name)
 
 
 def _agent(tool: str) -> Harness:
@@ -80,10 +87,10 @@ def accepts_prompts(row: dict) -> bool:
 def _launch_params(params: dict | None, cwd: str, project: str) -> dict:
     """Sessions outside a non-default project's folder get access to that folder."""
     params = dict(params or {})
-    if project == projects.DEFAULT:
+    if project == Projects.DEFAULT:
         params.setdefault("remote_control", True)
         return params
-    folder = os.path.realpath(projects.folder(project))
+    folder = os.path.realpath(Projects.folder(project))
     working = os.path.realpath(cwd)
     if os.path.commonpath((working, folder)) != folder:
         params["add_dir"] = folder
@@ -95,14 +102,12 @@ def first_prompt(name: str, prompt: str, project: str | None = None, display_nam
 
     A project's session other than its Coordinator is told about the project first (coordinator.member_header).
     """
-    from agentop import coordinator
-
     record = registry.load()["sessions"].get(name) or {}
-    project = project or record.get("project") or projects.DEFAULT
+    project = project or record.get("project") or Projects.DEFAULT
     display_name = display_name or record.get("display_name") or _bare(name)
     agent = _agent(record.get("tool") or "")
-    found = projects.get(project)
-    if found and projects.has_coordinator(project, found) and display_name != projects.COORDINATOR:
+    found = Projects.find(project)
+    if found and coordinator.has_coordinator(found) and display_name != coordinator.COORDINATOR:
         prompt = f"{coordinator.member_header(found, display_name)}\n\n{prompt.strip()}"
     # Before the tool is ready, a paste is dropped without a word.
     time.sleep(agent.boot_seconds)
@@ -123,7 +128,7 @@ def start(
     params: dict | None = None,
     name: str | None = None,
     on_progress=None,
-    project: str = projects.DEFAULT,
+    project: str = Projects.DEFAULT,
     readonly: bool = False,
     counted: bool = True,
 ) -> StartResult:
@@ -147,20 +152,15 @@ def stop(name: str, sessions: list[dict] | None = None, *, pane: StopPane | None
         raise OpsError(f"Session not found: {name}")
     if not s.get("managed"):
         raise OpsError(f"{name} is not a managed session")
-    agent = _agent(s["tool"])
+    _agent(s["tool"])
     tmux_name = (s.get("tmux") or {}).get("session") or name
     if pane is not None and (pane.session != tmux_name or agent_alive is None):
         raise OpsError("Pinned stop requires the original session and process")
-    instance = AgentInstance(agent, tmux_name)
-    return instance.stop() if pane is None else instance.stop(pane=pane, agent_alive=agent_alive, guard=guard)
+    return stop_agent(tmux_name) if pane is None else stop_agent(tmux_name, pane=pane, agent_alive=agent_alive, guard=guard)
 
 
 def stop_detached(name: str, sessions: list[dict] | None = None) -> None:
     """Stop a managed session from a process of its own, so stopping the session this runs in still finishes. Raises OpsError."""
-    import subprocess
-    import sys
-    from pathlib import Path
-
     if sessions is None:
         sessions = get_sessions()
     s = next((s for s in sessions if s["name"] == name), None)
@@ -177,7 +177,8 @@ def stop_detached(name: str, sessions: list[dict] | None = None) -> None:
 
 
 def _stop_now(tool: str, tmux_name: str) -> None:
-    AgentInstance(_agent(tool), tmux_name).stop()
+    _agent(tool)
+    stop_agent(tmux_name)
 
 
 def resume_session(
@@ -187,7 +188,7 @@ def resume_session(
     short_name: str = "",
     name: str | None = None,
     on_progress=None,
-    project: str = projects.DEFAULT,
+    project: str = Projects.DEFAULT,
     *,
     params: dict | None = None,
 ) -> StartResult:
@@ -220,7 +221,7 @@ def find_session(target: str, sessions: list[dict] | None = None, project: str |
     """
     if sessions is None:
         sessions = get_sessions(with_meta=False)
-    named_project, bare_target = projects.split_target(target.strip().lstrip("#"))
+    named_project, bare_target = Projects.split_target(target.strip().lstrip("#"))
     project = named_project or project
     wanted = bare_target.lower()
     in_project = [s for s in sessions if s.get("managed") and (project is None or s.get("project") == project)]
@@ -295,7 +296,7 @@ def state_info(session_id: str, info: StateInfo) -> dict:
 
 
 def _project(name: str) -> Project:
-    return Projects.default() if name == projects.DEFAULT else Projects.get(name)
+    return Projects.default() if name == Projects.DEFAULT else Projects.get(name)
 
 
 def _session(target: str, project: str | None = None) -> Session:
@@ -311,13 +312,13 @@ def _plugins_project(owner: str, name: str, doing: str) -> str:
 def _closed_owner(name: str) -> str | None:
     """Who a closed project's kept folder belonged to, when its plugin said."""
     try:
-        record = json.loads((projects.meta_dir(name) / "closed.json").read_text())
+        record = json.loads((Projects.meta_dir(name) / "closed.json").read_text())
     except (OSError, ValueError):
         record = None
     if isinstance(record, dict):
         return record.get("owner")
     # Older Projects releases left no record; their skill says whose it was.
-    return "projects" if (projects.folder(name) / "COORDINATOR_SKILL.md").is_file() else None
+    return "projects" if (Projects.folder(name) / "COORDINATOR_SKILL.md").is_file() else None
 
 
 def list_projects() -> list[dict]:
@@ -336,20 +337,20 @@ def project_sessions(name: str) -> list[dict]:
 
 def create_project(name: str) -> dict:
     """A core project, or one again on a closed core project's kept folder. A plugin's project is its plugin's to make. Raises OpsError."""
-    if projects.kept(name) and (owner := _closed_owner(name)) not in (None, projects.CORE):
+    if Projects.kept(name) and (owner := _closed_owner(name)) not in (None, Projects.CORE):
         raise OpsError(_plugins_project(owner, name, "create"))
     try:
-        return project_info(Projects.create(name, owner=projects.CORE))
-    except projects.ProjectError as exc:
+        return project_info(Projects.create(name, owner=Projects.CORE))
+    except ProjectError as exc:
         raise OpsError(str(exc)) from exc
 
 
 def close_project(name: str) -> dict:
     """Stop the project's sessions, then drop its record; its folder is kept. A plugin's project is its plugin's to close. Raises OpsError."""
-    if name == projects.DEFAULT:
+    if name == Projects.DEFAULT:
         raise OpsError("The default project can't be closed")
     project = Projects.get(name)
-    if project.owner not in ("", projects.CORE):
+    if project.owner not in ("", Projects.CORE):
         raise OpsError(_plugins_project(project.owner, name, "close"))
     here = Sessions.current_id()
     running = project.sessions
@@ -360,7 +361,7 @@ def close_project(name: str) -> dict:
             stopped.append(session.id)
     # Read before the record goes: a closed project's sessions are no longer listed.
     live = get_sessions(with_meta=False)
-    projects.close(name)
+    project.close(while_running=True)
     if any(s.id == here for s in running):
         # Last, and from a process of its own: it ends the session this runs in.
         stop_detached(here, live)
@@ -370,7 +371,7 @@ def close_project(name: str) -> dict:
 
 def running_coordinator(project: str, rows: list[dict]) -> dict | None:
     """The project's Coordinator row that is starting or running, among `rows` (the service's live rows)."""
-    return next((r for r in rows if r.get("project") == project and r.get("display_name") == projects.COORDINATOR
+    return next((r for r in rows if r.get("project") == project and r.get("display_name") == coordinator.COORDINATOR
                  and r.get("status") in ("starting", "running")), None)
 
 
@@ -383,6 +384,17 @@ def check_coordinator_tool(project: str, tool: str, available: list[str], rows: 
         raise OpsError(f"The {project} Coordinator is still running with {running.get('tool')}")
 
 
+def start_coordinator(project: Project, available: list[str]) -> str | None:
+    """Start a new Coordinator without the service, as `agentop coordinator create` does. Returns its tmux name."""
+    tool = coordinator.pick_tool(available)
+    if tool is None:
+        return None
+    coordinator.write_instructions(project)
+    name = start(tool, str(project.dir), coordinator.COORDINATOR, project=project.name).name
+    first_prompt(name, coordinator.first_prompt(project), project.name, coordinator.COORDINATOR)
+    return name
+
+
 def ensure_coordinator(project: str, available: list[str], rows: list[dict], *, creating: bool = False,
                        tool: str | None = None) -> str | None:
     """The id of the project's Coordinator, running, resumed or started now; None when no tool is installed.
@@ -390,51 +402,45 @@ def ensure_coordinator(project: str, available: list[str], rows: list[dict], *, 
     Only explicit creation starts one for a Projects project. A chosen `tool` must be installed; the last Coordinator
     is resumed only when it used the same tool. Raises OpsError or ProjectNotFound.
     """
-    from agentop import coordinator
-
     if tool is not None:
         check_coordinator_tool(project, tool, available, rows)
-    if project == projects.DEFAULT:
+    if project == Projects.DEFAULT:
         raise OpsError(f"The {project} project has no Coordinator")
-    found = projects.get(project)
-    if found is None:
-        raise ProjectNotFound(f"No project called {project}")
-    if not projects.has_coordinator(project, found):
+    found = Projects.get(project)
+    if not coordinator.has_coordinator(found):
         raise OpsError(f"The {project} project has no Coordinator")
     running = running_coordinator(project, rows)
     if running:
         return running["id"]
-    if found.get("owner") == "projects" and not creating:
+    if found.owner == "projects" and not creating:
         raise OpsError(f"{project} has no running Coordinator; browsing never starts one")
     coordinator.write_instructions(found)
     for row in rows:
-        if row.get("project") == project and row.get("display_name") == projects.COORDINATOR:
+        if row.get("project") == project and row.get("display_name") == coordinator.COORDINATOR:
             if row.get("attachable"):
                 _kill_tmux(row["id"])
             registry.upsert_session(row["id"], {"status": None, "step": None, "error": None, "ended_at": time.time()})
     before = [r for r in registry.load()["sessions"].values()
-              if r.get("project") == project and r.get("display_name") == projects.COORDINATOR
+              if r.get("project") == project and r.get("display_name") == coordinator.COORDINATOR
               and r.get("agent_session_id") and r.get("tool")]
     if before:
         last = max(before, key=lambda r: r.get("created_at") or 0)
         agent = get_agent(last["tool"])
         if (tool is None or last["tool"] == tool) and agent and agent.get_resume_cmd(last["agent_session_id"]):
-            started = resume_session(last["tool"], last["agent_session_id"], found["folder"], projects.COORDINATOR,
+            started = resume_session(last["tool"], last["agent_session_id"], str(found.dir), coordinator.COORDINATOR,
                                      project=project)
-            first_prompt(started.name, coordinator.resume_prompt(found), project, projects.COORDINATOR)
+            first_prompt(started.name, coordinator.resume_prompt(found), project, coordinator.COORDINATOR)
             return started.name
     tool = tool or coordinator.pick_tool(available)
     if tool is None:
         return None
-    started = start(tool, found["folder"], projects.COORDINATOR, project=project)
-    first_prompt(started.name, coordinator.first_prompt(found), project, projects.COORDINATOR)
+    started = start(tool, str(found.dir), coordinator.COORDINATOR, project=project)
+    first_prompt(started.name, coordinator.first_prompt(found), project, coordinator.COORDINATOR)
     return started.name
 
 
 def close_idle(rows: list[dict], scan: list[dict] | None = None) -> list[str]:
     """Stop the default project's sessions idle for the start settings' idle_hours (docs/0_04_start.md 5); answers their ids."""
-    from agentop import starting
-
     hours = starting.settings()["idle_hours"]
     if not hours:
         return []
@@ -467,7 +473,6 @@ def dismiss_session(session_id: str) -> None:
         raise SessionNotFound(f"No session called {session_id}")
     if any(s.id == session_id for s in Sessions.list()):
         raise OpsError(f"{record.get('display_name') or session_id} is running: stop it first")
-    from agentop.core.tmux import Session as TmuxSession
 
     if TmuxSession.has(session_id):
         TmuxSession.kill(session_id)
@@ -475,8 +480,6 @@ def dismiss_session(session_id: str) -> None:
 
 
 def _kill_tmux(name: str) -> None:
-    from agentop.core.tmux import Session as TmuxSession
-
     TmuxSession.kill(name)
 
 
@@ -560,7 +563,7 @@ def past_info(past: PastSession) -> dict:
 
 def _past(target: str, project: str | None = None) -> PastSession:
     """An ended session by its id, or by its name in `project` (`other/dev` names another). Raises SessionNotFound, OpsError."""
-    named_project, bare = projects.split_target(target.strip())
+    named_project, bare = Projects.split_target(target.strip())
     ended = Sessions.list_past()
     found = [] if named_project else [p for p in ended if p.id == bare]
     if not found:

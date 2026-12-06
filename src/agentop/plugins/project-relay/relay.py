@@ -8,12 +8,13 @@ import uuid
 from contextlib import contextmanager
 from dataclasses import asdict
 
-from agentop import harnesses, jsonfile, ops, paths, projects, starting
-from agentop.harnesses import catalogue
+from agentop import coordinator, harnesses, jsonfile, ops, paths, starting
+from agentop.core import Project, Projects
 from agentop.core import records as registry
+from agentop.core.tmux import Session
+from agentop.harnesses import catalogue
 from agentop.plugin_manifest import read_flags
 from agentop.results import OpsError
-from agentop.core.tmux import Session
 
 from . import role_instructions
 
@@ -26,7 +27,7 @@ class Conflict(ValueError):
 
 def enabled() -> bool:
     flags = read_flags(paths.state_dir() / 'plugins.json') or {}
-    flag = flags.get(projects.RELAY)
+    flag = flags.get(coordinator.RELAY)
     return isinstance(flag, dict) and flag.get('enabled') is True
 
 def catalog(include_absent: bool) -> list[dict]:
@@ -52,14 +53,14 @@ def pair(tool: str, model: str | None) -> dict:
 
 @contextmanager
 def locked(project: str, *, wait: bool = True):
-    with (projects.meta_dir(project) / "relay.lock").open("a") as lock:
+    with (Projects.meta_dir(project) / "relay.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
         yield
 
 
 def state(project: str) -> dict:
     try:
-        data = json.loads((projects.meta_dir(project) / "relay.json").read_text())
+        data = json.loads((Projects.meta_dir(project) / "relay.json").read_text())
     except FileNotFoundError:
         data = {"roles": {}, "approved_revision": None, "executing_revision": None}
     except ValueError as exc:
@@ -75,25 +76,25 @@ def state(project: str) -> dict:
 
 
 def save(project: str, data: dict) -> None:
-    jsonfile.write_json_atomic(projects.meta_dir(project) / "relay.json", data)
+    jsonfile.write_json_atomic(Projects.meta_dir(project) / "relay.json", data)
 
 
-def selected(project: dict, role: str) -> dict:
-    return project["settings"][role]
+def selected(project: Project, role: str) -> dict:
+    return project.settings[role]
 
 
-def require_role(project: dict, data: dict, here, role: str) -> None:
+def require_role(project: Project, data: dict, here, role: str) -> None:
     session = data["roles"].get(role, {}).get("session")
-    if not here or here[:2] != (session, project["name"]):
-        raise Conflict(f"Run this in {project['name']}'s {ROLE_NAMES[role]} session")
+    if not here or here[:2] != (session, project.name):
+        raise Conflict(f"Run this in {project.name}'s {ROLE_NAMES[role]} session")
 
 
 def start_params(selection: dict) -> dict:
     return {"model": selection["model"]} if selection["model"] is not None else {}
 
 
-def orientation(project: dict, role: str) -> str:
-    name, folder = project["name"], project["folder"]
+def orientation(project: Project, role: str) -> str:
+    name, folder = project.name, str(project.dir)
     filename = role_instructions.FILES[role]
     instructions = (
         f"Read {folder}/{filename} completely at startup and after /clear or context compaction. "
@@ -101,7 +102,7 @@ def orientation(project: dict, role: str) -> str:
         f"The same role skill is included here:\n\n"
         f"<project-relay-skill role=\"{role}\">\n{role_instructions.body(role)}\n</project-relay-skill>"
     )
-    if project.get("migration") and role == "paxton":
+    if project.record.get("migration") and role == "paxton":
         instructions += (
             " This project was migrated from Projects. Read the preserved project instructions in "
             ".project/legacy-projects/ and the existing track, briefs and results. The old Coordinator's "
@@ -111,8 +112,8 @@ def orientation(project: dict, role: str) -> str:
     return f"You are {ROLE_NAMES[role]} for the Project Relay project {name}. The project folder is {folder}.\n\n{instructions}"
 
 
-def ensure_role(project: dict, data: dict, role: str, *, defer_prompt: bool = False) -> dict:
-    name = project["name"]
+def ensure_role(project: Project, data: dict, role: str, *, defer_prompt: bool = False) -> dict:
+    name = project.name
     previous = data["roles"].get(role, {})
     old_session = previous.get("session")
     live = Session.list_all()
@@ -148,9 +149,9 @@ def ensure_role(project: dict, data: dict, role: str, *, defer_prompt: bool = Fa
         protect_input(name, session, "guarded")
     try:
         if can_resume:
-            ops.resume_session(tool, resume, project["folder"], label, name=session, project=name, params=params)
+            ops.resume_session(tool, resume, str(project.dir), label, name=session, project=name, params=params)
         else:
-            ops.start(tool, project["folder"], label, params, name=session, project=name)
+            ops.start(tool, str(project.dir), label, params, name=session, project=name)
         if not defer_prompt:
             ops.first_prompt(session, orientation(project, role), name, label)
     except (OpsError, OSError) as exc:
@@ -195,43 +196,43 @@ def _items(value, field: str) -> list:
 
 def create_project(name: str, selections: dict, *, caller: tuple | None = None) -> dict:
     """Create or recover Paxton; a None caller represents the external owner."""
-    if name == projects.DEFAULT or not projects.is_valid_name(name):
+    if name == Projects.DEFAULT or not Projects.is_valid_name(name):
         raise ValueError("Choose a non-default project name (1–96 lowercase letters, digits, '-' or '_')")
     settings = {role: pair(selections[role]["tool"], selections[role].get("model"))
                 for role in ROLE_NAMES}
     if caller:
         raise Conflict("Create or recover Paxton from outside a managed session")
-    project = projects.get(name)
+    project = Projects.find(name)
     if project is None:
-        project = projects.create(name, projects.RELAY, fresh=True, settings=settings)
-    if project.get("owner") != projects.RELAY or project.get("settings") != settings:
+        project = Projects.create(name, owner=coordinator.RELAY, fresh=True, settings=settings)
+    if project.owner != coordinator.RELAY or project.settings != settings:
         raise Conflict(f"{name} is already in use with different project settings")
     with locked(name):
         data = state(name)
         if data["run_state"] == "closed":
             raise Conflict(f"{name} is closed; use status to inspect its records")
         paxton = ensure_role(project, data, "paxton")
-    return {"project": name, "folder": project["folder"], "selections": settings, "paxton_session": paxton["session"]}
+    return {"project": name, "folder": str(project.dir), "selections": settings, "paxton_session": paxton["session"]}
 
 
-def list_projects(*, closed: bool = False) -> list[dict]:
+def list_projects(*, closed: bool = False) -> list[Project]:
     """List this plugin's projects by open or closed state without waking sessions."""
-    return [p for p in projects.list_projects(projects.RELAY)
-            if (state(p["name"])["run_state"] == "closed") == closed]
+    return [p for p in Projects.list(owner=coordinator.RELAY)
+            if (state(p.name)["run_state"] == "closed") == closed]
 
 
 def reopen_project(name: str) -> dict:
     """Reopen a closed project with its saved selections and Paxton conversation."""
     from agentop.plugins.projects import track
 
-    project = projects.get(name)
-    if project is None or project.get("owner") != projects.RELAY:
+    project = Projects.find(name)
+    if project is None or project.owner != coordinator.RELAY:
         raise Conflict("No such Project Relay project")
     with locked(name):
         data = state(name)
         if data["run_state"] != "closed":
             raise Conflict(f"{name} is not closed")
-        for selection in project["settings"].values():
+        for selection in project.settings.values():
             pair(**selection)
         # Finish durable close projections before changing state.
         from . import recovery
@@ -255,4 +256,4 @@ def reopen_project(name: str) -> dict:
         save(name, data)
         track.mark(name, "reopened", "the owner, in the app")
         recovery.reconcile(name, data)
-    return {"project": name, "folder": project["folder"], "paxton_session": paxton["session"]}
+    return {"project": name, "folder": str(project.dir), "paxton_session": paxton["session"]}

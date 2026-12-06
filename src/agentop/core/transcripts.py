@@ -15,7 +15,6 @@ from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 
-
 from agentop.core import conversation
 from agentop.core import harness as harnesses
 

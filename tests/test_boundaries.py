@@ -14,27 +14,26 @@ IMPLEMENTS_HARNESS = {"harness", "conversation", "tmux", "transcripts"}
 # Code that still reaches into the core's modules, from before agentop.core had an interface. It only shrinks:
 # a file moved onto agentop.core comes off the list, and nothing new goes on.
 STILL_REACHING_IN = {
-    "agentop/ops.py": {'control', 'live', 'records', 'tmux'},
+    "agentop/ops.py": {'records', 'session', 'tmux'},
     "agentop/plugins/dialogue/actor.py": {'tmux'},
     "agentop/plugins/dialogue/cli.py": {'tmux'},
     "agentop/plugins/dialogue/model.py": {'records'},
-    "agentop/plugins/dialogue/ops.py": {'control', 'tmux'},
+    "agentop/plugins/dialogue/ops.py": {'session', 'tmux'},
     "agentop/plugins/input/__init__.py": {'harness', 'tmux'},
     "agentop/plugins/input/reception.py": {'transcripts'},
     "agentop/plugins/memory/messages.py": {'conversation'},
-    "agentop/plugins/project-relay/boundary.py": {'control', 'harness', 'tmux'},
+    "agentop/plugins/project-relay/boundary.py": {'harness', 'session', 'tmux'},
     "agentop/plugins/project-relay/cli.py": {'tmux'},
     "agentop/plugins/project-relay/migration.py": {'records', 'tmux'},
     "agentop/plugins/project-relay/recovery.py": {'conversation', 'records', 'tmux'},
     "agentop/plugins/project-relay/relay.py": {'records', 'tmux'},
-    "agentop/plugins/project-relay/workers.py": {'control', 'harness', 'records', 'tmux'},
+    "agentop/plugins/project-relay/workers.py": {'harness', 'records', 'session', 'tmux'},
     "agentop/plugins/projects/__init__.py": {'tmux'},
-    "agentop/plugins/projects/checker.py": {'feed'},
-    "agentop/plugins/projects/cli.py": {'feed', 'records', 'tmux'},
-    "agentop/plugins/projects/wake.py": {'feed', 'hooks', 'monitor', 'tmux'},
+    "agentop/plugins/projects/checker.py": {'status.feed'},
+    "agentop/plugins/projects/cli.py": {'records', 'status.feed', 'tmux'},
+    "agentop/plugins/projects/wake.py": {'status.feed', 'status.hooks', 'status.monitor', 'tmux'},
     "agentop/plugins/viewer/__init__.py": {'conversation', 'transcripts'},
-    "agentop/projects.py": {'projects'},
-    "agentop/service/v3/common/plugins.py": {'feed', 'history', 'transcripts'},
+    "agentop/service/v3/common/plugins.py": {'history', 'status.feed', 'transcripts'},
     "agentop/starting.py": {'records', 'tmux'},
 }
 
@@ -76,3 +75,21 @@ def test_only_the_cores_interface_is_used_from_outside_it():
     gone = {rel: sorted(mods - reaching.get(rel, set())) for rel, mods in STILL_REACHING_IN.items()
             if mods - reaching.get(rel, set())}
     assert not gone, f"No longer imported; take them off STILL_REACHING_IN: {gone}"
+
+
+def _imports_in_functions(path: Path) -> list[int]:
+    lines = []
+    for scope in ast.walk(ast.parse(path.read_text())):
+        if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            lines += [n.lineno for n in ast.walk(scope) if isinstance(n, (ast.Import, ast.ImportFrom))]
+    return sorted(set(lines))
+
+
+def test_the_core_and_the_harnesses_import_only_at_the_top():
+    paths = [*CORE.rglob("*.py"), *(SRC / "harnesses").rglob("*.py"), SRC / "ops.py", SRC / "coordinator.py"]
+    inside = {path.relative_to(SRC).as_posix(): lines for path in paths if (lines := _imports_in_functions(path))}
+    assert not inside, f"Import at the top of the file, not in a function: {inside}"
+
+
+def test_the_cores_models_are_plain_data_that_import_nothing_of_the_core():
+    assert not {m for m in _imports(CORE / "models.py") if m.startswith("agentop.core")}

@@ -9,8 +9,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from agentop import files
-from agentop.plugins.changes import repos
 from agentop.api import create_app
+from agentop.plugins.changes import repos
 from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.plugins import DEFAULT_ROOT, PluginHost
 from tests.conftest import signed_in

@@ -10,11 +10,12 @@ import time
 from contextlib import nullcontext
 from pathlib import Path
 
-from agentop import harnesses, ops, projects, starting
+from agentop import coordinator, harnesses, ops, starting
+from agentop.core import Project, ProjectError, Projects
+from agentop.core.tmux import Session
 from agentop.harnesses.base import TIERS
 from agentop.plugins.projects import pursuit, review, track
 from agentop.results import OpsError
-from agentop.core.tmux import Session
 
 from . import boundary, metrics, plans, recovery, relay, workers, workflow
 
@@ -179,7 +180,7 @@ def run(args: argparse.Namespace) -> None:
         if sum(getattr(args, field, None) == "-" for field in read_fields if field != "question" or hasattr(args, "kind")) > 1:
             raise ValueError("Only one argument may read stdin")
         found = args.handle(args)
-    except (relay.Conflict, track.TrackError, projects.ProjectError) as exc:
+    except (relay.Conflict, track.TrackError, ProjectError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         raise SystemExit(3) from None
     except ValueError as exc:
@@ -208,15 +209,15 @@ def _read(value: str) -> str:
     return sys.stdin.read() if value == "-" else value
 
 
-def _project(args) -> tuple[dict, tuple | None]:
+def _project(args) -> tuple[Project, tuple | None]:
     here = ops.current_session()
     name = args.project or (here[1] if here else None)
     if name is None:
         raise ValueError("Give --project or run from a Relay session")
     if here and here[1] != name:
         raise relay.Conflict(f"This session belongs to {here[1]}")
-    project = projects.get(name)
-    if not project or project.get("owner") != projects.RELAY:
+    project = Projects.find(name)
+    if not project or project.owner != coordinator.RELAY:
         raise relay.Conflict(f"{name} is not a Project Relay project")
     return project, here
 
@@ -254,7 +255,7 @@ def _overview(name, data, result):
 
 def _write(args, role, operation, payload, commit, *, effects=True):
     project, here = _project(args)
-    name = project['name']
+    name = project.name
     with relay.locked(name):
         data = relay.state(name)
         if role == 'planning':
@@ -290,7 +291,7 @@ def _changes(old, new):
 
 def plan_draft(args):
     project, here = _project(args)
-    name = project['name']
+    name = project.name
     with relay.locked(name):
         data = relay.state(name)
         relay.require_role(project, data, here, 'paxton')
@@ -313,7 +314,7 @@ def plan_draft(args):
 
 def plan_show(args):
     project, here = _project(args)
-    name = project['name']
+    name = project.name
     with relay.locked(name):
         data = relay.state(name)
         if args.draft:
@@ -369,7 +370,7 @@ def plan_publish(args):
 def run_control(args):
     reason = relay.text(_read(args.reason), 'reason') if hasattr(args, 'reason') else None
     project, here = _project(args)
-    name = project['name']
+    name = project.name
     kind = args.kind
     with relay.locked(name):
         data = relay.state(name)
@@ -472,14 +473,14 @@ def status(args):
 
 def fox_metrics(args):
     project, _ = _project(args)
-    name = project['name']
+    name = project.name
     with relay.locked(name):
         return metrics.report(name, relay.state(name), revision=args.revision, action=args.action)
 
 
 def recovery_head(args):
     project, _ = _project(args)
-    name = project['name']
+    name = project.name
     with relay.locked(name):
         data = relay.state(name)
         if not args.reset:
@@ -503,8 +504,8 @@ def _reset_details(item):
             if key not in ('head', 'restore_head', 'restore_events', 'outcome')}
 
 
-def project_status(project: dict) -> dict:
-    name = project['name']
+def project_status(project: Project) -> dict:
+    name = project.name
     with relay.locked(name):
         data = relay.state(name)
         live = Session.list_all()
@@ -521,7 +522,7 @@ def project_status(project: dict) -> dict:
                        if key not in ('text', 'head', 'restore_head', 'restore_events', 'outcome')}
                       for item in data['deliveries'].values() if item['kind'] not in ('boundary', 'clear', 'resume')
                       and item['delivery_state'] not in ('confirmed', 'superseded')]
-        return _overview(name, data, {'folder': project['folder'], 'run_state': data['run_state'], 'roles': roles,
+        return _overview(name, data, {'folder': str(project.dir), 'run_state': data['run_state'], 'roles': roles,
                                       'current_role': current_role,
                                       'queued_plan': data['plans'].get(data.get('queued_revision')),
                                       'inbox_unread': sum(not row['read'] for row in data['inbox'].values()),
@@ -569,7 +570,7 @@ def task_start(args):
     payload = [args.name, args.revision, args.action, selection, reason, str(cwd), args.artifact, prompt, args.no_remote_control]
 
     def commit(project, data, here, eid, sig):
-        name = project['name']
+        name = project.name
         if not cwd.is_dir():
             raise ValueError(f'No working directory at {cwd}')
         workflow.validate_revision(data, args.revision)
@@ -597,7 +598,7 @@ def task_start(args):
 
 def task_show(args):
     project, _ = _project(args)
-    name = project['name']
+    name = project.name
     with relay.locked(name):
         data = relay.state(name)
         return _overview(name, data, _task_view(_task(name, args.task), data))
@@ -605,7 +606,7 @@ def task_show(args):
 
 def task_list(args):
     project, _ = _project(args)
-    name = project['name']
+    name = project.name
     with relay.locked(name):
         data = relay.state(name)
         tasks = pursuit.load_tasks(name) if args.all else pursuit.open_tasks(name)
@@ -623,7 +624,7 @@ def task_report(args):
     summary = relay.text(_read(args.summary), 'report summary')
 
     def commit(project, data, here, eid, sig):
-        name = project['name']
+        name = project.name
         task = _task(name, args.task)
         if args.round != len(task['rounds']):
             raise relay.Conflict(f'{args.task} is on round {len(task["rounds"])}')
@@ -644,7 +645,7 @@ def task_decide(args):
     rid = getattr(args, 'report', None)
 
     def commit(project, data, here, eid, sig):
-        name = project['name']
+        name = project.name
         task = _task(name, args.task)
         if task['status'] != 'open' or (args.kind != 'fail' and workflow.report_id(task) != rid):
             raise relay.Conflict(f'{rid or args.task} is not an open task or pending report')
@@ -678,7 +679,7 @@ def yield_turn(args):
         fields.update(action=args.action, meanwhile=_read(args.meanwhile).strip())
     return _write(args, 'fox', f'yield.{args.kind}', [args.revision, fields, args.clear, args.keep],
                   lambda project, data, here, eid, sig: workflow.checkpoint(
-                      project['name'], data, eid, args.kind, args.revision, fields))
+                      project.name, data, eid, args.kind, args.revision, fields))
 
 
 def _decision(data, question):
@@ -690,7 +691,7 @@ def _decision(data, question):
 
 def decision_show(args):
     project, _ = _project(args)
-    name = project['name']
+    name = project.name
     data = relay.state(name)
     return _overview(name, data, _decision(data, args.question))
 
@@ -726,7 +727,7 @@ def _page(rows, after, limit, include=lambda row: True):
 
 def inbox_list(args):
     project, here = _project(args)
-    name = project['name']
+    name = project.name
     data = relay.state(name)
     _private(project, data, here)
     pending = [q['question_id'] for q in data['decisions'].values() if not (q.get('answer') or q.get('superseded'))]
@@ -747,7 +748,7 @@ def inbox_ack(args):
 
 def execution_show(args):
     project, _ = _project(args)
-    name = project['name']
+    name = project.name
     data = relay.state(name)
     if args.event:
         row = next((entry for entry in data['events'] if entry['event_id'] == args.event), None)
@@ -763,7 +764,7 @@ def execution_show(args):
 
 def reconcile_delivery(args):
     project, here = _project(args)
-    name = project['name']
+    name = project.name
     with relay.locked(name):
         data = relay.state(name)
         if here:
@@ -791,7 +792,7 @@ def milestone_close(args):
     summary = relay.text(_read(args.summary), 'milestone summary')
 
     def commit(project, data, here, eid, sig):
-        name = project['name']
+        name = project.name
         workflow.validate_active(data, args.revision)
         mid, _ = track.parse_ref(name, args.milestone, False)
         milestone = track.find_milestone(track.load_plan(name), mid)
@@ -808,7 +809,7 @@ def execution_note(args):
     text = relay.text(_read(args.text), 'note')
 
     def commit(project, data, here, eid, sig):
-        name = project['name']
+        name = project.name
         workflow.validate_active(data, args.revision)
         if args.action not in plans.actions(data['plans'].get(args.revision)):
             raise relay.Conflict(f'{args.action} is outside {args.revision}')
@@ -844,14 +845,14 @@ def execution_note(args):
 
 def execution_review(args):
     project, here = _project(args)
-    name = project['name']
+    name = project.name
     if args.no_write:
         with relay.locked(name):
             data = relay.state(name)
             _private(project, data, here)
             revision = args.revision or data['executing_revision'] or data['approved_revision']
             row = data['reviews'].get(revision)
-            return _overview(name, data, {'review': row, 'text': (Path(project['folder']) / row['path']).read_text() if row else None})
+            return _overview(name, data, {'review': row, 'text': (project.dir / row['path']).read_text() if row else None})
     if args.request_id is None:
         raise ValueError('Writing a review requires --request-id')
     reflection = relay.text(_read(args.reflection), 'review reflection')
@@ -861,7 +862,7 @@ def execution_review(args):
         workflow.validate_active(data, revision)
         if revision not in data['plans']:
             raise relay.Conflict('Approve a plan first')
-        name = project['name']
+        name = project.name
         first = next((e['at'] for e in data['events'] if e['kind'] == 'plan.publish' and
                       plans.generation(e['revision']) == plans.generation(revision)), 0)
         since = first if args.all else data['reviews'].get(revision, {}).get('at', first)

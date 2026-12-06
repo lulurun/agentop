@@ -6,10 +6,13 @@ import importlib
 # doesn't load them all; a from-import of a submodule not loaded yet asks __getattr__ first, so it must not load these for those.
 _EXPORTS = {
     "agentop.core.sessions": ("Sessions",),
-    "agentop.core.projects": ("Projects", "ProjectError"),
+    "agentop.core.projects": ("Projects",),
+    "agentop.core.session": ("Session",),
+    "agentop.core.past_session": ("PastSession",),
+    "agentop.core.project": ("Project",),
     "agentop.core.models": (
-        "ClearResult", "NotReady", "PastSession", "Project", "ProjectInfo", "ProjectNotFound", "ProjectState",
-        "Session", "SessionInfo", "SessionNotFound", "SessionState", "StateInfo",
+        "ClearResult", "NotReady", "ProjectError", "ProjectInfo", "ProjectNotFound", "ProjectState",
+        "SessionInfo", "SessionNotFound", "SessionState", "StateInfo",
     ),
     "agentop.core.harness": ("Harness", "TypingBusy"),
     "agentop.core.events": ("Event",),

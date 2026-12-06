@@ -17,7 +17,6 @@ import re
 
 def register(api) -> None:
     import asyncio
-
     import threading
 
     from fastapi import HTTPException
@@ -81,12 +80,13 @@ def register(api) -> None:
     @api.routes.post("/dialogues/{dialogue_id}/coordinator", status_code=202)
     async def dialogue_coordinator(dialogue_id: str):
         """The dialogue's Coordinator: running, resumed, or started now (an older dialogue gets one when first opened)."""
-        from agentop import projects
+        from agentop.core import Projects
 
         from .texts import INSTRUCTIONS, WELCOME
 
         name = exact_name(dialogue_id)
-        await asyncio.to_thread(projects.fill_in, name, WELCOME, INSTRUCTIONS)
+        project = await asyncio.to_thread(Projects.get, name)
+        await asyncio.to_thread(project.fill_in, welcome=WELCOME, instructions=INSTRUCTIONS)
         row = await api.start_coordinator(name)
         if row is None:
             raise HTTPException(409, "No agent tool is installed")

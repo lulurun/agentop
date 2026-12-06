@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from agentop.core.hooks import EventReader, event_path, launch_flags, read_status
+from agentop.core.status.hooks import EventReader, event_path, launch_flags, read_status
 
 
 def watch(session):

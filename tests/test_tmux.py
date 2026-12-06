@@ -8,8 +8,8 @@ import pytest
 from agentop import harnesses
 from agentop.core import tmux
 from agentop.core.harness import recent_owner_input, typing
-from agentop.service.v3.core import terminal
 from agentop.core.tmux import CapturePane, PasteError, PromptDeferred, Session
+from agentop.service.v3.core import terminal
 
 
 def _new(name):

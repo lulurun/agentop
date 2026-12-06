@@ -2,12 +2,13 @@ import json
 from importlib import import_module
 
 import pytest
+from test_project_relay import local, publish, relay_command  # noqa: F401 (a fixture)
 
-from agentop import coordinator, projects
+from agentop import coordinator
+from agentop.core import Projects, ProjectState
 from agentop.core import records as registry
 from agentop.plugins.projects import track
 from agentop.results import OpsError
-from test_project_relay import local, publish, relay_command  # noqa: F401 (a fixture)
 
 migration = import_module('agentop.plugins.project-relay.migration')
 relay = import_module('agentop.plugins.project-relay.relay')
@@ -16,23 +17,23 @@ SELECTIONS = {'paxton': {'tool': 'codex', 'model': None}, 'fox': {'tool': 'claud
 
 def closed_legacy(local):
     local.set_flags(**{'project-relay': True})
-    project = projects.create('pilot', 'projects', instructions='Keep the owner constraints.')
+    project = Projects.create('pilot', owner='projects', instructions='Keep the owner constraints.')
     coordinator.write_instructions(project)
-    folder = projects.folder('pilot')
+    folder = Projects.folder('pilot')
     (folder / 'AGENTS.md').write_text((folder / 'AGENTS.md').read_text() + '\nUse the owner style guide.\n')
     (folder / 'brief.md').write_text('A preserved project brief.\n')
     (folder / 'code/repository').mkdir()
     (folder / 'code/repository/source.txt').write_text('Source content.\n')
     registry.upsert_session('old-coordinator', {'project': 'pilot', 'managed': True, 'tool': 'codex',
                                               'display_name': 'Coordinator', 'status': 'exited'})
-    projects.write_layout('pilot', {'version': 1, 'mid-panel': {
+    Projects.get('pilot').set_layout({'version': 1, 'mid-panel': {
         'left': {'open': True, 'tabs': [{'id': 'coord', 'content': {
             'kind': 'plugin', 'plugin': 'projects', 'view': 'coordinator', 'key': 'pilot'}}]},
         'right': {'open': False, 'tabs': [{'id': 'progress', 'content': {
             'kind': 'plugin', 'plugin': 'projects', 'view': 'progress', 'key': 'pilot'}}]},
     }})
     track.mark('pilot', 'closed', 'Coordinator')
-    projects.close('pilot')
+    Projects.get('pilot').close(while_running=True)
     return folder
 
 
@@ -45,9 +46,9 @@ def test_migration_preserves_context_history_and_legacy_plans_and_opens_only_pax
     assert [p['name'] for p in migration.closed_projects()] == ['pilot']
     assert len(local.launches) == before
     result = migration.migrate('pilot', SELECTIONS)
-    assert projects.get('pilot')['owner'] == projects.RELAY
-    assert projects.get('pilot')['settings'] == SELECTIONS
-    assert projects.list_closed('projects') == []
+    assert Projects.get('pilot').owner == coordinator.RELAY
+    assert Projects.get('pilot').settings == SELECTIONS
+    assert Projects.list(owner='projects', state=ProjectState.CLOSED) == []
     assert migration.closed_projects() == []
     assert [r.role for r in local.launches] == ['Paxton']
     assert result['paxton_session'] in local.live
@@ -60,8 +61,8 @@ def test_migration_preserves_context_history_and_legacy_plans_and_opens_only_pax
     assert (folder / 'brief.md').read_text() == 'A preserved project brief.\n'
     assert (folder / 'code/repository/source.txt').read_text() == 'Source content.\n'
     assert registry.load()['sessions']['old-coordinator'] == {**old_record, 'project': 'pilot'}
-    layout = projects.read_layout('pilot')
-    assert layout['mid-panel']['left']['tabs'][0]['content']['plugin'] == projects.RELAY
+    layout = Projects.get('pilot').layout()
+    assert layout['mid-panel']['left']['tabs'][0]['content']['plugin'] == coordinator.RELAY
     assert not layout['mid-panel']['right']['open']
     assert migration.migrate('pilot', SELECTIONS)['paxton_session'] == result['paxton_session']
     assert len(local.launches) == 1
@@ -82,26 +83,26 @@ def test_migration_recognizes_old_folders_and_invalid_tools_do_not_change_them(l
     original = (folder / 'AGENTS.md').read_bytes()
     with pytest.raises(ValueError, match='not installed'):
         migration.migrate('pilot', {**SELECTIONS, 'fox': {'tool': 'antigravity', 'model': None}})
-    assert not projects.exists('pilot')
+    assert not Projects.exists('pilot')
     assert not (folder / '.project/relay.json').exists()
     assert (folder / 'AGENTS.md').read_bytes() == original
     migration.migrate('pilot', SELECTIONS)
-    assert projects.get('pilot')['migration']['from'] == 'projects'
+    assert Projects.get('pilot').record['migration']['from'] == 'projects'
 
 
 def test_migration_refuses_other_owners_open_projects_and_unresolved_tasks(local):
-    projects.create('dialogue', 'dialogue')
-    projects.close('dialogue')
+    Projects.create('dialogue', owner='dialogue')
+    Projects.get('dialogue').close(while_running=True)
     with pytest.raises(relay.Conflict, match='No such closed'):
         migration.migrate('dialogue', SELECTIONS)
-    projects.create('open', 'projects')
+    Projects.create('open', owner='projects')
     with pytest.raises(relay.Conflict, match='Only closed'):
         migration.migrate('open', SELECTIONS)
     folder = closed_legacy(local)
     (folder / '.project/tasks.json').write_text(json.dumps({'tasks': [{'id': 'old', 'status': 'open'}]}))
     with pytest.raises(relay.Conflict, match='open tasks'):
         migration.migrate('pilot', SELECTIONS)
-    assert not projects.exists('pilot')
+    assert not Projects.exists('pilot')
     assert not (folder / '.project/relay.json').exists()
 
 
@@ -111,7 +112,7 @@ def test_migration_refuses_live_sessions_hidden_by_legacy_close(local):
     assert 'old-coordinator' not in registry.load()['sessions']
     with pytest.raises(relay.Conflict, match='running sessions'):
         migration.migrate('pilot', SELECTIONS)
-    assert not projects.exists('pilot')
+    assert not Projects.exists('pilot')
 
 
 def test_failed_paxton_start_can_be_retried_without_overwriting_legacy_backup(local):
@@ -120,7 +121,7 @@ def test_failed_paxton_start_can_be_retried_without_overwriting_legacy_backup(lo
     local.here.fail_prompt = True
     with pytest.raises(OpsError, match='simulated missing prompt'):
         migration.migrate('pilot', SELECTIONS)
-    assert projects.get('pilot')['owner'] == projects.RELAY
+    assert Projects.get('pilot').owner == coordinator.RELAY
     local.live.clear()
     local.here.fail_prompt = False
     recovered = migration.migrate('pilot', SELECTIONS)

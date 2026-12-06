@@ -14,7 +14,8 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from agentop import projects
+from agentop import coordinator
+from agentop.core import Projects
 from agentop.jsonfile import write_json_atomic
 
 from . import track
@@ -40,7 +41,7 @@ OBJECTIVE_PLACEHOLDER = '(What the project is for, and what "done" means.)'
 
 
 def _meta(project: str) -> Path:
-    return projects.meta_dir(project)
+    return Projects.meta_dir(project)
 
 
 @contextmanager
@@ -195,11 +196,11 @@ def read_next(project: str) -> str:
 
 def resolve_artifact(project: str, path: str) -> Path:
     """The artifact's absolute path, which must be inside the project folder. Raises PursuitError."""
-    root = projects.folder(project).resolve()
+    root = Projects.folder(project).resolve()
     target = (root / Path(path).expanduser()).resolve()
     if target != root and root not in target.parents:
         raise PursuitError(f"The artifact must be inside the project folder {root}: {path}")
-    if target == root or projects.META_DIR in target.relative_to(root).parts:
+    if target == root or Projects.META_DIR in target.relative_to(root).parts:
         raise PursuitError(f"The artifact must be a file in the project folder, not {path}")
     return target
 
@@ -225,7 +226,7 @@ def name_artifact(project: str, path: str, prefix: str, attempt: int, tasks: lis
     A name with another action's or direction's prefix is refused; one already on disk or named by an
     earlier task gets `-{attempt}` (and a count) before its suffix, so a retry never overwrites it. Raises PursuitError.
     """
-    root = projects.folder(project).resolve()
+    root = Projects.folder(project).resolve()
     target = resolve_artifact(project, path)
     name = target.name
     if not name.startswith(prefix):
@@ -298,7 +299,7 @@ def open_task(project: str, session: str, tool: str, cwd: str, goal: str, accept
     if action is not None and not track.exists(project):
         raise PursuitError("--action needs a track: run agentop coordinator direction new --text - first")
     with _locked(project):
-        if not projects.exists(project):
+        if not Projects.exists(project):
             raise PursuitError(f"No project called {project}")
         tasks = load_tasks(project, strict=relay_event is not None)
         if close_request(project):
@@ -406,7 +407,7 @@ def reject(project: str, session: str, feedback: str, *, task_id: str | None = N
     def change(task):
         _reported(task)
         if len(task["rounds"]) >= MAX_ROUNDS:
-            if (projects.get(project) or {}).get('owner') == projects.RELAY:
+            if (found := Projects.find(project)) and found.owner == coordinator.RELAY:
                 command = f"agentop project-relay task fail {task['id']} --note … --request-id …"
                 followup = "then ask Paxton to replan or raise an owner decision"
             else:
@@ -468,14 +469,14 @@ def problems(project: str, kind: str | None = None) -> list[str]:
     """What blocks a yield: the track's checks, or for a project still on STATE.md (no track/), the old ones."""
     if close_request(project):
         return []
-    if not track.exists(project) and (projects.folder(project) / STATE_FILE).is_file():
+    if not track.exists(project) and (Projects.folder(project) / STATE_FILE).is_file():
         return state_problems(project)
     return track.problems(project, open_tasks(project), kind)
 
 
 def state_problems(project: str) -> list[str]:
     """What is wrong with STATE.md: missing, a section gone, or older than the last closed task."""
-    path = projects.folder(project) / STATE_FILE
+    path = Projects.folder(project) / STATE_FILE
     if not path.is_file():
         return [f"{STATE_FILE} is missing"]
     text = path.read_text()
@@ -490,14 +491,14 @@ def state_problems(project: str) -> list[str]:
 
 
 def latest_review(project: str) -> Path | None:
-    folder = projects.folder(project) / REVIEWS_DIR
+    folder = Projects.folder(project) / REVIEWS_DIR
     found = sorted(p for p in folder.glob("*.md") if not p.name.startswith(OWNER_REVIEW_PREFIX)) if folder.is_dir() else []
     return found[-1] if found else None
 
 
 def write_owner_review(project: str, fields: dict[str, str]) -> Path:
     """A new reviews/owner-<time>.md for an owner yield; an earlier one, even from the same second, is never replaced."""
-    folder = projects.folder(project) / REVIEWS_DIR
+    folder = Projects.folder(project) / REVIEWS_DIR
     folder.mkdir(exist_ok=True)
     at = time.time()
     stamp = time.strftime("%Y-%m-%d-%H%M%S", time.localtime(at))
@@ -573,7 +574,7 @@ def yield_turn(project: str, kind: str, fields: dict[str, str]) -> dict:
                 fields["action"] = track.action_ref(action)
                 fields["asked"] = str(track.asked_times(action)) if refreshed else ""
             path = write_owner_review(project, fields)
-            fields["review"] = str(path.relative_to(projects.folder(project)))
+            fields["review"] = str(path.relative_to(Projects.folder(project)))
             if fields.get("action"):
                 link = os.path.relpath(path, track.gen_dir(project, track.generation(project)))
                 track.add_note(project, fields["action"], f"Owner review: [{fields['review']}]({link})")

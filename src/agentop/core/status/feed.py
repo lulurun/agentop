@@ -10,24 +10,11 @@ import socket
 import stat
 import tempfile
 import threading
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from pathlib import Path
 
-
-@dataclass(frozen=True)
-class SessionStatus:
-    session_id: str
-    state: str
-    since: float
-    source: str
-    event: str = ""
-    # What the state is made of, for people: idle, done, working, input or unknown.
-    detail: str = ""
-
-    @classmethod
-    def of(cls, session_id: str, detail: str, since: float, source: str, event: str = "") -> "SessionStatus":
-        """A status from its detail, the two states following from it."""
-        return cls(session_id, "idle" if detail in ("idle", "done") else "non_idle", since, source, event, detail)
+from agentop.core.models import SessionStatus
+from agentop.paths import state_dir
 
 
 class StatusFeed:
@@ -170,3 +157,23 @@ async def serve(feed, path):
             await asyncio.gather(*clients, return_exceptions=True)
         await server.wait_closed()
         path.unlink(missing_ok=True)
+
+
+# The service's own feed, when this process is the service; other processes ask its socket.
+_local: StatusFeed | None = None
+
+
+def use_local(status_feed: StatusFeed | None) -> None:
+    global _local
+    _local = status_feed
+
+
+def is_local(status_feed: StatusFeed) -> bool:
+    return _local is status_feed
+
+
+def latest(session_id: str) -> SessionStatus | None:
+    """The session's last published status: from this process's feed, else the service's socket."""
+    if _local is not None:
+        return _local.latest(session_id)
+    return fetch(state_dir(), session_id, timeout=0.5)

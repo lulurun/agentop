@@ -6,14 +6,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from agentop import coordinator, ops, projects
+from agentop import coordinator, ops
+from agentop.core import Projects
 from agentop.core.harness import _plain as plain
+from agentop.core.status.feed import SessionStatus, StatusFeed
+from agentop.core.status.hooks import event_path
 from agentop.harnesses.claude import ClaudeHarness
 from agentop.harnesses.codex import CodexHarness
 from agentop.plugins.projects import cli, pursuit, track, wake
 from agentop.plugins.projects.checker import Checker
-from agentop.core.hooks import event_path
-from agentop.core.feed import SessionStatus, StatusFeed
 
 NEXT = "Wait for dev's report, then check it against the login criteria."
 RULE = "─" * 40
@@ -99,7 +100,7 @@ def fast(monkeypatch):
 @pytest.fixture
 def alpha(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
-    found = projects.create("alpha", "projects")
+    found = Projects.create("alpha", owner="projects")
     coordinator.write_instructions(found)
     pursuit.new_direction("alpha", "Ship login.")
     with pursuit._locked("alpha"):
@@ -126,7 +127,7 @@ def report(monkeypatch, pane, name="dev", summary="12 tests pass", blocked=False
     monkeypatch.setattr(ops, "current_session", lambda: (f"{name}-1", "alpha", name))
     monkeypatch.setattr(ops, "find_session", lambda target, project=None: row)
     monkeypatch.setattr(wake, "pane_of", lambda r: pane)
-    path = projects.folder("alpha") / pursuit.task_for("alpha", name)["artifact"]
+    path = Projects.folder("alpha") / pursuit.task_for("alpha", name)["artifact"]
     path.parent.mkdir(exist_ok=True)
     path.write_text("result")
     cli.run_task(SimpleNamespace(task_command="report", project=None, summary=summary, blocked=blocked), None)
@@ -473,12 +474,12 @@ def test_only_done_clears_at_a_turn_end(alpha, coord, fast, kind):
     assert turn_ends(pane, fast) == [] and pane.typed == []
     assert events("clear.sent") == [] and events("clear.skipped") == []
     if kind == "owner":
-        assert list((projects.folder("alpha") / pursuit.REVIEWS_DIR).glob("owner-*.md"))
+        assert list((Projects.folder("alpha") / pursuit.REVIEWS_DIR).glob("owner-*.md"))
 
 
 def test_milestone_close_and_a_large_context_never_clear(alpha, coord, fast):
     assert not hasattr(wake, "context_share") and not hasattr(wake, "CONTEXT_SHARE")
-    meta = projects.meta_dir("alpha") / "project.json"
+    meta = Projects.meta_dir("alpha") / "project.json"
     meta.write_text(json.dumps({**json.loads(meta.read_text()), "clear_context_at": 0.01}))
     task("api", "M1A2")
     close_m1()
@@ -536,7 +537,7 @@ def test_waiting_and_done_need_a_real_next_written_to_next_md(alpha, monkeypatch
 
     event = waiting()
     assert event["next"] == NEXT
-    path = projects.folder("alpha") / "track/1/NEXT.md"
+    path = Projects.folder("alpha") / "track/1/NEXT.md"
     assert pursuit.next_path("alpha") == path
     text = path.read_text()
     assert text.startswith("# Next\nDate: ") and "· yield waiting" in text and text.rstrip().endswith(NEXT)

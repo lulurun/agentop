@@ -7,7 +7,7 @@ def register_routes(api) -> None:
     from fastapi import HTTPException, Query
     from pydantic import BaseModel, ConfigDict
 
-    from agentop import projects
+    from agentop.core import Project, ProjectError, Projects
     from agentop.plugins.projects import progress, track
     from agentop.results import OpsError
 
@@ -26,16 +26,16 @@ def register_routes(api) -> None:
     class NewProject(MigrateProject):
         name: str
 
-    def own(name: str) -> dict:
-        found = projects.get(name)
-        if found is None or found.get("owner") != api.id:
+    def own(name: str) -> Project:
+        found = Projects.find(name)
+        if found is None or found.owner != api.id:
             raise HTTPException(404, "No such project")
         return found
 
     async def call(operation, *args):
         try:
             return await asyncio.to_thread(operation, *args)
-        except (relay.Conflict, track.TrackError, projects.ProjectError) as exc:
+        except (relay.Conflict, track.TrackError, ProjectError) as exc:
             raise HTTPException(409, str(exc)) from None
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
@@ -48,7 +48,7 @@ def register_routes(api) -> None:
 
     @api.routes.get("/projects")
     async def listing():
-        return await call(relay.list_projects)
+        return [p.to_dict() for p in await call(relay.list_projects)]
 
     @api.routes.get("/projects/closed")
     async def closed_projects():

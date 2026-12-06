@@ -8,13 +8,13 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from agentop import paths, projects
-from agentop.core import Sessions
+from agentop import coordinator, paths
+from agentop.core import Projects, Sessions
 from agentop.core import records as registry
 from agentop.harnesses import get_agent
 
-from .scenarios.reader import load as load_scenario
 from .actor import Actor
+from .scenarios.reader import load as load_scenario
 from .status import DialogueStatus
 
 LOG = logging.getLogger(__name__)
@@ -54,16 +54,16 @@ def _migrate() -> None:
         return
     for old in sorted(legacy.iterdir()):
         name = old.name
-        if not (old / "meta.json").is_file() or not projects.is_valid_name(name) or projects.folder(name).exists():
+        if not (old / "meta.json").is_file() or not Projects.is_valid_name(name) or Projects.folder(name).exists():
             LOG.warning("Dialogue %s left in %s: it can't be a project's folder", name, legacy)
             continue
-        projects.folder(name).parent.mkdir(parents=True, exist_ok=True)
-        old.rename(projects.folder(name))
+        Projects.folder(name).parent.mkdir(parents=True, exist_ok=True)
+        old.rename(Projects.folder(name))
         from .texts import INSTRUCTIONS, WELCOME
 
-        projects.adopt(name, OWNER, WELCOME, INSTRUCTIONS)
+        Projects.adopt(name, owner=OWNER, welcome=WELCOME, instructions=INSTRUCTIONS)
         try:
-            data = json.loads((projects.folder(name) / "meta.json").read_text())
+            data = json.loads((Projects.folder(name) / "meta.json").read_text())
         except (OSError, ValueError):
             data = {}
         for session in (data.get("session_a"), data.get("session_b")):
@@ -76,13 +76,13 @@ def _migrate() -> None:
 def dialogue_names() -> list[str]:
     """Every dialogue's folder name, newest first."""
     _migrate()
-    found = [p for p in projects.list_projects(OWNER) if (Path(p["folder"]) / "meta.json").is_file()]
-    return [p["name"] for p in sorted(found, key=lambda p: (Path(p["folder"]) / "meta.json").stat().st_mtime, reverse=True)]
+    found = [p for p in Projects.list(owner=OWNER) if (p.dir / "meta.json").is_file()]
+    return [p.name for p in sorted(found, key=lambda p: (p.dir / "meta.json").stat().st_mtime, reverse=True)]
 
 
 def is_dialogue(name: str) -> bool:
-    found = projects.get(name)
-    return bool(found and found.get("owner") == OWNER and (projects.folder(name) / "meta.json").is_file())
+    found = Projects.find(name)
+    return bool(found and found.owner == OWNER and (Projects.folder(name) / "meta.json").is_file())
 
 
 def tell_coordinator(project: str, text: str) -> None:
@@ -90,7 +90,7 @@ def tell_coordinator(project: str, text: str) -> None:
     from agentop import ops
 
     try:
-        ops.send(projects.COORDINATOR, f"[agentop dialogue]\n{text}", project=project)
+        ops.send(coordinator.COORDINATOR, f"[agentop dialogue]\n{text}", project=project)
     except ops.OpsError as exc:
         LOG.info("No note for the Coordinator of %s: %s", project, exc)
 

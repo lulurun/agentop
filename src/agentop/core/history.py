@@ -12,8 +12,8 @@ from __future__ import annotations
 import re
 import time
 
-from agentop.core import records as registry
 from agentop.core import harness as harnesses
+from agentop.core import records as registry
 
 _PID_SUFFIX = re.compile(r"-\d+$")
 # The date and time agentop used to add to a resumed session's name.

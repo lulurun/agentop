@@ -86,11 +86,13 @@ def start(args) -> None:
         _fail(result["error"])
     from pathlib import Path
 
-    from agentop import harnesses, coordinator, projects
+    from agentop import harnesses
+    from agentop import ops as agentop_ops
+    from agentop.core import Projects
     from agentop.results import OpsError
 
     try:
-        coordinator.start_now(projects.get(Path(result["cwd"]).name), [a.name for a in harnesses.installed(harnesses.AGENTS)])
+        agentop_ops.start_coordinator(Projects.get(Path(result["cwd"]).name), [a.name for a in harnesses.installed(harnesses.AGENTS)])
     except OpsError as exc:
         print(f"Its Coordinator didn't start: {exc}", file=sys.stderr)
     did = result["id"]

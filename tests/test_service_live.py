@@ -13,9 +13,9 @@ import uvicorn
 from websockets.exceptions import ConnectionClosed
 from websockets.sync.client import connect
 
+from agentop.api import create_app
 from agentop.core import records as registry
 from agentop.core.tmux import Session
-from agentop.api import create_app
 from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.stream import SessionStream
 

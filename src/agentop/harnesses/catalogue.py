@@ -20,11 +20,14 @@ from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 from agentop import harnesses, jsonfile, paths
+from agentop.harnesses.models import TIERS, Model
 from agentop.results import OpsError
-from agentop.harnesses.base import TIERS, Harness, Model
+
+if TYPE_CHECKING:
+    from agentop.harnesses.base import Harness
 
 LOG = logging.getLogger(__name__)
 

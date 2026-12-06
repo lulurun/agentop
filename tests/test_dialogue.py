@@ -17,7 +17,8 @@ pytest.importorskip("agentop.plugins.dialogue")
 
 from websockets.sync.client import connect  # noqa: E402
 
-from agentop import paths, projects  # noqa: E402
+from agentop import paths
+from agentop.core import Projects  # noqa: E402
 from agentop.core.tmux import CapturePane, Session  # noqa: E402
 from tests.test_service_live import run_service  # noqa: E402
 
@@ -31,9 +32,9 @@ def service(fake_agents):
 
 
 def seed_dialogue(name="debate_topic_abc12345", status="completed", session_a="diaabc12a-1", session_b="diaabc12b-1"):
-    directory = projects.folder(name)
+    directory = Projects.folder(name)
     directory.mkdir(parents=True)
-    projects.adopt(name, "dialogue")
+    Projects.adopt(name, owner="dialogue")
     (directory / "meta.json").write_text(
         json.dumps(
             {
@@ -208,7 +209,7 @@ def test_a_new_dialogue_saves_its_brief_and_starts_hidden_read_only_agents(servi
     dialogue_id = response.json()["id"]
     assert dialogue_id.startswith("pm-sde_ship-the-widget_")
 
-    folder = projects.folder(dialogue_id)
+    folder = Projects.folder(dialogue_id)
     assert (folder / "brief.md").read_text() == "# Ship the Widget!\n\nBuild {it} well.\n"
     assert (folder / "scenario.toml").is_file()
 
@@ -344,7 +345,7 @@ def test_dialogues_from_before_projects_move_into_projects_of_their_own(service)
     registry.upsert_session("diaabc1a-x", {"managed": True, "readonly": True})
 
     assert [d["id"] for d in service.http.get(BASE).json()] == ["debate_old_abc12345"]
-    assert projects.get("debate_old_abc12345")["owner"] == "dialogue"
+    assert Projects.get("debate_old_abc12345").owner == "dialogue"
     assert not old.parent.exists()
     assert registry.load()["sessions"]["diaabc1a-x"]["project"] == "debate_old_abc12345"
 
@@ -353,8 +354,8 @@ def test_the_coordinator_hears_when_its_dialogue_ends(fake_agents):
     from agentop import ops
     from agentop.plugins.dialogue.model import tell_coordinator
 
-    projects.create("debate_x_abc12345", "dialogue")
-    name = ops.start("fakeagent", str(projects.folder("debate_x_abc12345")), "Coordinator", project="debate_x_abc12345").name
+    Projects.create("debate_x_abc12345", owner="dialogue")
+    name = ops.start("fakeagent", str(Projects.folder("debate_x_abc12345")), "Coordinator", project="debate_x_abc12345").name
     tell_coordinator("debate_x_abc12345", "The dialogue has ended")
     deadline = time.monotonic() + 5
     while "got: [agentop dialogue]" not in CapturePane.scrollback(name):

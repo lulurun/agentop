@@ -3,9 +3,10 @@
 
 import pytest
 
-from agentop.core import history, records as registry
-from agentop.service.v3.common.instance import Config
+from agentop.core import Projects, history
+from agentop.core import records as registry
 from agentop.core.tracker import agent_fields
+from agentop.service.v3.common.instance import Config
 
 DAY = 86400.0
 NOW = 1_800_000_000.0
@@ -79,10 +80,9 @@ def test_the_agent_session_id_is_recorded_for_managed_sessions_only():
 
 
 def test_each_project_keeps_its_newest_ended_records(tmp_path, monkeypatch):
-    from agentop import projects
 
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
-    projects.create("alpha", "projects")
+    Projects.create("alpha", owner="projects")
     for i in range(102):
         registry.upsert_session(f"d-{i}", {"managed": True, "ended_at": NOW - DAY + i})
     for i in range(52):

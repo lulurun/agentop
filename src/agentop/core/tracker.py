@@ -19,10 +19,12 @@ import psutil
 from agentop.paths import state_dir
 
 from . import events
-from . import feed as status_feed
 from . import records as registry
-from .models import Session, StateInfo
-from .monitor import Monitor
+from .models import StateInfo
+from .session import Session
+from .sessions import Sessions
+from .status import feed as status_feed
+from .status.monitor import Monitor
 from .tmux import Session as TmuxSession
 
 LOG = logging.getLogger(__name__)
@@ -189,8 +191,6 @@ class SessionTracker:
     # ------------------------------------------------------------------ lifecycle
 
     async def start(self) -> None:
-        from .sessions import Sessions
-
         Sessions.use_feed(self.feed)
         await self.refresh(with_meta=True)
         await self._reconcile_interrupted_starts()
@@ -198,8 +198,6 @@ class SessionTracker:
         self._feed_task = asyncio.create_task(self._serve_feed())
 
     async def stop(self) -> None:
-        from .sessions import Sessions
-
         if Sessions.uses_feed(self.feed):
             Sessions.use_feed(None)
         for task in (self._tick_task, self._feed_task):

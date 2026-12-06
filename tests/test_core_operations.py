@@ -5,8 +5,8 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from agentop.core import Projects
 from agentop.api import create_app
+from agentop.core import Projects
 from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.plugins import PluginHost
 from tests.conftest import signed_in

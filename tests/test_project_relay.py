@@ -12,17 +12,19 @@ from threading import local as thread_local
 from types import SimpleNamespace
 
 import pytest
-from tests.conftest import catalogue_from_path
 from test_request_usage import claude_message, codex_count
 
-from agentop import harnesses, cli, coordinator, ops, paths, projects
-from agentop.core import records as registry, hooks as signals
-from agentop.harnesses.base import Harness, QuotaWindow
+from agentop import cli, coordinator, harnesses, ops, paths
+from agentop.core import ProjectError, Projects
+from agentop.core import records as registry
 from agentop.core.harness import typing
+from agentop.core.status import hooks as signals
+from agentop.core.status.feed import SessionStatus
+from agentop.core.tmux import PromptPane, Session, StopPane
+from agentop.harnesses.base import Harness, QuotaWindow
 from agentop.plugins.projects import progress, pursuit, track
 from agentop.results import OpsError, StartResult, StopResult
-from agentop.core.feed import SessionStatus
-from agentop.core.tmux import PromptPane, Session, StopPane
+from tests.conftest import catalogue_from_path
 
 Launch = namedtuple("Launch", "tool role model name resumed")
 
@@ -257,16 +259,16 @@ def snapshot(path):
 
 
 def snapshot_state():
-    return json.loads((projects.meta_dir('pilot') / 'relay.json').read_text())
+    return json.loads((Projects.meta_dir('pilot') / 'relay.json').read_text())
 
 
 def test_default_off_and_legacy_isolation(local):
     from agentop import ops
     from agentop.ops import OpsError
 
-    legacy = projects.create("legacy", "projects")
+    legacy = Projects.create("legacy", owner="projects")
     coordinator.write_instructions(legacy)
-    before = snapshot(projects.folder("legacy"))
+    before = snapshot(Projects.folder("legacy"))
     result = local.run("project-relay", "agents", code="plugin is disabled")
     assert not result.out and not local.launches
     off = local.run("coordinator", "status", "--project", "legacy")
@@ -277,11 +279,11 @@ def test_default_off_and_legacy_isolation(local):
     failed = local.run("project-relay", "status", "--project", "legacy", code=3)
     assert "not a Project Relay project" in failed.err
     local.run("project-relay", "create", "legacy", *PAIR_ARGS, code=3)
-    assert snapshot(projects.folder("legacy")) == before
+    assert snapshot(Projects.folder("legacy")) == before
 
     relay = local.run("project-relay", "create", "pilot", *PAIR_ARGS, "--json")
-    assert [p["name"] for p in projects.list_projects("projects")] == ["legacy"]
-    assert not projects.has_coordinator("pilot") and projects.has_coordinator("legacy")
+    assert [p.name for p in Projects.list(owner="projects")] == ["legacy"]
+    assert not coordinator.has_coordinator(Projects.get("pilot")) and coordinator.has_coordinator(Projects.get("legacy"))
     local.run("coordinator", "status", "--project", "pilot", code=1)
     with pytest.raises(OpsError, match="has no Coordinator"):
         ops.ensure_coordinator("pilot", ["codex"], [], creating=True)
@@ -320,24 +322,24 @@ def test_service_discovers_and_enables_the_cli_only_plugin(local, monkeypatch):
 
 
 def test_legacy_cannot_claim_a_relay_project_while_its_record_is_being_written(local, monkeypatch):
-    from agentop.core import projects as core_projects
+    from agentop.core import project_records as core_projects
 
     write = core_projects.write_json_atomic
     ready, finish, legacy_started = Event(), Event(), Event()
 
     def write_when_released(path, record):
-        if record["owner"] == projects.RELAY:
+        if record["owner"] == coordinator.RELAY:
             ready.set()
             assert finish.wait(5)
         write(path, record)
 
     def create_legacy():
         legacy_started.set()
-        return projects.create("pilot", "projects")
+        return Projects.create("pilot", owner="projects")
 
     monkeypatch.setattr(core_projects, "write_json_atomic", write_when_released)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        relay = pool.submit(projects.create, "pilot", projects.RELAY, fresh=True)
+        relay = pool.submit(Projects.create, "pilot", owner=coordinator.RELAY, fresh=True)
         try:
             assert ready.wait(5)
             legacy = pool.submit(create_legacy)
@@ -346,10 +348,10 @@ def test_legacy_cannot_claim_a_relay_project_while_its_record_is_being_written(l
                 legacy.result(timeout=0.1)
         finally:
             finish.set()
-        assert relay.result()["owner"] == projects.RELAY
-        with pytest.raises(projects.ProjectError, match="already"):
+        assert relay.result().owner == coordinator.RELAY
+        with pytest.raises(ProjectError, match="already"):
             legacy.result()
-    assert projects.get("pilot")["owner"] == projects.RELAY
+    assert Projects.get("pilot").owner == coordinator.RELAY
 
 
 def test_catalog_and_invalid_role_pairs_write_nothing(local):
@@ -383,7 +385,7 @@ def test_matching_role_pairs_launch_separate_sessions(local, model_args, model):
     created = run("project-relay", "create", "pilot", "--paxton-tool", "codex", "--fox-tool", "codex",
                   *model_args, "--json")
     assert created["selections"] == {role: {"tool": "codex", "model": model} for role in ("paxton", "fox")}
-    assert projects.get("pilot")["settings"] == created["selections"]
+    assert Projects.get("pilot").settings == created["selections"]
     paxton = local.here.session = created["paxton_session"]
     plan = local.root / "plan.json"
     plan.write_text(json.dumps({
@@ -411,12 +413,12 @@ def served_after_startup(names):
     """The sessions the real service serves first after starting with Relay, its background task held back."""
     from fastapi.testclient import TestClient
 
+    from agentop.api import create_app
+    from agentop.core import SessionTracker
     from agentop.plugin_manifest import DEFAULT_ROOT
     from agentop.service.v3.common import plugins as plugin_mod
-    from agentop.core import SessionTracker
-    from agentop.service.v3.common.stream import SessionStream
-    from agentop.api import create_app
     from agentop.service.v3.common.instance import Config, Identity
+    from agentop.service.v3.common.stream import SessionStream
     from tests.conftest import signed_in
 
     # No process scan: a scan would write agent fields into the records and change the Workers' pinned identity.
@@ -447,7 +449,7 @@ def test_relay_worker_lifecycle_with_role_recovery_and_two_selections(local):
     created = run(*create, "--json")
     project = Path(created["folder"])
     settings = created["selections"]
-    assert settings == projects.get("pilot")["settings"]
+    assert settings == Projects.get("pilot").settings
     assert local.launches[-1][:3] == ("codex", "Paxton", "gpt-6.2-sol")
     assert run(*create, "--json")["paxton_session"] == created["paxton_session"]
     assert len(local.launches) == 1
@@ -839,7 +841,7 @@ def test_terminal_cleanup_never_targets_reassigned_workers(local, monkeypatch, c
     if change == 'registry':
         registry.upsert_session(target, {'agent_started': 10.0})
     elif change == 'foreign':
-        projects.create('foreign', projects.RELAY)
+        Projects.create('foreign', owner=coordinator.RELAY)
         registry.move_session(target, 'foreign')
     elif change == 'pane':
         monkeypatch.setattr(StopPane, 'active', lambda name: StopPane(name, '$2', '%2', 1, 1, 2))
@@ -1060,7 +1062,7 @@ def test_superseded_ids_are_not_reused_and_invalid_drafts_leave_current_one(loca
                                            '--file', str(plan_file), '--replace', p.draft['draft_id'], code=3).err
     draft, _, appended = publish(local, shown, 'P1R2', 'append', draft['draft_id'])
     assert appended['keys'] == {'new-check': 'M1A3'}
-    assert (projects.meta_dir('pilot') / 'relay.json').stat().st_mode & 0o777 == 0o600
+    assert (Projects.meta_dir('pilot') / 'relay.json').stat().st_mode & 0o777 == 0o600
     replay = relay_command(local, 'plan', 'draft', 'save', '--base', 'P1R2', '--file', str(plan_file))
     assert replay['draft_id'] == draft['draft_id']
 
@@ -1109,11 +1111,11 @@ def test_recovery_service_rechecks_a_queued_report_after_restart(local, monkeypa
 def test_legacy_cli_dispatch_report_and_accept_alongside_relay(local, monkeypatch, relay_enabled):
     p = pilot(local)
     local.set_flags(**{'projects': True, 'project-relay': relay_enabled})
-    legacy = projects.create('legacy', 'projects')
+    legacy = Projects.create('legacy', owner='projects')
     coordinator.write_instructions(legacy)
     track.new_direction('legacy', 'Verify the legacy flow locally')
     track.add_action('legacy', 'M1', 'Check the legacy result')
-    co = ops.start('codex', legacy['folder'], 'Coordinator', project='legacy').name
+    co = ops.start('codex', str(legacy.dir), 'Coordinator', project='legacy').name
     local.here.session = co
     monkeypatch.setattr(ops, 'get_sessions', lambda **kwargs: [])
     notifications = []
@@ -1125,10 +1127,10 @@ def test_legacy_cli_dispatch_report_and_accept_alongside_relay(local, monkeypatc
 
     monkeypatch.setattr(cli, '_service_api', service)
     local.run('coordinator', 'task', 'start', 'legacy-worker', '--action', 'M1A1', '--tool', 'claude',
-              '--goal', 'Verify legacy behavior', '--accept', 'Proof in its own artifact', '--cwd', legacy['folder'],
+              '--goal', 'Verify legacy behavior', '--accept', 'Proof in its own artifact', '--cwd', str(legacy.dir),
               '--artifact', 'results/proof.md')
     task = pursuit.open_tasks('legacy')[0]
-    artifact = Path(legacy['folder']) / task['artifact']
+    artifact = legacy.dir / task['artifact']
     artifact.parent.mkdir(exist_ok=True)
     artifact.write_text('Legacy proof\n')
     local.here.session = local.launches[-1].name
@@ -1230,8 +1232,8 @@ def test_next_run_wakes_existing_fox_once(local, defer_delivery):
 def test_owner_http_routes_share_creation_and_keep_reads_passive(local, monkeypatch):
     from fastapi.testclient import TestClient
 
-    from agentop.plugin_manifest import DEFAULT_ROOT
     from agentop.api import create_app
+    from agentop.plugin_manifest import DEFAULT_ROOT
     from agentop.service.v3.common.instance import Config, Identity
     from agentop.service.v3.common.plugins import PluginHost
     from tests.conftest import signed_in
@@ -1258,10 +1260,10 @@ def test_owner_http_routes_share_creation_and_keep_reads_passive(local, monkeypa
                        {'fox': {'tool': 'claude', 'model': 'no-such-model'}}):
             bad = client.post(f'{base}/projects', json={**body, **change}, headers=auth)
             assert bad.status_code == 400, bad.text
-        assert not projects.exists('pilot')
+        assert not Projects.exists('pilot')
         assert client.post(f'{base}/projects', json={**body, 'command': 'run start'}, headers=auth).status_code == 422
         # A service inherited from a managed shell still represents its authenticated owner.
-        projects.create('legacy', 'projects')
+        Projects.create('legacy', owner='projects')
         registry.upsert_session('owner-session', {'managed': True, 'project': 'legacy', 'display_name': 'Worker'})
         local.here.session = 'owner-session'
         before = ops.current_session()
@@ -1300,12 +1302,12 @@ def test_owner_http_routes_share_creation_and_keep_reads_passive(local, monkeypa
         reopened = client.post(f'{base}/projects/pilot/reopen', headers=auth)
         assert reopened.status_code == 200, reopened.text
         assert relay.state('pilot')['run_state'] == 'idle'
-        assert projects.get('pilot')['settings']['fox']['tool'] == 'claude'
+        assert Projects.get('pilot').settings['fox']['tool'] == 'claude'
         assert 'reopened by the owner, in the app' in track.closed_state('pilot')
         assert client.get(f'{base}/projects/closed', headers=auth).json() == []
         assert client.post(f'{base}/projects/pilot/reopen', headers=auth).status_code == 409
         assert [launch.role for launch in local.launches].count('Fox') == 0
-        projects.close('legacy')
+        Projects.get('legacy').close(while_running=True)
         assert client.post('/api/v3/plugin/projects/disable', headers=auth).status_code == 200
         assert [p['name'] for p in client.get(f'{base}/projects/closed', headers=auth).json()] == ['legacy']
         selections = {role: body[role] for role in ('paxton', 'fox')}
@@ -1313,10 +1315,10 @@ def test_owner_http_routes_share_creation_and_keep_reads_passive(local, monkeypa
         invalid = client.post(f'{base}/projects/legacy/migrate', headers=auth,
                               json={**selections, 'fox': {'tool': 'antigravity'}})
         assert invalid.status_code == 400, invalid.text
-        assert not projects.exists('legacy')
+        assert not Projects.exists('legacy')
         converted = client.post(f'{base}/projects/legacy/migrate', headers=auth, json=selections)
         assert converted.status_code == 200, converted.text
-        assert projects.get('legacy')['owner'] == projects.RELAY
+        assert Projects.get('legacy').owner == coordinator.RELAY
         assert client.get(f'{base}/projects/closed', headers=auth).json() == []
         assert client.get(f'{base}/projects/legacy/status', headers=auth).json()['run_state'] == 'idle'
         assert client.post(f'{base}/projects/legacy/migrate', headers=auth, json=selections).json() == converted.json()

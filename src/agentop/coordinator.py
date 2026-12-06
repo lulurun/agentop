@@ -5,12 +5,22 @@ See docs/0_13_projects.md, section 4.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-from agentop import projects
 from agentop.coordinator_skill import PATH as COORDINATOR_SKILL_SOURCE
 from agentop.coordinator_skill import body as coordinator_skill
 from agentop.coordinator_skill import rules as coordinator_rules
+from agentop.core import Project, Projects
+from agentop.plugins.projects import track
+
+# The display name of a project's Coordinator session.
+COORDINATOR = "Coordinator"
+# The owner of a Project Relay project, which has no Coordinator.
+RELAY = "project-relay"
+
+
+def has_coordinator(project: Project) -> bool:
+    """Whether the project uses the legacy Coordinator."""
+    return project.name != Projects.DEFAULT and project.owner != RELAY
+
 
 # Codex first, then Claude, then whatever else is installed.
 PREFERRED = ("codex", "claude")
@@ -20,9 +30,9 @@ RULES_BEGIN = "<!-- agentop:coordinator-rules begin: agentop rewrites this block
 RULES_END = "<!-- agentop:coordinator-rules end -->"
 
 
-def _tracked(project: dict) -> bool:
+def _tracked(project: Project) -> bool:
     """A Projects project's Coordinator works under the rules, tasks and review; a dialogue's doesn't."""
-    return project.get("owner") == "projects"
+    return project.owner == "projects"
 
 
 def _rules_block() -> str:
@@ -44,7 +54,7 @@ def pick_tool(available: list[str]) -> str | None:
     return available[0] if available else None
 
 
-def _skill_part(project: dict) -> str:
+def _skill_part(project: Project) -> str:
     if not _tracked(project):
         return ""
     return (
@@ -53,12 +63,12 @@ def _skill_part(project: dict) -> str:
     )
 
 
-def instructions(project: dict) -> str:
+def instructions(project: Project) -> str:
     """The Coordinator's AGENTS.md."""
-    name, folder = project["name"], project["folder"]
-    part = project.get("instructions") or ""
+    name, folder = project.name, str(project.dir)
+    part = project.instructions
     skill_reference = (
-        f"\n## Coordinator skill\n\nOnly the project session named `{projects.COORDINATOR}` reads "
+        f"\n## Coordinator skill\n\nOnly the project session named `{COORDINATOR}` reads "
         f"`{folder}/{COORDINATOR_SKILL_FILE}`. If you are the Coordinator, read it completely at startup and "
         "after clearing context. Every other session must not load it.\n"
         if _tracked(project)
@@ -71,7 +81,7 @@ def instructions(project: dict) -> str:
         if _tracked(project)
         else "- `agentop start <name> --tool <codex|claude|antigravity> --cwd <dir> --prompt \"<task>\"` starts one in this "
         "project. A name is unique in the project, so plain names do: `dev`, `docs`, `deploy`. The session is told about "
-        f"this folder and about you. When you need a result back, ask it to answer with `agentop send {projects.COORDINATOR} \"<result>\"`."
+        f"this folder and about you. When you need a result back, ask it to answer with `agentop send {COORDINATOR} \"<result>\"`."
     )
     record = (
         "`track/` holds the direction, plan and execution record that `agentop coordinator` writes, and `.project/` is "
@@ -102,9 +112,9 @@ You are the Coordinator of the agentop project `{name}`. The owner talks to you:
     return with_rules(text) if _tracked(project) else text
 
 
-def write_instructions(project: dict) -> None:
+def write_instructions(project: Project) -> None:
     """AGENTS.md and CLAUDE.md in the project folder, unless they are there already: they are the owner's to edit."""
-    folder = Path(project["folder"])
+    folder = project.dir
     agents = folder / "AGENTS.md"
     if not agents.exists():
         agents.write_text(instructions(project))
@@ -117,15 +127,13 @@ def write_instructions(project: dict) -> None:
     if not claude.exists():
         claude.write_text("@AGENTS.md\n")
     if _tracked(project):
-        from agentop.plugins.projects import track
-
         (folder / COORDINATOR_SKILL_FILE).write_text(COORDINATOR_SKILL_SOURCE.read_text())
-        track.write_first(project["name"])
+        track.write_first(project.name)
 
 
-def welcome_prompt(project: dict) -> str:
+def welcome_prompt(project: Project) -> str:
     """One line: a prompt with newlines would be sent in parts."""
-    welcome = project.get("welcome") or ""
+    welcome = project.welcome
     hello = "Hi, I'm the Coordinator of this project."
     unsaid = "Don't name the project or explain its folder; the owner knows what a project is."
     asks = f" Then \"You can ask me to:\" and a bulleted list, one short line each, of: {welcome}" if welcome else ""
@@ -143,7 +151,7 @@ def welcome_prompt(project: dict) -> str:
     )
 
 
-def resume_prompt(project: dict) -> str:
+def resume_prompt(project: Project) -> str:
     """Reload the Coordinator-only skill when a project Coordinator resumes."""
     skill = _skill_part(project)
     if not skill:
@@ -155,35 +163,20 @@ def resume_prompt(project: dict) -> str:
     )
 
 
-def first_prompt(project: dict) -> str:
+def first_prompt(project: Project) -> str:
     """The welcome, or the resume prompt when the folder already has a track in use (a project re-created on a kept folder)."""
     if _tracked(project):
-        from agentop.plugins.projects import track
-
-        if track.started(project["name"]):
+        if track.started(project.name):
             return resume_prompt(project)
     return welcome_prompt(project)
 
 
-def member_header(project: dict, name: str) -> str:
+def member_header(project: Project, name: str) -> str:
     """What a session other than the Coordinator is told first, before its task."""
     return (
-        f"[agentop project {project['name']}] You are `{name}`, a session of the agentop project `{project['name']}`. "
-        f"Its folder is {project['folder']}: source repositories are under its `code/` directory, and project notes, "
+        f"[agentop project {project.name}] You are `{name}`, a session of the agentop project `{project.name}`. "
+        f"Its folder is {project.dir}: source repositories are under its `code/` directory, and project notes, "
         f"plans, and hand-overs go in the project folder, "
-        f"and other sessions read them there. The project's Coordinator is the session called `{projects.COORDINATOR}`; "
-        f'reach it with `agentop send {projects.COORDINATOR} "…"`.'
+        f"and other sessions read them there. The project's Coordinator is the session called `{COORDINATOR}`; "
+        f'reach it with `agentop send {COORDINATOR} "…"`.'
     )
-
-
-def start_now(project: dict, available: list[str]) -> str | None:
-    """Start a new Coordinator without the service, as `agentop coordinator create` does. Returns its tmux name."""
-    from agentop import ops
-
-    tool = pick_tool(available)
-    if tool is None:
-        return None
-    write_instructions(project)
-    name = ops.start(tool, project["folder"], projects.COORDINATOR, project=project["name"]).name
-    ops.first_prompt(name, first_prompt(project), project["name"], projects.COORDINATOR)
-    return name

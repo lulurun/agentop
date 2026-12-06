@@ -10,8 +10,8 @@ import tomllib
 import psutil
 import pytest
 
-from agentop.harnesses.codex import CodexHarness
 from agentop.core.tmux import CapturePane
+from agentop.harnesses.codex import CodexHarness
 
 THREAD_A = "01a18bcf-f7bc-7af3-91b5-74bcf3f51fca"
 THREAD_B = "01a19215-cdb4-7361-9271-43cddf1afd12"

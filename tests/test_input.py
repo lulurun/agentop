@@ -7,14 +7,15 @@ import pytest
 from fastapi.testclient import TestClient
 
 from agentop import harnesses
-from agentop.harnesses.base import Harness
+from agentop.api import create_app
+from agentop.core import Project
 from agentop.core.conversation import Message
+from agentop.core.tmux import CapturePane, Session
+from agentop.harnesses.base import Harness
 from agentop.plugin_manifest import read_manifest
 from agentop.plugins.input import reception
-from agentop.api import create_app
 from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.plugins import DEFAULT_ROOT, PluginHost
-from agentop.core.tmux import CapturePane, Session
 from tests.conftest import signed_in
 from tests.test_plugins import AUTH, TOKEN, QuietStream
 
@@ -171,7 +172,7 @@ def test_state_gives_the_objective_and_next(tmp_path):
 
 
 def test_on_by_default_for_all_sessions(monkeypatch):
-    monkeypatch.setattr(reception.projects, "get", lambda name: {"owner": "projects" if name == "p" else "dialogue"})
+    monkeypatch.setattr(reception.Projects, "find", staticmethod(lambda name: Project(name, {"owner": "projects" if name == "p" else "dialogue"})))
     coordinator = {"id": "c", "project": "p", "display_name": "Coordinator"}
     assert reception.enabled(None, coordinator)
     assert reception.enabled(None, {"id": "d", "project": "p", "display_name": "dev"})
@@ -200,7 +201,7 @@ def test_a_check_needs_enough_context_before_asking(monkeypatch, tmp_path):
 
 
 def test_a_cleared_coordinator_is_told_to_read_its_notes(monkeypatch, tmp_path):
-    monkeypatch.setattr(reception.projects, "get", lambda name: {"owner": "projects"})
+    monkeypatch.setattr(reception.Projects, "find", staticmethod(lambda name: Project(name, {"owner": "projects"})))
     for name in ("AGENTS.md", "STATE.md"):
         (tmp_path / name).write_text("x")
     row = {"id": "c", "project": "p", "display_name": "Coordinator", "cwd": str(tmp_path)}

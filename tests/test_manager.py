@@ -9,8 +9,8 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from agentop.service.v3 import self_update, service_control
 from agentop.service.v3 import ops as v3_ops
+from agentop.service.v3 import self_update, service_control
 from tests.conftest import signed_in
 
 

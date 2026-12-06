@@ -6,16 +6,17 @@ import time
 
 import pytest
 
-from agentop import coordinator, projects
+from agentop import coordinator
+from agentop.core import Projects
+from agentop.core.status.feed import SessionStatus, StatusFeed
 from agentop.plugins.projects import cli, pursuit, review, track
 from agentop.plugins.projects.checker import Checker
-from agentop.core.feed import SessionStatus, StatusFeed
 
 
 @pytest.fixture
 def alpha(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
-    found = projects.create("alpha", "projects")
+    found = Projects.create("alpha", owner="projects")
     coordinator.write_instructions(found)
     return "alpha"
 
@@ -29,7 +30,7 @@ def no_service(monkeypatch):
 
 
 def write(project, rel, text="result"):
-    path = projects.folder(project) / rel
+    path = Projects.folder(project) / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
     return path
@@ -56,11 +57,11 @@ def legacy(project):
     import shutil
 
     shutil.rmtree(track.root(project))
-    (projects.folder(project) / pursuit.STATE_FILE).write_text(STATE_TEMPLATE)
+    (Projects.folder(project) / pursuit.STATE_FILE).write_text(STATE_TEMPLATE)
 
 
 def touch_state(project):
-    path = projects.folder(project) / pursuit.STATE_FILE
+    path = Projects.folder(project) / pursuit.STATE_FILE
     path.write_text(path.read_text().replace(pursuit.OBJECTIVE_PLACEHOLDER, "Ship the thing."))
     later = time.time() + 1
     os.utime(path, (later, later))
@@ -130,7 +131,7 @@ def test_yield_checks_each_reason_with_state_md_before_the_track(alpha):
     with pytest.raises(pursuit.PursuitError, match="reported and wait for you"):
         pursuit.yield_turn(alpha, "waiting", NEXT)
     pursuit.accept(alpha, "dev", "ran the tests")
-    state = projects.folder(alpha) / pursuit.STATE_FILE
+    state = Projects.folder(alpha) / pursuit.STATE_FILE
     os.utime(state, (time.time() - 100, time.time() - 100))
     with pytest.raises(pursuit.PursuitError, match="before the latest task was closed"):
         pursuit.yield_turn(alpha, "done", {"evidence": "it works", **NEXT})
@@ -174,7 +175,7 @@ def hook(sid, state, since):
 def watching(project="alpha", **limits):
     """A checker over a fake feed, with dev's task open; returns (checker, feed, [(to, text)])."""
     if limits:
-        meta = projects.meta_dir(project) / "project.json"
+        meta = Projects.meta_dir(project) / "project.json"
         meta.write_text(json.dumps({**json.loads(meta.read_text()), **limits}))
     sent = []
     feed = StatusFeed()
@@ -315,7 +316,7 @@ def test_task_list_and_status_show_each_open_tasks_feed_state_and_age(alpha, mon
     feed = {"dev-1": SessionStatus.of("dev-1", "input", now - 250, "hook", "PermissionRequest"),
             "api-1": SessionStatus.of("api-1", "working", now - 5, "hook", "PreToolUse"),
             "ui-1": SessionStatus.of("ui-1", "done", now - 10, "screen")}
-    monkeypatch.setattr("agentop.core.feed.fetch", lambda state, sid, timeout=1.0: feed.get(sid))
+    monkeypatch.setattr("agentop.core.status.feed.fetch", lambda state, sid, timeout=1.0: feed.get(sid))
     cli.task_list(SimpleNamespace(all=False, json=False), alpha)
     out = capsys.readouterr().out
     assert "feed input 4m" in out and "feed working 5s" in out and "feed unknown" in out
@@ -350,7 +351,7 @@ def test_task_start_briefs_the_session_and_report_tells_the_coordinator(alpha, m
     cli.run_task(args, None)
     assert started == [("dev", {"remote_control": False})]
     assert "Goal: Add login" in prompts[0] and "- docs updated" in prompts[0] and "Read README first." in prompts[0]
-    assert str(projects.folder("alpha") / "results/P1_M1A1_dev.md") in prompts[0] and "agentop coordinator task report" in prompts[0]
+    assert str(Projects.folder("alpha") / "results/P1_M1A1_dev.md") in prompts[0] and "agentop coordinator task report" in prompts[0]
 
     monkeypatch.setattr(ops, "current_session", lambda: ("dev-1", "alpha", "dev"))
     write(alpha, "results/P1_M1A1_dev.md")

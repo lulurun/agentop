@@ -10,9 +10,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from agentop import projects
-from agentop.plugins.projects import progress, pursuit, track
 from agentop.api import create_app
+from agentop.core import Projects
+from agentop.plugins.projects import progress, pursuit, track
 from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.plugins import PluginHost
 from tests import test_track
@@ -152,10 +152,10 @@ def test_missing_track_placeholder_and_missing_execution(tmp_path, monkeypatch, 
     assert result["direction_placeholder"] and result["missing"]["executions"] and rows(result) == []
     assert not result["missing"]["plan"] and not result["missing"]["direction"]
 
-    projects.create("bare", "projects")
+    Projects.create("bare", owner="projects")
     bare = progress.read("bare")
     assert bare["missing"]["track"] and bare["generations"] == [] and not bare["legacy"]
-    (projects.folder("bare") / "STATE.md").write_text("# State\n")
+    (Projects.folder("bare") / "STATE.md").write_text("# State\n")
     assert progress.read("bare")["legacy"]
 
     (folder() / "track/1/PLAN.md").unlink()
@@ -231,9 +231,9 @@ def client(tmp_path, monkeypatch):
 
 
 def test_the_route_is_authenticated_and_scoped_to_the_plugins_projects(client):
-    found = projects.create("alpha", "projects")
-    track.write_first(found["name"])
-    projects.create("theirs", "someplugin")
+    found = Projects.create("alpha", owner="projects")
+    track.write_first(found.name)
+    Projects.create("theirs", owner="someplugin")
     base = "/api/v3/plugin/projects/projects"
     assert client.get(f"{base}/alpha/progress").status_code == 401
     ok = client.get(f"{base}/alpha/progress", headers=AUTH)

@@ -7,9 +7,9 @@ import shutil
 import pytest
 from fastapi.testclient import TestClient
 
-from agentop import projects
-from agentop.plugins.projects import progress, pursuit, results
 from agentop.api import create_app
+from agentop.core import Projects
+from agentop.plugins.projects import progress, pursuit, results
 from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.plugins import DEFAULT_ROOT, PluginHost
 from tests import test_track
@@ -179,8 +179,8 @@ def client(tmp_path, monkeypatch):
     store = QuietStream()
     host = PluginHost(store, roots=[root], data_dir=tmp_path / "plugin-data")
     app = create_app(Config(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
-    found = projects.create("alpha", "projects")
-    base = projects.folder(found["name"])
+    found = Projects.create("alpha", owner="projects")
+    base = found.dir
     (base / "results").mkdir()
     (base / "results/P1_M1A1_report.md").write_text("# Done\n")
     (base / "results/P1_M1A1_blob.bin").write_bytes(b"\0\1\2")

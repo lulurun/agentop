@@ -7,7 +7,7 @@ import os
 import re
 from pathlib import Path
 
-from agentop import projects
+from agentop.core import Projects
 
 from . import track
 
@@ -37,7 +37,7 @@ def _entry(base: Path, path: Path, task: str | None, kind: str) -> dict:
     else:
         rel = str(path)
     row = {"name": path.name, "path": rel, "task": task, "kind": kind, "size": None, "problem": None}
-    if resolved is None or (resolved != base and base not in resolved.parents) or projects.META_DIR in resolved.relative_to(base).parts:
+    if resolved is None or (resolved != base and base not in resolved.parents) or Projects.META_DIR in resolved.relative_to(base).parts:
         row["problem"] = "outside"
     elif not os.path.lexists(path) or not resolved.exists():
         row["problem"] = "missing"
@@ -65,7 +65,7 @@ def _artifact_path(base: Path, artifact: str) -> Path | None:
 
 def by_action(project: str, n: int, plan: str | None, rows: list[dict]) -> dict:
     """Every action of direction n's plan with its results, plus actions only tasks name; `truncated` when results/ is too big."""
-    base = projects.folder(project).resolve()
+    base = Projects.folder(project).resolve()
     actions: dict[str, dict] = {}
     if plan:
         for milestone in track.parse_plan(plan)["milestones"]:

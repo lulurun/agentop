@@ -6,7 +6,8 @@ import os
 import tempfile
 from pathlib import Path
 
-from agentop import jsonfile, projects
+from agentop import coordinator, jsonfile
+from agentop.core import Project
 
 FILES = {"paxton": "PAXTON_SKILL.md", "fox": "FOX_SKILL.md"}
 BEGIN = "<!-- agentop:relay-rules begin: agentop rewrites this block -->"
@@ -124,11 +125,11 @@ def _memory_section(filename: str, owner: str) -> str:
     return f'{marker}\n## Preserved from {filename}\n\n{scope}{owner}'
 
 
-def write(project: dict) -> None:
+def write(project: Project) -> None:
     """Install a changed packaged bundle once, preserving project memory in the guide."""
-    if project.get("owner") != projects.RELAY:
+    if project.owner != coordinator.RELAY:
         return
-    folder = Path(project["folder"])
+    folder = project.dir
     manifest = folder / '.project' / MANIFEST
     contents = bundle()
     fingerprint = hashlib.sha256(json.dumps(contents, sort_keys=True).encode()).hexdigest()
@@ -152,7 +153,7 @@ def write(project: dict) -> None:
         if text == contents[filename]:
             continue
         owner = _owner_text(text, claude=filename == 'CLAUDE.md')
-        for heading in ('# Project Relay\n', f"# Project Relay: {project['name']}\n"):
+        for heading in ('# Project Relay\n', f"# Project Relay: {project.name}\n"):
             if owner.startswith(heading):
                 owner = owner[len(heading):]
                 break

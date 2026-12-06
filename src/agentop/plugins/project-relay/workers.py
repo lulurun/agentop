@@ -11,10 +11,10 @@ import psutil
 
 from agentop import ops
 from agentop.core import records as registry
-from agentop.core.control import foreground
 from agentop.core.harness import typing
-from agentop.results import OpsError
+from agentop.core.session import foreground
 from agentop.core.tmux import PasteError, Session, StopPane
+from agentop.results import OpsError
 
 from . import relay
 

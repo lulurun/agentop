@@ -12,12 +12,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from agentop import harnesses
+from agentop.api import create_app
 from agentop.harnesses.base import Harness
 from agentop.harnesses.claude import ClaudeHarness
 from agentop.harnesses.codex import CodexHarness
 from agentop.plugins.memory import summaries as sm
 from agentop.plugins.memory.messages import Messages
-from agentop.api import create_app
 from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.plugins import DEFAULT_ROOT, PluginHost
 from tests.conftest import signed_in

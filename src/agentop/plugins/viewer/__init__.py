@@ -13,10 +13,10 @@ from typing import Literal
 
 from fastapi import HTTPException
 
-from agentop import files, projects
-from agentop.harnesses import get_agent, session_files
-from agentop.core import conversation, transcripts
+from agentop import files
+from agentop.core import Projects, conversation, transcripts
 from agentop.files import read_text
+from agentop.harnesses import get_agent, session_files
 
 Source = Literal["workdir", "memory", "transcript", "project"]
 
@@ -72,10 +72,10 @@ def register(api):
         return source == "transcript" and agent is not None and agent.conversation_reader(target) is not None
 
     def locate_in_project(project: str, path: str) -> Path:
-        if not projects.exists(project):
+        if not Projects.exists(project):
             raise FileNotFoundError(path)
-        real_root, target = files.resolve_inside(str(projects.folder(project)), path)
-        if target != real_root and projects.META_DIR in target.relative_to(real_root).parts:
+        real_root, target = files.resolve_inside(str(Projects.folder(project)), path)
+        if target != real_root and Projects.META_DIR in target.relative_to(real_root).parts:
             raise files.OutsideRoot(path)
         return target
 

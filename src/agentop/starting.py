@@ -11,8 +11,9 @@ import uuid
 from pathlib import Path
 from typing import Callable, Optional
 
-from agentop import harnesses, jsonfile, paths, projects
-from agentop.core import records as registry, tmux
+from agentop import harnesses, jsonfile, paths
+from agentop.core import Projects, tmux
+from agentop.core import records as registry
 from agentop.harnesses.base import TIERS, Harness, normalize
 
 DEFAULTS = {"probe_tool": "antigravity", "probe_model": None, "default_models": {}, "idle_hours": 24}
@@ -126,7 +127,7 @@ def _save_settings(changes: dict, installed: Optional[list[str]]) -> dict:
 
 
 def _record_path() -> Path:
-    return projects.meta_dir(projects.DEFAULT) / "starts.jsonl"
+    return Projects.meta_dir(Projects.DEFAULT) / "starts.jsonl"
 
 
 def record(event: dict) -> None:
@@ -504,7 +505,7 @@ def probe(prompt: str, installed: list[str], ask: Optional[Callable[[str, str], 
     decision.update(found)
     decision["ms"] = int((time.monotonic() - started) * 1000)
     if decision["cwd"] == "none":
-        decision["cwd"], decision["cwd_sure"] = str(projects.folder(projects.DEFAULT)), True
+        decision["cwd"], decision["cwd_sure"] = str(Projects.folder(Projects.DEFAULT)), True
     seen = quotas(installed)
     decision.update(route(decision, prompt, installed, settings()["default_models"]))
     decision["candidates"] = folders[:6]
@@ -541,7 +542,7 @@ def tidy_candidates(rows: list[dict], activity: dict[str, int]) -> list[tuple[fl
     """(last activity, row) of the default project's counted sessions that tidying may close, oldest first."""
     found = []
     for row in rows:
-        if (row.get("project") or projects.DEFAULT) != projects.DEFAULT or not row.get("managed") or row.get("counted") is False:
+        if (row.get("project") or Projects.DEFAULT) != Projects.DEFAULT or not row.get("managed") or row.get("counted") is False:
             continue
         if row.get("status") not in ("running", "exited"):
             continue

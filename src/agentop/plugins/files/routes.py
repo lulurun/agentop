@@ -12,7 +12,8 @@ from typing import Literal
 
 from fastapi import HTTPException
 
-from agentop import files, projects
+from agentop import files
+from agentop.core import Projects
 from agentop.harnesses import session_files
 
 Source = Literal["workdir", "memory"]
@@ -23,9 +24,9 @@ def add_routes(api) -> None:
         if project is not None:
             if session is not None:
                 raise HTTPException(422, "Give ?session= or ?project=, not both")
-            if not projects.exists(project):
+            if not Projects.exists(project):
                 raise HTTPException(404, "No such project")
-            return projects.folder(project)
+            return Projects.folder(project)
         if session is None:
             raise HTTPException(422, "Give ?session= or ?project=")
         if source == "workdir":
@@ -56,7 +57,7 @@ def add_routes(api) -> None:
             api.inside(root, path)
             found = files.list_directory(str(root), path)
             if api.is_project_folder(root) and not found["path"]:
-                found["entries"] = [e for e in found["entries"] if e["name"] != projects.META_DIR]
+                found["entries"] = [e for e in found["entries"] if e["name"] != Projects.META_DIR]
             return found
 
         return await guarded(listing)

@@ -3,7 +3,16 @@ import time
 import pytest
 
 from agentop import core
-from agentop.core import Sessions, SessionState, StateInfo, events, feed, records, sessions
+from agentop.core import (
+    Projects,
+    Sessions,
+    SessionState,
+    StateInfo,
+    events,
+    past_session,
+    records,
+)
+from agentop.core.status import feed
 from agentop.core.tmux import Session
 from tests.test_projects import wait_for_screen
 
@@ -77,9 +86,8 @@ def test_a_question_on_screen_is_not_idle(local_feed):
 
 
 def test_update_changes_the_fields_a_caller_owns(fake_agents, tmp_path):
-    from agentop import projects
 
-    projects.create("alpha", "projects")
+    Projects.create("alpha", owner="projects")
     started(tmp_path)
     Sessions.update("core-dev", display_name="renamed", description="d", project="alpha")
     agent = Sessions.get("core-dev")
@@ -93,7 +101,7 @@ def test_update_changes_the_fields_a_caller_owns(fake_agents, tmp_path):
 def test_an_ended_session_leaves_the_list_and_is_history(fake_agents, tmp_path, monkeypatch):
     agent = started(tmp_path)
     records.upsert_session(agent.id, {"agent_session_id": "conv-1"})
-    monkeypatch.setattr(sessions.history, "last_active", lambda tool, conversation: 1000.0)
+    monkeypatch.setattr(past_session.history, "last_active", lambda tool, conversation: 1000.0)
     assert Sessions.list_past() == []
     agent.stop()
     assert Sessions.list() == []
@@ -155,7 +163,7 @@ def test_agentop_past_session_list_shows_only_agentops_ended_sessions(fake_agent
 
     agent = started(tmp_path)
     records.upsert_session(agent.id, {"agent_session_id": "conv-1", "ai_title": "Tries the core"})
-    monkeypatch.setattr(sessions.history, "last_active", lambda tool, conversation: 1000.0)
+    monkeypatch.setattr(past_session.history, "last_active", lambda tool, conversation: 1000.0)
     Sessions.stop(agent.id)
     args = argparse.Namespace(json=False, project="default", limit=50)
     cli.cmd_past_list(args)

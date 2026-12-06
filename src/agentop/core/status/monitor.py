@@ -9,8 +9,10 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from agentop.core import harness as harnesses, tmux
-from agentop.core import hooks as signals
+from agentop.core import harness as harnesses
+from agentop.core import tmux
+from agentop.core.models import SessionStatus
+from agentop.core.status import hooks as signals
 
 QUIET_SECONDS = 4.0
 # Ticks after a resize whose changes are taken as the agent redrawing.
@@ -232,8 +234,6 @@ class Monitor:
         self._published: dict[str, object] = {}
 
     def tick(self, sessions: list[dict]) -> None:
-        from agentop.core.feed import SessionStatus
-
         self.watcher.tick(sessions)
         current = {}
         for sid, screen in tuple(self.watcher.screens.items()):

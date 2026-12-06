@@ -11,7 +11,7 @@ import re
 import time
 from pathlib import Path
 
-from agentop import projects
+from agentop.core import Projects
 from agentop.jsonfile import write_json_atomic
 
 TRACK_DIR = "track"
@@ -56,7 +56,7 @@ def _when(at: float | None) -> str:
 
 
 def root(project: str) -> Path:
-    return projects.folder(project) / TRACK_DIR
+    return Projects.folder(project) / TRACK_DIR
 
 
 def generation(project: str) -> int:
@@ -890,7 +890,7 @@ def check_action(project: str, action: str) -> str:
 
 def write_first(project: str) -> bool:
     """track/1 with a placeholder direction and an empty M1, for a project that has neither track/ nor STATE.md."""
-    folder = projects.folder(project)
+    folder = Projects.folder(project)
     if exists(project) or (folder / STATE_FILE).exists():
         return False
     target = gen_dir(project, 1)

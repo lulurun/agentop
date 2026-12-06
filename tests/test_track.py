@@ -6,15 +6,16 @@ from types import SimpleNamespace
 
 import pytest
 
-from agentop import coordinator, ops, projects
+from agentop import coordinator, ops
 from agentop.cli import main
+from agentop.core import Projects
 from agentop.plugins.projects import cli, pursuit, track
 
 
 @pytest.fixture
 def alpha(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path))
-    found = projects.create("alpha", "projects")
+    found = Projects.create("alpha", owner="projects")
     coordinator.write_instructions(found)
     return "alpha"
 
@@ -40,7 +41,7 @@ def sessions(monkeypatch):
 
 
 def as_coordinator(monkeypatch):
-    monkeypatch.setattr(ops, "current_session", lambda: ("coord-1", "alpha", projects.COORDINATOR))
+    monkeypatch.setattr(ops, "current_session", lambda: ("coord-1", "alpha", coordinator.COORDINATOR))
 
 
 def ag(capsys, *argv, stdin=None, code=0):
@@ -69,7 +70,7 @@ def snapshot(path):
 
 
 def folder(project="alpha"):
-    return projects.folder(project)
+    return Projects.folder(project)
 
 
 def report(monkeypatch, capsys, session, text="done", project="alpha"):
@@ -216,7 +217,7 @@ def test_yield_refuses_each_case_and_names_the_fix(alpha, capsys, sessions, monk
 
     shutil.rmtree(track.root(alpha))
     assert "no track/ yet: run agentop coordinator direction new" in refused("blocked", "--need", "a", "--tried", "b")
-    coordinator.write_instructions(projects.get(alpha))
+    coordinator.write_instructions(Projects.find(alpha))
     assert "has no direction text: write it under '## Direction' in track/1/DIRECTION.md" in refused(
         "blocked", "--need", "a", "--tried", "b")
     # Asking the owner for the direction is the fix, so `owner` passes, and becomes an ask in the plan.
@@ -399,7 +400,7 @@ def test_only_the_coordinator_closes_once_no_task_is_open_and_create_loads_the_f
     assert "commands written" in track.execution_path(alpha, 1, 2).read_text()
     assert track.problems(alpha, [])  # An unclosed milestone must not block closing.
     # Only accept stopped a session, as it always does.
-    assert projects.get(alpha) is not None and stopped == ["api-1"]
+    assert Projects.find(alpha) is not None and stopped == ["api-1"]
     stopped.clear()
 
     before = snapshot(folder())
@@ -409,7 +410,7 @@ def test_only_the_coordinator_closes_once_no_task_is_open_and_create_loads_the_f
     assert "Closed alpha: marked in track/1/CLOSED.md, and gone from agentop project list." in out
     assert f"Its folder, files and other sessions are kept as they are: {folder()}" in out
     assert out.rstrip().endswith("Closing this session now.")
-    assert projects.get(alpha) is None and alpha not in [p["name"] for p in projects.list_projects()]
+    assert Projects.find(alpha) is None and alpha not in [p.name for p in Projects.list()]
     after = snapshot(folder())
     mark = after.pop("track/1/CLOSED.md").decode()
     assert {k: v for k, v in after.items() if k != ".project/events.jsonl"} == {
@@ -427,8 +428,8 @@ def test_only_the_coordinator_closes_once_no_task_is_open_and_create_loads_the_f
     monkeypatch.setattr("agentop.harnesses.installed", lambda agents: [SimpleNamespace(name="claude")])
     out, _ = ag(capsys, "coordinator", "create", "alpha")
     assert f"Project alpha, loaded from its kept folder and marked reopened: {folder()}" in out
-    assert sessions.started[-1] == projects.COORDINATOR
-    assert sessions.prompts[-1] == coordinator.resume_prompt(projects.get(alpha))
+    assert sessions.started[-1] == coordinator.COORDINATOR
+    assert sessions.prompts[-1] == coordinator.resume_prompt(Projects.find(alpha))
     reloaded = snapshot(folder())
     assert reloaded.pop("track/1/CLOSED.md").decode().splitlines()[-1].endswith(
         "reopened by the owner, with agentop coordinator create")
@@ -441,7 +442,7 @@ def test_only_the_coordinator_closes_once_no_task_is_open_and_create_loads_the_f
 
 
 def test_a_new_project_welcomes_and_a_state_md_project_keeps_its_checks(alpha, capsys):
-    found = projects.get(alpha)
+    found = Projects.find(alpha)
     assert not track.started(alpha) and coordinator.first_prompt(found) == coordinator.welcome_prompt(found)
     import shutil
 
@@ -736,14 +737,14 @@ def test_priority_close_survives_status_and_clear_and_drains_normal_decisions(al
     assert "Not needed for close" in track.execution_path(alpha, 1, 2).read_text()
     assert "No task is open: run agentop coordinator close-project alpha now" in cli.status_text(alpha)
     stopped = []
-    monkeypatch.setattr(ops, "stop_detached", lambda *args: stopped.append(projects.get(alpha)))
+    monkeypatch.setattr(ops, "stop_detached", lambda *args: stopped.append(Projects.find(alpha)))
     ag(capsys, "coordinator", "close-project", "alpha")
     assert stopped == [None]
     assert (folder() / "track/1/PLAN.md").is_file()
 
 
 def test_a_stale_task_start_cannot_open_an_execution_after_final_close(alpha):
-    projects.close(alpha)
+    Projects.get(alpha).close(while_running=True)
     with pytest.raises(pursuit.PursuitError, match="No project called alpha"):
         pursuit.open_task(alpha, "late", "codex", "/tmp", "Late work", ["done"], "results/late.md")
     assert pursuit.open_tasks(alpha) == []

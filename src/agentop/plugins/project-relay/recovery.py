@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from agentop import harnesses, ops, projects
-from agentop.core import conversation, records as registry
+from agentop import harnesses, ops
+from agentop.core import Projects, conversation
+from agentop.core import records as registry
+from agentop.core.tmux import PasteError, Session
 from agentop.plugins.projects import pursuit, track, wake
 from agentop.results import OpsError
-from agentop.core.tmux import PasteError, Session
 
 from . import boundary, plans, relay, workers
 
@@ -174,7 +175,7 @@ def _record(project, data):
             if record.get('origin'):
                 boundary.record(project, data, record['event'], record['origin'])
     elif kind == 'review':
-        path = projects.folder(project) / record['path']
+        path = Projects.folder(project) / record['path']
         path.parent.mkdir(exist_ok=True)
         track._sole_write(path, record['text'])
         if not any(row.get('relay_event') == record['id'] for row in pursuit.events(project)):

@@ -8,12 +8,13 @@ from dataclasses import dataclass
 
 import psutil
 
-from agentop import harnesses, projects
-from agentop.core.control import foreground as _foreground
+from agentop import harnesses
+from agentop.core import Projects
 from agentop.core.harness import TypingBusy, recent_owner_input, typing
+from agentop.core.session import foreground as _foreground
+from agentop.core.tmux import PasteError, PromptPane
 from agentop.plugins.projects import pursuit, track, wake
 from agentop.prompt import UNSAFE_CONTROL
-from agentop.core.tmux import PasteError, PromptPane
 
 from . import metrics, plans, relay, workers
 
@@ -52,7 +53,7 @@ def anchor(project, data):
     except (OSError, ValueError, psutil.Error, subprocess.SubprocessError):
         conversation = None
     return {'session': session, 'identity': identity, 'at': time.time(),
-            'configured_model': relay.selected(projects.get(project), 'fox').get('model'),
+            'configured_model': relay.selected(Projects.get(project), 'fox').get('model'),
             'conversation': conversation}
 
 

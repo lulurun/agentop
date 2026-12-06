@@ -16,15 +16,21 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from agentop import ops as agent_ops
-from agentop.core.control import wait_for_exit
+from agentop.core import ProjectError, Projects
+from agentop.core.session import wait_for_exit
+from agentop.core.tmux import Session
 from agentop.harnesses import get_agent
 from agentop.results import OpsError
-from agentop.core.tmux import Session
 
 from . import scenarios
-from agentop import projects
-
-from .model import FINISHED, OWNER, DialogueMeta, dialogue_names, end_note, tell_coordinator
+from .model import (
+    FINISHED,
+    OWNER,
+    DialogueMeta,
+    dialogue_names,
+    end_note,
+    tell_coordinator,
+)
 from .scenarios.reader import load as load_scenario
 from .status import DialogueStatus
 
@@ -54,8 +60,8 @@ def create_dialogue(
     from .texts import INSTRUCTIONS, WELCOME
 
     try:
-        projects.create(f"{scenario.name}_{brief_name}_{dialogue_id}", OWNER, WELCOME, INSTRUCTIONS)
-    except projects.ProjectError as exc:
+        Projects.create(f"{scenario.name}_{brief_name}_{dialogue_id}", owner=OWNER, welcome=WELCOME, instructions=INSTRUCTIONS)
+    except ProjectError as exc:
         raise OpsError(str(exc)) from exc
     meta = DialogueMeta.create(
         dialogue_id=dialogue_id,

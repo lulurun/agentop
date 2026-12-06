@@ -140,7 +140,7 @@ class PluginAPI:
 
     @property
     def status_socket_path(self):
-        from agentop.core.feed import socket_path
+        from agentop.core.status.feed import socket_path
 
         return socket_path(self._host.flags_path.parent)
 
@@ -170,11 +170,12 @@ class PluginAPI:
     @staticmethod
     def inside(root: Path, relative: str) -> Path:
         """A path in a work dir, refusing one outside it, or in a project's own records when the work dir is a project's folder."""
-        from agentop import files, projects
+        from agentop import files
+        from agentop.core import Projects
 
         real_root, target = files.resolve_inside(str(root), relative)
         if (target != real_root and PluginAPI.is_project_folder(real_root)
-                and projects.META_DIR in target.relative_to(real_root).parts):
+                and Projects.META_DIR in target.relative_to(real_root).parts):
             raise files.OutsideRoot(relative)
         return target
 
@@ -215,38 +216,39 @@ class PluginAPI:
         return [t.name for t in await asyncio.to_thread(harnesses.installed, harnesses.AGENTS)]
 
     async def check_coordinator_tool(self, name: str, tool: str) -> None:
-        """Raise projects.ProjectError unless `tool` can start the project's Coordinator; changes nothing."""
-        from agentop import ops, projects
+        """Raise ProjectError unless `tool` can start the project's Coordinator; changes nothing."""
+        from agentop import ops
+        from agentop.core import ProjectError, Projects
         from agentop.results import OpsError
 
         available = await self.installed_tools()
         if tool not in available:
-            raise projects.ProjectError(f"{tool or 'No tool'} is not an installed agent tool")
+            raise ProjectError(f"{tool or 'No tool'} is not an installed agent tool")
         # Creating an existing one fails anyway, saying why; only a kept folder may still have a Coordinator running.
-        if await asyncio.to_thread(projects.exists, name):
+        if await asyncio.to_thread(Projects.exists, name):
             return
         try:
             ops.check_coordinator_tool(name, tool, available, self._host.stream.list())
         except OpsError as exc:
-            raise projects.ProjectError(str(exc)) from None
+            raise ProjectError(str(exc)) from None
 
     async def create_project(self, name: str, welcome: str = "", instructions: str = "", tool: str | None = None) -> dict:
-        """Make a project the plugin owns and start its Coordinator, with `tool` when given; raises projects.ProjectError."""
-        from agentop import projects
+        """Make a project the plugin owns and start its Coordinator, with `tool` when given; raises ProjectError."""
+        from agentop.core import Projects
 
         available = await self.installed_tools()
         if tool is not None:
             await self.check_coordinator_tool(name, tool)
         from agentop.results import StartFailed
 
-        found = await asyncio.to_thread(projects.create, name, self.id, welcome, instructions)
+        found = await asyncio.to_thread(Projects.create, name, owner=self.id, welcome=welcome, instructions=instructions)
         try:
             await self._ensure_coordinator(name, available, creating=True, tool=tool)
         except StartFailed as exc:
             # The project stands; its Coordinator shows as failed, and can be started again.
             self.log.warning("%s's Coordinator didn't start: %s", name, exc)
             await self._host.stream.refresh()
-        return found
+        return found.to_dict()
 
     async def start_coordinator(self, name: str) -> dict | None:
         """Return a Projects Coordinator if running; other owners may start or resume one."""
@@ -319,7 +321,7 @@ class PluginHost:
 
     def __init__(self, stream, roots: list[Path] | None = None, data_dir: Path | None = None):
         self.stream = stream
-        from agentop.core.feed import StatusFeed
+        from agentop.core.status.feed import StatusFeed
 
         self.status_feed = getattr(stream, "feed", None) or StatusFeed()
         # Tests pass their own roots; the service always searches the built-in folder first.

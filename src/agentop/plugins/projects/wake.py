@@ -12,14 +12,14 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-from agentop import projects
+from agentop.core import Projects
+from agentop.core.status.feed import SessionStatus, fetch
+from agentop.core.status.hooks import event_path
+from agentop.core.status.monitor import IDLE
+from agentop.core.tmux import CapturePane
 from agentop.harnesses import get_agent
 from agentop.harnesses.base import Harness
 from agentop.paths import state_dir
-from agentop.core.hooks import event_path
-from agentop.core.feed import SessionStatus, fetch
-from agentop.core.monitor import IDLE
-from agentop.core.tmux import CapturePane
 
 from . import pursuit, track
 
@@ -77,7 +77,7 @@ def pane_of(row: dict, status_of: Callable[[str], SessionStatus | None] | None =
 @contextmanager
 def _one_at_a_time(project: str):
     # A done clear and a report at once: the report's wake, logged under the lock, supersedes the clear.
-    folder = projects.meta_dir(project)
+    folder = Projects.meta_dir(project)
     folder.mkdir(parents=True, exist_ok=True)
     with open(folder / "wake.lock", "w") as lock_file:
         fcntl.flock(lock_file, fcntl.LOCK_EX)

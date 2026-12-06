@@ -15,7 +15,8 @@ from test_project_relay import (
     snapshot,
 )
 
-from agentop import ops, projects
+from agentop import coordinator, ops
+from agentop.core import Project, Projects
 from agentop.core import records as registry
 
 local = test_project_relay.local
@@ -61,7 +62,7 @@ def test_clear_keeps_registered_role_and_workers_do_not_inherit_it(local):
         assert relay_command(local, 'status')['current_role'] == role
         local.confirm_clear(session)
         assert relay_command(local, 'status')['current_role'] == role
-        assert instructions.body(role) in relay.orientation(projects.get('pilot'), role)
+        assert instructions.body(role) in relay.orientation(Projects.find('pilot'), role)
     registry.upsert_session('lookalike', {'project': 'pilot', 'managed': True, 'tool': 'codex',
                                         'display_name': 'Paxton', 'status': 'running'})
     local.here.session = 'lookalike'
@@ -73,7 +74,7 @@ def test_clear_keeps_registered_role_and_workers_do_not_inherit_it(local):
 
 def test_legacy_owner_text_moves_to_existing_guide_without_loss(local):
     result = create(local)
-    project = projects.get('pilot')
+    project = Projects.find('pilot')
     folder = Path(result['folder'])
     (folder / '.project' / instructions.MANIFEST).unlink()
     before = 'Owner: follow our style guide.\n'
@@ -98,7 +99,7 @@ def test_legacy_owner_text_moves_to_existing_guide_without_loss(local):
 
 def test_same_bundle_never_repairs_edits_or_missing_managed_files(local):
     result = create(local)
-    project = projects.get('pilot')
+    project = Projects.find('pilot')
     folder = Path(result['folder'])
     (folder / 'PAXTON_SKILL.md').write_text('An accidental edit must not be silently repaired.\n')
     (folder / 'FOX_SKILL.md').unlink()
@@ -117,7 +118,7 @@ def test_same_bundle_never_repairs_edits_or_missing_managed_files(local):
 
 def test_shipped_bundle_change_installs_once_and_preserves_guide(local, monkeypatch):
     result = create(local)
-    project = projects.get('pilot')
+    project = Projects.find('pilot')
     folder = Path(result['folder'])
     guide = folder / instructions.GUIDE
     memory = 'Project-specific habit: verify results before reporting.\n'
@@ -141,7 +142,7 @@ def test_shipped_bundle_change_installs_once_and_preserves_guide(local, monkeypa
 
 def test_interrupted_upgrade_preserves_owner_memory_once_on_retry(local, monkeypatch):
     result = create(local)
-    project = projects.get('pilot')
+    project = Projects.find('pilot')
     folder = Path(result['folder'])
     owner = 'Owner: keep reviews concise.\n'
     claude_owner = 'Owner: use Claude-specific review settings.\n'
@@ -175,7 +176,7 @@ def test_interrupted_upgrade_preserves_owner_memory_once_on_retry(local, monkeyp
 def test_migration_never_drops_scoped_owner_rule_due_to_guide_substring(local, monkeypatch):
     result = create(local)
     folder = Path(result['folder'])
-    project = projects.get('pilot')
+    project = Projects.find('pilot')
     (folder / 'AGENTS.md').write_text('prefer X.\n')
     guide = folder / instructions.GUIDE
     guide.write_text('Do not prefer X.\n')
@@ -195,10 +196,10 @@ def test_bundle_and_manifest_are_portable_with_editable_guide(local):
     folder = Path(result['folder'])
     memory = 'Prefer concise owner reports.\n'
     (folder / instructions.GUIDE).write_text(memory)
-    copied = local.root / 'copied-project'
+    copied = Projects.folder('copied')
     shutil.copytree(folder, copied)
     before = snapshot(copied)
-    instructions.write({'owner': projects.RELAY, 'name': 'copied', 'folder': str(copied)})
+    instructions.write(Project('copied', {'owner': coordinator.RELAY}))
     assert snapshot(copied) == before
     assert (copied / instructions.GUIDE).read_text() == memory
     for filename in instructions.bundle():
@@ -235,13 +236,13 @@ def test_corrupt_manifest_or_markers_preserve_all_files(local):
     manifest.write_text('invalid json')
     before = snapshot(folder)
     with pytest.raises(ValueError):
-        instructions.write(projects.get('pilot'))
+        instructions.write(Projects.find('pilot'))
     assert snapshot(folder) == before
     manifest.unlink()
     (folder / 'AGENTS.md').write_text('Owner preference\n' + instructions.BEGIN)
     before = snapshot(folder)
     with pytest.raises(ValueError, match='malformed'):
-        instructions.write(projects.get('pilot'))
+        instructions.write(Projects.find('pilot'))
     assert snapshot(folder) == before
 
 
@@ -252,7 +253,7 @@ def test_service_tick_does_not_install_or_edit_guidance(local, monkeypatch):
     monkeypatch.setattr(http, 'register_routes', lambda api: None)
     monkeypatch.setattr(plugin, 'role_instructions', instructions)
     installs = []
-    monkeypatch.setattr(instructions, 'write', lambda project: installs.append(project['name']))
+    monkeypatch.setattr(instructions, 'write', lambda project: installs.append(project.name))
     tasks = []
     api = SimpleNamespace(task=tasks.append, log=SimpleNamespace(warning=lambda *args: None))
     plugin.register(api)
@@ -268,10 +269,10 @@ def test_service_tick_does_not_install_or_edit_guidance(local, monkeypatch):
 
 
 def test_role_files_do_not_modify_legacy_projects(local):
-    project = projects.create('legacy', 'projects')
-    before = snapshot(projects.folder('legacy'))
+    project = Projects.create('legacy', owner='projects')
+    before = snapshot(Projects.folder('legacy'))
     instructions.write(project)
-    assert snapshot(projects.folder('legacy')) == before
+    assert snapshot(Projects.folder('legacy')) == before
 
 
 def close_kept_session(local):
@@ -313,7 +314,7 @@ def test_reopen_live_paxton_delivers_recovery_once_without_touching_fox_clear(lo
     data['deliveries']['old-clear'] = uncertain.copy()
     relay.save('pilot', data)
     launches = len(local.launches)
-    folder = Path(projects.get('pilot')['folder'])
+    folder = Path(str(Projects.get('pilot').dir))
     before = {name: ((folder / name).read_bytes(), (folder / name).stat().st_mtime_ns)
               for name in instructions.bundle()}
     reopened = relay.reopen_project('pilot')

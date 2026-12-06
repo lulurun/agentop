@@ -5,8 +5,8 @@ import time
 import pytest
 
 from agentop import ops
-from agentop.results import OpsError, Sent
 from agentop.core.tmux import CapturePane, PasteError, Session
+from agentop.results import OpsError, Sent
 
 
 def session(name, managed=True, **fields):
