@@ -65,7 +65,7 @@ def state(project: str) -> dict:
         data = {"roles": {}, "approved_revision": None, "executing_revision": None}
     except ValueError as exc:
         raise OSError(f"Cannot read {project} Relay state: {exc}") from exc
-    for key in ("plans", "deliveries", "requests", "inbox", "decisions", "projected_tasks", "reviews"):
+    for key in ("plans", "deliveries", "requests", "inbox", "decisions", "projected_tasks"):
         data.setdefault(key, {})
     data.setdefault("events", [])
     data.setdefault("run_state", "running" if data["executing_revision"] else "idle")

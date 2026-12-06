@@ -99,7 +99,7 @@ Pursuit quality and LLM result quality are different axes. A stronger agent purs
 6. learned from what happened;
 7. and continued, stopping only for a real terminal condition.
 
-Effort and LLM result quality are reviewed separately. Written guidance alone gave uneven results (agents ended turns with a summary and waited when the next action was clear), so Relay checks what can be checked in its commands, and measures the rest (`review`, section 6.5).
+Effort and LLM result quality are judged separately. Written guidance alone gave uneven results (agents ended turns with a summary and waited when the next action was clear), so Relay checks what can be checked in its commands, and counts the rest (`metrics`, section 6.7).
 
 ### 6.2 Direction, plan and approval
 
@@ -125,7 +125,7 @@ Answering a decision does not resume a blocked run: Paxton resumes it when the o
 - Acceptance and terminal failure queue the Worker's cleanup after Relay commits the decision; `task reject` keeps the Worker for its correction. The former `--keep` flags are refused. Cleanup checks the terminal task, the project, the managed process generation and the original tmux pane, and succeeds only with evidence that the process exited and the tmux session is gone. Unavailable inventory, failed stops and unverifiable launches stay visible in `task show TASK`, `status` and `reconcile`, and are retried against the saved identity; `reconcile --retry CLEANUP_ID --reason TEXT` asks for an immediate recheck after inspection.
 - `note --done --evidence FILE` records work done without a task.
 
-### 6.5 Yields, decisions and review
+### 6.5 Yields and decisions
 
 Every Fox turn that waits, escalates or finishes ends with a yield, which records a recovery checkpoint and writes `NEXT.md`. Each needs `--revision`, `--next` (what Fox does next and why) and `--request-id`; `--concerns TEXT` records unresolved concerns.
 
@@ -134,11 +134,11 @@ Every Fox turn that waits, escalates or finishes ends with a yield, which record
 | `waiting` | Pending tasks, a revision transition, pause or close, or an owner decision. Decide waiting reports first | |
 | `owner` | Paxton needs an owner decision | `--question`, `--recommend`, `--default`; `--action` to scope it, `--meanwhile` for independent work |
 | `blocked` | A real obstacle prevents progress; a running run becomes blocked until Paxton resumes it | `--need`, `--tried` |
-| `done` | No open tasks, milestones closed, a fresh `review --reflection` after the latest result, transitions and decisions resolved | `--evidence` |
+| `done` | No open tasks, milestones closed, transitions and decisions resolved | `--evidence` |
 
 An `owner` yield becomes a decision: Paxton reads it with `decision show`, asks the owner, and records the answer with `decision answer`. Paxton never invents approval. Owner decisions, blockers and run completions also reach Paxton's `inbox list`.
 
-`milestone close` closes a milestone with its summary. `review` measures Fox's pursuit from the task records since the last review (tasks opened, accepted, failed, rounds, time to report, hand-backs to the owner) and asks for Fox's reflection on the seven questions of 6.1. It measures pursuit, not result quality.
+`milestone close` closes a milestone with its summary.
 
 ### 6.6 Recovery and the context clear
 
@@ -156,9 +156,11 @@ Relay schedules the attempt when Fox accepts a verified report or records a dire
 
 Relay can wake an idle Fox after recorded progress or delayed revision adoption. The service's Relay loop reconciles pending deliveries, cleanups and projections every two seconds.
 
-### 6.7 Fox token metrics
+### 6.7 Fox metrics
 
-`metrics --project NAME [--revision REV] [--action ID] [--json]` reports Fox's recorded usage for completed actions.
+`metrics --project NAME [--revision REV] [--action ID] [--json]` reports two things about Fox: its pursuit, and its recorded token usage for completed actions. Neither is stored as a report: both are computed from the records each time, so they are never stale. There is no review step, and `yield done` doesn't wait for one.
+
+**Pursuit** (`pursuit` in JSON), over the whole project, from `.project/events.jsonl` and `tasks.json`: stops by kind (`done`, `waiting`, `owner`, `blocked`), the share handed to the owner and the share blocked, tasks opened, accepted, failed and open, the share accepted in round 1 and how many tasks took 1, 2 or 3 rounds, the median time from brief to report, blocked reports, and tasks waiting over two hours for a report. They count pursuit, the countable part of 6.1, not result quality; a high owner share or a low round-1 share is what to look into first.
 
 **Measured usage.** Codex reports cumulative input including cache reads and writes. Relay differences successive counters and subtracts explicit cache reads and writes to derive uncached input when both are present. It checks available last-request counters against the differences, ignores duplicate counters, and rebases on decreases without counting the crossing sample. A fresh stream's first counters need matching last-request counters before they count. A cumulative difference without corroborating request input counts as interval usage only when both counter timestamps fall inside the measurement window. Claude reports uncached input, cache read and cache creation separately; Relay combines the three for total request input when all are measured, and counts one assistant message ID once, keeping the latest fields across streamed copies.
 
@@ -168,7 +170,7 @@ Only Fox's primary transcript contributes, and no sample counts twice. A provide
 
 In the project folder:
 
-- `.project/relay.json` (under `.project/relay.lock`): Relay's state: role sessions and their tool and model, plans and drafts, run state, deliveries, request results, inbox, decisions and reviews.
+- `.project/relay.json` (under `.project/relay.lock`): Relay's state: role sessions and their tool and model, plans and drafts, run state, deliveries, request results, inbox, decisions and Fox's token ledger.
 - `.project/tasks.json` and `.project/events.jsonl`: the task and event record.
 - `track/<N>/DIRECTION.md`, `PLAN.md`, `EXECUTION_M<m>.md`, `NEXT.md`: a Markdown projection of the records for people and the Progress Viewer, written only by Relay. Older generations are never written again.
 - `results/`: the Workers' artifacts, named for their actions.
@@ -200,7 +202,7 @@ All under `agentop relay`. Each scoped command takes `--project NAME` from outsi
 |---|---|
 | Owner | `agents`, `create`, `status`, `inbox list`, `inbox ack`, `metrics` |
 | Paxton | `plan draft save`, `plan show [--draft]`, `plan publish`, `run start\|pause\|resume\|close`, `decision show`, `decision answer`, `inbox list` |
-| Fox | `recovery`, `task recommend`, `task start`, `task list`, `task show`, `task accept\|reject\|fail`, `note`, `milestone close`, `review`, `execution show`, `yield done\|waiting\|owner\|blocked`, `reconcile` |
+| Fox | `recovery`, `task recommend`, `task start`, `task list`, `task show`, `task accept\|reject\|fail`, `note`, `milestone close`, `execution show`, `yield done\|waiting\|owner\|blocked`, `reconcile` |
 | Worker | `task report` |
 
 Each command's `--help` lists its fields.
@@ -227,6 +229,6 @@ The **Relay** feature:
 
 ## 7 Open questions
 
-- Whether `review` should also judge transcripts (an LLM reading the turns that ended `owner` or `blocked`, and saying whether they were needed), beyond what the records count, and keep a trend across reviews.
+- Whether to judge transcripts too (an LLM reading the turns that ended `owner` or `blocked`, and saying whether they were needed), beyond what `metrics` counts, and how to show the numbers' trend (per milestone or per revision).
 - How to migrate a project of the former Projects or Project Relay plugins into Relay: not supported now; to be designed against a real project.
 - Which further project types are worth trying, and what the core should offer them beyond a folder, sessions and a layout.

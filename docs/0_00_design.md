@@ -483,7 +483,7 @@ A project is a group of sessions that share one folder, `~/.agentop/projects/<na
 | Relay | `relay` plugin | Relay | Paxton plans with the owner; after approval Fox dispatches Worker sessions and verifies each result |
 | Dialogue | `dialogue` plugin | Dialogues | Two agents relayed by an orchestrator, with a minimal Host |
 
-Relay is an experiment in orchestrating several agents over a larger scope, so that agents run longer and make more of the decisions. Its standard is **pursuit**: choosing and taking the next best action until the goal is met or the owner is really needed ([0_13_projects.md 6.1](0_13_projects.md#61-pursuit-philosophy)). Written guidance alone gave uneven pursuit, so Relay keeps the plan, tasks, decisions and run state in durable records its commands check (`agentop relay`), and measures the rest with `review`. In the app each Relay project keeps two tabs that can't be closed or moved: **Paxton: <name>** on the left and **Progress: <name>** on the right ([0_10_ui.md](0_10_ui.md#tabs)).
+Relay is an experiment in orchestrating several agents over a larger scope, so that agents run longer and make more of the decisions. Its standard is **pursuit**: choosing and taking the next best action until the goal is met or the owner is really needed ([0_13_projects.md 6.1](0_13_projects.md#61-pursuit-philosophy)). Written guidance alone gave uneven pursuit, so Relay keeps the plan, tasks, decisions and run state in durable records its commands check (`agentop relay`), and counts the rest with `agentop relay metrics`. In the app each Relay project keeps two tabs that can't be closed or moved: **Paxton: <name>** on the left and **Progress: <name>** on the right ([0_10_ui.md](0_10_ui.md#tabs)).
 
 ## 14 Risks
 

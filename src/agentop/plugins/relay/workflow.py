@@ -147,11 +147,6 @@ def checkpoint(project, data, eid, kind, revision, fields):
             for m in plan['milestones']:
                 if f"M{m['m']}" in active and m['status'] != 'done':
                     raise relay.Conflict(f"Close milestone M{m['m']} before yielding done")
-            reviewed = data['reviews'].get(revision, {}).get('at', 0)
-            last_action = max((row['at'] for row in data['events'] if row.get('revision') == revision and
-                               row['kind'] in ('milestone.close', 'task.accept', 'note')), default=0)
-            if not reviewed or reviewed < last_action:
-                raise relay.Conflict('Record a review after the latest milestone or execution result')
     ref = fields.get('action')
     if ref and ref not in plans.actions(data['plans'].get(revision)):
         raise relay.Conflict(f'{ref} is outside revision {revision}')

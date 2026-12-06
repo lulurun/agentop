@@ -77,7 +77,7 @@ Every yield needs `--revision`, `--next` and `--request-id`:
 | `waiting` | Pending tasks, a revision transition, pause/close or an owner decision. Resolve pending reports first. |
 | `owner` | Paxton needs an owner decision: `--question`, `--recommend`, `--default`; use `--action` to limit its scope and `--meanwhile` for independent work. |
 | `blocked` | A real obstacle prevents progress: `--need`, `--tried`. This changes a running run to blocked; Paxton must resume it when authorized. |
-| `done` | `--evidence`; no open tasks. Normally close all milestones and record a fresh `review --reflection` after the latest result; resolve transitions and owner decisions. |
+| `done` | `--evidence`; no open tasks. Normally close all milestones; resolve transitions and owner decisions. |
 
 For example, when a P1R1 Worker is still running and no report awaits review:
 
@@ -87,5 +87,5 @@ agentop relay yield waiting --revision P1R1 --next "Review the Worker report aga
 
 During owner-requested closing, drain existing tasks by accept/fail rather than
 reject or new dispatch, and preserve partial effects. Once drained, `yield done`
-closes the run without unrelated milestone/review requirements. Respect
+closes the run without unrelated milestone requirements. Respect
 pause and close instructions before pursuing planned work.

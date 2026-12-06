@@ -22,7 +22,6 @@ from . import (
     pursuit,
     recovery,
     relay,
-    review,
     track,
     workers,
     workflow,
@@ -51,7 +50,7 @@ def register_cli(cli) -> None:
         create_parser.add_argument(f"--{role}-tool", required=True)
         create_parser.add_argument(f"--{role}-model")
     command(commands, "status", status, "Show the approved plan, role selections and Worker tasks")
-    usage = command(commands, "metrics", fox_metrics, "Show observed Fox token usage")
+    usage = command(commands, "metrics", fox_metrics, "Show Fox's pursuit numbers and observed token usage")
     usage.add_argument("--revision")
     usage.add_argument("--action")
     head = command(commands, "recovery", recovery_head, "Read current Fox recovery or historical context diagnostics")
@@ -174,12 +173,6 @@ def register_cli(cli) -> None:
     note.add_argument("--text", required=True)
     note.add_argument("--evidence", action="append", default=[])
     note.add_argument("--done", action="store_true")
-    reviews = request(command(commands, "review", execution_review, "Read or record a pursuit review"), required=False)
-    reviews.add_argument("--revision")
-    scope = reviews.add_mutually_exclusive_group()
-    scope.add_argument("--all", action="store_true")
-    scope.add_argument("--no-write", action="store_true")
-    reviews.add_argument("--reflection")
 
 
 def run(args: argparse.Namespace) -> None:
@@ -853,35 +846,3 @@ def execution_note(args):
     return _write(args, 'fox', 'note', [args.revision, args.action, text, args.evidence, args.done], commit)
 
 
-def execution_review(args):
-    project, here = _project(args)
-    name = project['name']
-    if args.no_write:
-        with relay.locked(name):
-            data = relay.state(name)
-            _private(project, data, here)
-            revision = args.revision or data['executing_revision'] or data['approved_revision']
-            row = data['reviews'].get(revision)
-            return _overview(name, data, {'review': row, 'text': (Path(project['folder']) / row['path']).read_text() if row else None})
-    if args.request_id is None:
-        raise ValueError('Writing a review requires --request-id')
-    reflection = relay.text(_read(args.reflection), 'review reflection')
-
-    def commit(project, data, here, eid, sig):
-        revision = args.revision or data['executing_revision']
-        workflow.validate_active(data, revision)
-        if revision not in data['plans']:
-            raise relay.Conflict('Approve a plan first')
-        name = project['name']
-        first = next((e['at'] for e in data['events'] if e['kind'] == 'plan.publish' and
-                      plans.generation(e['revision']) == plans.generation(revision)), 0)
-        since = first if args.all else data['reviews'].get(revision, {}).get('at', first)
-        body, metrics = review.run(name, since=since)
-        path = f'reviews/{time.strftime("%Y-%m-%d-%H%M%S")}-relay-{eid}.md'
-        data['reviews'][revision] = {'path': path, 'at': metrics['until']}
-        data['pending_record'] = {'kind': 'review', 'path': path,
-                                  'text': body.replace(pursuit.REFLECTION_PLACEHOLDER, reflection), 'id': eid}
-        workflow.event(data, eid, 'review', revision=revision, path=path)
-        return {'event_id': eid, 'path': path}
-
-    return _write(args, 'fox', 'review', [args.revision, args.all, reflection], commit)

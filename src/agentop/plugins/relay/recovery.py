@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from agentop import harnesses, ops, projects
+from agentop import harnesses, ops
 from agentop.core import conversation
 from agentop.core import records as registry
 from agentop.core.tmux import PasteError, Session
@@ -173,12 +173,6 @@ def _record(project, data):
             track.set_action(project, record['ref'], 'done')
             if record.get('origin'):
                 boundary.record(project, data, record['event'], record['origin'])
-    elif kind == 'review':
-        path = projects.folder(project) / record['path']
-        path.parent.mkdir(exist_ok=True)
-        track._sole_write(path, record['text'])
-        if not any(row.get('relay_event') == record['id'] for row in pursuit.events(project)):
-            pursuit.log(project, 'review', path=str(path), relay_event=record['id'])
     data.pop('pending_record')
     relay.save(project, data)
 

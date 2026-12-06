@@ -918,10 +918,6 @@ def test_checkpoint_recovery_after_acceptance_and_before_passive_ping(local, mon
                   '--request-id', 'milestone')
     done = ('yield', 'done', '--revision', 'P1R1', '--evidence', task['artifact'], '--next',
             'Await the next approved plan.', '--request-id', 'done', '--keep')
-    relay_command(local, *done, code=3)
-    review = relay_command(local, 'review', '--revision', 'P1R1', '--reflection', 'Reproduced the result locally.',
-                           '--request-id', 'review')
-    assert 'Reproduced the result locally.' in (p.folder / review['path']).read_text()
     save_next = pursuit.write_next
 
     def interrupt_ping(project, kind, next_text):
@@ -940,6 +936,11 @@ def test_checkpoint_recovery_after_acceptance_and_before_passive_ping(local, mon
     relay_command(local, 'reconcile', '--project', 'pilot')
     local.here.session = p.fox
     cp = relay_command(local, *done)['checkpoint_id']
+    numbers = relay_command(local, 'metrics')['pursuit']
+    assert numbers['yields']['done'] == 1 and numbers['owner_rate'] == 0
+    assert (numbers['opened'], numbers['accepted'], numbers['failed'], numbers['open']) == (1, 1, 0, [])
+    assert numbers['first_round_rate'] == 1 and numbers['rounds']['1'] == 1
+    assert not (p.folder / 'reviews').exists()
     local.here.session = p.paxton
     inbox = relay_command(local, 'inbox', 'list')['entries']
     assert len(inbox) == 1 and inbox[0]['checkpoint_id'] == cp
@@ -1148,7 +1149,6 @@ def test_next_run_wakes_existing_fox_once(local, defer_delivery):
     local.boundary.relay.save('pilot', state)
     relay_command(local, 'milestone', 'close', 'M1', '--revision', 'P1R1', '--summary', 'Verified',
                   '--request-id', 'milestone-1')
-    relay_command(local, 'review', '--revision', 'P1R1', '--reflection', 'Verified the proof', '--request-id', 'review-1')
     relay_command(local, 'yield', 'done', '--revision', 'P1R1', '--evidence', task['artifact'], '--next',
                   'Wait for another approved plan', '--request-id', 'done-1', '--keep')
     local.here.session = p.paxton
@@ -1333,7 +1333,7 @@ def test_twenty_completions_continue_without_clear_hooks(local, monkeypatch, too
         assert artifact['sha256'] == hashlib.sha256((p.folder / artifact['path']).read_bytes()).hexdigest()
     metrics = relay_command(local, 'metrics')
     assert len(metrics['actions']) == 20
-    assert set(metrics) == {'project', 'schema_version', 'measured_usage', 'actions'}
+    assert set(metrics) == {'project', 'schema_version', 'pursuit', 'measured_usage', 'actions'}
     measured = metrics['measured_usage']['tokens']['total_input_tokens']
     assert measured == (None if tool == 'antigravity' else sum(range(101, 121)))
     assert not local.clears and not local.restores

@@ -1,4 +1,4 @@
-"""A Relay project's pursuit record: Worker tasks, Fox's stop reasons, and the event log review reads.
+"""A Relay project's pursuit record: Worker tasks, Fox's stop reasons, and the event log metrics reads.
 
 Kept in `<project>/.project/` (tasks.json, events.jsonl) and mirrored into the track (track.py).
 """
@@ -21,8 +21,6 @@ from . import track
 from .track import TrackError as PursuitError
 
 MAX_ROUNDS = 3
-# An owner decision review shares reviews/ with pursuit reviews but never counts as one.
-REFLECTION_PLACEHOLDER = "(Fox writes this.)"
 KINDS = ("done", "waiting", "owner", "blocked")
 NEXT_FILE = "NEXT.md"
 # A --next made of these alone says nothing a cleared context can act on.

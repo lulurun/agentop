@@ -140,7 +140,7 @@ def head(project, data, item=None):
     elif tasks or decisions or queued:
         next_step = 'Inspect open tasks, owner decisions and queued revisions.'
     else:
-        next_step = 'Check milestone closure, record the run review and yield done if the run is complete.'
+        next_step = 'Check milestone closure and yield done if the run is complete.'
     result = {**workflow.revisions(project, data), 'run_state': state,
               'checkpoint_id': checkpoint.get('checkpoint_id') if current else None,
               'next_action': _action_ref(data, revision, candidate) if candidate else None,

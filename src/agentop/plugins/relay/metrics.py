@@ -1,13 +1,17 @@
-"""Recorded Fox token usage by completed action."""
+"""Fox's metrics: how it pursued (stops, hand-backs, tasks, rounds) and its recorded token usage by completed action."""
 
 from __future__ import annotations
 
+import statistics
 import time
 
 from agentop.harnesses import session_files
 from agentop.harnesses.usage import FIELDS
 
+from . import pursuit as pursuit_record
+
 COMMAND = 'agentop relay metrics'
+STALE_TASK_SECONDS = 2 * 3600
 
 
 def _slot(data, item):
@@ -89,7 +93,52 @@ def report(project, data, *, revision=None, action=None):
                                        if row.get('model')), slot.get('configured_model')),
                         'telemetry': capture.get('telemetry'), 'measured_usage': summarize(rows)})
         samples.extend(rows)
-    return {'project': project, 'schema_version': 2, 'measured_usage': summarize(samples), 'actions': actions}
+    return {'project': project, 'schema_version': 3, 'pursuit': pursuit(project),
+            'measured_usage': summarize(samples), 'actions': actions}
+
+
+def _ratio(part: int, whole: int) -> float | None:
+    return part / whole if whole else None
+
+
+def pursuit(project: str, since: float = 0.0, now: float | None = None) -> dict:
+    """How Fox pursued: stops, hand-backs, tasks and rounds, for events at or after `since`."""
+    now = time.time() if now is None else now
+    window = [e for e in pursuit_record.events(project, since) if e["at"] <= now]
+    yields = [e for e in window if e["kind"] == "yield"]
+    by_kind = {k: sum(1 for e in yields if e.get("type") == k) for k in pursuit_record.KINDS}
+
+    tasks = pursuit_record.load_tasks(project)
+    closed = [t for t in tasks if t["status"] != "open" and t.get("closed_at", 0) >= since]
+    accepted = [t for t in closed if t["status"] == "accepted"]
+    first_round = [t for t in accepted if len(t["rounds"]) == 1]
+    report_minutes = [
+        (r["reported_at"] - r["sent_at"]) / 60
+        for t in tasks
+        for r in t["rounds"]
+        if r.get("reported_at") and r["reported_at"] >= since
+    ]
+    stale = [
+        t for t in tasks
+        if pursuit_record.awaiting_report(t) and now - t["rounds"][-1]["sent_at"] > STALE_TASK_SECONDS
+    ]
+    return {
+        "since": since,
+        "until": now,
+        "stops": len(yields),
+        "yields": by_kind,
+        "owner_rate": _ratio(by_kind["owner"], len(yields)),
+        "blocked_rate": _ratio(by_kind["blocked"], len(yields)),
+        "opened": sum(1 for e in window if e["kind"] == "task.open"),
+        "accepted": len(accepted),
+        "failed": len(closed) - len(accepted),
+        "first_round_rate": _ratio(len(first_round), len(accepted)),
+        "rounds": {n: sum(1 for t in closed if len(t["rounds"]) == n) for n in range(1, pursuit_record.MAX_ROUNDS + 1)},
+        "report_minutes": round(statistics.median(report_minutes), 1) if report_minutes else None,
+        "blocked_reports": sum(1 for e in window if e["kind"] == "task.report" and e.get("blocked")),
+        "open": [t["id"] for t in tasks if t["status"] == "open"],
+        "stale": [t["id"] for t in stale],
+    }
 
 
 def _number(value):
@@ -104,8 +153,24 @@ def _usage_text(summary):
                      for label, field in zip(labels, FIELDS))
 
 
+def _pct(value):
+    return "—" if value is None else f"{round(value * 100)}%"
+
+
+def _pursuit_text(m):
+    y = m["yields"]
+    return [
+        f"Stops: {m['stops']} (done {y['done']}, waiting {y['waiting']}, owner {y['owner']}, blocked {y['blocked']}); "
+        f"handed to the owner {_pct(m['owner_rate'])}, blocked {_pct(m['blocked_rate'])}",
+        f"Tasks: {m['opened']} opened, {m['accepted']} accepted, {m['failed']} failed, {len(m['open'])} open; "
+        f"accepted in round 1 {_pct(m['first_round_rate'])}; rounds " + ", ".join(f"{n}: {c}" for n, c in m["rounds"].items()),
+        f"Median time to a report: {m['report_minutes'] if m['report_minutes'] is not None else '—'} min; "
+        f"blocked reports {m['blocked_reports']}; waiting over 2h {len(m['stale'])}",
+    ]
+
+
 def format_text(report):
-    lines = [f"Fox metrics for {report['project']}",
+    lines = [f"Fox metrics for {report['project']}", *_pursuit_text(report['pursuit']),
              f"Observed tokens: {_usage_text(report['measured_usage'])}"]
     for action in report['actions']:
         lines.extend(['', (f"{action['revision']} {action['action']} | "
