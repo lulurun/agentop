@@ -290,7 +290,7 @@ def test_service_discovers_and_enables_the_cli_only_plugin(local, monkeypatch):
     from fastapi import FastAPI
 
     from agentop.core import transcripts
-    from agentop.plugin_manifest import DEFAULT_ROOT
+    from agentop.plugin import DEFAULT_ROOT
     from agentop.service.v3.common.plugins import PluginHost
     from agentop.service.v3.common.stream import SessionStream
 
@@ -406,7 +406,7 @@ def served_after_startup(names):
 
     from agentop.api import create_app
     from agentop.core import SessionTracker
-    from agentop.plugin_manifest import DEFAULT_ROOT
+    from agentop.plugin import DEFAULT_ROOT
     from agentop.service.v3.common import plugins as plugin_mod
     from agentop.service.v3.common.instance import Config, Identity
     from agentop.service.v3.common.stream import SessionStream
@@ -1062,7 +1062,7 @@ def test_superseded_ids_are_not_reused_and_invalid_drafts_leave_current_one(loca
 def test_recovery_service_rechecks_a_queued_report_after_restart(local, monkeypatch):
     from fastapi import FastAPI
 
-    from agentop.plugin_manifest import DEFAULT_ROOT
+    from agentop.plugin import DEFAULT_ROOT
     from agentop.service.v3.common.plugins import PluginHost
     from agentop.service.v3.common.stream import SessionStream
 
@@ -1185,7 +1185,7 @@ def test_owner_http_routes_share_creation_and_keep_reads_passive(local, monkeypa
     from fastapi.testclient import TestClient
 
     from agentop.api import create_app
-    from agentop.plugin_manifest import DEFAULT_ROOT
+    from agentop.plugin import DEFAULT_ROOT
     from agentop.service.v3.common.instance import Config, Identity
     from agentop.service.v3.common.plugins import PluginHost
     from tests.conftest import signed_in

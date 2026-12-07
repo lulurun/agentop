@@ -24,7 +24,7 @@ ONLY_ENV = "AGENTOP_SPEC_SEND_ONLY"
 def pytest_generate_tests(metafunc):
     names = ("source", "target", "case", "problem")
     outer = os.environ.get(support.OUTER_ENV)
-    problem = "Run behavior specs through agentop spec."
+    problem = "Run behavior specs through spec/cli.py."
     if outer:
         try:
             found = support.installed_tools(Path(outer) / "harness_catalogue.json")
@@ -114,6 +114,7 @@ def test_send(source, target, case, problem, spec_workspace, agentop, tmp_path, 
         shim = send_support.write_shim(tmp_path / "bin" / "agentop", sys.executable, {
             name: os.environ[name]
             for name in (HOME_ENV, tmux.SOCKET_ENV, "TMUX_TMPDIR", "TMPDIR", "PYTHONPATH", "PYTHONDONTWRITEBYTECODE")
+            if name in os.environ
         })
 
         for role, tool in tools.items():

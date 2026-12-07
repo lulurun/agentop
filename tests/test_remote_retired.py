@@ -2,6 +2,6 @@
 
 
 def test_old_bridge_plugin_is_absent():
-    from agentop import plugin_manifest
+    from agentop import plugin
 
-    assert not (plugin_manifest.DEFAULT_ROOT / "remote-bridge" / "plugin.toml").exists()
+    assert not (plugin.DEFAULT_ROOT / "remote-bridge" / "plugin.toml").exists()

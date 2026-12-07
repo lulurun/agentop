@@ -3,26 +3,42 @@
 Put core specs in `spec/test_*.py` or subdirectories of `spec/` outside
 `spec/plugins/`. Put plugin specs in `spec/plugins/<manifest-id>/test_*.py`
 or below it. Use pytest test functions and fixtures. The regular pytest
-invocation from the repository root collects `tests/`. Run this suite
-explicitly with [`agentop spec`](../docs/0_08_cli.md#4-spec).
+invocation from the repository root collects `tests/`, not this suite.
+
+## Running
+
+The suite is an application that uses agentop as a library: it tests whichever
+agentop its Python imports, and needs pytest. From the repository root:
+
+```bash
+PYTHONPATH=src python spec/cli.py                 # this checkout: core and all plugin specs
+python spec/cli.py                                # the agentop installed in the venv
+python spec/cli.py --target core                  # everything in spec/ outside spec/plugins/
+python spec/cli.py --target dialogue              # one plugin, by its folder in spec/plugins/
+python spec/cli.py --work-dir ./spec-run          # another workspace
+```
+
+It works from any directory. The core specs start every installed agent CLI
+and send it real prompts, which uses your quota. Specs run one at a time
+(`PYTEST_ADDOPTS` is cleared), whatever plugins you have enabled. The exit
+status is pytest's, including 5 when a target has no specs.
 
 ## Workspace and isolation
 
-`agentop spec` runs pytest in `<data-dir>/.spec`, normally `~/.agentop/.spec`.
-Use `--work-dir PATH` after `spec` to select a different workspace. Relative
+`spec/cli.py` runs pytest in `~/.agentop/.spec`, or `.spec` under
+`AGENTOP_HOME`. Use `--work-dir PATH` to select a different workspace. Relative
 paths are resolved from the invocation directory. The spec definitions and
-pytest configuration stay in the checkout.
+pytest configuration stay in `spec/`.
 
 Pytest and its descendants receive an absolute `AGENTOP_HOME` pointing to
-`<workspace>/.agentop`. They use the checkout's Python source with bytecode
+`<workspace>/.agentop`. They import the same agentop with bytecode
 writes disabled and keep the caller's OS `HOME`. The runner uses bundled
 plugin definitions, so a spec that needs extra Agentop plugins can set their
 paths within the scenario. Declare any pytest plugins explicitly in the spec
-configuration. On a cold checkout, use
-`PYTHONDONTWRITEBYTECODE=1 agentop spec` to also suppress Python's initial
-imports of the CLI entry point before the runner starts.
+configuration. Use `python -B spec/cli.py` to also keep the runner's own
+imports from writing bytecode.
 
-Use the `agentop` fixture to run the source CLI from the selected workspace.
+Use the `agentop` fixture to run the agentop CLI from the selected workspace.
 It supplies `--data-dir <workspace>/.agentop`, captures stdout and stderr,
 takes a `timeout` in seconds, and returns a `CompletedProcess`. Pass
 `check=False` when asserting a nonzero exit status. The `spec_workspace`
@@ -75,12 +91,12 @@ and the harness types one prompt, into the sender only:
 
 A prompt that quotes the token, the assistant repeating it, tool output and a
 command's exit status alone don't count. The agents run a per-case `agentop`
-script in the case folder that runs this checkout with the run's `--data-dir`
+script in the case folder that runs the agentop under test with the run's `--data-dir`
 and private tmux server. Models and timeouts are chosen as for the lifecycle
 spec; a reply case is up to four model turns. To rerun only some cases:
 
 ```bash
-AGENTOP_SPEC_SEND_ONLY=codex-to-claude-reply,claude-to-codex-oneway agentop spec --target core
+AGENTOP_SPEC_SEND_ONLY=codex-to-claude-reply,claude-to-codex-oneway python spec/cli.py --target core
 ```
 
 A case's folder holds both CLIs' state, `evidence.json` and, on failure, both

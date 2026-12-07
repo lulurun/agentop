@@ -7,7 +7,7 @@ import shutil
 import pytest
 from fastapi.testclient import TestClient
 
-from agentop import plugin_manifest
+from agentop import plugin
 from agentop.api import create_app
 from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.plugins import PluginHost
@@ -29,7 +29,7 @@ def smtp():
 @pytest.fixture
 def home(tmp_path, smtp):
     root = tmp_path / "plugins"
-    shutil.copytree(plugin_manifest.DEFAULT_ROOT / "email_code", root / "email_code")
+    shutil.copytree(plugin.DEFAULT_ROOT / "email_code", root / "email_code")
     data = tmp_path / "home"
     config = data / "plugins" / "email_code" / "config.toml"
     config.parent.mkdir(parents=True)
@@ -59,7 +59,7 @@ def test_it_is_a_login_method_once_enabled(client):
 
 
 def test_off_by_default(tmp_path):
-    manifest = plugin_manifest.read_manifest(plugin_manifest.DEFAULT_ROOT / "email_code")
+    manifest = plugin.read_manifest(plugin.DEFAULT_ROOT / "email_code")
     assert manifest.default_enabled is False and manifest.ui == ("login",)
 
 
@@ -127,7 +127,7 @@ def _module(name):
     import importlib.util
     import sys
 
-    path = plugin_manifest.DEFAULT_ROOT / "email_code" / f"{name}.py"
+    path = plugin.DEFAULT_ROOT / "email_code" / f"{name}.py"
     spec = importlib.util.spec_from_file_location(f"email_code_{name}", path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module  # dataclasses look their module up

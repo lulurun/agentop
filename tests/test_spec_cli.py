@@ -1,3 +1,4 @@
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -6,8 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from agentop import spec_runner
-from agentop.plugin_manifest import DEFAULT_ROOT, plugin_folders, read_manifest
+from agentop.plugin import DEFAULT_ROOT, plugin_folders, read_manifest
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -17,21 +17,22 @@ def spec_checkout(tmp_path, monkeypatch):
     checkout = tmp_path / "checkout"
     shutil.copytree(ROOT / "src", checkout / "src", ignore=shutil.ignore_patterns("__pycache__"))
     (checkout / "spec").mkdir()
-    for name in ("pytest.ini", "conftest.py"):
+    for name in ("cli.py", "pytest.ini", "conftest.py"):
         shutil.copyfile(ROOT / "spec" / name, checkout / "spec" / name)
-    shutil.copyfile(ROOT / "pyproject.toml", checkout / "pyproject.toml")
     for folder in plugin_folders([DEFAULT_ROOT]):
         if (folder / "plugin.toml").is_file():
             (checkout / "spec" / "plugins" / folder.name).mkdir(parents=True)
-    monkeypatch.setenv("PYTHONPATH", str(checkout / "src"))
+    # Relative, as in `PYTHONPATH=src python spec/cli.py`; run_cli runs in the parent folder.
+    monkeypatch.setenv("PYTHONPATH", "checkout/src")
+    monkeypatch.setenv("EXPECTED_SOURCE", str(checkout / "src"))
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path / "agentop-state"))
     monkeypatch.delenv("AGENTOP_PLUGIN_DIRS", raising=False)
     return checkout
 
 
-def run_cli(checkout, *args, global_args=()):
+def run_cli(checkout, *args):
     return subprocess.run(
-        [sys.executable, "-B", "-m", "agentop.cli", *global_args, "spec", *args],
+        [sys.executable, "-B", str(checkout / "spec" / "cli.py"), *args],
         cwd=checkout.parent,
         capture_output=True,
         text=True,
@@ -81,7 +82,7 @@ def test_unknown_target(spec_checkout, target):
     result = run_cli(spec_checkout, "--target", target)
 
     assert result.returncode == 2
-    assert f"unknown target {target!r}" in result.stderr
+    assert f"invalid choice: {target!r}" in result.stderr
     assert "core" in result.stderr and "dialogue" in result.stderr
 
 
@@ -103,30 +104,24 @@ def test_preserves_pytest_failure_status(spec_checkout):
     assert "no specs collected" not in result.stdout
 
 
-def test_reports_missing_source_specs(spec_checkout):
-    shutil.rmtree(spec_checkout / "spec")
-    result = run_cli(spec_checkout)
-
-    assert result.returncode == 1
-    assert "source specs unavailable" in result.stderr
-
-
 def test_reports_missing_pytest(monkeypatch, capsys):
-    monkeypatch.setattr(spec_runner, "find_spec", lambda name: None)
+    spec = importlib.util.spec_from_file_location("spec_cli", ROOT / "spec" / "cli.py")
+    spec_cli = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(spec_cli)
+    monkeypatch.setattr(spec_cli, "find_spec", lambda name: None)
 
-    assert spec_runner.run_specs(None) == 1
+    assert spec_cli.main([]) == 1
     assert "pytest is required" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("workspace_kind", ["default-home", "outer-env", "outer-option", "custom"])
+@pytest.mark.parametrize("workspace_kind", ["default-home", "outer-env", "custom"])
 def test_workspace_runtime_and_agentop_state(spec_checkout, monkeypatch, workspace_kind):
     invocation = spec_checkout.parent
     home = invocation / "os-home"
     ordinary = home / ".agentop"
     inherited = invocation / "agentop-state"
-    outer = invocation / "outer state"
     custom = invocation / "custom workspace"
-    for root in (ordinary, inherited, outer):
+    for root in (ordinary, inherited):
         (root / "state").mkdir(parents=True)
         (root / "state" / "plugins.json").write_text('{"memory": {"enabled": false}}')
         (root / "config.toml").write_text("invalid inherited config !!!")
@@ -148,15 +143,11 @@ def test_workspace_runtime_and_agentop_state(spec_checkout, monkeypatch, workspa
     monkeypatch.setenv("AGENTOP_PLUGIN_DIRS", str(ambient_plugin.parent))
 
     args = ()
-    global_args = ()
     if workspace_kind == "default-home":
         monkeypatch.delenv("AGENTOP_HOME")
         workspace = ordinary / ".spec"
     elif workspace_kind == "outer-env":
         workspace = inherited / ".spec"
-    elif workspace_kind == "outer-option":
-        workspace = outer / ".spec"
-        global_args = ("--data-dir=" + outer.name,)
     else:
         workspace = custom
         args = ("--work-dir", workspace.name)
@@ -174,12 +165,14 @@ import sys
 import tempfile
 from pathlib import Path
 
+import agentop as package
 from agentop import paths
 from agentop.core import tmux
 
 def test_isolation(spec_workspace, agentop, tmp_path, pytestconfig, monkeypatch):
     workspace = spec_workspace
     assert Path.cwd() == workspace
+    assert Path(package.__path__[0]).parent == Path(os.environ["EXPECTED_SOURCE"])
     assert Path.home() == Path(os.environ["EXPECTED_HOME"])
     assert paths.data_dir() == workspace / ".agentop"
     assert "TMUX" not in os.environ and "TMUX_PANE" not in os.environ
@@ -221,7 +214,7 @@ def test_isolation(spec_workspace, agentop, tmp_path, pytestconfig, monkeypatch)
 """
     )
     monkeypatch.setenv("EXPECTED_HOME", str(home))
-    result = run_cli(spec_checkout, *args, global_args=global_args)
+    result = run_cli(spec_checkout, *args)
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert (workspace / "keep.txt").read_text() == "keep across runs"
@@ -229,7 +222,7 @@ def test_isolation(spec_workspace, agentop, tmp_path, pytestconfig, monkeypatch)
     assert (workspace / ".agentop" / "service.json").is_file()
     assert list(workspace.glob("run-*/pytest/**/capture.log"))
     assert list(workspace.glob("run-*/pytest-cache/v/isolation/result"))
-    for root in (ordinary, inherited, outer):
+    for root in (ordinary, inherited):
         assert sorted(p.name for p in root.iterdir() if p != workspace) == ["config.toml", "state"]
         assert sorted(p.name for p in (root / "state").iterdir()) == ["plugins.json"]
         assert (root / "config.toml").read_text() == "invalid inherited config !!!"

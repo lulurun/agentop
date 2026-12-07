@@ -13,7 +13,7 @@ from agentop.core import OpsError, Project, Projects
 from agentop.core import records as registry
 from agentop.core.tmux import Session
 from agentop.harnesses import catalogue
-from agentop.plugin_manifest import read_flags
+from agentop.plugin import read_flags
 
 from . import role_instructions
 from .names import OWNER

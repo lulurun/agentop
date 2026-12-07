@@ -19,7 +19,7 @@ from agentop.paths import HOME_ENV
 def pytest_generate_tests(metafunc):
     outer = os.environ.get(support.OUTER_ENV)
     if not outer:
-        params = [pytest.param(None, "Run behavior specs through agentop spec.", id="no-catalogue")]
+        params = [pytest.param(None, "Run behavior specs through spec/cli.py.", id="no-catalogue")]
     else:
         try:
             found = support.installed_tools(Path(outer) / "harness_catalogue.json")

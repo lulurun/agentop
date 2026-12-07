@@ -12,7 +12,7 @@ from agentop.core import Project
 from agentop.core.conversation import Message
 from agentop.core.tmux import CapturePane, Session
 from agentop.harnesses.base import Harness
-from agentop.plugin_manifest import read_manifest
+from agentop.plugin import read_manifest
 from agentop.plugins.input import reception
 from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.plugins import DEFAULT_ROOT, PluginHost

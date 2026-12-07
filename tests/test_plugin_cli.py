@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from agentop import plugin_cli
+from agentop.plugin import add_commands
 
 
 def plugin(root, plugin_id, cli_py=None, init_py=None, **manifest):
@@ -56,7 +56,7 @@ def build(root, flags=None, reserved=("list", "serve")):
         sub.add_parser(name)
     flags_path = root.parent / "flags.json"
     flags_path.write_text(json.dumps(flags or {}))
-    handlers = plugin_cli.add_commands(sub, set(reserved), roots=[root], flags_path=flags_path)
+    handlers = add_commands(sub, set(reserved), roots=[root], flags_path=flags_path)
     return parser, handlers
 
 

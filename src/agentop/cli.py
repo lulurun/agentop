@@ -608,10 +608,7 @@ def main():
     # Stop at the command so its options can't influence plugin discovery.
     bootstrap = argparse.ArgumentParser(prog="agentop", parents=[global_options], add_help=False)
     bootstrap.add_argument("command_args", nargs=argparse.REMAINDER)
-    early, unknown = bootstrap.parse_known_args()
-    is_spec = not unknown and early.command_args[:1] == ["spec"]
-    if is_spec:
-        sys.dont_write_bytecode = True
+    early, _ = bootstrap.parse_known_args()
 
     from agentop.paths import HOME_ENV
 
@@ -827,16 +824,10 @@ def main():
     p_connect.add_argument("--host", help="Address other machines use to reach this service")
     p_connect.add_argument("--url", help="Full address when behind a proxy, e.g. http://203.0.113.9:7700/agentop")
 
-    p_spec = sub.add_parser("spec", help="Run behavior specs from the source checkout")
-    p_spec.add_argument("--target", metavar="TARGET", help="Run only core or one bundled plugin ID (default: all specs)")
-    p_spec.add_argument("--work-dir", metavar="PATH", help="Spec workspace (default: .spec inside the Agentop data folder)")
+    # Reserve the core names before importing plugin commands.
+    from agentop import plugin
 
-    plugin_commands = {}
-    if not is_spec:
-        # Reserve the core names before importing plugin commands.
-        from agentop import plugin_cli
-
-        plugin_commands = plugin_cli.add_commands(sub, reserved=set(sub.choices))
+    plugin_commands = plugin.add_commands(sub, reserved=set(sub.choices))
 
     args = parser.parse_args()
     if not args.command:
@@ -894,11 +885,6 @@ def main():
             sys.exit(0)
         cmd_harness_catalogue(args)
         return
-
-    if args.command == "spec":
-        from agentop.spec_runner import run_specs
-
-        sys.exit(run_specs(args.target, args.work_dir))
 
     {
         "list": cmd_list,

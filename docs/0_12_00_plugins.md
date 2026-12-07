@@ -53,7 +53,7 @@ The built-in folder, `src/agentop/plugins/`, is always scanned first. `AGENTOP_P
 The loader (`service/v3/common/plugins.py`, `PluginHost`) is part of the core. At service start it:
 
 1. Scans `*/plugin.toml` in `src/agentop/plugins/`, then in each folder in `AGENTOP_PLUGIN_DIRS`.
-2. Reads each manifest (`plugin_manifest.py`). A missing or invalid manifest gives state `failed`, with the reason.
+2. Reads each manifest (`plugin.py`). A missing or invalid manifest gives state `failed`, with the reason.
 3. Checks `plugin_api` against the core's supported range. Outside it gives `incompatible`.
 4. Reads the saved enabled flag, falling back to `default_enabled`.
 5. For each enabled plugin, imports it and calls `register(api)`, each inside its own `try`, with a time limit (5s). An exception or timeout gives `failed`, and the error is logged and kept for the API.
@@ -80,7 +80,7 @@ A narrow object, not the service internals:
 | `api.sessions()` | A read-only snapshot of the session list |
 | `api.session(id)` | One live session's row, or else a past one's (tool, agent session ID, directory) by its History ID, for reading its files |
 | `api.store` | A JSON file at `~/.agentop/plugins/{id}/store.json` for the plugin's own data |
-| `api.data_dir` | The plugin's own folder, `~/.agentop/plugins/{id}/`, made when first written to. A renamed plugin's old folder is moved there once (`plugin_manifest.RENAMED`), and its saved flag follows it |
+| `api.data_dir` | The plugin's own folder, `~/.agentop/plugins/{id}/`, made when first written to. A renamed plugin's old folder is moved there once (`plugin.RENAMED`), and its saved flag follows it |
 | `api.offer_transcript_archive(root)` | Offers a copy of the tools' transcripts, a folder per tool in each tool's own layout. While the plugin is on, the app finds a transcript there when the tool has deleted its own |
 | `api.emit(data)` | Sends `{"type": "plugin", "id": …, "data": …}` on the events socket for the plugin's UI |
 | `api.log` | A logger named `agentop.plugins.{id}` |
@@ -91,7 +91,7 @@ Isolation here is fault isolation, not protection: a timed-out handler's thread 
 
 ### CLI commands
 
-A plugin may add `agentop` commands. Its manifest names them, `cli = ["recall"]`, and a `cli.py` beside its `__init__.py` defines `register_cli(cli)` (`plugin_cli.py`).
+A plugin may add `agentop` commands. Its manifest names them, `cli = ["recall"]`, and a `cli.py` beside its `__init__.py` defines `register_cli(cli)` (`plugin.py`).
 
 - **Names in the manifest.** A disabled or failed plugin's commands can only be listed if their names are known without running its code. The CLI reads manifests and saved flags without starting the service. A missing plugin's command does not exist; a disabled, failed, or incompatible plugin's command is still listed, and running it says so and how to enable it.
 - **`cli.py`, not `__init__.py`.** The CLI imports only `cli.py`, under a bare `agentop.plugins.{id}` package, so its relative imports work while `__init__.py`, the service's side, never runs. A plugin command starts as fast as a core one.
@@ -188,7 +188,7 @@ Managed Claude Code and Codex sessions emit lifecycle events into per-session fi
 
 For Antigravity, or sessions with no hook events, the watcher falls back to the screen: a change followed by four seconds of quiet is waiting. For a hook-based working turn, disappearance of a previously observed `esc to interrupt` footer for two scans also ends the turn. The fallback cannot identify every error or interruption. The first screen look and a resize are baselines. `GET /state` reports the waiting set and scan costs; the watcher is the core's, so turning the plugin off only stops the waiting marks.
 
-`agentop spec` checks the hook events and the states they give on this host's installed tools.
+The [behavior specs](../spec/README.md) check the hook events and the states they give on this host's installed tools.
 
 ### File viewer (`viewer`)
 

@@ -1,6 +1,6 @@
 """The Memory plugin's command: `agentop recall`, search past conversations.
 
-Loaded by the CLI (agentop/plugin_cli.py) without the plugin's __init__.py, and
+Loaded by the CLI (agentop/plugin.py) without the plugin's __init__.py, and
 it reads the plugin's database directly, so it works with the service down.
 """
 

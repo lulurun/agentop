@@ -62,4 +62,4 @@ The dialogue runner and the CLI are separate processes, so the service bridges p
 
 ## Try it
 
-`agentop spec` checks, on this host, that the hooks and the screen fallback report busy and idle as described here.
+The [behavior specs](../spec/README.md) check, on this host, that the hooks and the screen fallback report busy and idle as described here.

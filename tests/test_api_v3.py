@@ -7,7 +7,7 @@ import sys
 import pytest
 from fastapi.testclient import TestClient
 
-from agentop import plugin_manifest
+from agentop import plugin
 from agentop.api import create_app
 from agentop.core import Projects
 from agentop.service.v3.common.instance import Config, Identity
@@ -32,8 +32,8 @@ def work(tmp_path):
 @pytest.fixture
 def client(tmp_path, work):
     root = tmp_path / "plugins"
-    for plugin in ("changes", "files", "input"):
-        shutil.copytree(DEFAULT_ROOT / plugin, root / plugin)
+    for name in ("changes", "files", "input"):
+        shutil.copytree(DEFAULT_ROOT / name, root / name)
     store = QuietStream()
     host = PluginHost(store, roots=[root], data_dir=tmp_path / "home")
     app = create_app(Config(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN))
@@ -150,11 +150,11 @@ def test_reception_model_is_chosen_and_checked(client, monkeypatch):
 def test_a_renamed_plugin_keeps_its_flag_and_folder(tmp_path):
     flags = tmp_path / "plugins.json"
     flags.write_text('{"email-code": {"enabled": true}}')
-    assert plugin_manifest.read_flags(flags)["email_code"] == {"enabled": True}
+    assert plugin.read_flags(flags)["email_code"] == {"enabled": True}
 
     (tmp_path / "email-code").mkdir()
     (tmp_path / "email-code" / "config.toml").write_text("x")
-    moved = plugin_manifest.data_dir(tmp_path, "email_code")
+    moved = plugin.data_dir(tmp_path, "email_code")
     assert moved == tmp_path / "email_code" and (moved / "config.toml").read_text() == "x"
     assert not (tmp_path / "email-code").exists()
 

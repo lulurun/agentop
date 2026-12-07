@@ -22,7 +22,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from agentop import paths
 from agentop.core import transcripts
 from agentop.jsonfile import move_aside, write_json_atomic
-from agentop.plugin_manifest import (  # noqa: F401 - DEFAULT_ROOT and the rest are imported from here too
+from agentop.plugin import (  # noqa: F401 - DEFAULT_ROOT and the rest are imported from here too
     DEFAULT_ROOT,
     LOGIN_SLOT,
     MODULE_PREFIX,
@@ -38,7 +38,7 @@ from agentop.plugin_manifest import (  # noqa: F401 - DEFAULT_ROOT and the rest 
     read_flags,
     read_manifest,
 )
-from agentop.plugin_manifest import (
+from agentop.plugin import (
     data_dir as plugin_data_dir,
 )
 

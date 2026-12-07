@@ -33,7 +33,7 @@ STABLE = 6.0
 def pytest_generate_tests(metafunc):
     outer = os.environ.get(support.OUTER_ENV)
     if not outer:
-        params = [pytest.param(None, "Run behavior specs through agentop spec.", id="no-catalogue")]
+        params = [pytest.param(None, "Run behavior specs through spec/cli.py.", id="no-catalogue")]
     else:
         try:
             found = support.installed_tools(Path(outer) / "harness_catalogue.json")
@@ -57,7 +57,7 @@ def test_busy_idle(tool, problem, spec_workspace, agentop, tmp_path, monkeypatch
     port = support.free_port()
     (data / "config.toml").write_text(f"port = {port}\n")
     # Only the status detector runs: other plugins would act on their own, some with model turns.
-    from agentop.plugin_manifest import plugin_folders, plugin_roots
+    from agentop.plugin import plugin_folders, plugin_roots
 
     (data / "state").mkdir(exist_ok=True)
     (data / "state" / "plugins.json").write_text(json.dumps(

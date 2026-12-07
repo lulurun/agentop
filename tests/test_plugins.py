@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from agentop import plugin_manifest
+from agentop import plugin
 from agentop.api import create_app
 from agentop.service.v3.common import plugins as plugin_mod
 from agentop.service.v3.common.instance import Config, Identity
@@ -458,11 +458,11 @@ def test_folders_that_are_not_plugins_are_skipped(env):
 
 
 def test_the_built_in_folder_is_always_searched_first(tmp_path, monkeypatch):
-    monkeypatch.delenv(plugin_manifest.DIRS_ENV, raising=False)
-    assert plugin_manifest.plugin_roots() == [plugin_manifest.DEFAULT_ROOT]
+    monkeypatch.delenv(plugin.DIRS_ENV, raising=False)
+    assert plugin.plugin_roots() == [plugin.DEFAULT_ROOT]
     one, two = tmp_path / "one", tmp_path / "two"
-    monkeypatch.setenv(plugin_manifest.DIRS_ENV, f"{one}::{two}:{one}:{plugin_manifest.DEFAULT_ROOT}")
-    assert plugin_manifest.plugin_roots() == [plugin_manifest.DEFAULT_ROOT, one, two]
+    monkeypatch.setenv(plugin.DIRS_ENV, f"{one}::{two}:{one}:{plugin.DEFAULT_ROOT}")
+    assert plugin.plugin_roots() == [plugin.DEFAULT_ROOT, one, two]
 
 
 def test_plugins_load_from_every_folder_and_the_first_of_a_name_wins(env, tmp_path):
@@ -479,7 +479,7 @@ def test_plugins_load_from_every_folder_and_the_first_of_a_name_wins(env, tmp_pa
 
 def test_the_service_finds_the_built_in_plugins_and_the_extra_folders(tmp_path, monkeypatch):
     install(tmp_path / "broken")
-    monkeypatch.setenv(plugin_manifest.DIRS_ENV, str(tmp_path / "broken"))
+    monkeypatch.setenv(plugin.DIRS_ENV, str(tmp_path / "broken"))
     host = PluginHost(QuietStream(), data_dir=tmp_path / "home")
     names = [folder.name for folder in host._folders()]
     assert {"dialogue", "memory", "viewer"} <= set(names)

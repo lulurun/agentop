@@ -66,8 +66,7 @@ src/agentop/
   projects.py            Projects: a name, a folder, and its sessions (docs/0_13_projects.md); Project objects
   paths.py               Where agentop keeps its files (~/.agentop)
   skills/                Skills `agentop serve` installs for the agent tools
-  plugin_manifest.py     What the core reads from a plugin.toml, without running the plugin
-  plugin_cli.py          Plugin commands for the CLI
+  plugin.py              What the core does with a plugin without the service: its plugin.toml, saved flag and CLI commands
   api.py                 The service's FastAPI app: /api/v3, plugin routes, the web app; serve (`agentop serve`)
   service/v3/            /api/v3, one folder per area as its paths are, each with its routes.py; and
                          service_control.py (stop, restart),
@@ -99,7 +98,7 @@ scripts/                 Build and release: build-ui.sh, build-app.sh, release.s
 
 ### Core and plugins
 
-Everything described here is the **core**: always loaded, never switched off. New service-side features are **plugins**, one folder each under `src/agentop/plugins/` (UI under `ui/src/plugins/`), loaded by the core plugin loader, `service/v3/common/plugins.py` (`PluginHost`), which lists them at `/api/v3/plugin/list` and enables or disables them. A plugin can also add `agentop` commands, from a `cli.py` the CLI loads itself (`plugin_cli.py`), without the service; what both read from a plugin's `plugin.toml` is in `plugin_manifest.py`. A missing, failing, or disabled plugin hides its own feature; Whether a session is idle is the core's: the service runs its monitor whether or not any plugin is on. Plugins hear about sessions through `SessionStream`, which turns each refresh into `session.started`, `session.exited`, `session.closed`, and `scan` events. How plugins work is in [0_12_00_plugins.md](0_12_00_plugins.md). Dialogues (section 5 below) are a plugin, in `src/agentop/plugins/dialogue/`.
+Everything described here is the **core**: always loaded, never switched off. New service-side features are **plugins**, one folder each under `src/agentop/plugins/` (UI under `ui/src/plugins/`), loaded by the core plugin loader, `service/v3/common/plugins.py` (`PluginHost`), which lists them at `/api/v3/plugin/list` and enables or disables them. A plugin can also add `agentop` commands, from a `cli.py` the CLI loads itself, without the service; that, and what both read from a plugin's `plugin.toml`, is in `plugin.py`. A missing, failing, or disabled plugin hides its own feature; Whether a session is idle is the core's: the service runs its monitor whether or not any plugin is on. Plugins hear about sessions through `SessionStream`, which turns each refresh into `session.started`, `session.exited`, `session.closed`, and `scan` events. How plugins work is in [0_12_00_plugins.md](0_12_00_plugins.md). Dialogues (section 5 below) are a plugin, in `src/agentop/plugins/dialogue/`.
 
 ## 2 Agent layer
 
@@ -139,7 +138,7 @@ The interface, with the default for each thing that differs:
 
 ### 2.4 Lifecycle signals (`core/status/hooks.py`)
 
-At launch, Claude receives `--settings` hooks and Codex receives session-level hook flags. The hook writes only event name, tool name, kind and time to a session-specific file, never a decision or prompt content. Codex is launched with its hook-trust bypass, so the owner should only run agentop in environments where the hook sources are trusted. The reader maps events to idle, working, input and done; a screen check covers some interruptions and approvals. With no events it falls back to the previous screen detector. The hook settings and event sequences should be checked with `agentop spec` after a CLI update.
+At launch, Claude receives `--settings` hooks and Codex receives session-level hook flags. The hook writes only event name, tool name, kind and time to a session-specific file, never a decision or prompt content. Codex is launched with its hook-trust bypass, so the owner should only run agentop in environments where the hook sources are trusted. The reader maps events to idle, working, input and done; a screen check covers some interruptions and approvals. With no events it falls back to the previous screen detector. The hook settings and event sequences should be checked with the [behavior specs](../spec/README.md) after a CLI update.
 
 ## 3 The core's interface
 

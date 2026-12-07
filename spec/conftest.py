@@ -11,7 +11,7 @@ from agentop.paths import HOME_ENV
 def spec_workspace(pytestconfig):
     workspace = pytestconfig.invocation_params.dir
     if os.environ.get(HOME_ENV) != str(workspace / ".agentop"):
-        pytest.fail("Run behavior specs through agentop spec.")
+        pytest.fail("Run behavior specs through spec/cli.py.")
     return workspace
 
 
