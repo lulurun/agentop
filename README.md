@@ -158,7 +158,7 @@ For a service reachable from the internet, such as one behind an HTTPS proxy:
 - [Setup](docs/1_setup.md): running the service and the app
 - [CLI reference](docs/0_08_cli.md): every command and option
 - [Architecture](docs/0_03_architecture.md): code structure and modules
-- [Projects](docs/0_13_projects.md): project types: Sessions, driven by hand, and Relay, planned and driven by agents
+- [Projects](docs/0_13_00_projects.md): project types: Sessions, driven by hand, and Relay, planned and driven by agents
 - [Plugins](docs/0_12_00_plugins.md): how plugins work, and what each one does; the larger ones have their own `0_12_<number>_<id>.md`
 - [Agent status detection](docs/0_12_05_attention.md): lifecycle events, screen fallback, reliability, timing, and cost
 - [UI](docs/0_10_ui.md): the app's layout, where tabs open, and its keys

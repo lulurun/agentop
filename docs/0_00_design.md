@@ -15,7 +15,7 @@ The first doc to read. Each section says what a part of agentop is and why; wher
 | [10 UI](#10-ui) | [0_10_ui.md](0_10_ui.md) |
 | [11 Desktop app](#11-desktop-app) | [1_setup.md](1_setup.md#desktop-app) |
 | [12 Plugins](#12-plugins) | [0_12_00_plugins.md](0_12_00_plugins.md) and a `0_12_<number>_<id>.md` per large plugin |
-| [13 Projects](#13-projects) | [0_13_projects.md](0_13_projects.md) |
+| [13 Projects](#13-projects) | [0_13_00_projects.md](0_13_00_projects.md) and [0_13_01_relay.md](0_13_01_relay.md) |
 | Proposal: direct communication with agent tools | [0_14_direct-agent-communication.md](0_14_direct-agent-communication.md) |
 | [14 Risks](#14-risks), [15 Decisions](#15-decisions), [16 Sources](#16-sources) | |
 
@@ -468,14 +468,14 @@ Plugins can fail, be removed, or be disabled without stopping sessions, terminal
 | 06 | File viewer (`viewer`) | Opens files, diffs, Markdown and transcripts in a tab | [0_12_00_plugins.md](0_12_00_plugins.md#file-viewer-viewer) |
 | 07 | Email code (`email_code`) | Sign in with a code sent by email | [0_12_00_plugins.md](0_12_00_plugins.md#email-code-email_code) |
 | 08 | Changes (`changes`) | The repositories in a session's directory, and two folders down, with uncommitted changes, each file opening as its diff | [0_12_00_plugins.md](0_12_00_plugins.md#changes-changes) |
-| 09 | Relay (`relay`) | Projects planned with Paxton and executed by Fox through Worker sessions | [0_13_projects.md](0_13_projects.md#6-relay) |
+| 09 | Relay (`relay`) | Projects planned with Paxton and executed by Fox through Worker sessions | [0_13_01_relay.md](0_13_01_relay.md) |
 | 11 | Files (`files`) | Lists a session's or project's folders and reads its files, over `/api/v3` | [0_12_00_plugins.md](0_12_00_plugins.md#files-files) |
 
 Handoff is not a plugin: `agentop send` and the `handoff` skill are enough ([4.6](#46-sending-between-sessions)).
 
 ## 13 Projects
 
-The full design is in [0_13_projects.md](0_13_projects.md).
+The full design is in [0_13_00_projects.md](0_13_00_projects.md), and Relay's in [0_13_01_relay.md](0_13_01_relay.md).
 
 A project is a group of sessions that share one folder, `~/.agentop/projects/<name>/`. Every agentop session belongs to exactly one project, and projects are kept apart: a session sees and sends to its own project's sessions, and each project has its own Active sessions and History and its own layout. Projects are core; a project's **type** decides who drives its work, and types are plugins:
 
@@ -485,7 +485,7 @@ A project is a group of sessions that share one folder, `~/.agentop/projects/<na
 | Relay | `relay` plugin | Relay | Paxton plans with the owner; after approval Fox dispatches Worker sessions and verifies each result |
 | Dialogue | `dialogue` plugin | Dialogues | Two agents relayed by an orchestrator, with a minimal Host |
 
-Relay is an experiment in orchestrating several agents over a larger scope, so that agents run longer and make more of the decisions. Its standard is **pursuit**: choosing and taking the next best action until the goal is met or the owner is really needed ([0_13_projects.md 6.1](0_13_projects.md#61-pursuit-philosophy)). Written guidance alone gave uneven pursuit, so Relay keeps the plan, tasks, decisions and run state in durable records its commands check (`agentop relay`), and counts the rest with `agentop relay metrics`. In the app each Relay project keeps two tabs that can't be closed or moved: **Paxton: <name>** on the left and **Progress: <name>** on the right ([0_10_ui.md](0_10_ui.md#tabs)).
+Relay is an experiment in orchestrating several agents over a larger scope, so that agents run longer and make more of the decisions. Its standard is **pursuit**: choosing and taking the next best action until the goal is met or the owner is really needed ([0_13_01_relay.md 1](0_13_01_relay.md#1-philosophy)). Written guidance alone gave uneven pursuit, so Relay keeps the plan, tasks, decisions and run state in durable records its commands check (`agentop relay`), and counts the rest with `agentop relay metrics`. In the app each Relay project keeps two tabs that can't be closed or moved: **Paxton: <name>** on the left and **Progress: <name>** on the right ([0_10_ui.md](0_10_ui.md#tabs)).
 
 ## 14 Risks
 

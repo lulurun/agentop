@@ -1,4 +1,4 @@
-"""Core projects: names, folders, close and the first prompt of their sessions (docs/0_13_projects.md)."""
+"""Core projects: names, folders, close and the first prompt of their sessions (docs/0_13_00_projects.md)."""
 
 import time
 

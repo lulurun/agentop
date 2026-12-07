@@ -8,7 +8,8 @@
 | HTTP and WebSocket API (`/api/v3`), for the web app and other clients | [docs/0_09_api.md](docs/0_09_api.md) |
 | Code structure | [docs/0_03_architecture.md](docs/0_03_architecture.md) |
 | UI layout: names of its parts, where tabs open, keys | [docs/0_10_ui.md](docs/0_10_ui.md) |
-| Projects and their types: Sessions (manual) and Relay (Paxton plans, Fox executes through Workers) | [docs/0_13_projects.md](docs/0_13_projects.md) |
+| Projects and their types | [docs/0_13_00_projects.md](docs/0_13_00_projects.md) |
+| Relay: philosophy (coordinators pursue, Workers do), design, commands, spec test plan | [docs/0_13_01_relay.md](docs/0_13_01_relay.md) |
 | Plugins: how they work, and each one | [docs/0_12_00_plugins.md](docs/0_12_00_plugins.md), and `docs/0_12_<number>_<id>.md` for the larger ones (dialogue, memory, input) |
 | Security: tokens, sign-in, and which way to reach a service from elsewhere (Tailscale, for one person) | [docs/0_06_security.md](docs/0_06_security.md) |
 | Service and app setup | [docs/1_setup.md](docs/1_setup.md) |
@@ -16,7 +17,7 @@
 | Manual tests (real user and PC) | [docs/8_manual-tests.md](docs/8_manual-tests.md) |
 | Backlog: everything not done yet, by priority | [docs/9_backlog.md](docs/9_backlog.md) |
 
-A doc of its own holds the detail of its part; `0_00_design.md` sums each part up and links there. Doc names sort in reading order: the index is `0_00_design.md`; a section's own doc is `0_<section, 2 digits>_<name>.md` (`0_03_architecture.md`); the plugins page is `0_12_00_plugins.md`, and a plugin's own doc is `0_12_<number>_<id>.md`, with the number from the table there. The other docs are `1_setup.md`, `8_manual-tests.md` and `9_backlog.md`.
+A doc of its own holds the detail of its part; `0_00_design.md` sums each part up and links there. Doc names sort in reading order: the index is `0_00_design.md`; a section's own doc is `0_<section, 2 digits>_<name>.md` (`0_03_architecture.md`); the plugins page is `0_12_00_plugins.md`, and a plugin's own doc is `0_12_<number>_<id>.md`, with the number from the table there; projects are `0_13_00_projects.md`, with Relay in `0_13_01_relay.md`. The other docs are `1_setup.md`, `8_manual-tests.md` and `9_backlog.md`.
 
 ## Key facts
 

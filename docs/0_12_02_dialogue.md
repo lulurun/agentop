@@ -4,7 +4,7 @@
 
 The Dialogues plugin (`src/agentop/plugins/dialogue/`, UI in `ui/src/plugins/dialogue/`) orchestrates two agent CLI processes collaborating on a shared task. The orchestrator relays messages between them, enforcing a structured protocol so it can extract and forward only the agent's intended output. How plugins work in general is in [0_12_00_plugins.md](0_12_00_plugins.md); the modules are listed in [0_03_architecture.md 5](0_03_architecture.md#5-dialogues-a-plugin).
 
-Each dialogue is a project, `~/.agentop/projects/<scenario>_<brief>_<id>/`, owned by `dialogue` (older ones in `plugins/dialogue/dialogues/` are moved in on first use), with a minimal **Host** session, started with the dialogue, that the owner can talk to about it. Its agents are `readonly` and not `counted`. When the dialogue ends, the Host is sent a note to read the turns and deliverables and write `summary.md` ([0_13_projects.md 1](0_13_projects.md#1-project-types)).
+Each dialogue is a project, `~/.agentop/projects/<scenario>_<brief>_<id>/`, owned by `dialogue` (older ones in `plugins/dialogue/dialogues/` are moved in on first use), with a minimal **Host** session, started with the dialogue, that the owner can talk to about it. Its agents are `readonly` and not `counted`. When the dialogue ends, the Host is sent a note to read the turns and deliverables and write `summary.md` ([0_13_00_projects.md 1](0_13_00_projects.md#1-project-types)).
 
 The app has a Dialogues feature (section 8): a wizard starts one, and each one's two agents are shown side by side, live while it runs and as transcripts once it ends.
 

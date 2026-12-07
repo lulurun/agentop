@@ -102,7 +102,7 @@ From [0_10_ui.md](0_10_ui.md) and [0_12_03_memory.md 6](0_12_03_memory.md#6-the-
 
 ### Features
 
-- **Relay**: the open questions in [0_13_projects.md 7](0_13_projects.md#7-open-questions): judging transcripts beyond the counted metrics and a trend for them, migrating the one former Project Relay project, and further project types. Rewrite `plugins/relay/progress.py` against Relay's own records (it still reads the Projects-era track layouts) and give it direct tests again.
+- **Relay**: build the new command set ([0_13_01_relay.md 8](0_13_01_relay.md#8-building-and-testing-it)), and the open questions in [0_13_01_relay.md 13](0_13_01_relay.md#13-open-questions): judging transcripts beyond the counted metrics and a trend for them, the blind comparison, and further project types. Rewrite `plugins/relay/progress.py` against Relay's own records (it still reads the Projects-era track layouts) and give it direct tests again.
 - A merged session list across services, and a window per service (client-only; a non-goal in [design 2.2](0_00_design.md#22-non-goals) for now).
 - An offline app shell for the web app, so it survives its service stopping.
 - Colour in the File viewer's diff view.

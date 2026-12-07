@@ -63,7 +63,7 @@ src/agentop/
   files.py               A session folder's files and git changes
   ops.py                 Operations the CLI and the service share, each a few core and projects calls, with their policy
   jsonfile.py            Atomic JSON writes; an unreadable state file is moved aside
-  projects.py            Projects: a name, a folder, and its sessions (docs/0_13_projects.md); Project objects
+  projects.py            Projects: a name, a folder, and its sessions (docs/0_13_00_projects.md); Project objects
   paths.py               Where agentop keeps its files (~/.agentop)
   skills/                Skills `agentop serve` installs for the agent tools
   plugin.py              What the core does with a plugin without the service: its plugin.toml, saved flag and CLI commands
@@ -162,7 +162,7 @@ Everything agentop writes is under `~/.agentop` (`AGENTOP_HOME` moves it):
 | `service.json` | The service's name and service token, mode `0600` |
 | `state/clients.json` | The signed-in clients, with a hash of each one's token, mode `0600` |
 | `state/` | What agentop rewrites as it runs: `sessions.json` (every session agentop started, section 4.2) and its lock, `plugins.json`, `update-status.json`, `update.pid` |
-| `projects/{name}/` | Each project's folder ([0_13_projects.md](0_13_projects.md)), with agentop's record of it in `.project/`: `project.json`, `sessions.json`, `layout.json`, and for a Relay project its own records (`relay.json`, `tasks.json`, `events.jsonl`; [0_13_projects.md 6.8](0_13_projects.md#68-records-and-guidance-files)). `default` is the Sessions feature's; each dialogue is one too |
+| `projects/{name}/` | Each project's folder ([0_13_00_projects.md](0_13_00_projects.md)), with agentop's record of it in `.project/`: `project.json`, `sessions.json`, `layout.json`, and for a Relay project its own records (`relay.json`, `tasks.json`, `events.jsonl`; [0_13_01_relay.md 9](0_13_01_relay.md#9-records-and-guidance-files)). `default` is the Sessions feature's; each dialogue is one too |
 | `logs/` | `serve.log` (a service started by hand), `update.log` |
 | `plugins/{id}/` | Each plugin's own files: `store.json` from `api.store`, and anything else under `api.data_dir`. The Memory archive is `plugins/memory/` |
 

@@ -1,6 +1,6 @@
 # Plugins
 
-Optional features built on the agentop core. Where the line between core and plugins is drawn, and why, is in [0_00_design.md section 12](0_00_design.md#12-plugins). This page says how plugins work, then what each one does. Each plugin has a number; a plugin with a doc of its own has it as `0_12_<number>_<id>.md`. Relay (09) is a project type, so its doc is the projects doc, design section 13's, [0_13_projects.md](0_13_projects.md#6-relay).
+Optional features built on the agentop core. Where the line between core and plugins is drawn, and why, is in [0_00_design.md section 12](0_00_design.md#12-plugins). This page says how plugins work, then what each one does. Each plugin has a number; a plugin with a doc of its own has it as `0_12_<number>_<id>.md`. Relay (09) is a project type, so its doc is the projects doc, design section 13's, [0_13_01_relay.md](0_13_01_relay.md).
 
 | # | Plugin | What it does | On by default | Doc |
 |---|--------|--------------|---------------|-----|
@@ -11,7 +11,7 @@ Optional features built on the agentop core. Where the line between core and plu
 | 06 | File viewer (`viewer`) | Opens files, diffs, Markdown, images and transcripts from the right panel in a tab | Yes | [below](#file-viewer-viewer) |
 | 07 | Email code (`email_code`) | Sign in with a one-time code sent by email | No | [below](#email-code-email_code) |
 | 08 | Changes (`changes`) | Lists the git repositories in a session's directory and two folders down that have uncommitted changes, each file opening as its diff | Yes | [below](#changes-changes) |
-| 09 | Relay (`relay`) | Projects planned with Paxton and carried out by Fox through Worker sessions | No | [0_13_projects.md](0_13_projects.md#6-relay) |
+| 09 | Relay (`relay`) | Projects planned with Paxton and carried out by Fox through Worker sessions | No | [0_13_01_relay.md](0_13_01_relay.md) |
 | 11 | Files (`files`) | Lists a session's or project's folders and reads its files, over `/api/v3` | Yes | [below](#files-files) |
 
 Handoff is not a plugin: `agentop send` and the `handoff` skill pass a side task to another session ([design 4.6](0_00_design.md#46-sending-between-sessions)). Plugins not built yet are in [9_backlog.md](9_backlog.md).
@@ -166,7 +166,7 @@ The web and desktop builds are static, and the desktop app has a strict script C
 
 Off by default. A project type: the owner plans with **Paxton**, and once a plan is approved, **Fox** carries it out through Worker sessions and checks each result. The Relay feature has the New project button (its buffer takes a name and Paxton's and Fox's tools and models, and lists closed Relay projects to reopen), the project list, and for the chosen project Sessions' own sections. Each project always has **Paxton: <name>** in the left area and **Progress: <name>** in the right ([0_10_ui.md](0_10_ui.md#tabs)); the right panel adds the run state, unread inbox and each role's tool and model. Creating starts only Paxton; browsing never starts a role, and Fox starts with `agentop relay run start`. Plans, approvals, run controls and decisions are Relay commands in the role terminals, not UI controls. Its commands are `agentop relay …` ([0_08_cli.md 2c](0_08_cli.md#2c-relay-commands-opt-in-relay-plugin)); on a two-second loop it reconciles pending deliveries, Worker cleanups and projections. Turning it off stops its projects' sessions and keeps their folders.
 
-Routes: `GET /agents`, `GET /projects`, `GET /projects/closed`, `POST /projects`, `POST /projects/{name}/reopen`, `GET /projects/{name}/status`, `GET /projects/{name}/progress[?generation=N]`. `POST /projects` takes `{name, paxton: {tool, model}, fox: {tool, model}}`; its caller is the signed-in owner. Invalid selections answer 400, lifecycle conflicts 409, launch or filesystem errors 502, malformed bodies 422; a missing or foreign project answers 404. Everything else is in [0_13_projects.md section 6](0_13_projects.md#6-relay).
+Routes: `GET /agents`, `GET /projects`, `GET /projects/closed`, `POST /projects`, `POST /projects/{name}/reopen`, `GET /projects/{name}/status`, `GET /projects/{name}/progress[?generation=N]`. `POST /projects` takes `{name, paxton: {tool, model}, fox: {tool, model}}`; its caller is the signed-in owner. Invalid selections answer 400, lifecycle conflicts 409, launch or filesystem errors 502, malformed bodies 422; a missing or foreign project answers 404. Everything else is in [0_13_01_relay.md](0_13_01_relay.md).
 
 ### Dialogues (`dialogue`)
 
