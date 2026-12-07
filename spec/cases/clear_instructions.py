@@ -14,9 +14,7 @@ RULES = {"CLAUDE.md": "@AGENTS.md\n",
 
 def run(bench: Bench, harness: Harness) -> None:
     folder = bench.cwd(harness)
-    for name, text in RULES.items():
-        (folder / name).write_text(text)
-    first = _write_skill(folder)
+    first = write_instructions(folder)
     # Claude Haiku 5.5 sometimes answers without reading the file, though it has the rule.
     session = bench.start(harness, tier="standard")
     _ask(bench, session, first)
@@ -26,16 +24,18 @@ def run(bench: Bench, harness: Harness) -> None:
     wait("the exchange gone from the screen", lambda: not bench.shows(session, first, history=False))
     bench.settle(session, "control")
     # A new code: what the agent read before the clear can't give it.
-    second = _write_skill(folder)
+    second = write_instructions(folder)
     _ask(bench, session, second)
     bench.step("core cleared the context; asked again, the agent read the changed skill file and followed it")
 
 
-def _write_skill(folder: Path) -> str:
-    """Write a skill file with a new code, and return the code as only the agent can write it."""
+def write_instructions(folder: Path, more: str = "") -> str:
+    """Write the rules and a skill file with a new code, and return the code as only the agent can write it."""
+    for name, text in RULES.items():
+        (folder / name).write_text(text)
     word = uuid.uuid4().hex[:6]
     (folder / "SKILL.md").write_text(
-        f"Join `CODE` and `{word}` with a hyphen, the way `A` and `B` make `A-B`. End every reply with the result.\n")
+        f"Join `CODE` and `{word}` with a hyphen, the way `A` and `B` make `A-B`. End every reply with the result.\n{more}")
     return f"CODE-{word}"
 
 

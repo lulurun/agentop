@@ -20,9 +20,9 @@ python spec/cli.py lifecycle signal-hook             # some cases, on every harn
 python spec/cli.py lifecycle:codex handoff-reply:codex:claude   # single combinations
 ```
 
-It exits 0 when nothing failed and at least one case passed. A full run with three harnesses takes about 10 minutes.
+It exits 0 when nothing failed and at least one case passed. A full run with three harnesses takes about 15 minutes.
 
-It needs tmux and at least one agent CLI, signed in; for Antigravity, run `agy` once first to finish its setup. The cases use **real model turns on your subscriptions**, on each CLI's first light model, or its first standard one for `clear-instructions` and `paxton-clear`.
+It needs tmux and at least one agent CLI, signed in; for Antigravity, run `agy` once first to finish its setup. The cases use **real model turns on your subscriptions**, on each CLI's first light model, or its first standard one for `clear-instructions`, `paxton-clear` and the first agent of `handoff-clear`.
 
 | Setting | Meaning |
 |---------|---------|
@@ -32,7 +32,7 @@ It needs tmux and at least one agent CLI, signed in; for Antigravity, run `agy` 
 
 ## After a failure
 
-The last line names the run's folder. A failed case's folder in it has `screen-<session>.txt`, with secrets redacted; a signal-hook case that got as far as `Stop` has `events.jsonl`. A run's folder is named by the time it started, such as `run-20261207-194012`. Each run starts by deleting the oldest ones, so the last 5 are kept, itself included: copy out what you want to keep longer.
+The last line names the run's folder. A failed case's folder in it has `screen-<session>.txt`, with secrets redacted; a `signal-hook` case that got as far as `Stop`, or a `handoff-clear` one that got its last reply, has `events.jsonl`. A run's folder is named by the time it started, such as `run-20261207-194012`. Each run starts by deleting the oldest ones, so the last 5 are kept, itself included: copy out what you want to keep longer.
 
 `kill -9` skips the cleanup, which can leave copied sign-in files in the case's `cli/` folder: delete it.
 

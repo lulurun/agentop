@@ -20,6 +20,7 @@ They test the low-level contract: the core library and the mechanisms under it. 
 | Add a hook at launch (`--settings` for Claude, `-c hooks...` for Codex) that records each event | the flags, the event names and their fields, hook trust | `signal-hook` |
 | Have an agent read a file again after `/clear`, through the folder's `CLAUDE.md` and `AGENTS.md` | a CLI that no longer loads them after a clear | `clear-instructions` |
 | Keep a Relay role through `/clear` with the project folder's `CLAUDE.md` and `AGENTS.md`, which send the agent back to its role skill | a model that doesn't follow them; Relay's role files or commands | `paxton-clear` |
+| Clear an agent between two turns, once it has saved its progress in a file, and have it go on from its instructions and that file | the order of the hook's events; a model that doesn't save, or doesn't look | `handoff-clear` |
 | Put a skill in the CLI's skills folder, and have the agent use it when a prompt names it | the folder, how skills are found and chosen | `handoff-*` |
 | Know which session a shell command runs in from `$TMUX_PANE` | a CLI that cleans its tools' environment or sandboxes them | `handoff-*` |
 

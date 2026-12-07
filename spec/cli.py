@@ -16,7 +16,7 @@ from agentop import harnesses
 from agentop.harnesses import catalogue
 from agentop.harnesses.base import Harness
 from agentop.paths import HOME_ENV, data_dir
-from cases import clear_instructions, handoff_matrix, lifecycle, paxton_clear, signal_hook
+from cases import clear_instructions, handoff_clear, handoff_matrix, lifecycle, paxton_clear, signal_hook
 from tools import tmux
 from tools.bench import Bench, Skip
 from tools.isolation import redact
@@ -30,6 +30,7 @@ CASES: dict[str, tuple[Callable, int]] = {
     "paxton-clear": (paxton_clear.run, 1),
     "handoff-one-way": (handoff_matrix.one_way, 2),
     "handoff-reply": (handoff_matrix.reply, 2),
+    "handoff-clear": (handoff_clear.run, 2),
 }
 
 KEPT_RUNS = 5

@@ -8,8 +8,9 @@
 | `paxton-clear` | each | After `/clear`, Relay's Paxton reads its skill again by itself and goes on as Paxton |
 | `handoff-one-way` | each ordered pair whose source has skills | Asked to hand off, an agent uses the handoff skill to have another do a task |
 | `handoff-reply` | the same | The task's result comes back to the first agent |
+| `handoff-clear` | the same | The first agent saves that result in a file, is cleared, and goes on from its instructions and the file |
 
-With Claude, Codex and Antigravity that is 24 combinations, of which 5 are skipped: Antigravity has no hook, and can't be the source of a handoff. Every case starts its sessions with the core and waits until the CLI's banner has shown, the screen has been still for 3 seconds, and the core reads the input line as ready.
+With Claude, Codex and Antigravity that is 30 combinations, of which 7 are skipped: Antigravity has no hook, and can't be the source of a handoff. Every case starts its sessions with the core and waits until the CLI's banner has shown, the screen has been still for 3 seconds, and the core reads the input line as ready.
 
 ## `lifecycle`
 
@@ -77,3 +78,21 @@ The spec sends one prompt, to session1: "Please handoff to session2: run the com
 The same, with "and return the result to me" at the end of the prompt. Then session1's screen must also show the result under `[agentop send from default/session2]`, and settle with an empty input line, so it was submitted.
 
 Antigravity can be session2 only: agentop installs no skills for it.
+
+## `handoff-clear`
+
+The loop of Relay's Fox, without Relay: hand off, get the reply, save the progress, be cleared, go on. It starts as `handoff-reply`, with session1's folder set up as in `clear-instructions`. Its `SKILL.md` also says to write a result that another session sends into `progress.txt`, and, when asked to continue, to reply with what that file says.
+
+| Step | The specs' own check |
+|------|----------------------|
+| session1 gets the result from session2 | as in `handoff-reply` |
+| session1 saves it | `progress.txt` has the result |
+| its turn ends | the hook's events file has a `Stop` later than the file |
+| the core clears session1 | the result and the code are gone from the screen. The spec then writes a new code into `SKILL.md` |
+| the spec sends "Continue from the recorded progress." | the screen shows the new code, which only reading `SKILL.md` again can give, and the result, which is only in `progress.txt` now; the events are of one new conversation; `progress.txt` wasn't written again |
+
+**An agent can't clear itself.** The CLIs take `/clear` only between turns, and `/clear` starts no turn. So something outside has to type it once the turn has ended, then send a prompt. In Relay that is the service, after Fox records a result; here it is the spec, after session1 writes the file.
+
+session1 uses a standard model, as in `clear-instructions`; session2 a light one.
+
+Not covered: Relay's own decision that clearing is safe, its records, and Fox's role skill.
