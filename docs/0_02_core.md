@@ -69,7 +69,7 @@ Helpers beside ops that aren't about running agents (`files.py`) stay where they
 | `core/project_records.py` | Each project's record on disk, as dicts |
 | `core/tmux.py` | Every tmux operation: sessions, panes, pasting, capturing, attaching, the private socket |
 | `core/harness.py` | `Harness`: the interface each agent CLI implements, with the default behaviour, the typing lock, and the registry of harnesses |
-| `core/status/` | A session's status: `hooks.py` (the tools' hooks, and `signal_hook.py`, the hook itself), `monitor.py` (hooks and screens into idle or non_idle), `feed.py` (publishes it, and its socket) |
+| `core/status/` | A session's status: `hooks.py` (the tools' hooks; the hook itself is `agentop/cli_hook.py`), `monitor.py` (hooks and screens into idle or non_idle), `feed.py` (publishes it, and its socket) |
 | `core/launch.py`, `events.py`, `records.py`, `history.py`, `transcripts.py`, `conversation.py`, `tracker.py` | The parts the objects are built from; private to the core |
 | `agentop/harnesses/` | `ClaudeHarness`, `CodexHarness`, `AntigravityHarness`: each CLI's implementation of `Harness` |
 
@@ -579,7 +579,7 @@ Done on the `core-refactor` branch, a commit each, `tests/` at its baseline afte
 
 | Step | What was done |
 |------|---------------|
-| 2 | `tmux`, `launch`, `control`, `hooks`, `signal_hook`, `feed`, `conversation`, `transcripts`, `history`, `records` are in `agentop/core/`; each tool's `Driver` is in `core/drivers/`, and its `AgentCli` subclasses it. `agentop/signal_hook.py` stays as a forwarder, since running sessions' hook settings name it |
+| 2 | `tmux`, `launch`, `control`, `hooks`, `signal_hook`, `feed`, `conversation`, `transcripts`, `history`, `records` are in `agentop/core/`; each tool's `Driver` is in `core/drivers/`, and its `AgentCli` subclasses it. |
 | 3 | The `Watcher` is `core/monitor.py`, the socket `core/feed.py`; the service's store runs them and emits `change`. A status is `idle` or `non_idle`, with `detail` |
 | 4 | `state/sessions.json` with count retention and `work_dir`; each project's file moves in once. `core/live.py` lists only agentop's tmux sessions, so `scanner.py` is gone. `agentop history` reads `core.history_list` |
 | 1 | `agentop.core` exports the interface of section 3 (`core/api.py`, `core/events.py`); `tests/test_boundaries.py` holds rule 1 and rule 2, with the files still reaching into the core listed |
@@ -595,7 +595,7 @@ Done on the `core-refactor` branch, a commit each, `tests/` at its baseline afte
 
 Where it differs from the sections above:
 
-- **Module names.** The listing that replaced the scanner is `session.py`'s scan; `ops.get_sessions` is `Sessions.list()` as rows. `core/signal_hook.py` and `agentop/signal_hook.py` stay as forwarders to `core/status/signal_hook.py`, since running sessions' hook settings name them.
+- **Module names.** The listing that replaced the scanner is `session.py`'s scan; `ops.get_sessions` is `Sessions.list()` as rows. The hook is `agentop/cli_hook.py`, a script that uses nothing from agentop. A running session keeps the path it started with, so moving the script costs that session its hook status until it is resumed, but blocks nothing.
 - **`stop` events** come from the service, when a running session leaves its list, not from `Agent.stop` in whichever process called it.
 - **Events stay in the process** that emits them: a handler in the CLI hears only the CLI's own. The service's `change` reaches other processes only as the state on the feed socket.
 

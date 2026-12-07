@@ -14,6 +14,7 @@ from pathlib import Path
 
 from agentop.paths import state_dir
 
+CLI_HOOK = Path(__file__).parents[2] / "cli_hook.py"
 EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest", "Stop")
 
 
@@ -30,7 +31,8 @@ def launch_flags(tool: str, session: str) -> str:
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".signals-")
     os.close(fd)
     os.replace(temporary, path)
-    command = f"{shlex.quote(sys.executable)} {shlex.quote(str(Path(__file__).with_name('signal_hook.py')))} {shlex.quote(str(path))} {tool}"
+    # Without `|| true`, a script that has moved exits 2, which Claude Code takes as "block this tool call".
+    command = f"{shlex.join([sys.executable, '-IS', str(CLI_HOOK), str(path), tool])} || true"
     events = EVENTS + (("Notification", "StopFailure", "PostToolUseFailure") if tool == "claude" else ("Interrupt",))
     if tool == "claude":
         settings = {"hooks": {event: [{"hooks": [{"type": "command", "command": command}]}] for event in events}}

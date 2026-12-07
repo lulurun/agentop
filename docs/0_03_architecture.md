@@ -52,7 +52,7 @@ src/agentop/
     records.py           The record of every session agentop started: state/sessions.json
     history.py           Ended sessions, to list, resume or delete
     status/              A session's status, idle or non_idle:
-      hooks.py           The tools' lifecycle hooks, read back as a status; signal_hook.py is the hook itself
+      hooks.py           The tools' lifecycle hooks, read back as a status; agentop/cli_hook.py is the hook itself
       monitor.py         Ticks hooks and screens into each session's status
       feed.py            Publishes status, in the service and on its socket for other processes
     tracker.py           The service's scan, published as core events

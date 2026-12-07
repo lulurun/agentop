@@ -59,7 +59,7 @@ When a service already answers on the port, the app uses it (a dev checkout, a u
 
 *Idea.* A turn waits until the screen is still for `idle_seconds` (5 s, 15 s for Antigravity), then scans the scrollback for the BEGIN/END block (`plugins/dialogue/parser.py`). A still screen doesn't mean the turn is done, the text is read back from what the TUI draws, and it depends on each tool's rendering. When no END block is there, the orchestrator pastes a recovery prompt into an agent that may still be working, and fails the turn after its retries (`orchestrator.py`).
 
-- Fix: have each agent write its turn to a file in the dialogue folder, and read the file, not the screen. The done signal stays on tmux (agent hooks were declined, see below).
+- Fix: have each agent write its turn to a file in the dialogue folder, and read the file, not the screen.
 
 ### Small correctness fixes
 
@@ -107,6 +107,11 @@ From [0_10_ui.md](0_10_ui.md) and [0_12_03_memory.md 6](0_12_03_memory.md#6-the-
 - An offline app shell for the web app, so it survives its service stopping.
 - Colour in the File viewer's diff view.
 - **Default models** ([0_04_sessions.md](0_04_sessions.md#3-default-models)): apply them when a start names no model; a way to read Claude's quota without typing `/usage` into a pane.
+- **Antigravity status from its hooks** ([0_12_05_attention.md](0_12_05_attention.md)). Its status comes from the screen for now, so done is 4 to 6 seconds late and an approval prompt looks like done. Its docs (read 2026-12-07, agy 1.5.25, nothing tested) list hooks, which could write the same events file through `cli_hook.py`:
+  - Map `SessionStart` to idle, `PreInvocation` and `PostToolUse` to working, and `Stop` to done only with `fullyIdle: true`, since a background command may still run. Leave out `PreToolUse`: its reply decides whether the tool runs. No event covers approval prompts, so the screen stays for those and as the fallback.
+  - There is no flag for hooks: they go in `~/.gemini/config/hooks.json`, a project's `.agents/hooks.json` or an agy plugin, so they also run in sessions agentop didn't start. Pass the events file in an environment variable, and do nothing without it. Writing to the user's agy config needs the owner's OK.
+  - The fields are camelCase (`hookEventName`, `conversationId`), and agy expects a JSON reply on stdout.
+  - Check first, in isolation: that the variable reaches the hook, `fullyIdle` during a background command, and what a failing hook does.
 - Memory: once recall misses have been noted for a while, read `plugins/memory/recall.jsonl` and decide on hybrid search with embeddings ([0_12_03_memory.md 9](0_12_03_memory.md#9-how-other-agents-remember-and-whether-keyword-search-is-enough)).
 
 ### Platforms and install
@@ -136,6 +141,5 @@ Not code: runs that need a real PC, display, or second machine. The cases are in
 Kept so they aren't proposed again.
 
 - **`agentop send` idle check and delivery confirmation** (review 1.2): on hold since 2026-11-18; the owner doesn't see sending into a busy session as a problem. A visible record of handoffs, built from the `[agentop send from …]` prompts Memory already indexes, was part of the same suggestion.
-- **Agent hooks or transcript tailing for busy/idle state** (2026-11-19): state stays on tmux signals; agent internals drift between versions.
 - **The handoff plugin** (queue, idle-only delivery, audit log, Handoffs view, cross-host handoff): dropped 2026-11-13 ([design D9](0_00_design.md#15-decisions)).
 - Deliberate, with their residual risk in [0_06_security.md](0_06_security.md): open CORS with no `Origin` or `Host` allowlist, the global service-token lockout, `/fs/dirs` browsing the whole filesystem, skip-permissions agents.
