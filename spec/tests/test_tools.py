@@ -27,6 +27,14 @@ def test_cases_run_on_every_combination():
     assert [c[0] for c in cli.combinations(INSTALLED[:1], [])] == ["lifecycle:claude", "signal-hook:claude", "clear-instructions:claude", "paxton-clear:claude"]
 
 
+def test_only_the_last_runs_are_kept(tmp_path):
+    for name in [*(f"run-2026010{day}-120000" for day in range(1, 8)), "run-mine", "other"]:
+        (tmp_path / name / "sub").mkdir(parents=True)
+    run = cli.new_run(tmp_path)
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(
+        [*(f"run-2026010{day}-120000" for day in range(4, 8)), run.name, "run-mine", "other"])
+
+
 def test_the_least_sign_in_is_copied_and_removed(tmp_path, monkeypatch):
     for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENAI_API_KEY"):
         monkeypatch.delenv(name, raising=False)

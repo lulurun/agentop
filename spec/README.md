@@ -32,7 +32,7 @@ It needs tmux and at least one agent CLI, signed in; for Antigravity, run `agy` 
 
 ## After a failure
 
-The last line names the run's folder. A failed case's folder in it has `screen-<session>.txt`, with secrets redacted; a signal-hook case that got as far as `Stop` has `events.jsonl`. Run folders are kept: delete old ones yourself.
+The last line names the run's folder. A failed case's folder in it has `screen-<session>.txt`, with secrets redacted; a signal-hook case that got as far as `Stop` has `events.jsonl`. A run's folder is named by the time it started, such as `run-20261207-194012`. Each run starts by deleting the oldest ones, so the last 5 are kept, itself included: copy out what you want to keep longer.
 
 `kill -9` skips the cleanup, which can leave copied sign-in files in the case's `cli/` folder: delete it.
 

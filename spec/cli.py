@@ -2,10 +2,11 @@
 
 import argparse
 import os
+import re
+import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import time
 from collections.abc import Callable
 from itertools import permutations
@@ -30,6 +31,19 @@ CASES: dict[str, tuple[Callable, int]] = {
     "handoff-one-way": (handoff_matrix.one_way, 2),
     "handoff-reply": (handoff_matrix.reply, 2),
 }
+
+KEPT_RUNS = 5
+
+
+def new_run(work_dir: Path) -> Path:
+    """Make this run's folder, named by the time, and delete the oldest ones so that KEPT_RUNS are left with it."""
+    # Only names made here: --work-dir may be a folder with other things in it.
+    runs = sorted(p for p in work_dir.glob("run-*") if re.fullmatch(r"run-\d{8}-\d{6}", p.name))
+    for old in runs[:-(KEPT_RUNS - 1)]:
+        shutil.rmtree(old, ignore_errors=True)
+    run = work_dir / time.strftime("run-%Y%m%d-%H%M%S")
+    run.mkdir(mode=0o700)
+    return run
 
 
 def combinations(installed: list[Harness], only: list[str]) -> list[tuple[str, Callable, tuple[Harness, ...]]]:
@@ -75,7 +89,7 @@ def main(argv: list[str] | None = None) -> int:
 
     work_dir = (args.work_dir or data_dir() / ".spec").expanduser().resolve()
     work_dir.mkdir(parents=True, exist_ok=True)
-    run = Path(tempfile.mkdtemp(prefix="run-", dir=work_dir))
+    run = new_run(work_dir)
     move_agentop(run)
     # A plain kill would skip the cleanup that removes the copied sign-ins.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
