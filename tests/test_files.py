@@ -79,41 +79,10 @@ def test_long_listings_are_cut_short(tmp_path, monkeypatch):
     assert len(listing["entries"]) == 2 and listing["truncated"]
 
 
-def test_changes_cover_every_kind(repo):
-    (repo / "kept.txt").write_text("v2\n")
-    (repo / "gone.txt").unlink()
-    (repo / "new file.txt").write_text("x")
-    (repo / "日本語.txt").write_text("x")
-    git(repo, "mv", "old-name.txt", "new-name.txt")
-    changes = files.git_changes(str(repo))
-    status = {f["path"]: f["status"] for f in changes["files"]}
-    assert changes["is_repo"] and changes["branch"] == "main"
-    assert status == {
-        "kept.txt": "M",
-        "gone.txt": "D",
-        "new-name.txt": "R",
-        "new file.txt": "?",
-        "日本語.txt": "?",
-    }
-
-
-def test_a_clean_repository_has_no_changes(repo):
-    assert files.git_changes(str(repo))["files"] == []
-
-
-def test_not_a_repository(tmp_path):
-    assert files.git_changes(str(tmp_path))["is_repo"] is False
-
-
-def test_detached_head_has_no_branch(repo):
-    git(repo, "checkout", "--detach")
-    assert files.git_changes(str(repo))["branch"] is None
-
-
 def test_looking_at_a_repository_runs_nothing_from_it(repo, tmp_path):
     marker = tmp_path / "ran"
     git(repo, "config", "core.fsmonitor", f"touch {marker}; false")
-    files.git_changes(str(repo))
+    assert files.git(repo, "status").returncode == 0
     assert not marker.exists()
 
 

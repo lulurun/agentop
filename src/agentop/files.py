@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Literal
 
 MAX_ENTRIES = 1000
-MAX_CHANGES = 500
 
 # A repository's own config can name a command for git to run on `status`. The
 # agent has the run of this directory, but merely looking at it must not execute
@@ -33,7 +32,8 @@ def resolve_inside(root: str, relative: str) -> tuple[Path, Path]:
     return real_root, target
 
 
-def _git(root: Path, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess | None:
+def git(root: Path, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess | None:
+    """Run git in `root` without its fsmonitor command. None when git can't run or times out."""
     try:
         return subprocess.run(
             [*_GIT, "-C", str(root), *args], capture_output=True, text=True, input=stdin, timeout=10, check=False
@@ -46,7 +46,7 @@ def _ignored(root: Path, paths: list[str]) -> set[str]:
     """Return the paths git ignores. Outside a repository, nothing is."""
     if not paths:
         return set()
-    result = _git(root, "check-ignore", "--stdin", stdin="\n".join(paths) + "\n")
+    result = git(root, "check-ignore", "--stdin", stdin="\n".join(paths) + "\n")
     # 0: some are ignored. 1: none are. Anything else: not a repository.
     return set(result.stdout.splitlines()) if result and result.returncode == 0 else set()
 
@@ -72,51 +72,6 @@ def list_directory(root: str, relative: str = "") -> dict:
         "path": "" if str(prefix) == "." else str(prefix),
         "entries": rows[:MAX_ENTRIES],
         "truncated": len(rows) > MAX_ENTRIES,
-    }
-
-
-def _parse_status(output: str) -> dict:
-    """Parse `git status --porcelain=v2 --branch -z`."""
-    branch = None
-    ahead = behind = 0
-    files = []
-    records = iter(output.split("\0"))
-    for record in records:
-        if record.startswith("# branch.head "):
-            branch = record.removeprefix("# branch.head ")
-        elif record.startswith("# branch.ab "):
-            parts = record.split()
-            ahead, behind = int(parts[2]), -int(parts[3])
-        elif record[:2] == "1 ":
-            fields = record.split(" ", 8)
-            files.append({"path": fields[8], "status": fields[1].replace(".", "")[:1] or "M"})
-        elif record[:2] == "2 ":
-            fields = record.split(" ", 9)
-            files.append({"path": fields[9], "status": "R"})
-            next(records, None)  # the old path
-        elif record[:2] == "u ":
-            files.append({"path": record.split(" ", 10)[10], "status": "U"})
-        elif record[:2] == "? ":
-            files.append({"path": record[2:], "status": "?"})
-    return {"branch": None if branch == "(detached)" else branch, "ahead": ahead, "behind": behind, "files": files}
-
-
-def git_changes(root: str) -> dict:
-    """Return branch and changed files. Paths are relative to the repository root."""
-    real_root, _ = resolve_inside(root, "")
-    result = _git(real_root, "status", "--porcelain=v2", "--branch", "-z")
-    if result is None or result.returncode != 0:
-        return {"is_repo": False, "branch": None, "ahead": 0, "behind": 0, "files": [], "truncated": False, "prefix": ""}
-    status = _parse_status(result.stdout)
-    files = status["files"]
-    # Where the directory sits inside the repository, so a changed path can be found from the directory.
-    prefix = _git(real_root, "rev-parse", "--show-prefix")
-    return {
-        "is_repo": True,
-        **status,
-        "files": files[:MAX_CHANGES],
-        "truncated": len(files) > MAX_CHANGES,
-        "prefix": prefix.stdout.strip() if prefix and prefix.returncode == 0 else "",
     }
 
 
@@ -161,18 +116,18 @@ def git_diff(
         pathspec.append(str(before.relative_to(repo_dir)))
     if not repo_dir.is_dir():
         raise FileNotFoundError(relative)
-    inside = _git(repo_dir, "rev-parse", "--is-inside-work-tree", "--show-toplevel")
+    inside = git(repo_dir, "rev-parse", "--is-inside-work-tree", "--show-toplevel")
     if inside is None or inside.returncode != 0 or not inside.stdout.startswith("true"):
         raise FileNotFoundError(relative)
     if repo and Path(os.path.realpath(inside.stdout.splitlines()[-1])) != repo_dir:
         raise FileNotFoundError(relative)
 
     def untracked() -> str:
-        listed = _git(repo_dir, "ls-files", "--others", "--exclude-standard", "--", path)
+        listed = git(repo_dir, "ls-files", "--others", "--exclude-standard", "--", path)
         if not (listed and listed.stdout.strip() and target.is_file()):
             return ""
         # --no-index exits 1 when the files differ, which they always do here.
-        added = _git(repo_dir, *_DIFF, "--no-index", "--", "/dev/null", path)
+        added = git(repo_dir, *_DIFF, "--no-index", "--", "/dev/null", path)
         return added.stdout if added else ""
 
     if stage == "untracked":
@@ -183,9 +138,9 @@ def git_diff(
         elif stage == "unstaged":
             args = []
         else:
-            has_head = (head := _git(repo_dir, "rev-parse", "--verify", "-q", "HEAD")) is not None and head.returncode == 0
+            has_head = (head := git(repo_dir, "rev-parse", "--verify", "-q", "HEAD")) is not None and head.returncode == 0
             args = ["HEAD" if has_head else "--cached"]
-        result = _git(repo_dir, *_DIFF, *args, "--", *pathspec)
+        result = git(repo_dir, *_DIFF, *args, "--", *pathspec)
         if result is None or result.returncode != 0:
             raise FileNotFoundError(relative)
         text = result.stdout

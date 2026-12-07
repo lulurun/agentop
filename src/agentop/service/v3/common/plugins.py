@@ -19,7 +19,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 
-from agentop import paths
+from agentop import files, paths
 from agentop.core import transcripts
 from agentop.jsonfile import move_aside, write_json_atomic
 from agentop.plugin import (  # noqa: F401 - DEFAULT_ROOT and the rest are imported from here too
@@ -170,7 +170,6 @@ class PluginAPI:
     @staticmethod
     def inside(root: Path, relative: str) -> Path:
         """A path in a work dir, refusing one outside it, or in a project's own records when the work dir is a project's folder."""
-        from agentop import files
         from agentop.core import Projects
 
         real_root, target = files.resolve_inside(str(root), relative)
@@ -184,7 +183,6 @@ class PluginAPI:
 
         A missing folder or file is 404, one outside it or unreadable 403.
         """
-        from agentop import files
 
         def decorate(handler):
             signature = inspect.signature(handler, eval_str=True)

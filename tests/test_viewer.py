@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from agentop import files, harnesses
+from agentop import harnesses
 from agentop.api import create_app
 from agentop.core import transcripts
 from agentop.harnesses.base import Harness
@@ -119,15 +119,6 @@ def test_a_codex_rollout_is_found_by_name_once_compressed_or_moved(
     base, found = codex.transcript_files("t1", root=tmp_path)
     assert (base, found) == (folder, [folder / "rollout-2026-t1.jsonl.zst"])
     assert codex.transcript_files("t2", root=tmp_path) == (None, [])
-
-
-def test_changes_report_where_the_directory_sits_in_the_repository(tmp_path):
-    import subprocess
-
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    (tmp_path / "app").mkdir()
-    assert files.git_changes(str(tmp_path))["prefix"] == ""
-    assert files.git_changes(str(tmp_path / "app"))["prefix"] == "app/"
 
 
 @pytest.fixture

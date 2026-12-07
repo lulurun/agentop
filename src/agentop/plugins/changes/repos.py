@@ -29,7 +29,7 @@ def find(root: str) -> tuple[Path, list[str], int, bool]:
     if not real_root.is_dir():
         raise FileNotFoundError(root)
     found: list[str] = []
-    top = files._git(real_root, "rev-parse", "--is-inside-work-tree")
+    top = files.git(real_root, "rev-parse", "--is-inside-work-tree")
     if top is not None and top.returncode == 0 and top.stdout.startswith("true"):
         found.append("")
     unreadable = 0
@@ -110,12 +110,12 @@ def status(real_root: Path, repo: str) -> dict:
     args = ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"]
     prefix = ""
     if not repo:
-        shown = files._git(folder, "rev-parse", "--show-prefix", "--show-toplevel")
+        shown = files.git(folder, "rev-parse", "--show-prefix", "--show-toplevel")
         if shown is not None and shown.returncode == 0:
             lines = shown.stdout.splitlines()
             prefix, name = (lines[0], Path(lines[1]).name) if len(lines) > 1 else ("", Path(lines[0]).name)
         args += ["--", "."]
-    result = files._git(folder, *args)
+    result = files.git(folder, *args)
     row = {"path": repo, "name": name, "branch": None, "ahead": 0, "behind": 0, "files": [], "total": 0, "truncated": False, "error": None}
     if result is None or result.returncode != 0:
         message = (result.stderr.strip().splitlines() or [""])[-1] if result is not None else ""
