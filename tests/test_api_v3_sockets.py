@@ -105,7 +105,7 @@ def test_terminal_input_output_and_resize(v3):
     session = v3.running()
     with v3.terminal(session, cols=101, rows=33) as ws:
         read_until(ws, "fake agent ready")
-        assert Session.list_panes(session, "#{window_width}")[0] == "101"
+        assert Session.first_pane(session, "#{window_width}") == "101"
         ws.send(b"hello-agent\r")
         read_until(ws, "got: hello-agent")
         ws.send(json.dumps({"type": "input", "id": "one", "data": "typed\r"}))

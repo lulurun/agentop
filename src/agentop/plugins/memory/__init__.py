@@ -126,8 +126,8 @@ def register(api):
             wanted.set()
 
     api.task(sweeper)
-    # The tool has written its last lines by the time the session exits.
-    api.on("session.exited", lambda _row: wanted.set())
+    # The tool has written its last lines by the time the session closes.
+    api.on("session.closed", lambda _row: wanted.set())
 
     def status() -> dict:
         agent = summarizer()

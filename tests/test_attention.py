@@ -172,7 +172,7 @@ def test_watches_the_first_pane_of_the_first_window(tmux_server):
     activity, _size, pane_id = panes[name]
     assert activity > time.time() - 10
     assert "agent" in attention.capture(pane_id)
-    assert "agent" not in tmux.CapturePane.screen(name)  # the active pane is the new window
+    assert "agent" in tmux.CapturePane.screen(name)
 
 
 def test_a_still_screen_that_shows_work_is_not_waiting(fake):

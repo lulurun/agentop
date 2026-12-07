@@ -293,25 +293,6 @@ def state_info(id: str) -> StateInfo:  # noqa: A002
 
 # ---------------------------------------------------------------------- the scan: agentop's tmux sessions with an agent in them
 
-_PANE_FORMAT = "#{session_name}|#{window_name}|#{pane_index}|#{pane_pid}"
-
-
-def _panes() -> list[tuple[str, str, str, int]]:
-    """(session, window, pane, pid) of each pane's first process, or nothing if tmux can't be asked."""
-    try:
-        result = tmux.run("list-panes", "-a", "-F", _PANE_FORMAT, text=True)
-    except (OSError, subprocess.SubprocessError):
-        return []
-    if result.returncode != 0:
-        return []
-    panes = []
-    for line in result.stdout.splitlines():
-        session, window, pane, pid = (line.rsplit("|", 3) + ["", "", "", ""])[:4]
-        if pid.isdigit():
-            panes.append((session, window, pane, int(pid)))
-    return panes
-
-
 def _agent_in(pid: int) -> tuple[psutil.Process, str] | None:
     """The outermost agent process under a pane's process, the pane's own included, with its tool's name."""
     try:
@@ -354,12 +335,13 @@ def _row(proc: psutil.Process, tool: str) -> dict | None:
 
 
 def _scan(managed_names: set[str]) -> list[dict]:
-    """A row for each of agentop's tmux sessions with an agent running in it: the named ones, and any `agentop_` one."""
+    """A row for each of agentop's tmux sessions with an agent running in its first pane: the named ones, and any `agentop_` one."""
     rows: dict[str, dict] = {}
-    for session, window, pane, pid in _panes():
-        if session in rows or not (session in managed_names or session.startswith("agentop_")):
+    for session, fields in (tmux.first_panes("#{pane_pid}\t#{pane_index}\t#{window_name}") or {}).items():
+        if not (session in managed_names or session.startswith("agentop_")):
             continue
-        found = _agent_in(pid)
+        pid, pane, window = fields.split("\t", 2)
+        found = _agent_in(int(pid))
         row = found and _row(*found)
         if row:
             rows[session] = {**row, "name": session, "tmux": {"session": session, "window": window, "pane": pane},
@@ -376,7 +358,9 @@ def stop_agent(tmux: str, *, pane: StopPane | None = None, agent_alive: Callable
     alive = agent_alive or (lambda: agent_running(tmux))
     sent_exit = False
     exited = True
-    if TmuxSession.has(tmux) and alive():
+    # Read first: once the agent has quit, the service's tracker may close the session before this does.
+    present = TmuxSession.has(tmux)
+    if present and alive():
         if pane is None:
             TmuxSession.send_keys(tmux, "C-c")
         else:
@@ -395,7 +379,6 @@ def stop_agent(tmux: str, *, pane: StopPane | None = None, agent_alive: Callable
                         sent_exit = True
             exited = _wait_until_exit(alive, _EXIT_TIMEOUT)
 
-    tmux_killed = False
     if TmuxSession.has(tmux):
         if pane is None:
             TmuxSession.kill(tmux)
@@ -403,24 +386,36 @@ def stop_agent(tmux: str, *, pane: StopPane | None = None, agent_alive: Callable
             with guard():
                 exited = not alive()
                 pane.kill()
-        tmux_killed = True
 
-    return StopResult(sent_exit=sent_exit, exited=exited, forced=not exited, tmux_killed=tmux_killed)
+    return StopResult(sent_exit=sent_exit, exited=exited, forced=not exited, tmux_killed=present)
+
+
+def agent_gone(record: dict) -> bool:
+    """Whether a session that started has lost the agent process its record names. One still starting, or failed, hasn't."""
+    pid, started = record.get("agent_pid"), record.get("agent_started")
+    if not record.get("managed") or record.get("status") != "running" or not pid or not started:
+        return False
+    try:
+        process = psutil.Process(pid)
+        return process.create_time() != started or process.status() == psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return True
+    except psutil.Error:
+        return False
 
 
 def agent_running(tmux: str) -> bool:
-    """True while the shell in the session's pane still has a live child: the agent."""
-    for pane_pid in TmuxSession.list_panes(tmux):
+    """True while the shell in the session's first pane still has a live child: the agent."""
+    try:
+        children = psutil.Process(int(TmuxSession.first_pane(tmux) or "")).children()
+    except (ValueError, psutil.Error):
+        return False
+    for child in children:
         try:
-            children = psutil.Process(int(pane_pid)).children()
-        except (ValueError, psutil.Error):
-            continue
-        for child in children:
-            try:
-                if child.status() != psutil.STATUS_ZOMBIE:
-                    return True
-            except psutil.Error:
-                pass
+            if child.status() != psutil.STATUS_ZOMBIE:
+                return True
+        except psutil.Error:
+            pass
     return False
 
 

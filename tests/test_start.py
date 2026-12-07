@@ -74,7 +74,7 @@ def test_hooks_are_loaded_by_the_pane_shell(tool, hook_count, monkeypatch, tmp_p
     agent.name = tool
     monkeypatch.setattr(Session, "new", lambda *_: True)
     monkeypatch.setattr(Session, "set_option", lambda *_: True)
-    monkeypatch.setattr(Session, "list_panes", lambda *_: ["1"])
+    monkeypatch.setattr(Session, "first_pane", lambda *_: "1")
     monkeypatch.setattr(launcher, "_find_agent_pid", lambda *_: os.getpid())
     invoked = []
 

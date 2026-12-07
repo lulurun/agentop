@@ -86,7 +86,7 @@ These are the tests that need a real person at a real PC: a display, a keyboard,
 | E4 | Type a half-finished prompt in a Claude session, then Stop session and confirm | The draft is not sent; the agent exits; the session disappears | Not run |
 | E5 | Same as E4 with a Codex session and an Antigravity session | Same as E4 | Not run |
 | E6 | Stop a session while the agent is busy | The agent is interrupted and exits within 10 seconds, or a message says it was forced | Not run |
-| E7 | Type `/exit` in the terminal yourself | Within a few seconds the terminal greys out under a curtain, input is blocked, and the curtain offers Close session (and Resume when possible) | Not run |
+| E7 | Type `/exit` in the terminal yourself | Within a few seconds the session closes, with any other tmux windows in it, and appears in Past sessions | Not run |
 | E8 | From E7, click Resume | A new session resumes the same conversation; the old one is closed | Not run |
 | E9 | From E7, click Close session | The tmux session is gone and the row is removed | Not run |
 | E10 | Rename a session and edit its description in the right panel | Saved, and shown in the list | Not run |

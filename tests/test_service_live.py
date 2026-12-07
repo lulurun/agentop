@@ -15,6 +15,7 @@ from websockets.sync.client import connect
 
 from agentop.api import create_app
 from agentop.core import records as registry
+from agentop.core import tmux
 from agentop.core.tmux import Session
 from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.stream import SessionStream
@@ -307,7 +308,7 @@ def test_terminal_starts_at_the_requested_size_and_resizes(service):
         read_until(ws, "fake agent ready")
 
         def size():
-            return Session.list_panes(created["id"], "#{window_width}x#{window_height}")[0]
+            return Session.first_pane(created["id"], "#{window_width}x#{window_height}")
 
         assert size().startswith("101x")
         ws.send(json.dumps({"type": "resize", "cols": 90, "rows": 30}))
@@ -354,14 +355,16 @@ def test_a_failed_session_can_be_dismissed(service):
     service.wait_gone(session_id)
 
 
-def test_agent_exit_becomes_exited_and_terminal_still_works(service):
+def test_the_tmux_session_closes_when_its_agent_quits(service):
     created = service.create()
-    Session.send_keys(created["id"], "C-d")
-    exited = service.wait_for(created["id"], "exited")
-    assert exited["attachable"] and exited["pid"] is None
     with service.terminal(created["id"]) as ws:
-        ws.send(b"echo back-in-shell\r")
-        read_until(ws, "back-in-shell")
+        read_until(ws, "fake agent ready")
+        # Another window, busy, doesn't keep it open.
+        assert tmux.run("new-window", "-d", "-t", tmux.pane_target(created["id"]), "sleep 60").returncode == 0
+        Session.send_keys(created["id"], "C-d")
+        read_until(ws, "session_ended")
+    assert not Session.has(created["id"])
+    service.wait_gone(created["id"])
 
 
 def test_killed_tmux_session_disappears_and_tells_the_terminal(service):
@@ -464,9 +467,9 @@ def test_connect_cycles_leak_nothing(service):
 
 def test_flood_with_a_slow_client_stays_responsive_and_recovers(service):
     created = service.create()
-    Session.send_keys(created["id"], "C-d")
-    service.wait_for(created["id"], "exited")
-    Session.send_keys(created["id"], "yes flood-flood-flood-flood", "Enter")
+    shell = tmux.pane_target(created["id"])
+    assert tmux.run("new-window", "-t", shell, "sh").returncode == 0
+    tmux.run("send-keys", "-t", shell, "yes flood-flood-flood-flood", "Enter")
     with service.terminal(created["id"]) as ws:
         for _ in range(3):
             ws.recv(timeout=5)
@@ -476,6 +479,6 @@ def test_flood_with_a_slow_client_stays_responsive_and_recovers(service):
         assert httpx.get(f"{service.base}/conn/health", timeout=5).status_code == 200
         assert time.monotonic() - started < 1.0
 
-        Session.send_keys(created["id"], "C-c")
-        Session.send_keys(created["id"], "clear; echo flood-is-over", "Enter")
+        tmux.run("send-keys", "-t", shell, "C-c")
+        tmux.run("send-keys", "-t", shell, "clear; echo flood-is-over", "Enter")
         read_until(ws, "flood-is-over", timeout=15)

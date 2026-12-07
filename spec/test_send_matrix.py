@@ -89,13 +89,12 @@ def test_send(source, target, case, problem, spec_workspace, agentop, tmp_path, 
 
     def own():
         for name in sessions.values():
-            for line in tmux.Session.list_panes(name):
-                try:
-                    pane = psutil.Process(int(line))
-                    for process in (pane, *pane.children(recursive=True)):
-                        owned.add((process.pid, process.create_time()))
-                except psutil.Error:
-                    pass
+            try:
+                pane = psutil.Process(int(tmux.Session.first_pane(name) or ""))
+                for process in (pane, *pane.children(recursive=True)):
+                    owned.add((process.pid, process.create_time()))
+            except (ValueError, psutil.Error):
+                pass
 
     def found(what, check):
         value = support.wait(what, check, support.timeout("response"), poll=1)

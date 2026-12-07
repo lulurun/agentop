@@ -80,9 +80,9 @@ def test_session_lifecycle(tool, problem, spec_workspace, agentop, tmp_path, mon
         return expected, path
 
     def pane():
-        panes = tmux.Session.list_panes(session["name"], "#{pane_id} #{pane_pid} #{pane_current_path}")
-        assert len(panes) == 1, panes
-        pane_id, pane_pid, path = panes[0].split(" ", 2)
+        found = tmux.Session.first_pane(session["name"], "#{pane_id} #{pane_pid} #{pane_current_path}")
+        assert found, session
+        pane_id, pane_pid, path = found.split(" ", 2)
         return pane_id, int(pane_pid), path
 
     try:

@@ -88,6 +88,20 @@ def test_a_session_stopped_from_a_process_of_its_own_still_goes(tmux_server, tmp
     assert "/exit" in (tmp_path / "self.log").read_text()
 
 
+@pytest.mark.parametrize("pinned", [False, True])
+def test_stop_ignores_other_panes_and_closes_them(tmux_server, tmp_path, pinned):
+    launch(tmp_path, "shared", POLITE)
+    for command in ("split-window", "new-window"):
+        assert tmux.run(command, "-t", tmux.pane_target("shared"), "sh -c 'sleep 60; true'").returncode == 0
+    pane = StopPane.active("shared") if pinned else None
+
+    result = stop_agent("shared", pane=pane, agent_alive=lambda: agent_running("shared"))
+
+    assert result == StopResult(sent_exit=True, exited=True, forced=False, tmux_killed=True)
+    assert (tmp_path / "shared.log").read_text().splitlines() == ["/exit"]
+    assert not Session.has("shared")
+
+
 def test_pinned_stop_quits_the_original_pane_and_refuses_a_replacement(tmux_server, tmp_path):
     launch(tmp_path, "original", POLITE)
     pane = StopPane.active("original")

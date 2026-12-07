@@ -21,7 +21,7 @@ from agentop.paths import state_dir
 from . import events
 from . import records as registry
 from .models import StateInfo
-from .session import Session
+from .session import Session, agent_gone
 from .sessions import Sessions
 from .status import feed as status_feed
 from .status.monitor import Monitor
@@ -247,7 +247,13 @@ class SessionTracker:
     def _collect(self, with_meta: bool):
         tmux_sessions = TmuxSession.list_all()
         records = registry.load()["sessions"]
-        return tmux_sessions, records, self._scan(with_meta)
+        scan = self._scan(with_meta)
+        running = {s["name"] for s in scan}
+        # A tmux session ends with its agent, whoever ended that.
+        for name in [n for n in tmux_sessions or {} if n not in running and agent_gone(records.get(n, {}))]:
+            TmuxSession.kill(name)
+            del tmux_sessions[name]
+        return tmux_sessions, records, scan
 
     # ------------------------------------------------------------------ refreshing
 

@@ -146,7 +146,7 @@ A failed session stays listed until it is dismissed, even if its tmux session ha
 |--------|---------|--------------|
 | `starting` | Create and launch in progress; `step` gives detail | Loading state |
 | `running` | Agent process alive | Terminal |
-| `exited` | Agent quit, its shell remains in tmux | Terminal, with a banner offering Resume or Close |
+| `exited` | Agent quit, its tmux session about to be closed; it lasts only when agentop has no record of the agent's process | Terminal, with a banner offering Resume or Close |
 | `failed` | Start did not succeed; `error` says why | Error message, plus the terminal if tmux exists, so the user sees `command not found` |
 | `ended` | tmux session gone | Removed from the list; appears in Past sessions |
 
@@ -274,6 +274,8 @@ So all terminal code sits behind one `TerminalView` component with a `renderer: 
 ### 5.3 tmux integration
 
 - **Exact targets everywhere.** All tmux calls go through one wrapper (`tmux.py`). Session commands use `=<id>`, pane commands `=<id>:` (`send-keys` and `set-option` reject the form without the colon). tmux prefix-matches a plain target, so `-t general` would match `general-41185` and act on another session.
+- **The agent is in the first pane.** Finding, reading, watching, typing into and stopping a session all use the first pane of its first window (`tmux.first_panes`), whichever one is active. Panes and windows after it are the user's own: ignored, and closed with the session.
+- **The agent and its tmux session end together.** When a started agent quits or crashes, by itself or by `/exit`, the service closes its tmux session on the next scan (2 s). A failed start keeps its tmux session, so its error can be read.
 - **The user's own tmux server is used**, so `tmux attach` from any terminal still works and the session appears there too. The wrapper also supports a private socket, so tests never touch live sessions.
 - **Scrolling.** With the global `mouse` off, the wheel cannot reach tmux scrollback, so agentop sets `mouse on` per session at creation, leaving the global option and other sessions unchanged. The cost is that selection is captured by tmux, so plain-text selection uses Shift+drag, and tmux copies reach the system clipboard over OSC 52 and `addon-clipboard`. Check S3 tests this path.
 - **Sizing.** With tmux's default `window-size latest`, the window follows the most recently active client: the size follows whoever is working.

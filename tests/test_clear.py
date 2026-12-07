@@ -123,7 +123,7 @@ def raw_pane(tmp_path):
         while tmux.PromptPane.active(name, lambda: True) is None or ">" not in tmux.CapturePane.screen(name):
             assert time.monotonic() < deadline
             time.sleep(0.05)
-        return name, int(tmux.Session.list_panes(name)[0]), log
+        return name, int(tmux.Session.first_pane(name)), log
 
     yield start
     for name in started:
@@ -138,6 +138,21 @@ def test_the_command_and_enter_arrive_as_separate_pastes(raw_pane):
         assert time.monotonic() < deadline
         time.sleep(0.05)
     assert log.read_bytes() == b"\x1b[200~/clear\x1b[201~\r"
+
+
+@pytest.mark.parametrize("command", ["split-window", "split-window -Z", "new-window"])
+def test_clear_and_send_reach_the_agent_when_another_pane_is_active(raw_pane, command):
+    name, pid, log = raw_pane()
+    assert tmux.run(*command.split(), "-t", tmux.pane_target(name), "cat").returncode == 0
+    RawAgent().clear_context(name, pid, lambda: True)
+    RawAgent().deliver(name, "hello")
+    expected = b"\x1b[200~/clear\x1b[201~\r\x1b[200~hello\x1b[201~\r"
+    deadline = time.monotonic() + 5
+    while not log.exists() or len(log.read_bytes()) < len(expected):
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    assert log.read_bytes() == expected
+    assert tmux.Session.first_pane(name) == str(pid)
 
 
 @pytest.mark.parametrize("case", ["busy", "another process", "exited"])

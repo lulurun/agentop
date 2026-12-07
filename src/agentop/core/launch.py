@@ -62,8 +62,7 @@ def launch(
         Session.send_keys(name, pane_cmd, "Enter")
 
         progress("waiting")
-        lines = Session.list_panes(name, "#{pane_pid}")
-        pane_pid = int(lines[0]) if lines and lines[0].isdigit() else None
+        pane_pid = int(Session.first_pane(name) or 0)
         tool_pid = None
         deadline = time.monotonic() + agent.start_timeout
         while pane_pid and time.monotonic() < deadline:

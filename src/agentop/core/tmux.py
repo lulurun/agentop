@@ -3,8 +3,8 @@
 Every tmux call goes through `run`, so the socket and target rules live in one
 place. tmux matches a bare target by prefix (`-t general` finds `general-41185`),
 so one session can silently act on another. Targets here are always exact:
-`=name` for commands that take a session, `=name:` for those that take a pane.
-Passing the wrong form fails with "can't find pane".
+`=name` for commands that take a session, `=name:` for those that take a pane
+(the active one). What agentop types into and reads is agent_pane instead.
 """
 
 from __future__ import annotations
@@ -53,6 +53,30 @@ def attach_argv(name: str, read_only: bool) -> list[str]:
 _ERRORS = (subprocess.TimeoutExpired, subprocess.SubprocessError, FileNotFoundError)
 
 
+def first_panes(fmt: str, session: str | None = None) -> dict[str, str] | None:
+    """{tmux session: `fmt` for its first pane}, of one session or all; None if tmux could not be asked.
+
+    The agent runs in a session's first pane. Any pane or window after it is a person's own.
+    """
+    where = ["-a"] if session is None else ["-s", "-t", session_target(session)]
+    try:
+        r = run("list-panes", *where, "-F", f"#{{session_name}}\t{fmt}", timeout=3, text=True)
+    except _ERRORS:
+        return None
+    if r.returncode != 0:
+        return {} if "no server" in r.stderr or "No such file" in r.stderr else None
+    first: dict[str, str] = {}
+    for line in r.stdout.splitlines():  # in window, then pane, order
+        name, _, value = line.partition("\t")
+        first.setdefault(name, value)
+    return first
+
+
+def agent_pane(session: str) -> str:
+    """The ID of the session's first pane. Without one, a target no pane matches, so the command fails."""
+    return (first_panes("#{pane_id}", session) or {}).get(session) or session_target(session)
+
+
 class PasteError(RuntimeError):
     """Text could not be pasted into a session, so nothing should be submitted."""
 
@@ -88,7 +112,7 @@ class PromptPane:
     def active(cls, session: str, live: Callable[[], bool], *, detached: bool = False) -> PromptPane | None:
         fmt = "#{pane_id} #{pid} #{pane_pid} #{pane_dead} #{bracket_paste_flag}"
         try:
-            result = run("display-message", "-p", "-t", pane_target(session), fmt, text=True)
+            result = run("display-message", "-p", "-t", agent_pane(session), fmt, text=True)
             pane, server, pid, dead, bracketed = result.stdout.split()
             if (not result.returncode and pane.startswith("%") and pane[1:].isdigit() and server.isdigit()
                     and dead == "0" and bracketed == "1"):
@@ -191,12 +215,11 @@ class StopPane:
     def active(cls, session: str) -> StopPane | None:
         fmt = "#{session_id} #{pane_id} #{pid} #{pane_pid} #{session_created} #{window_linked}"
         try:
-            result = run("list-panes", "-s", "-t", session_target(session), "-F", fmt, text=True)
-            sid, pane, server, pid, created, linked = result.stdout.split()
-            if (result.returncode == 0 and sid.startswith("$") and sid[1:].isdigit()
+            sid, pane, server, pid, created, linked = (first_panes(fmt, session) or {}).get(session, "").split()
+            if (sid.startswith("$") and sid[1:].isdigit()
                     and pane.startswith("%") and pane[1:].isdigit() and linked == "0"):
                 return cls(session, sid, pane, int(server), int(pid), int(created), os.environ.get(SOCKET_ENV))
-        except (*_ERRORS, ValueError):
+        except ValueError:
             pass
         return None
 
@@ -205,8 +228,8 @@ class StopPane:
             raise PasteError("Worker tmux socket changed")
         # Resolve and guard the target in tmux's command queue, including after the agent exits.
         fields = "#{session_name}:#{session_id}:#{pid}:#{pane_pid}:#{session_created}"
-        fields += ":#{session_windows}:#{window_panes}:#{window_linked}"
-        expected = f"{self.session}:{self.session_id}:{self.server_pid}:{self.pane_pid}:{self.created}:1:1:0"
+        fields += ":#{window_linked}"
+        expected = f"{self.session}:{self.session_id}:{self.server_pid}:{self.pane_pid}:{self.created}:0"
         result = run("if-shell", "-F", "-t", self.id, f"#{{==:{fields},{expected}}}",
                      f"{command} ; display-message -p agentop-stopped-pane", text=True)
         if result.returncode or result.stdout.strip() != "agentop-stopped-pane":
@@ -241,7 +264,7 @@ class CapturePane:
     def screen(session: str, escapes: bool = False, *, pinned: bool = False) -> str:
         """Return the text currently visible on screen (no scrollback); with escapes, its colours and attributes too."""
         try:
-            target = session if pinned else pane_target(session)
+            target = session if pinned else agent_pane(session)
             r = run("capture-pane", "-t", target, "-p", *(["-e"] if escapes else []), text=True)
             return r.stdout if r.returncode == 0 else ""
         except _ERRORS:
@@ -251,7 +274,7 @@ class CapturePane:
     def scrollback(session: str) -> str:
         """Return the full scrollback history plus the current screen."""
         try:
-            r = run("capture-pane", "-t", pane_target(session), "-p", "-S", "-", text=True)
+            r = run("capture-pane", "-t", agent_pane(session), "-p", "-S", "-", text=True)
             return r.stdout if r.returncode == 0 else ""
         except _ERRORS:
             return ""
@@ -295,13 +318,9 @@ class Session:
             return None
 
     @staticmethod
-    def list_panes(name: str, fmt: str = "#{pane_pid}") -> list[str]:
-        """Return pane field values for the given session using the given format string."""
-        try:
-            r = run("list-panes", "-t", pane_target(name), "-F", fmt, timeout=3, text=True)
-            return r.stdout.strip().splitlines() if r.returncode == 0 else []
-        except _ERRORS:
-            return []
+    def first_pane(name: str, fmt: str = "#{pane_pid}") -> str | None:
+        """A field of the agent's pane, or None without the session."""
+        return (first_panes(fmt, name) or {}).get(name)
 
     @staticmethod
     def current() -> str | None:
@@ -320,17 +339,18 @@ class Session:
     @staticmethod
     def send_keys(name: str, *keys: str) -> None:
         """Send one or more key strings to the session (each as a separate send-keys call)."""
+        pane = agent_pane(name)
         for key in keys:
             try:
-                run("send-keys", "-t", pane_target(name), key)
+                run("send-keys", "-t", pane, key)
             except _ERRORS:
                 pass
 
     @staticmethod
     def leave_mode(name: str) -> None:
-        """Take the session's pane out of copy mode (where scrolling puts it), so what is sent next reaches the program."""
+        """Take the agent's pane out of copy mode (where scrolling puts it), so what is sent next reaches the program."""
         try:
-            run("send-keys", "-t", pane_target(name), "-X", "cancel")
+            run("send-keys", "-t", agent_pane(name), "-X", "cancel")
         except _ERRORS:
             pass
 
@@ -402,7 +422,7 @@ class Session:
                 pane._run(f"paste-buffer {flags} -b {buffer} -t {pane.id}")
             else:
                 result = run("paste-buffer", "-d", *(["-p"] if bracketed else []), "-b", buffer, "-t",
-                             pane_target(name), timeout=30)
+                             agent_pane(name), timeout=30)
                 if result.returncode != 0:
                     raise PasteError(f"[{name}] tmux paste-buffer failed: {result.stderr.decode(errors='replace').strip()}")
 

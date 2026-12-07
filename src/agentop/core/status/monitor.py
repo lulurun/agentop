@@ -17,31 +17,15 @@ from agentop.core.status import hooks as signals
 QUIET_SECONDS = 4.0
 # Ticks after a resize whose changes are taken as the agent redrawing.
 SETTLE_TICKS = 1
-PANE_FORMAT = "#{window_index}\t#{pane_index}\t#{pane_id}\t#{window_activity}\t#{pane_width}x#{pane_height}\t#{session_name}"
 
 
 def list_panes() -> dict[str, tuple[int, str, str]] | None:
-    """{tmux session: (last output, epoch seconds; size; pane ID)} for each session's first pane, or None if tmux failed.
-
-    agentop starts an agent in the first pane of a session's first window, so
-    that pane is the one watched, whichever pane or window is active.
-    """
-    try:
-        r = tmux.run("list-panes", "-a", "-F", PANE_FORMAT, timeout=3, text=True)
-    except (OSError, subprocess.SubprocessError):
+    """{tmux session: (last output, epoch seconds; size; pane ID)} for each session's first pane, or None if tmux failed."""
+    panes = tmux.first_panes("#{window_activity} #{pane_width}x#{pane_height} #{pane_id}")
+    if panes is None:
         return None
-    if r.returncode != 0:
-        return {} if "no server" in r.stderr or "No such file" in r.stderr else None
-    first: dict[str, tuple[tuple[int, int], int, str, str]] = {}
-    for line in r.stdout.splitlines():
-        parts = line.split("\t", 5)
-        if len(parts) != 6 or not all(p.isdigit() for p in (parts[0], parts[1], parts[3])):
-            continue
-        window, pane, pane_id, activity, size, name = parts
-        order = (int(window), int(pane))
-        if name not in first or order < first[name][0]:
-            first[name] = (order, int(activity), size, pane_id)
-    return {name: (activity, size, pane_id) for name, (_, activity, size, pane_id) in first.items()}
+    rows = {name: value.split() for name, value in panes.items()}
+    return {name: (int(activity), size, pane_id) for name, (activity, size, pane_id) in rows.items()}
 
 
 def capture(pane_id: str) -> str:

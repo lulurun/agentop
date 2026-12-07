@@ -314,15 +314,11 @@ class CodexHarness(Harness):
     @staticmethod
     def _pane_of(pid: int) -> str | None:
         try:
-            r = tmux.run("list-panes", "-a", "-F", "#{pane_pid} #{session_name}", text=True)
             chain = {pid} | {p.pid for p in psutil.Process(pid).parents()}
-        except (*tmux._ERRORS, psutil.NoSuchProcess, psutil.AccessDenied):
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
             return None
-        for line in r.stdout.splitlines() if r.returncode == 0 else []:
-            pane_pid, _, name = line.partition(" ")
-            if pane_pid.isdigit() and int(pane_pid) in chain:
-                return name
-        return None
+        panes = tmux.first_panes("#{pane_pid}") or {}
+        return next((name for name, pane_pid in panes.items() if int(pane_pid) in chain), None)
 
     def _thread_by_id(self, thread_id: str) -> Optional[dict]:
         db_path = (self.dir / "state_5.sqlite")

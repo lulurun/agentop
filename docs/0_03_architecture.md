@@ -150,7 +150,7 @@ The Dialogue plugin's `Actor` (`plugins/dialogue/actor.py`) types a turn with th
 
 ### 4.1 Running sessions (`core/session.py`'s scan)
 
-Stateless: on every call it lists the panes of agentop's tmux sessions (the recorded ones, and any `agentop_` one) and finds the agent process under each with its Harness's `matches`. Agents agentop didn't start are not listed. Ops adds each tool's session metadata (`Harness.get_session_meta`).
+Stateless: on every call it lists the first pane of each of agentop's tmux sessions (the recorded ones, and any `agentop_` one) and finds the agent process under each with its Harness's `matches`. Agents agentop didn't start are not listed. Ops adds each tool's session metadata (`Harness.get_session_meta`).
 
 ### 4.1a Where agentop keeps its files (`paths.py`)
 
