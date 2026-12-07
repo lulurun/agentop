@@ -18,7 +18,7 @@ from tools.processes import reap
 from tools.sandbox import Sandbox
 
 BANNERS = {"claude": "Claude Code v", "codex": ">_ OpenAI Codex", "antigravity": "Antigravity CLI"}
-TIMEOUTS = {"startup": 60.0, "response": 120.0, "control": 30.0}
+TIMEOUTS = {"startup": 60.0, "response": 120.0, "role": 300.0, "control": 30.0}
 # How long a screen must stay the same to count as settled.
 STILL = 3.0
 
@@ -41,9 +41,9 @@ def wait(what: str, check, limit: str = "control"):
     return found
 
 
-def model_for(harness: Harness) -> str | None:
-    """AGENTOP_SPEC_MODEL_<TOOL>, else the first light model the tool lists, else its own default."""
-    listed = (m.id for m in catalogue.models_for(harness.name) if m.tier == "light")
+def model_for(harness: Harness, tier: str = "light") -> str | None:
+    """AGENTOP_SPEC_MODEL_<TOOL>, else the first model of the tier the tool lists, else its own default."""
+    listed = (m.id for m in catalogue.models_for(harness.name) if m.tier == tier)
     return os.environ.get(f"AGENTOP_SPEC_MODEL_{harness.name.upper()}") or next(listed, None)
 
 
@@ -106,9 +106,9 @@ class Bench:
     def step(self, text: str) -> None:
         print(f"    {text}", flush=True)
 
-    def start(self, harness: Harness, name: str = "session1") -> Session:
+    def start(self, harness: Harness, name: str = "session1", tier: str = "light") -> Session:
         """Start a session with the core, and return it once its screen shows the CLI waiting for a prompt."""
-        session = Sessions.start(harness.name, str(self.cwd(harness)), display_name=name, model=model_for(harness))
+        session = Sessions.start(harness.name, str(self.cwd(harness)), display_name=name, model=model_for(harness, tier))
         self.sessions.append(session)
         wait(f"{harness.name}'s start screen", lambda: BANNERS[harness.name] in tmux.screen(session.id), "startup")
         self.settle(session, "startup")
@@ -138,9 +138,12 @@ class Bench:
         seen = self.text(session, history)
         return all(text in seen for text in texts)
 
+    def transcripts(self, harness: Harness) -> list[Path]:
+        """The conversations this CLI saved in this case."""
+        return list(self.isolation.folder(harness.name).rglob("*.jsonl"))
+
     def in_transcripts(self, harness: Harness, text: str) -> bool:
-        """Whether the conversations this CLI saved in this case hold the text."""
-        return any(text in path.read_text(errors="replace") for path in self.isolation.folder(harness.name).rglob("*.jsonl"))
+        return any(text in path.read_text(errors="replace") for path in self.transcripts(harness))
 
     def put_agentop_on_path(self) -> None:
         """Give the agents an `agentop` command, for the skill, pinned to this run's agentop folder and tmux server."""

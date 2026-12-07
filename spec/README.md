@@ -20,15 +20,15 @@ python spec/cli.py lifecycle signal-hook             # some cases, on every harn
 python spec/cli.py lifecycle:codex handoff-reply:codex:claude   # single combinations
 ```
 
-It exits 0 when nothing failed and at least one case passed. A full run with three harnesses takes about 5 minutes.
+It exits 0 when nothing failed and at least one case passed. A full run with three harnesses takes about 10 minutes.
 
-It needs tmux and at least one agent CLI, signed in; for Antigravity, run `agy` once first to finish its setup. The cases use **real model turns on your subscriptions**, on each CLI's first light model.
+It needs tmux and at least one agent CLI, signed in; for Antigravity, run `agy` once first to finish its setup. The cases use **real model turns on your subscriptions**, on each CLI's first light model, or its first standard one for `clear-instructions` and `paxton-clear`.
 
 | Setting | Meaning |
 |---------|---------|
 | `--work-dir PATH` | Where each run's folder goes (default `~/.agentop/.spec`) |
 | `AGENTOP_SPEC_MODEL_<TOOL>` | Another model, such as `AGENTOP_SPEC_MODEL_CODEX` |
-| `AGENTOP_SPEC_STARTUP_TIMEOUT`, `_RESPONSE_TIMEOUT`, `_CONTROL_TIMEOUT` | Seconds to wait for a start (60), an agent's answer (120), and anything else (30) |
+| `AGENTOP_SPEC_STARTUP_TIMEOUT`, `_RESPONSE_TIMEOUT`, `_ROLE_TIMEOUT`, `_CONTROL_TIMEOUT` | Seconds to wait for a start (60), an agent's answer (120), a Relay role's turn (300), and anything else (30) |
 
 ## After a failure
 

@@ -21,10 +21,10 @@ INSTALLED = [SimpleNamespace(name=name) for name in ("claude", "codex", "antigra
 
 def test_cases_run_on_every_combination():
     names = [c[0] for c in cli.combinations(INSTALLED, [])]
-    assert len(names) == len(set(names)) == 3 + 3 + 6 + 6
+    assert len(names) == len(set(names)) == 3 + 3 + 3 + 3 + 6 + 6
     assert [c[0] for c in cli.combinations(INSTALLED, ["handoff-reply:codex:claude", "lifecycle"])] == [
         "lifecycle:claude", "lifecycle:codex", "lifecycle:antigravity", "handoff-reply:codex:claude"]
-    assert [c[0] for c in cli.combinations(INSTALLED[:1], [])] == ["lifecycle:claude", "signal-hook:claude"]
+    assert [c[0] for c in cli.combinations(INSTALLED[:1], [])] == ["lifecycle:claude", "signal-hook:claude", "clear-instructions:claude", "paxton-clear:claude"]
 
 
 def test_the_least_sign_in_is_copied_and_removed(tmp_path, monkeypatch):
