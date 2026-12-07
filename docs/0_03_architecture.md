@@ -138,7 +138,7 @@ The interface, with the default for each thing that differs:
 
 ### 2.4 Lifecycle signals (`core/status/hooks.py`)
 
-At launch, Claude receives `--settings` hooks and Codex receives session-level hook flags. The hook writes only event name, tool name, kind and time to a session-specific file, never a decision or prompt content. Codex is launched with its hook-trust bypass, so the owner should only run agentop in environments where the hook sources are trusted. The reader maps events to idle, working, input and done; a screen check covers some interruptions and approvals. With no events it falls back to the previous screen detector. The hook settings and event sequences should be checked with the [behavior specs](../spec/README.md) after a CLI update.
+At launch, Claude receives `--settings` hooks and Codex receives session-level hook flags. The hook writes only event name, tool name, kind and time to a session-specific file, never a decision or prompt content. Codex is launched with its hook-trust bypass, so the owner should only run agentop in environments where the hook sources are trusted. The reader maps events to idle, working, input and done; a screen check covers some interruptions and approvals. With no events it falls back to the previous screen detector.
 
 ## 3 The core's interface
 

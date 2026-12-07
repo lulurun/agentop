@@ -7,7 +7,7 @@ import pytest
 from agentop import ops
 from agentop.core import session as core_session
 from agentop.core import StopResult, tmux
-from agentop.core.session import agent_running, stop_agent
+from agentop.core.session import agent_running, quit_agent, stop_agent
 from agentop.core.tmux import PasteError, Session, StopPane
 
 # Ignores Ctrl-C like a real agent CLI, logs each line it reads, and quits on /exit.
@@ -47,6 +47,13 @@ def test_a_draft_is_cleared_before_exit(tmux_server, tmp_path):
     assert result == StopResult(sent_exit=True, exited=True, forced=False, tmux_killed=True)
     assert (tmp_path / "polite.log").read_text().splitlines() == ["/exit"]
     assert not Session.has("polite")
+
+
+def test_quit_ends_the_agent_and_keeps_its_tmux_session(tmux_server, tmp_path):
+    launch(tmp_path, "polite", POLITE)
+
+    assert quit_agent("polite") == StopResult(sent_exit=True, exited=True, forced=False, tmux_killed=False)
+    assert not agent_running("polite") and Session.has("polite")
 
 
 def test_an_agent_that_wont_exit_is_forced(tmux_server, tmp_path, monkeypatch):

@@ -310,3 +310,24 @@ def test_agy_answers_through_its_print_flag_and_its_conversation_goes(tmp_path):
     assert agy.ask_answer(out) == '{"ok": true}' and not brain.exists()
     assert agy.matches("agy", "agy --model m --output-format json -p=hi") is False
     assert agy.matches("agy", "agy --dangerously-skip-permissions") is True
+
+
+def listed_with(monkeypatch, home=None):
+    asked = []
+
+    def run(args, stdin):
+        asked.append(args)
+        return "gemini-x\tGemini X\n"
+
+    if home:
+        monkeypatch.setenv("AGENTOP_GEMINI_DIR", str(home))
+    else:
+        monkeypatch.delenv("AGENTOP_GEMINI_DIR", raising=False)
+    harnesses.get_agent("antigravity").list_models(run)
+    return asked
+
+
+def test_antigravity_lists_models_from_the_moved_folder(monkeypatch, tmp_path):
+    home = tmp_path / "with space"
+    assert listed_with(monkeypatch, home) == [[f"--gemini_dir={home}", "models"]]
+    assert listed_with(monkeypatch) == [["models"]]

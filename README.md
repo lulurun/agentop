@@ -165,6 +165,10 @@ For a service reachable from the internet, such as one behind an HTTPS proxy:
 - [Manual tests](docs/8_manual-tests.md): checks that need a real PC
 - [Backlog](docs/9_backlog.md): everything not done yet, by priority
 
+## Specs
+
+[spec/](spec/README.md) is a separate application that uses agentop as a library. agentop drives ordinary agent CLIs through tmux with many tricks, some not officially supported; the specs check that they still work with the CLI and tmux versions installed on this host.
+
 ## License
 
 MIT

@@ -206,3 +206,20 @@ def test_clear_is_a_core_command_using_the_isolated_data_dir(tmp_path):
     result = run_cli(tmp_path, "clear", "nobody", "--project", "default")
     assert result.returncode == 1
     assert "I don't see an active session called 'nobody' in default" in result.stderr
+
+
+def test_antigravity_background_task_is_busy():
+    agent = harnesses.get_agent("antigravity")
+    assert agent.busy("● running\n? for shortcuts   low · 1 task(s) · /tasks\n\n")
+    assert agent.busy("Generating...\nesc to cancel   low")
+    assert not agent.busy("I started 1 task(s) · earlier\n>\n? for shortcuts   low")
+
+
+def test_claude_uncoloured_placeholder_is_an_empty_input_line():
+    agent = harnesses.get_agent("claude")
+    below = "\n────────\n  ⏵⏵ bypass permissions on (shift+tab to cycle)"
+    assert agent.input_problem('❯\xa0\x1b[7mT\x1b[0mry "create a util logging.py that…"' + below) is None
+    assert agent.input_problem('❯\xa0Try "refactor <filepath>"' + below) is None
+    assert agent.input_problem('❯\xa0Try "this" please\x1b[7m \x1b[0m' + below) is not None
+    # In colour the placeholder is dim, so the same words unstyled were typed.
+    assert agent.input_problem('\x1b[38;5;244m────\x1b[39m\n❯\xa0Try "this"' + below) is not None

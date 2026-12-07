@@ -198,6 +198,10 @@ class Session:
         """Ask the agent to quit, then end its tmux session. `pane`, `agent_alive` and `guard` pin it to one pane and process."""
         return stop_agent(self.tmux, pane=pane, agent_alive=agent_alive, guard=guard)
 
+    def quit(self) -> StopResult:
+        """Ask the agent to quit and leave its tmux session at the shell. A running service then ends that too."""
+        return quit_agent(self.tmux)
+
     # ------------------------------------------------------------------ hooks, for this session
 
     def on_stop(self, fn: Callable[[Event], None]) -> Callable[[], None]:
@@ -352,15 +356,13 @@ def _scan(managed_names: set[str]) -> list[dict]:
 # ---------------------------------------------------------------------- stop, and the agent's process
 
 
-def stop_agent(tmux: str, *, pane: StopPane | None = None, agent_alive: Callable[[], bool] | None = None,
+def quit_agent(tmux: str, *, pane: StopPane | None = None, agent_alive: Callable[[], bool] | None = None,
                guard=nullcontext) -> StopResult:
-    """Ctrl-C, then /exit if the agent is still there, then kill the tmux session."""
+    """Ctrl-C, then /exit if the agent is still there. Its tmux session is left as it is."""
     alive = agent_alive or (lambda: agent_running(tmux))
     sent_exit = False
     exited = True
-    # Read first: once the agent has quit, the service's tracker may close the session before this does.
-    present = TmuxSession.has(tmux)
-    if present and alive():
+    if TmuxSession.has(tmux) and alive():
         if pane is None:
             TmuxSession.send_keys(tmux, "C-c")
         else:
@@ -378,6 +380,17 @@ def stop_agent(tmux: str, *, pane: StopPane | None = None, agent_alive: Callable
                         pane.exit()
                         sent_exit = True
             exited = _wait_until_exit(alive, _EXIT_TIMEOUT)
+    return StopResult(sent_exit=sent_exit, exited=exited, forced=False, tmux_killed=False)
+
+
+def stop_agent(tmux: str, *, pane: StopPane | None = None, agent_alive: Callable[[], bool] | None = None,
+               guard=nullcontext) -> StopResult:
+    """quit_agent, then kill the tmux session."""
+    alive = agent_alive or (lambda: agent_running(tmux))
+    # Read first: once the agent has quit, the service's tracker may close the session before this does.
+    present = TmuxSession.has(tmux)
+    quitted = quit_agent(tmux, pane=pane, agent_alive=alive, guard=guard)
+    exited = quitted.exited
 
     if TmuxSession.has(tmux):
         if pane is None:
@@ -387,7 +400,7 @@ def stop_agent(tmux: str, *, pane: StopPane | None = None, agent_alive: Callable
                 exited = not alive()
                 pane.kill()
 
-    return StopResult(sent_exit=sent_exit, exited=exited, forced=not exited, tmux_killed=present)
+    return StopResult(sent_exit=quitted.sent_exit, exited=exited, forced=not exited, tmux_killed=present)
 
 
 def agent_gone(record: dict) -> bool:

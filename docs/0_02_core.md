@@ -81,8 +81,7 @@ Helpers beside ops that aren't about running agents (`files.py`) stay where they
 2. Nothing outside `core/` imports `agentop.core.*` submodules or runs `tmux`: only names exported by `agentop.core`. `harnesses/` may also use `core.harness`, `core.tmux`, `core.conversation` and `core.transcripts`, since it implements the Harness. `tests/test_boundaries.py` walks the imports and fails on anything else; the files that still reach in are listed there, and the list only shrinks.
 3. The core knows a tool only through its registered `Harness`. `agentop.harnesses` registers the shipped ones when it is imported.
 4. The core stores a session's `readonly` and `counted` flags but acts on them only in `Sessions.send_to` (nothing is sent to a read-only one): the rest of the policy is ops'.
-5. The `spec/` suite (lifecycle, send matrix, busy and idle) is the core's acceptance test. It exercises exactly start, send, read, clear, state and stop through the CLI; each step of the migration keeps it green.
-6. Inside the core, imports go one way, each at the top of its file: `models.py` (plain data) is imported by everything and imports nothing of the core; `tmux`, `records`, `project_records`, `status/`, `harness` and the other parts sit above it; then `session.py`, `past_session.py`, `project.py`; then `sessions.py` and `projects.py`.
+5. Inside the core, imports go one way, each at the top of its file: `models.py` (plain data) is imported by everything and imports nothing of the core; `tmux`, `records`, `project_records`, `status/`, `harness` and the other parts sit above it; then `session.py`, `past_session.py`, `project.py`; then `sessions.py` and `projects.py`.
 
 ### 2.2 What stays outside
 
@@ -163,7 +162,8 @@ class Session:
 
     def wait(self, state=SessionState.IDLE, *, after=None, timeout=None, stop=None) -> StateInfo | None  # None once stop() is true
     def clear(self) -> ClearResult
-    def stop(self, **kw) -> StopResult
+    def quit(self) -> StopResult                                       # the agent only; its tmux session stays at the shell
+    def stop(self, **kw) -> StopResult                                 # quit, then kill the tmux session
 
     # hooks, for this session only
     def on_stop(fn); def on_clear(fn); def on_send(fn); def on_change(fn)
@@ -375,7 +375,7 @@ A collection of convenient operations. Each is a short series of `agentop.core` 
 | `stop_detached`, `_stop_now` | `stop` (`Sessions.stop(detached=True)`) |
 | `find_session`, `_bare` | `find_session` |
 | `send(...)` | `send` |
-| `clear(...)` (`spec` branch) | `clear` |
+| `clear(...)` | `clear` |
 | `get_saved_sessions`, `delete_saved_session` | `history`, `delete_history` |
 | `SessionStore.close_idle`, `make_room`, `ops.idle_to_close` | `close_idle`, `make_room` |
 
@@ -550,7 +550,7 @@ async def list_changes(root: Path): ...
 | `agentop serve` | everything; it runs the monitor | the monitor, in-process; publishes them on the core's socket |
 | `agentop` CLI | start, stop, send, clear, list, history, read | the socket when the service runs; else its own monitor, only while `wait` runs |
 | Dialogue runner (`python -m ...dialogue.runner`) | send, wait, read, stop | the socket; its own monitor for its sessions when the service is down, so a dialogue survives a restart as today |
-| Tests, `spec/` | the public API | a monitor started by the test, on the private tmux socket |
+| Tests | the public API | a monitor started by the test, on the private tmux socket |
 
 ## 9 Decisions
 
@@ -563,7 +563,7 @@ async def list_changes(root: Path): ...
 | `agentop send` | Calls `ops.send` in its own process, never through the service. The input bar calls the service's `/send`, which calls the same `ops.send` |
 | Work dir | A session's, chosen by whoever starts it. Files and Changes take a folder; the service gives them the session's work dir |
 
-## 10 Migration, in steps that each keep `spec/` and `tests/` green
+## 10 Migration, in steps that each keep `tests/` green
 
 1. Create `agentop/core/` with the public API as a facade over today's modules; add the import-rule test, with today's violators allow-listed.
 2. Move `tmux.py`, `launcher.py`, `agent_instance.py`, `actor.py`, `signals.py`, `signal_hook.py` in; split `Driver` out of `AgentCli`.
@@ -604,5 +604,4 @@ Left to do:
 - Port the files in `STILL_REACHING_IN` (`tests/test_boundaries.py`) onto `agentop.core`: the CLI, the service's terminal, the Input bar and Relay (boundary, workers, recovery, wake). Relay's pinned-pane typing and stopping is the largest; it should become the guarded `Agent.send_message` and `Agent.stop` of 3.2.
 - The rest of section 6: `ops.resume` on `PastSession.resume`, `ops.stop` on `Sessions.stop`, `max_active_sessions` applied to `/api/v3` starts.
 - Session rows and the API still call a session's folder `cwd`; renaming it `work_dir` reaches the UI and the API schema.
-- Run `spec/` against real Claude Code and Codex: `tests/` runs a fake agent.
 
