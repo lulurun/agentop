@@ -36,7 +36,7 @@ The app's **New session** page preselects them. A start that names no model does
 
 ## 4 Relay's recommend
 
-`agentop relay task recommend --tier T` uses the chooser (`plugins/relay/chooser.py`), on the listed models: for the tier, the candidates are that tier's first listed model on each installed tool, ranked by quota (the highest `used_percent` of the tool's windows, `harnesses.quotas()`; at 90% or more last; otherwise lower use first when two tools differ by 20 points or more), ties going codex, claude, antigravity. An unknown quota counts as 50%.
+`agentop relay fox execute ACTION --tier T` uses the chooser (`plugins/relay/chooser.py`), on the listed models: for the tier, the candidates are that tier's first listed model on each installed tool, ranked by quota (the highest `used_percent` of the tool's windows, `harnesses.quotas()`; at 90% or more last; otherwise lower use first when two tools differ by 20 points or more), ties going codex, claude, antigravity. An unknown quota counts as 50%.
 
 ## 5 Tidying
 

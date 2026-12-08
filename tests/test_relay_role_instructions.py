@@ -206,7 +206,7 @@ def test_bundle_and_manifest_are_portable_with_editable_guide(local):
         text = (copied / filename).read_text()
         assert str(folder) not in text and str(copied) not in text
         if filename != 'CLAUDE.md':
-            assert 'PROJECT_GUIDE.md' in text and ('Do not edit' in text or 'must not edit' in text)
+            assert 'PROJECT_GUIDE.md' in text and ('Do not edit' in text or 'must not edit' in text or 'Never edit' in text)
     manifest = json.loads((copied / '.project' / instructions.MANIFEST).read_text())
     assert set(manifest) == {'schema_version', 'template_sha256'}
 
@@ -300,78 +300,18 @@ def test_fresh_context_has_full_conditional_skills_without_initial_prompt(local)
             start = f'<relay-skill when-current-role="{role}">\n'
             section = text.split(start)[1].split('</relay-skill>')[0]
             assert section.strip() == (p.folder / instructions.FILES[role]).read_text().strip()
-            assert 'Run `agentop relay status --json`' in section
+            assert '`agentop relay status --json`' in section
         assert relay_command(local, 'status')['current_role'] == role
     assert not local.restores
 
 
-def test_reopen_live_paxton_delivers_recovery_once_without_touching_fox_clear(local):
+def test_reopen_drops_pending_messages_and_keeps_plan_idle(local):
     session = close_kept_session(local)
-    local.here.transcript = True
     data = relay.state('pilot')
-    uncertain = {'event_id': 'old-clear', 'kind': 'clear', 'target': 'fox',
-                 'attempted_session': 'old-fox', 'delivery_state': 'unknown'}
-    data['deliveries']['old-clear'] = uncertain.copy()
+    data['messages']['old'] = {'state':'queued', 'target':'fox', 'text':'Old work'}
     relay.save('pilot', data)
-    launches = len(local.launches)
-    folder = Path(str(Projects.get('pilot').dir))
-    before = {name: ((folder / name).read_bytes(), (folder / name).stat().st_mtime_ns)
-              for name in instructions.bundle()}
     reopened = relay.reopen_project('pilot')
-    assert {name: ((folder / name).read_bytes(), (folder / name).stat().st_mtime_ns)
-            for name in instructions.bundle()} == before
-    assert reopened['paxton_session'] == session and len(local.launches) == launches
+    assert reopened['paxton_session'] == session
     data = relay.state('pilot')
-    assert data['run_state'] == 'idle' and data['deliveries']['old-clear'] == uncertain
-    item, = [d for d in data['deliveries'].values() if d['kind'] == 'role-recovery']
-    assert item['delivery_state'] == 'confirmed' and item['recovery_session'] == session
-    assert instructions.body('paxton') in local.wakes[-1][1]
-    assert 'run is idle' in local.wakes[-1][1]
-    count = len(local.messages[session])
-    recovery = import_module('agentop.plugins.relay.recovery')
-    recovery.reconcile('pilot', data)
-    assert len(local.messages[session]) == count
-    assert not local.clears and not local.restores
-
-
-def test_reopen_recovery_waits_for_owner_draft_and_does_not_retry_uncertain_submission(local):
-    session = close_kept_session(local)
-    local.drafts[session] = 'Owner draft'
-    before = list(local.messages[session])
-    relay.reopen_project('pilot')
-    recovery = import_module('agentop.plugins.relay.recovery')
-    data = relay.state('pilot')
-    item, = [d for d in data['deliveries'].values() if d['kind'] == 'role-recovery']
-    assert item['delivery_state'] == 'queued'
-    assert local.messages[session] == before and local.drafts[session] == 'Owner draft'
-    local.drafts.pop(session)
-    local.here.drop_wake = True
-    recovery.reconcile('pilot', data)
-    assert item['delivery_state'] == 'unknown'
-    attempts = len(local.wakes)
-    recovery.reconcile('pilot', data)
-    assert len(local.wakes) == attempts
-    assert local.messages[session] == before
-
-
-def test_reopen_stopped_paxton_uses_only_startup_orientation(local):
-    session = close_kept_session(local)
-    del local.live[session]
-    reopened = relay.reopen_project('pilot')
-    new = reopened['paxton_session']
-    assert new != session and local.launches[-1].resumed
-    assert instructions.body('paxton') in local.prompts[new]
-    assert len(local.messages[new]) == 1 and not local.wakes
-    assert not any(d['kind'] == 'role-recovery' for d in relay.state('pilot')['deliveries'].values())
-
-
-def test_reopen_recovery_never_retargets_a_replacement_role(local):
-    session = close_kept_session(local)
-    local.drafts[session] = 'Owner draft'
-    relay.reopen_project('pilot')
-    data = relay.state('pilot')
-    item, = [d for d in data['deliveries'].values() if d['kind'] == 'role-recovery']
-    data['roles']['paxton']['session'] = 'replacement'
-    recovery = import_module('agentop.plugins.relay.recovery')
-    recovery.reconcile('pilot', data)
-    assert item['delivery_state'] == 'superseded' and not local.wakes
+    assert data['run_state'] == 'idle' and data['messages']['old']['state'] == 'dropped'
+    assert not local.clears

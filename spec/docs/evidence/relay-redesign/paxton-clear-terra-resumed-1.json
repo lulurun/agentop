@@ -1,0 +1,20 @@
+{
+  "schema_version": 2,
+  "roles": {
+    "paxton": {
+      "session": "Paxton-wx9rvj",
+      "ready": true,
+      "resume_from": null,
+      "oriented": true
+    }
+  },
+  "plans": {},
+  "current_plan": null,
+  "queued_plan": null,
+  "run_state": "idle",
+  "workers": {},
+  "questions": {},
+  "messages": {},
+  "events": [],
+  "fox_usage": {}
+}

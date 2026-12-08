@@ -16,21 +16,30 @@ from agentop import harnesses
 from agentop.harnesses import catalogue
 from agentop.harnesses.base import Harness
 from agentop.paths import HOME_ENV, data_dir
-from cases import clear_instructions, handoff_clear, handoff_matrix, lifecycle, paxton_clear, signal_hook
+from cases import clear_instructions, handoff_clear, handoff_matrix, lifecycle, paxton_clear, signal_hook, relay
 from tools import tmux
 from tools.bench import Bench, Skip
 from tools.isolation import redact
 from tools.sandbox import Sandbox
 
-# Each case's function, and how many different harnesses it takes.
-CASES: dict[str, tuple[Callable, int]] = {
-    "lifecycle": (lifecycle.run, 1),
-    "signal-hook": (signal_hook.run, 1),
-    "clear-instructions": (clear_instructions.run, 1),
-    "paxton-clear": (paxton_clear.run, 1),
-    "handoff-one-way": (handoff_matrix.one_way, 2),
-    "handoff-reply": (handoff_matrix.reply, 2),
-    "handoff-clear": (handoff_clear.run, 2),
+# Relay's roles run on these, so the cases for what Relay rests on do too.
+RELAY = ("claude", "codex")
+ANY = tuple(h.name for h in harnesses.AGENTS)
+# Each case's function, how many different harnesses it takes, and which ones.
+CASES: dict[str, tuple[Callable, int, tuple[str, ...]]] = {
+    "lifecycle": (lifecycle.run, 1, ANY),
+    "signal-hook": (signal_hook.run, 1, ANY),
+    "clear-instructions": (clear_instructions.run, 1, RELAY),
+    "relay-loop": (relay.loop, 1, RELAY),
+    "relay-parallel": (relay.parallel, 1, RELAY),
+    "relay-push-back": (relay.push_back, 1, RELAY),
+    "relay-confirm-owner": (relay.confirm_owner, 1, RELAY),
+    "relay-confirm-timeout": (relay.confirm_timeout, 1, RELAY),
+    "relay-switch": (relay.switch, 1, RELAY),
+    "paxton-clear": (paxton_clear.run, 1, RELAY),
+    "handoff-one-way": (handoff_matrix.one_way, 2, RELAY),
+    "handoff-reply": (handoff_matrix.reply, 2, RELAY),
+    "handoff-clear": (handoff_clear.run, 2, RELAY),
 }
 
 KEPT_RUNS = 5
@@ -50,7 +59,8 @@ def new_run(work_dir: Path) -> Path:
 def combinations(installed: list[Harness], only: list[str]) -> list[tuple[str, Callable, tuple[Harness, ...]]]:
     """(name, function, harnesses) for each case over the installed harnesses; `only` keeps a case, or a case:harness[:harness]."""
     found = [(":".join([case, *(h.name for h in chosen)]), function, chosen)
-             for case, (function, count) in CASES.items() for chosen in permutations(installed, count)]
+             for case, (function, count, names) in CASES.items()
+             for chosen in permutations([h for h in installed if h.name in names], count)]
     return [c for c in found if not only or any(c[0] == name or c[0].startswith(f"{name}:") for name in only)]
 
 

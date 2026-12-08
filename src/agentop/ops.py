@@ -6,9 +6,11 @@ import json
 import logging
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
+import uuid
 from contextlib import nullcontext
 from dataclasses import asdict
 from pathlib import Path
@@ -34,6 +36,8 @@ from agentop.core.tmux import PasteError, StopPane
 from agentop.core.tmux import Session as TmuxSession
 from agentop.harnesses import catalogue, get_agent
 from agentop.harnesses.base import Harness
+from agentop.jsonfile import write_json_atomic
+from agentop.paths import HOME_ENV, logs_dir, state_dir
 
 # Goes into a tmux session name, where "." and ":" separate target parts.
 LOG = logging.getLogger(__name__)
@@ -510,6 +514,85 @@ def clear_session(target: str, project: str | None = None) -> dict:
     cleared = session.clear()
     return {"id": session.id, "old_conversation_id": cleared.old_conversation_id,
             "new_conversation_id": cleared.new_conversation_id}
+
+
+def clear_after_turn(target: str, project: str | None = None, *, then: str | None = None,
+                     guard_file: str | None = None, guard_role: str | None = None) -> dict:
+    """Clear a session once its running turn ends, then send it `then`. Returns at once, so a session can do it to itself. Raises OpsError."""
+    if then is not None and not then.strip():
+        raise OpsError("The prompt is empty")
+    session = _core_agent(find_session(target, project=project), "cleared")
+    job = {"id": uuid.uuid4().hex, "since": time.time(), "then": then, "guard_file": guard_file, "guard_role": guard_role}
+    # One per session: a later call replaces the job, and the earlier helper then stops.
+    write_json_atomic(_after_turn_job(session.id), job)
+    kept = (HOME_ENV, tmux.SOCKET_ENV, "TMUX", "TMUX_TMPDIR", "PATH")
+    env = [f"{name}={os.environ[name]}" for name in kept if name in os.environ]
+    path = os.pathsep.join(filter(None, [str(Path(__file__).resolve().parent.parent), os.environ.get("PYTHONPATH")]))
+    helper = shlex.join(["env", *env, f"PYTHONPATH={path}", sys.executable, "-P", "-c",
+                         "import sys; from agentop.ops import _clear_after_turn_now; _clear_after_turn_now(*sys.argv[1:])",
+                         session.id, job["id"]])
+    logs_dir().mkdir(parents=True, exist_ok=True)
+    log = shlex.quote(str(logs_dir() / "after-turn.log"))
+    # A child of the tmux server: the agent's CLI may end what its own commands leave running. Output would open a view in a pane.
+    started = tmux.run("run-shell", "-b", f"{helper} >/dev/null 2>>{log} || true".replace("#", "##"), text=True)
+    if started.returncode:
+        raise OpsError(f"tmux didn't start the helper: {started.stderr.strip()}")
+    return {"id": session.id, "then": then, "job_id": job["id"]}
+
+
+def run_module_detached(module: str, arguments: list[str], log_name: str) -> None:
+    kept = (HOME_ENV, tmux.SOCKET_ENV, "TMUX_TMPDIR", "PATH", "PYTHONPATH")
+    env = [f"{key}={os.environ[key]}" for key in kept if key in os.environ]
+    command = shlex.join(["env", *env, sys.executable, "-B", "-c", f"import importlib; importlib.import_module({module!r}).main()", *arguments])
+    logs_dir().mkdir(parents=True, exist_ok=True)
+    log = shlex.quote(str(logs_dir() / log_name))
+    result = tmux.run("run-shell", "-b", f"{command} >/dev/null 2>>{log} || true".replace("#", "##"), text=True)
+    if result.returncode:
+        raise OpsError(f"Could not start helper: {result.stderr}")
+
+
+def _after_turn_job(session_id: str) -> Path:
+    return state_dir() / "after_turn" / f"{session_id}.json"
+
+
+def after_turn_result_path(session_id: str) -> Path:
+    return state_dir() / "after_turn_results" / f"{session_id}.json"
+
+
+def _clear_after_turn_now(session_id: str, job_id: str) -> None:
+    path = _after_turn_job(session_id)
+
+    def current() -> dict | None:
+        try:
+            job = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return None
+        return job if job["id"] == job_id else None
+
+    job = current()
+    if job is None:
+        return
+    cleared = False
+    try:
+        def wanted():
+            if current() is None:
+                return False
+            if not job.get("guard_file"):
+                return True
+            try:
+                data = json.loads(Path(job["guard_file"]).read_text())
+            except (OSError, ValueError):
+                return False
+            return not any(w["status"] == "open" and (not job.get("guard_role") or w.get("coordinator") == job["guard_role"])
+                           for w in data.get("workers", {}).values())
+
+        cleared = Sessions.get(session_id).clear_after_turn(job["then"], since=job["since"], wanted=wanted)
+    except OpsError as exc:
+        print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {session_id}: {exc}", file=sys.stderr)
+    finally:
+        if current():
+            write_json_atomic(after_turn_result_path(session_id), {'id': job_id, 'cleared': cleared})
+            path.unlink(missing_ok=True)
 
 
 def stop_session(target: str, project: str | None = None) -> dict:

@@ -37,10 +37,10 @@ the registered session. Resolve these relative files from the project root
 (`folder` in status), including when your current directory is elsewhere:
 
 - `paxton`: read `PAXTON_SKILL.md` completely and continue as Paxton. Recover the
-  direction, draft, approved plan, run state and inbox. Route approved execution
+  direction, current plan, run state and questions. Route approved execution
   to Fox through Relay instead of doing the implementation yourself.
 - `fox`: read `FOX_SKILL.md` completely and continue as Fox. Recover the approved
-  plan, tasks and current recovery checkpoint before dispatching or deciding reports.
+  plan, Workers, reports and questions before dispatching or deciding reports.
   Review reports and pursue eligible approved actions from durable Relay records.
   Clearing context is a token-saving optimization for Fox and
   requires no acknowledgement from another role.

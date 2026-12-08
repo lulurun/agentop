@@ -82,6 +82,7 @@ class Isolation:
             self.secrets.append(_private_json(self.codex / "auth.json", auth))
         (self.codex / "config.toml").write_text(
             'approval_policy = "never"\nsandbox_mode = "danger-full-access"\ncheck_for_update_on_startup = false\n'
+            '[notice]\nhide_rate_limit_model_nudge = true\n'
         )
 
     def _prepare_antigravity(self) -> None:
@@ -98,14 +99,6 @@ class Isolation:
             raise AssertionError("Finish Antigravity's first-run setup (run agy once) before running the specs") from None
         _private_json(ours / "cache" / "onboarding.json", onboarding)
         _private_json(ours / "settings.json", {"trustedWorkspaces": [str(self.cwd / "antigravity")]})
-
-    def trust(self, folder: Path) -> None:
-        """Let Antigravity work in one more folder. The core answers the other CLIs' trust prompts."""
-        settings = self.gemini / "antigravity-cli" / "settings.json"
-        if settings.exists():
-            data = json.loads(settings.read_text())
-            data["trustedWorkspaces"].append(str(folder))
-            settings.write_text(json.dumps(data))
 
     def environment(self, case: str) -> tuple[dict[str, str], list[str]]:
         """(variables to set, variables to remove) for every process of this case."""

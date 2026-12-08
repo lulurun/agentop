@@ -231,7 +231,7 @@ def test_relay_offers_and_accepts_the_discovered_models(tools):
     with pytest.raises(ValueError):
         relay.pair("codex", "gpt-6.2-sol")
     relay_cli = import_module("agentop.plugins.relay.cli")
-    chosen = relay_cli.recommend(SimpleNamespace(tier="light"))
+    chosen = relay_cli.engine.choose(tier="light")
     assert chosen["model"] in {"claude-haiku-9", "gpt-9-luna", "gemini-9-low"}
 
 

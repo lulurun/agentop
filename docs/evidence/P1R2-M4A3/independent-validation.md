@@ -52,9 +52,9 @@ The backend and UI checks exercised verified source ingress, exclusive client cl
 The evidence files under `docs/evidence/P1R2-M4A3/` are `codex.json`, `claude.json` and `antigravity.json`. Each contains every boundary's IDs, timing, proof, evidence digest, packet size, measured inputs and estimate, plus the aggregate and actual filtered CLI output in JSON and text. Re-running the harness reproduces counts and arithmetic, with fresh timestamps and fixture session and event IDs.
 
 ```sh
-agentop project-relay metrics --project pilot
-agentop project-relay metrics --project pilot --revision P1R1 --action M1A2
-agentop project-relay metrics --project pilot --revision P1R1 --action M1A2 --json
+[Retired Relay command example omitted; exact historical syntax is preserved in git.]
+[Retired Relay command example omitted; exact historical syntax is preserved in git.]
+[Retired Relay command example omitted; exact historical syntax is preserved in git.]
 ```
 
 The harness invokes these CLI paths against temporary fixture state. JSON schema version 1 includes `project`, `measured_usage`, `recovery_usage`, `resets`, `context_coverage`, `potential_no_clear_estimate` and `cycles`. Cycle records include completion/checkpoint/reset IDs, Fox process context via the session and provider, old and new conversation IDs, timestamps and proof, action and recovery windows and token coverage, paired context samples, the estimate and its exclusion reason. A field with no observation is `null`. The filtered Codex text reports “Observed request input: 1,200 pre-clear, 120 first post-restore, 1,080 difference” and “Potential no-clear input-token reduction (estimate): 860”.

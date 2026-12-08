@@ -21,10 +21,10 @@ INSTALLED = [SimpleNamespace(name=name) for name in ("claude", "codex", "antigra
 
 def test_cases_run_on_every_combination():
     names = [c[0] for c in cli.combinations(INSTALLED, [])]
-    assert len(names) == len(set(names)) == 3 + 3 + 3 + 3 + 6 + 6 + 6
+    assert len(names) == len(set(names)) == 3 + 3 + 2 + 2 + 2 + 2 + 2 + 6 * 2
     assert [c[0] for c in cli.combinations(INSTALLED, ["handoff-reply:codex:claude", "lifecycle"])] == [
         "lifecycle:claude", "lifecycle:codex", "lifecycle:antigravity", "handoff-reply:codex:claude"]
-    assert [c[0] for c in cli.combinations(INSTALLED[:1], [])] == ["lifecycle:claude", "signal-hook:claude", "clear-instructions:claude", "paxton-clear:claude"]
+    assert [c[0] for c in cli.combinations(INSTALLED[:1], [])] == [f"{case}:claude" for case, (_, count, names) in cli.CASES.items() if count == 1 and "claude" in names]
 
 
 def test_only_the_last_runs_are_kept(tmp_path):

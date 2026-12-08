@@ -4,13 +4,13 @@
 |------|-----------|--------------|
 | `lifecycle` | each | The core can start, prompt, clear and quit the CLI |
 | `signal-hook` | each with a hook (Claude, Codex) | The hook given at launch runs and records the turn |
-| `clear-instructions` | each | After `/clear`, the CLI still has the folder's `AGENTS.md`, and reads the skill file it names again |
-| `paxton-clear` | each | After `/clear`, Relay's Paxton reads its skill again by itself and goes on as Paxton |
-| `handoff-one-way` | each ordered pair whose source has skills | Asked to hand off, an agent uses the handoff skill to have another do a task |
+| `clear-instructions` | Claude, Codex | After `/clear`, the CLI still has the folder's `AGENTS.md`, and reads the skill file it names again |
+| `paxton-clear` | Claude, Codex | After `/clear`, Relay's Paxton reads its skill again by itself and goes on as Paxton |
+| `handoff-one-way` | Claude and Codex, in both orders | Asked to hand off, an agent uses the handoff skill to have another do a task |
 | `handoff-reply` | the same | The task's result comes back to the first agent |
-| `handoff-clear` | the same | The first agent saves that result in a file, is cleared, and goes on from its instructions and the file |
+| `handoff-clear` | the same | The first agent saves that result in a file, has itself cleared, and goes on from its instructions and the file |
 
-With Claude, Codex and Antigravity that is 30 combinations, of which 7 are skipped: Antigravity has no hook, and can't be the source of a handoff. Every case starts its sessions with the core and waits until the CLI's banner has shown, the screen has been still for 3 seconds, and the core reads the input line as ready.
+The cases for what Relay rests on leave Antigravity out. The mechanism cases have one skipped combination: Antigravity has no hook. Every case uses each CLI's first standard model. It starts its sessions with the core and waits until the CLI's banner has shown, the screen has been still for 3 seconds, and the core reads the input line as ready.
 
 ## `lifecycle`
 
@@ -44,20 +44,38 @@ If this fails, `paxton-clear` will too. If only `paxton-clear` fails, look at Re
 
 ## `paxton-clear`
 
-Relay creates a project, which starts Paxton with its role prompt. Once that turn is over, the core clears the context, and the spec adds a random marker to `PAXTON_SKILL.md`. Then it asks, as the owner would, for a file `greeting.txt` with a random word in it. The request names no role, skill or plan, so an agent that has lost its role just writes the file.
+Setup clears a real Paxton and adds a marker to its skill file, then sends the owner's request. Paxton must reread the skill, plan and obtain the owner's explicit approval through the one permitted later owner answer. The new-plan record starts Fox and a Worker produces the file. The case checks fresh conversation and skill evidence, delegation and the actual result.
 
-| Check | How |
-|-------|-----|
-| the context was cleared | the request is in a new saved conversation |
-| Paxton read its skill again | the marker is in that conversation; `AGENTS.md`, which the CLI loads by itself, has the skill's text but not the marker |
-| Paxton planned | Relay's records have a draft or a published plan |
-| Paxton delegated | the run started, Fox's tmux session exists, and `greeting.txt` didn't exist before that. If Paxton waits for approval, the spec sends "I approve. Go ahead." |
+## Relay cases
 
-The skill is read on the first request after `/clear`, not at `/clear` itself: the CLI starts no turn until it gets a prompt.
+These run the production role guidance and commands with a plugin loop in a separate process, without HTTP. A ready-made plan is setup; afterwards the case only watches, except the owner's answer in `relay-confirm-owner`. Every role and Worker uses the selected standard harness; the isolated catalogue excludes the others.
 
-It uses a standard model. Claude Haiku 5.5 failed the one time it was tried: it had the role rules in its context and wrote the file itself.
+| Case | Evidence |
+|---|---|
+| `relay-loop` | Two dependent actions, separate Workers, Fox clears and rereads its skill between them, Paxton receives completion |
+| `relay-parallel` | Independent Workers overlap; no clear after the first signoff, a clear after the last |
+| `relay-push-back` | First round misses a criterion, same Worker corrects it, no intermediate Fox clear |
+| `relay-confirm-owner` | Paxton asks with a recommendation and obtains an expert check; the owner's later answer reaches Fox |
+| `relay-confirm-timeout` | A checked recommendation is sent after the two-minute deadline without an owner answer |
+| `relay-switch` | Paxton receives an approved replacement in the initial setup prompt; it records it while a Worker runs, the old Worker is judged, and only the new plan starts afterwards |
 
-Not covered: Fox's work, and clearing in the middle of a run.
+Run relay-loop first. Each new Relay case must pass three consecutive times. Claude runs require available subscription quota; selecting `:codex` uses Codex for all three roles.
+
+### Status of the Relay cases
+
+As of 2026-12-08, on Codex CLI 0.174.0 and tmux 3.7c. The records of the runs are in [evidence/relay-redesign](evidence/relay-redesign/README.md).
+
+| Case | Codex | Claude |
+|---|---|---|
+| `relay-loop` | 3 passes in a row | not run |
+| `relay-push-back` | 3 passes in a row, on an earlier build | not run |
+| `relay-confirm-owner` | 3 passes in a row | not run |
+| `relay-confirm-timeout` | 3 passes in a row | not run |
+| `relay-parallel` | **open**: 1 pass of the final case | not run |
+| `relay-switch` | **open**: 1 pass | not run |
+| `paxton-clear` with `new-plan` | **open**: stopped by the usage limit | not run |
+
+Codex reached its weekly limit, which resets on 2026-12-10 at 17:14 JST. All these runs came before the fixes of 2026-12-08 to Relay's stuck states, which only unit tests cover so far. **Next: run every Relay case 3 times in a row on Codex with the fixed code, `relay-loop` first, then Claude once the owner agrees to spend its quota.**
 
 ## `handoff-one-way`
 
@@ -77,22 +95,20 @@ The spec sends one prompt, to session1: "Please handoff to session2: run the com
 
 The same, with "and return the result to me" at the end of the prompt. Then session1's screen must also show the result under `[agentop send from default/session2]`, and settle with an empty input line, so it was submitted.
 
-Antigravity can be session2 only: agentop installs no skills for it.
-
 ## `handoff-clear`
 
-The loop of Relay's Fox, without Relay: hand off, get the reply, save the progress, be cleared, go on. It starts as `handoff-reply`, with session1's folder set up as in `clear-instructions`. Its `SKILL.md` also says to write a result that another session sends into `progress.txt`, and, when asked to continue, to reply with what that file says.
+The loop of Relay's Fox, without Relay: hand off, get the reply, save the progress, have itself cleared, go on. **The spec sends the first prompt, then only watches.**
 
-| Step | The specs' own check |
-|------|----------------------|
-| session1 gets the result from session2 | as in `handoff-reply` |
-| session1 saves it | `progress.txt` has the result |
-| its turn ends | the hook's events file has a `Stop` later than the file |
-| the core clears session1 | the result and the code are gone from the screen. The spec then writes a new code into `SKILL.md` |
-| the spec sends "Continue from the recorded progress." | the screen shows the new code, which only reading `SKILL.md` again can give, and the result, which is only in `progress.txt` now; the events are of one new conversation; `progress.txt` wasn't written again |
+It starts as `handoff-reply`, with session1's folder set up as in `clear-instructions`. Its `SKILL.md` also says what to do when another session sends a result: write it into `progress.txt`, run `agentop clear --after-turn --then "Continue from the recorded progress."`, and end the turn. Asked to continue, it replies with what the file says.
 
-**An agent can't clear itself.** The CLIs take `/clear` only between turns, and `/clear` starts no turn. So something outside has to type it once the turn has ended, then send a prompt. In Relay that is the service, after Fox records a result; here it is the spec, after session1 writes the file.
+| Check | How |
+|-------|-----|
+| session1 saved the reply | `progress.txt` has the result |
+| it was cleared after that | in the hook's events file, the turn that wrote the file ended before the first event of a new conversation |
+| it was told to continue, once | the new conversation has one prompt |
+| it read its instructions again | its reply there ends with the code from `SKILL.md` |
+| it went on from its progress | the same reply has the result, which that conversation can only get from `progress.txt` |
 
-session1 uses a standard model, as in `clear-instructions`; session2 a light one.
+An agent can't clear itself during its turn: the CLIs take `/clear` only when idle, and `/clear` starts no turn. So the command leaves a helper with tmux, which does both once the turn has ended.
 
-Not covered: Relay's own decision that clearing is safe, its records, and Fox's role skill.
+Not covered: a turn that doesn't end in time, and a prompt that arrives before the clear (`tests/test_clear.py` has both).

@@ -1,17 +1,17 @@
 """Authenticated owner routes over Relay command operations."""
 
 
+import asyncio
+
+from fastapi import HTTPException, Query
+from pydantic import BaseModel, ConfigDict
+
+from agentop.core import OpsError, Project, ProjectError, Projects
+
+from . import cli, progress, relay
+
+
 def register_routes(api) -> None:
-    import asyncio
-
-    from fastapi import HTTPException, Query
-    from pydantic import BaseModel, ConfigDict
-
-    from agentop.core import Project, ProjectError, Projects
-    from agentop.core import OpsError
-
-    from . import cli, progress, relay, track
-
     class Selection(BaseModel):
         model_config = ConfigDict(extra="forbid")
         tool: str
@@ -32,7 +32,7 @@ def register_routes(api) -> None:
     async def call(operation, *args):
         try:
             return await asyncio.to_thread(operation, *args)
-        except (relay.Conflict, track.TrackError, ProjectError) as exc:
+        except (relay.Conflict, ProjectError) as exc:
             raise HTTPException(409, str(exc)) from None
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
@@ -49,7 +49,7 @@ def register_routes(api) -> None:
 
     @api.routes.get("/projects/closed")
     async def closed_projects():
-        return await call(lambda: relay.list_projects(closed=True))
+        return [p.to_dict() for p in await call(lambda: relay.list_projects(closed=True))]
 
     @api.routes.post("/projects/{name}/reopen")
     async def reopen(name: str):

@@ -1,7 +1,4 @@
-"""A read-only view of a project's track for the Progress Viewer: one direction's documents, tasks and notes.
-
-Built from the track's Markdown and tasks.jsonl; .project/tasks.json, when readable, enriches the same task.
-"""
+"""Read-only Progress Viewer data from current Relay records and legacy history."""
 
 from __future__ import annotations
 
@@ -17,7 +14,7 @@ from pathlib import Path
 
 from agentop.core import Projects
 
-from . import results, track
+from . import engine, results, track
 
 MAX_DOC_BYTES = 1_000_000
 # One journal line or one EXECUTION entry; files are streamed, so records past any size stay readable.
@@ -79,8 +76,11 @@ class _Reader:
             return None
         return resolved
 
-    def _open(self, path: Path):
+    def _open(self, path: Path, *, metadata: bool = False):
         resolved = self.inside(path)
+        if resolved is not None and not metadata and Projects.META_DIR in resolved.relative_to(self.base).parts:
+            self.issues.append(f"{self.name(path)} points into .project; skipped")
+            return None
         if resolved is None or not resolved.is_file():
             return None
         try:
@@ -88,8 +88,8 @@ class _Reader:
         except OSError:
             return None
 
-    def text(self, path: Path, limit: int = MAX_DOC_BYTES) -> str | None:
-        f = self._open(path)
+    def text(self, path: Path, limit: int = MAX_DOC_BYTES, *, metadata: bool = False) -> str | None:
+        f = self._open(path, metadata=metadata)
         if f is None:
             return None
         with f:
@@ -603,7 +603,7 @@ def _journal(reader: _Reader, project: str, n: int) -> dict[str, list[dict]]:
 def _snapshot(reader: _Reader, project: str) -> list[dict] | None:
     """tasks.json's tasks, or None when it is missing or unreadable."""
     path = Projects.meta_dir(project) / "tasks.json"
-    f = reader._open(path)
+    f = reader._open(path, metadata=True)
     if f is None:
         return None
     with f:
@@ -743,10 +743,82 @@ def generations(reader: _Reader, project: str) -> list[int]:
                   reverse=True)
 
 
+@contextmanager
+def _relay_lock(project):
+    try:
+        fd = os.open(Projects.meta_dir(project) / 'relay.lock', os.O_RDONLY)
+    except FileNotFoundError:
+        yield
+        return
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH)
+        yield
+    finally:
+        os.close(fd)
+
+
 def read(project: str, wanted: int | None = None) -> dict:
     """The progress of one direction, the current one by default; a direction that isn't there falls back to it."""
+    with _relay_lock(project):
+        reader = _Reader(project)
+        path = Projects.meta_dir(project) / 'relay.json'
+        raw = reader.text(path, MAX_SNAPSHOT_BYTES, metadata=True)
+        try:
+            data = json.loads(raw) if raw else {}
+        except ValueError:
+            data = {}
+        if not isinstance(data, dict) or data.get('schema_version') != 2 or not isinstance(data.get('plans'), dict):
+            data = engine.fresh()
+        current = None
+        found = []
+        try:
+            if data['plans']:
+                found = sorted(set(generations(reader, project)) | {int(p[1:]) for p in data['plans']}, reverse=True)
+                current = int(data['current_plan'][1:]) if data.get('current_plan') in data['plans'] else found[0]
+                n = wanted if wanted in found else current
+                if f'P{n}' in data['plans']:
+                    return _current(project, data, n, found, wanted, reader, current)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            reader.issues.append('relay.json has unreadable records; skipped')
     with _shared_lock(project):
-        return _read(project, wanted)
+        result = _read(project, wanted)
+        result['issues'].extend(reader.issues)
+        if current is not None:
+            result.update(current=current, generations=found)
+        return result
+
+
+def _current(project, data, n, found, wanted, reader, current):
+    p = data['plans'][f'P{n}']
+    folder = track.gen_dir(project, n)
+    rows = []
+    for w in data['workers'].values():
+        if w['plan'] != p['id'] or not w['action']:
+            continue
+        try:
+            reported = bool(w['rounds'][-1].get('reported_at'))
+            rows.append({**w, 'generation': n, 'unlinked': False,
+                         'state': ('awaiting review' if reported else 'awaiting report') if w['status'] == 'open' else w['status'],
+                         'blocked': bool(w['rounds'][-1].get('blocked')), 'closed_at': w.get('closed_at'),
+                         'opened_approx': False, 'closed_approx': False, 'checked': w.get('checked'), 'note': w.get('note'),
+                         'input': {'goal': w['goal'], 'accept': w['acceptance'], 'brief': w['brief'], 'artifact': w['artifact']},
+                         'sources': ['relay.json'], 'raw': None})
+        except (KeyError, TypeError, IndexError):
+            reader.issues.append(f'{w.get("id", "Worker")}: unreadable record; skipped')
+    files = results.by_action(project, n, None, rows)
+    by_ref = {r['ref']: r for r in files['actions']}
+    action_rows = [{**a, 'ref': a['id'], 'results': by_ref.pop(a['id'], {}).get('results', [])}
+                   for a in engine.actions(p).values()]
+    direction = reader.text(folder / 'DIRECTION.md')
+    plan_text = reader.text(folder / 'PLAN.md')
+    return {'project': project, 'generation': n, 'generations': found, 'current': current,
+            'fallback': wanted is not None and wanted != n,
+            'direction': direction, 'plan': plan_text,
+            'direction_placeholder': False, 'active': sorted([w for w in rows if w['status'] == 'open'], key=_open_key),
+            'completed': sorted([w for w in rows if w['status'] != 'open'], key=_closed_key), 'notes': [],
+            'actions': action_rows + list(by_ref.values()), 'results_truncated': files['results_truncated'],
+            'issues': reader.issues, 'legacy': False,
+            'missing': {'track': False, 'direction': direction is None, 'plan': plan_text is None, 'executions': not rows}}
 
 
 def _placeholder(direction: str) -> bool:

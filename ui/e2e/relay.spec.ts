@@ -15,9 +15,12 @@ async function feature(page: Page, label: string) {
 }
 const left = (page: Page) => page.getByRole("complementary", { name: "Left panel" });
 const creator = (page: Page) => page.getByRole("region", { name: "New project", exact: true });
-const sessions = (s: Service, name = "pilot") => JSON.parse(readFileSync(join(s.root, "state/projects", name, ".project/sessions.json"), "utf8")).sessions as Record<string, { display_name: string; tool: string; params?: { model?: string } }>;
+type SessionRecord = { display_name: string; tool: string; project: string; params?: { model?: string } };
+const sessions = (s: Service, name = "pilot") => Object.fromEntries(Object.entries(
+  JSON.parse(readFileSync(join(s.root, "state/state/sessions.json"), "utf8")).sessions as Record<string, SessionRecord>,
+).filter(([, row]) => row.project === name));
 
-test("Relay gating, independent creation, Paxton-first browsing, progress and existing Fox run start", async ({ page }, info) => {
+test("Relay gating, independent creation, Paxton-first browsing, progress and new-plan starts Fox", async ({ page }, info) => {
   test.setTimeout(180_000);
   const s = await new Service("relay-box").start();
   services.push(s);
@@ -29,7 +32,7 @@ test("Relay gating, independent creation, Paxton-first browsing, progress and ex
     return { Authorization: `Bearer ${connections[0].token}` };
   });
   // Enable through the real plugin endpoint; the open UI receives its plugin event.
-  const enabled = await page.request.patch(`${s.url}/api/v2/plugins/relay`, { headers, data: { enabled: true } });
+  const enabled = await page.request.post(`${s.url}/api/v3/plugin/relay/enable`, { headers });
   expect(enabled.ok()).toBeTruthy();
   await feature(page, "Relay");
   await left(page).getByRole("button", { name: "New project", exact: true }).click();
@@ -42,12 +45,12 @@ test("Relay gating, independent creation, Paxton-first browsing, progress and ex
   await creator(page).getByLabel("Fox model").selectOption("claude-sonnet-5-5");
   await expect(creator(page).getByLabel("Paxton model")).toHaveValue("gpt-6.2-sol");
   await page.screenshot({ path: info.outputPath("relay-creation.png") });
-  const request = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/plugins/relay/projects"));
+  const request = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/plugin/relay/projects"));
   await creator(page).getByRole("button", { name: "Create", exact: true }).click();
   expect((await request).postDataJSON()).toEqual({ name: "pilot", paxton: { tool: "codex", model: "gpt-6.2-sol" }, fox: { tool: "claude", model: "claude-sonnet-5-5" } });
   await expect(page.getByRole("tab", { name: "Paxton: pilot", exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole("tab", { name: "Progress: pilot", exact: true })).toBeVisible();
-  await expect(page.getByTestId("terminal")).toContainText("got: You are Paxton", { timeout: 45_000 });
+  await expect(page.getByTestId("terminal")).toContainText("Paxton and Workers are never automatically cleared", { timeout: 45_000 });
   expect(Object.values(sessions(s)).map((r) => r.display_name)).toEqual(["Paxton"]);
   const paxton = Object.keys(sessions(s))[0];
   await expect.poll(() => page.evaluate(() => {
@@ -63,9 +66,10 @@ test("Relay gating, independent creation, Paxton-first browsing, progress and ex
   // The fake Paxton invokes the real existing approved-plan command lifecycle.
   const plan = join(s.root, "plan.json");
   writeFileSync(plan, JSON.stringify({ schema_version: 1, direction: "Browser Relay proof", milestones: [{ title: "Proof", actions: [{ title: "Record evidence", goal: "Check browser evidence", acceptance: ["PASS recorded"] }] }] }));
-  s.cli(["relay", "plan", "publish", "--file", plan, "--approval", "Owner approved browser proof", "--json"], paxton);
-  const run = JSON.parse(s.cli(["relay", "run", "start", "--revision", "P1R1", "--json"], paxton));
-  expect(run.fox_session).not.toBe(paxton);
+  s.cli(["relay", "paxton", "new-plan", plan, "--approval", "Owner approved browser proof", "--json"], paxton);
+  await expect.poll(() => Object.entries(sessions(s)).find(([, row]) => row.display_name === "Fox")?.[0], { timeout: 30_000 }).toBeTruthy();
+  const foxSession = Object.entries(sessions(s)).find(([, row]) => row.display_name === "Fox")![0];
+  expect(foxSession).not.toBe(paxton);
   await expect(left(page).getByRole("navigation", { name: "Sessions", exact: true })).toContainText("Fox", { timeout: 30_000 });
   await left(page).getByRole("button", { name: /^Fox/ }).click();
   const activePane = page.locator('.workbench:not([hidden]) .tab-pane:not([hidden])');
@@ -97,21 +101,21 @@ test("Relay gating, independent creation, Paxton-first browsing, progress and ex
   await page.reload();
   await expect(activePane.getByRole("switch", { name: "Unlock input to Fox", exact: true })).not.toBeChecked();
   await expect(foxPrompt).toBeDisabled();
-  const inputOff = await page.request.patch(`${s.url}/api/v2/plugins/input`, { headers, data: { enabled: false } });
+  const inputOff = await page.request.post(`${s.url}/api/v3/plugin/input/disable`, { headers });
   expect(inputOff.ok()).toBeTruthy();
   await expect(foxPrompt).toBeDisabled();
-  const worker = JSON.parse(s.cli(["relay", "task", "start", "proof", "--revision", "P1R1", "--action", "M1A1", "--cwd", join(s.root, "state/projects/pilot"),
-    "--artifact", "results/proof.md", "--tool", "claude", "--model", "haiku", "--selection-reason", "Browser input lock verification", "--json"], run.fox_session));
-  expect(worker.id).toBe("P1_M1A1-1");
-  await left(page).getByRole("button", { name: /^proof claude/ }).click();
-  await expect(activePane.getByRole("textbox", { name: "Prompt for proof", exact: true })).toBeDisabled();
+  const worker = JSON.parse(s.cli(["relay", "fox", "execute", "M1A1", "--brief", "Record browser proof in the assigned artifact", "--tool", "claude", "--model", "haiku", "--json"], foxSession));
+  expect(worker.worker).toBe("W1");
+  await expect(left(page).getByRole("button", { name: /^W1 claude/ })).toBeVisible({ timeout: 30_000 });
+  await left(page).getByRole("button", { name: /^W1 claude/ }).click();
+  await expect(activePane.getByRole("textbox", { name: "Prompt for W1", exact: true })).toBeDisabled();
   await expect(activePane.getByRole("switch")).toHaveCount(0);
   await page.keyboard.press("Control+Shift+KeyM");
-  await expect(activePane.getByRole("textbox", { name: "Prompt for proof", exact: true })).toBeDisabled();
+  await expect(activePane.getByRole("textbox", { name: "Prompt for W1", exact: true })).toBeDisabled();
   await expect(activePane.locator(".terminal[data-status]")).toHaveAttribute("data-typing", "off");
   await expect(activePane.getByRole("textbox", { name: "Terminal input", exact: true })).toHaveAttribute("readonly", "");
   await page.screenshot({ path: info.outputPath("relay-worker-locked.png") });
-  const inputOn = await page.request.patch(`${s.url}/api/v2/plugins/input`, { headers, data: { enabled: true } });
+  const inputOn = await page.request.post(`${s.url}/api/v3/plugin/input/enable`, { headers });
   expect(inputOn.ok()).toBeTruthy();
   await expect(page.getByRole("complementary", { name: "Right panel" }).getByText("claude", { exact: true }).first()).toBeVisible();
   await expect(page.getByRole("tab", { name: "Paxton: pilot", exact: true })).toBeVisible();
@@ -126,11 +130,11 @@ test("Relay gating, independent creation, Paxton-first browsing, progress and ex
   await page.getByRole("button", { name: "P1_M1A1_browser.md", exact: true }).click();
   await expect(page.getByText("PASS browser result", { exact: true })).toBeVisible();
   await page.screenshot({ path: info.outputPath("relay-running.png") });
-  expect(Object.values(sessions(s)).map((r) => r.display_name).sort()).toEqual(["Fox", "Paxton", "proof"]);
-  const disabled = await page.request.patch(`${s.url}/api/v2/plugins/relay`, { headers, data: { enabled: false } });
+  expect(Object.values(sessions(s)).map((r) => r.display_name).sort()).toEqual(["Fox", "Paxton", "W1"]);
+  const disabled = await page.request.post(`${s.url}/api/v3/plugin/relay/disable`, { headers });
   expect(disabled.ok()).toBeTruthy();
   await expect(page.getByRole("navigation", { name: "Features" }).getByRole("button", { name: "Relay", exact: true })).toHaveCount(0);
-  expect((await page.request.get(`${s.url}/api/v2/plugins/relay/projects`, { headers })).status()).toBe(404);
+  expect((await page.request.get(`${s.url}/api/v3/plugin/relay/projects`, { headers })).status()).toBe(404);
   await expect.poll(() => page.evaluate(() => {
     const host = window.agentop.getHosts().find((host) => host.connected)!;
     return window.agentop.getSession(host.id, "Paxton", { where: "Relay", project: "pilot" });
@@ -178,3 +182,38 @@ test("Relay narrow-screen creation submits from selects and keeps independent ro
 });
 
 
+
+test("Relay Progress Viewer displays new records and read-only old history", async ({ page }, info) => {
+  const s = new Service("relay-history");
+  services.push(s);
+  const project = join(s.root, "state/projects/history");
+  mkdirSync(join(project, ".project"), { recursive: true });
+  mkdirSync(join(s.root, "state/state"), { recursive: true });
+  writeFileSync(join(s.root, "state/state/plugins.json"), JSON.stringify({ relay: { enabled: true } }));
+  writeFileSync(join(project, ".project/project.json"), JSON.stringify({ owner: "relay", settings: {
+    paxton: { tool: "codex", model: null }, fox: { tool: "codex", model: null },
+  } }));
+  const action = { id: "M1A1", title: "New action", goal: "New result", acceptance: ["Verified"], depends_on: [], status: "done", push_backs: 0, allowance: 0 };
+  const state = { schema_version: 2, roles: {}, plans: { P2: { id: "P2", direction: "New record direction", milestones: [{ id: "M1", title: "New milestone", actions: [action] }] } },
+    current_plan: "P2", queued_plan: null, run_state: "complete", workers: {}, questions: {}, messages: {}, events: [], fox_usage: {} };
+  const record = JSON.stringify(state);
+  writeFileSync(join(project, ".project/relay.json"), record);
+  for (const n of [1, 2]) {
+    mkdirSync(join(project, `track/${n}`), { recursive: true });
+    writeFileSync(join(project, `track/${n}/DIRECTION.md`), `# P${n}\n\n## Direction\n\n${n === 1 ? "Historical direction" : "New record direction"}\n`);
+    writeFileSync(join(project, `track/${n}/PLAN.md`), n === 1 ? "# Historical plan\n" : "# P2 plan\n\n## M1: New milestone\n\n### M1A1: New action [done]\n");
+  }
+  await s.start();
+  await page.goto(s.signedInUrl);
+  await expect(page.locator(".link-connected")).toBeVisible();
+  await feature(page, "Relay");
+  await left(page).getByRole("button", { name: "history", exact: true }).click();
+  await expect(page.getByText("New record direction", { exact: true })).toBeVisible();
+  await page.screenshot({ path: info.outputPath("new-plan.png") });
+  await page.getByRole("combobox", { name: "Direction" }).selectOption("1");
+  await expect(page.getByText("Historical direction", { exact: true })).toBeVisible();
+  await expect(page.getByText("Historical plan", { exact: true })).toBeVisible();
+  await page.screenshot({ path: info.outputPath("old-plan.png") });
+  expect(JSON.parse(readFileSync(join(project, ".project/relay.json"), "utf8"))).toEqual(state);
+  expect(readFileSync(join(project, "track/1/PLAN.md"), "utf8")).toBe("# Historical plan\n");
+});

@@ -15,8 +15,7 @@ RULES = {"CLAUDE.md": "@AGENTS.md\n",
 def run(bench: Bench, harness: Harness) -> None:
     folder = bench.cwd(harness)
     first = write_instructions(folder)
-    # Claude Haiku 5.5 sometimes answers without reading the file, though it has the rule.
-    session = bench.start(harness, tier="standard")
+    session = bench.start(harness)
     _ask(bench, session, first)
     bench.step("asked a question, the agent read the skill file and followed it")
 

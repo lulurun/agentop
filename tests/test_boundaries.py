@@ -22,12 +22,8 @@ STILL_REACHING_IN = {
     "agentop/plugins/input/__init__.py": {'harness', 'tmux'},
     "agentop/plugins/input/reception.py": {'transcripts'},
     "agentop/plugins/memory/messages.py": {'conversation'},
-    "agentop/plugins/relay/boundary.py": {'harness', 'session', 'tmux'},
-    "agentop/plugins/relay/cli.py": {'tmux'},
-    "agentop/plugins/relay/recovery.py": {'conversation', 'records', 'tmux'},
+    "agentop/plugins/relay/delivery.py": {'status'},
     "agentop/plugins/relay/relay.py": {'records', 'tmux'},
-    "agentop/plugins/relay/wake.py": {'status.feed', 'status.hooks', 'status.monitor', 'tmux'},
-    "agentop/plugins/relay/workers.py": {'harness', 'records', 'session', 'tmux'},
     "agentop/plugins/viewer/__init__.py": {'conversation', 'transcripts'},
     "agentop/service/v3/common/plugins.py": {'history', 'status.feed', 'transcripts'},
 }

@@ -110,6 +110,22 @@ def read_status(session: str) -> Status | None:
     return EventReader(session).read()
 
 
+def prompted_since(session: str, at: float) -> bool:
+    """Whether the session's hook has recorded a prompt after `at`."""
+    try:
+        lines = event_path(session).read_text().splitlines()
+    except OSError:
+        return False
+    for line in lines:
+        try:
+            item = json.loads(line)
+            if item["event"] == "UserPromptSubmit" and item["at"] > at:
+                return True
+        except (ValueError, TypeError, KeyError):
+            continue
+    return False
+
+
 @dataclass
 class ScreenFallback:
     saw_busy: bool = False

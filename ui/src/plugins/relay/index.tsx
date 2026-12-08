@@ -111,7 +111,7 @@ function NoPaxton({ viewKey }: { plugin: PluginContext; viewKey?: string }) {
   );
 }
 
-type Status = { run_state: string; inbox_unread: number; roles: Record<string, { tool: string; effective_model: string }> };
+type Status = { run_state: string; decisions: { answer: string | null }[]; roles: Record<string, { tool: string; effective_model: string }> };
 
 function RelayStatus({ plugin, project }: { plugin: PluginContext; project: string }) {
   const [status, setStatus] = useState<Status | null>(null);
@@ -133,7 +133,7 @@ function RelayStatus({ plugin, project }: { plugin: PluginContext; project: stri
   return <Section id="relay:status" title="Relay">
     {error && <p className="form-error" role="alert">{error}</p>}
     {status && <>
-      <p>Run: {status.run_state} · Unread inbox: {status.inbox_unread}</p>
+      <p>Run: {status.run_state} · Open questions: {status.decisions.filter((q) => !q.answer).length}</p>
       {Object.entries(status.roles).map(([role, pair]) => <p key={role}>{role === "paxton" ? "Paxton" : "Fox"}: {pair.tool} · {pair.effective_model}</p>)}
     </>}
   </Section>;

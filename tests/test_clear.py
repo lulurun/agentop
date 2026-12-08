@@ -1,14 +1,18 @@
 """agentop clear: target checks, each adapter's idle-input test, and the split submission."""
 
+import json
 import subprocess
 import sys
+import threading
 import time
 import uuid
+from types import SimpleNamespace
 
 import pytest
 
 from agentop import harnesses, ops
-from agentop.core import OpsError, tmux
+from agentop.core import NotReady, OpsError, Session, tmux
+from agentop.core.status import hooks
 from agentop.core.tmux import PasteError
 from agentop.harnesses.antigravity import AntigravityHarness
 from agentop.harnesses.base import Harness
@@ -223,3 +227,120 @@ def test_claude_uncoloured_placeholder_is_an_empty_input_line():
     assert agent.input_problem('❯\xa0Try "this" please\x1b[7m \x1b[0m' + below) is not None
     # In colour the placeholder is dim, so the same words unstyled were typed.
     assert agent.input_problem('\x1b[38;5;244m────\x1b[39m\n❯\xa0Try "this"' + below) is not None
+
+
+class TurnSession(Session):
+    """A session whose typing is only noted. Its hook's events are written by the test."""
+
+    def __init__(self, problem=None):
+        super().__init__({}, {"name": f"turn-{uuid.uuid4().hex[:6]}", "tool": "claude", "pid": 1})
+        self.did, self.problem = [], problem
+
+    def event(self, name, at=None):
+        path = hooks.event_path(self.id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a") as stream:
+            stream.write(json.dumps({"at": at or time.time(), "event": name, "tool": "claude"}) + "\n")
+
+    def clear(self):
+        if self.problem:
+            raise NotReady(self.problem)
+        self.did.append("clear")
+
+    def send(self, prompt, **kwargs):
+        self.did.append(prompt)
+
+    def read(self, **kwargs):
+        return "still"
+
+    def input_problem(self):
+        return None
+
+
+def test_a_clear_after_the_turn_waits_for_its_end_then_prompts():
+    session = TurnSession()
+    since = time.time()
+    session.event("UserPromptSubmit", since - 5)
+    ending = threading.Timer(0.7, session.event, ["Stop"])
+    ending.start()
+    assert session.clear_after_turn("go on", since=since, timeout=5) is True
+    assert not ending.is_alive() and session.did == ["clear", "go on"]
+
+
+def test_a_session_that_got_another_prompt_is_left_alone():
+    session = TurnSession()
+    since = time.time() - 5
+    session.event("UserPromptSubmit")
+    session.event("Stop")
+    assert session.clear_after_turn("go on", since=since, timeout=1) is False
+    assert session.did == []
+
+
+def test_a_turn_that_runs_on_gets_the_prompt_without_the_clear():
+    session = TurnSession()
+    session.event("UserPromptSubmit", time.time() - 5)
+    assert session.clear_after_turn("go on", since=time.time(), timeout=0) is False
+    assert session.did == ["go on"]
+
+
+def test_nothing_is_typed_over_a_draft_or_a_question():
+    drafting = TurnSession(problem="unsent text")
+    drafting.event("Stop", time.time() - 5)
+    with pytest.raises(NotReady, match="unsent text"):
+        drafting.clear_after_turn("go on", since=time.time(), timeout=0)
+    asking = TurnSession()
+    asking.event("PermissionRequest")
+    with pytest.raises(NotReady, match="hasn't ended"):
+        asking.clear_after_turn("go on", since=time.time(), timeout=0)
+    assert drafting.did == asking.did == []
+
+
+def test_the_helper_runs_under_tmux_and_only_the_last_call_counts(tmp_path, monkeypatch, raw_pane):
+    raw_pane()  # a tmux server
+    monkeypatch.setenv("AGENTOP_HOME", str(tmp_path / "a #{pid} 'b'"))
+    monkeypatch.setattr(ops, "find_session", lambda target, project=None: row(target))
+    ops.clear_after_turn("gone-1", then="first")
+    ops.clear_after_turn("gone-1", then="second")
+    log = tmp_path / "a #{pid} 'b'" / "logs" / "after-turn.log"
+    deadline = time.monotonic() + 10
+    while not log.exists() or not log.read_text():
+        assert time.monotonic() < deadline
+        time.sleep(0.1)
+    time.sleep(1)
+    assert log.read_text().count("No running session called gone-1") == 1
+    assert not list((tmp_path / "a #{pid} 'b'" / "state" / "after_turn").iterdir())
+
+
+def test_after_turn_helper_rechecks_open_workers_before_clearing(tmp_path, monkeypatch):
+    monkeypatch.setenv('AGENTOP_HOME', str(tmp_path))
+    guard = tmp_path / 'relay.json'
+    guard.write_text(json.dumps({'workers': {}}))
+    job = ops._after_turn_job('fox')
+    job.parent.mkdir(parents=True)
+    job.write_text(json.dumps({'id':'one','since':time.time(),'then':'Continue','guard_file':str(guard)}))
+
+    def wait_for_end(then, *, since, wanted):
+        assert wanted()
+        guard.write_text(json.dumps({'workers': {'W1': {'status':'open'}}}))
+        assert not wanted()
+        return False
+
+    monkeypatch.setattr(ops.Sessions, 'get', lambda sid: SimpleNamespace(clear_after_turn=wait_for_end))
+    ops._clear_after_turn_now('fox', 'one')
+    assert not job.exists()
+    assert json.loads(ops.after_turn_result_path('fox').read_text()) == {'id':'one','cleared':False}
+
+
+def test_after_turn_guard_can_count_only_the_callers_workers(tmp_path, monkeypatch):
+    monkeypatch.setenv('AGENTOP_HOME', str(tmp_path))
+    guard = tmp_path / 'relay.json'
+    guard.write_text(json.dumps({'workers': {'expert': {'status':'open','coordinator':'paxton'}}}))
+    job = ops._after_turn_job('fox')
+    job.parent.mkdir(parents=True)
+    job.write_text(json.dumps({'id':'one','since':time.time(),'then':'Continue','guard_file':str(guard),'guard_role':'fox'}))
+    def clear(then, *, since, wanted):
+        assert wanted()
+        return True
+    monkeypatch.setattr(ops.Sessions, 'get', lambda sid: SimpleNamespace(clear_after_turn=clear))
+    ops._clear_after_turn_now('fox', 'one')
+    assert json.loads(ops.after_turn_result_path('fox').read_text())['cleared']

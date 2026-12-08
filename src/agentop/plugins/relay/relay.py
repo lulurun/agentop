@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import fcntl
 import json
-import uuid
 from contextlib import contextmanager
 from dataclasses import asdict
 
@@ -65,6 +64,8 @@ def state(project: str) -> dict:
         data = {"roles": {}, "approved_revision": None, "executing_revision": None}
     except ValueError as exc:
         raise OSError(f"Cannot read {project} Relay state: {exc}") from exc
+    if data.get("schema_version") == 2:
+        return data
     for key in ("plans", "deliveries", "requests", "inbox", "decisions", "projected_tasks"):
         data.setdefault(key, {})
     data.setdefault("events", [])
@@ -85,7 +86,7 @@ def selected(project: Project, role: str) -> dict:
 
 def require_role(project: Project, data: dict, here, role: str) -> None:
     session = data["roles"].get(role, {}).get("session")
-    if not here or here[:2] != (session, project.name):
+    if here and here[:2] != (session, project.name):
         raise Conflict(f"Run this in {project.name}'s {ROLE_NAMES[role]} session")
 
 
@@ -117,7 +118,6 @@ def ensure_role(project: Project, data: dict, role: str, *, defer_prompt: bool =
     if old_session in live:
         if previous.get("startup_error") or record.get("status") != "running" or not previous.get("ready"):
             raise Conflict(f"Inspect {old_session}; startup is uncertain. Close its tmux session before retrying")
-        role_instructions.write(project)
         if role == "fox":
             protect_input(name, old_session, "guarded")
         return previous
@@ -165,8 +165,11 @@ def protect_input(project: str, session: str, policy: str) -> None:
 
 def sync_input_policies(project: str, data: dict) -> None:
     records = registry.load()["sessions"]
-    targets = {item["target"]: "locked" for item in data["deliveries"].values()
-               if item.get("kind") == "brief" and item.get("target") not in ROLE_NAMES}
+    if data.get("schema_version") == 2:
+        targets = {w["session"]: "locked" for w in data["workers"].values() if w["status"] == "open"}
+    else:
+        targets = {item["target"]: "locked" for item in data.get("deliveries", {}).values()
+                   if item.get("kind") == "brief" and item.get("target") not in ROLE_NAMES}
     if fox := data["roles"].get("fox", {}).get("session"):
         targets[fox] = "guarded"
     for session, policy in targets.items():
@@ -198,10 +201,15 @@ def create_project(name: str, selections: dict, *, caller: tuple | None = None) 
     project = Projects.find(name)
     if project is None:
         project = Projects.create(name, owner=OWNER, fresh=True, settings=settings)
-    if project.owner != OWNER or project.settings != settings:
+    if project.owner != OWNER or {r: project.settings.get(r) for r in ROLE_NAMES} != settings:
         raise Conflict(f"{name} is already in use with different project settings")
     with locked(name):
         data = state(name)
+        if not (Projects.meta_dir(name) / 'relay.json').exists():
+            data = {"schema_version": 2, "roles": {}, "plans": {}, "current_plan": None,
+                    "queued_plan": None, "run_state": "idle", "workers": {}, "questions": {},
+                    "messages": {}, "events": [], "fox_usage": {}}
+            save(name, data)
         if data["run_state"] == "closed":
             raise Conflict(f"{name} is closed; use status to inspect its records")
         paxton = ensure_role(project, data, "paxton")
@@ -215,38 +223,19 @@ def list_projects(*, closed: bool = False) -> list[Project]:
 
 
 def reopen_project(name: str) -> dict:
-    """Reopen a closed project with its saved selections and Paxton conversation."""
-    from . import track
-
     project = Projects.find(name)
     if project is None or project.owner != OWNER:
         raise Conflict("No such Relay project")
     with locked(name):
         data = state(name)
-        if data["run_state"] != "closed":
-            raise Conflict(f"{name} is not closed")
-        for selection in project.settings.values():
-            pair(**selection)
-        # Finish durable close projections before changing state.
-        from . import recovery
-
-        recovery.records(name, data)
-        previous_session = data['roles'].get('paxton', {}).get('session')
-        paxton = ensure_role(project, data, "paxton")
-        for item in data["deliveries"].values():
-            if item["kind"] not in ("boundary", "clear", "resume", "stop") and item["delivery_state"] not in ("confirmed", "superseded"):
-                item.update(delivery_state="superseded", error=None)
-        data["run_state"] = "idle"
-        data.pop("clear_after", None)
-        data.pop("closed_by", None)
-        data.pop("close_reason", None)
-        if paxton['session'] == previous_session:
-            recovery.queue(data, f'reopen-{uuid.uuid4().hex}', 'role-recovery', 'paxton',
-                           'The owner reopened this project. Reload your role skill and recover the current '
-                           'status, approved plan, private draft and inbox before handling the next request. '
-                           'The run is idle; reopening does not authorize execution.\n\n'
-                           + orientation(project, 'paxton'), recovery_session=paxton['session'])
+        if data['run_state'] != 'closed':
+            raise Conflict(f'{name} is not closed')
+        for role in ROLE_NAMES:
+            pair(**project.settings[role])
+        for message in data.get('messages', {}).values():
+            if message['state'] != 'sent':
+                message['state'] = 'dropped'
+        data['run_state'] = 'idle'
         save(name, data)
-        track.mark(name, "reopened", "the owner, in the app")
-        recovery.reconcile(name, data)
-    return {"project": name, "folder": str(project.dir), "paxton_session": paxton["session"]}
+        paxton = ensure_role(project, data, 'paxton')
+    return {'project': name, 'folder': str(project.dir), 'paxton_session': paxton['session']}

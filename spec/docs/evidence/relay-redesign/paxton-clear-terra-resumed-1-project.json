@@ -1,0 +1,14 @@
+{
+  "owner": "relay",
+  "created_at": 1796664224.7096825,
+  "settings": {
+    "paxton": {
+      "tool": "codex",
+      "model": "gpt-6.1-terra"
+    },
+    "fox": {
+      "tool": "codex",
+      "model": "gpt-6.1-terra"
+    }
+  }
+}

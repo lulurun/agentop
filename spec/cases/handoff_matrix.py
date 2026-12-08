@@ -6,37 +6,33 @@ from agentop import skills
 from agentop.core import Session
 from agentop.harnesses.base import Harness
 from tools import tmux
-from tools.bench import Bench, Skip, wait
+from tools.bench import Bench, wait
 
 SKILL = next(path for path in skills.bundled() if path.name == "handoff") / "SKILL.md"
 # The CLIs know a skill's description from the start, but only read its body, which this line opens, to use it.
 SKILL_BODY = next(line for line in SKILL.read_text().splitlines() if line.startswith("# "))
+RETURN = " and return the result to me"
 
 
 def one_way(bench: Bench, source: Harness, target: Harness) -> None:
-    _hand_off(bench, source, target, "")
+    hand_off(bench, source, target)
 
 
-def reply(bench: Bench, source: Harness, target: Harness, tier: str = "light") -> tuple[Session, str]:
-    """Returns the source's session, on a model of `tier`, and the result it got back."""
-    sender, receiver, result = _hand_off(bench, source, target, " and return the result to me", tier)
+def reply(bench: Bench, source: Harness, target: Harness) -> None:
+    sender, receiver, result = hand_off(bench, source, target, RETURN)
     header = _header(receiver)
     wait(f"{source.name} showing the result from {target.name}",
          lambda: result in bench.text(sender).partition(header)[2], "response")
     # A pasted message is on screen before it is submitted; an idle, empty input line shows that it was.
     bench.settle(sender)
     bench.step(f"{source.name} got the result back from {receiver.label}")
-    return sender, result
 
 
-def _hand_off(bench: Bench, source: Harness, target: Harness, ending: str, tier: str = "light") -> tuple[Session, Session, str]:
+def hand_off(bench: Bench, source: Harness, target: Harness, ending: str = "") -> tuple[Session, Session, str]:
     """Ask the source to tell the target to do a task, and see it done. Returns both sessions and the task's result."""
-    skills_dir = source.skills_dir()
-    if skills_dir is None:
-        raise Skip(f"agentop installs no skills for {source.name}")
-    skills.install(skills_dir)
+    skills.install(source.skills_dir())
     bench.put_agentop_on_path()
-    sender, receiver = bench.start(source, "session1", tier), bench.start(target, "session2")
+    sender, receiver = bench.start(source, "session1"), bench.start(target, "session2")
 
     # Only in the target's folder, and it notes which pane ran it.
     result, done = f"RESULT-{uuid.uuid4().hex[:6]}", bench.cwd(target) / "done"

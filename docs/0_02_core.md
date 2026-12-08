@@ -422,7 +422,7 @@ The CLI and the API offer the same operations, each one function in `ops` that r
 | A session's info (static) | `agentop show <session>` | `GET /core/sessions/{session}` | `get_session(session)` |
 | A session's state (`IDLE` / `NON_IDLE`) | `agentop state <session>` | `GET /core/sessions/{session}/state` | `session_state(session)` |
 | Send a prompt | `agentop send <session> <prompt>` | `POST /core/sessions/{session}/send` `{prompt, sender}` | `send_prompt(session, prompt)` |
-| Clear its context | `agentop clear <session>` | `POST /core/sessions/{session}/clear` | `clear_session(session)` |
+| Clear its context (`--after-turn`, CLI only: when its turn ends) | `agentop clear <session>` | `POST /core/sessions/{session}/clear` | `clear_session(session)` |
 | Stop it | `agentop stop <session>` | `POST /core/sessions/{session}/stop` | `stop_session(session)` |
 | Rename it (its id and tmux session stay) | `agentop rename <session> <name>` | `POST /core/sessions/{session}/rename` `{name}` | `rename_session(session, name)` |
 | A project's past sessions | `agentop past-session list` | `GET /core/projects/{name}/past_sessions` | `list_past_sessions(project)` |

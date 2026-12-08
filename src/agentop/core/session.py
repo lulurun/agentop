@@ -27,7 +27,7 @@ from agentop.core.models import (
     StateInfo,
     StopResult,
 )
-from agentop.core.status import feed
+from agentop.core.status import feed, hooks
 from agentop.core.tmux import CapturePane, PasteError, StopPane
 from agentop.core.tmux import Session as TmuxSession
 
@@ -37,6 +37,9 @@ _CLEAR_SETTLE = 0.5
 # How long the agent gets to quit after /exit before its tmux session is killed.
 _EXIT_TIMEOUT = 10.0
 _POLL = 0.2
+# After /clear the tool redraws, and a prompt typed into that can be lost: how long its screen must be still, and the wait for it.
+_CLEARED_STILL = 1.0
+_CLEARED_TIMEOUT = 30.0
 
 
 class Session:
@@ -192,6 +195,48 @@ class Session:
         new = self.harness.conversation_id(self.pid)
         events.emit("clear", self.id, session=self, old_conversation_id=old, new_conversation_id=new)
         return ClearResult(old, new)
+
+    def clear_after_turn(self, then: str | None = None, *, since: float, timeout: float = 60.0,
+                         wanted: Callable[[], bool] = lambda: True) -> bool:
+        """Wait for the running turn to end, clear, then send `then`. Returns whether it cleared. Raises NotReady.
+
+        Does nothing once the session got another prompt after `since`, or `wanted()` is false. If the turn hasn't
+        ended in time, it only sends `then`, which the tool queues. Not for the turn's own process, which would wait for itself.
+        """
+        deadline = time.monotonic() + timeout
+        while True:
+            if not wanted() or hooks.prompted_since(self.id, since):
+                return False
+            status = hooks.read_status(self.id)
+            problem = "its turn hasn't ended"
+            if status is None or (status.state in ("idle", "done")
+                                  and time.time() >= status.at + self.harness.turn_end_settle):
+                try:
+                    self.clear()
+                    break
+                except NotReady as exc:
+                    problem = str(exc)
+            if time.monotonic() >= deadline:
+                if then and status is not None and status.state == "working":
+                    self.send(then)
+                    return False
+                raise NotReady(f"{self.display_name} wasn't cleared within {timeout:g}s: {problem}")
+            time.sleep(0.5)
+        if then:
+            self._settle_cleared()
+            self.send(then, when_idle=True)
+        return True
+
+    def _settle_cleared(self) -> None:
+        deadline = time.monotonic() + _CLEARED_TIMEOUT
+        shown, since = None, 0.0
+        while time.monotonic() < deadline:
+            screen = self.read()
+            if screen != shown:
+                shown, since = screen, time.monotonic()
+            if time.monotonic() - since >= _CLEARED_STILL and self.input_problem() is None:
+                return
+            time.sleep(_POLL)
 
     def stop(self, *, pane: StopPane | None = None, agent_alive: Callable[[], bool] | None = None,
              guard=nullcontext) -> StopResult:

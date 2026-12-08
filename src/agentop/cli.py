@@ -267,7 +267,21 @@ def cmd_stop(args):
 
 
 def cmd_clear(args):
-    cleared = _run(args, _ops().clear_session, args.name, _own_project(args))
+    here = _ops().current_session()
+    name = args.name or (here[0] if here else None)
+    if name is None:
+        _fail("Name a session: this isn't running in one")
+    if args.then is not None and not args.after_turn:
+        _fail("--then goes with --after-turn")
+    if args.after_turn:
+        then = sys.stdin.read() if args.then == "-" else args.then
+        planned = _run(args, _ops().clear_after_turn, name, _own_project(args), then=then)
+        if planned is not None:
+            prompt = ", then sent the prompt" if then else ""
+            own = " End your turn now." if here and planned["id"] == here[0] else ""
+            print(f"{planned['id']} will be cleared when its turn ends{prompt}.{own}")
+        return
+    cleared = _run(args, _ops().clear_session, name, _own_project(args))
     if cleared is not None:
         print(f"Sent the clear command to {cleared['id']}.")
 
@@ -734,10 +748,14 @@ def main():
         description=(
             "Type the tool's own clear command into an idle managed session. The agent and its tmux\n"
             "session keep running, and the earlier conversation stays saved. Refused while a turn runs,\n"
-            "or when unsent text or a dialog is on screen."
+            "or when unsent text or a dialog is on screen.\n"
+            "With --after-turn it returns at once, and the session is cleared when its turn ends: the way\n"
+            "for an agent to clear itself."
         ),
     )
-    p_clear.add_argument("name", help="Session name in this project, <project>/<name>, or its id")
+    p_clear.add_argument("name", nargs="?", help="Session name in this project, <project>/<name>, or its id (default: this session)")
+    p_clear.add_argument("--after-turn", action="store_true", help="Clear it when its running turn ends, within 60 s")
+    p_clear.add_argument("--then", metavar="PROMPT", help="With --after-turn: the prompt to send after the clear (- reads stdin)")
     p_clear.add_argument("--project", help="The project to look the name up in (default: this session's, else default)")
     p_clear.add_argument("--json", action="store_true")
 

@@ -1,30 +1,37 @@
-import asyncio
-import hashlib
 import json
 import sys
 import time
-from collections import Counter, namedtuple
-from concurrent.futures import ThreadPoolExecutor
+from collections import namedtuple
 from importlib import import_module
 from pathlib import Path
-from threading import Barrier, Event
-from threading import local as thread_local
 from types import SimpleNamespace
 
 import pytest
-from test_request_usage import claude_message, codex_count
+from fastapi import APIRouter, FastAPI
+from fastapi.testclient import TestClient
 
 from agentop import cli, harnesses, ops, paths
-from agentop.core import OpsError, ProjectError, Projects, StartResult, StopResult
+from agentop.api import create_app
+from agentop.core import (
+    Message,
+    OpsError,
+    Projects,
+    Sessions,
+    SessionTracker,
+    StartResult,
+)
 from agentop.core import records as registry
-from agentop.core.harness import typing
-from agentop.core.status import feed
 from agentop.core.status import hooks as signals
 from agentop.core.status.feed import SessionStatus
-from agentop.core.tmux import CapturePane, PromptPane, Session, StopPane
+from agentop.core.tmux import Session
 from agentop.harnesses.base import Harness, QuotaWindow
-from agentop.plugins.relay import progress, pursuit, track
-from tests.conftest import catalogue_from_path
+from agentop.harnesses.usage import FIELDS
+from agentop.plugin import DEFAULT_ROOT
+from agentop.plugins.relay import delivery, engine, metrics, progress, relay
+from agentop.service.v3.common import plugins as plugin_mod
+from agentop.service.v3.common.instance import Config, Identity
+from agentop.service.v3.common.stream import SessionStream
+from tests.conftest import catalogue_from_path, signed_in
 
 Launch = namedtuple("Launch", "tool role model name resumed")
 
@@ -47,6 +54,7 @@ def local(tmp_path, monkeypatch, capsys):
 
     class FakeCli(Harness):
         boot_seconds = 0
+        turn_end_settle = 0
         prompt_mark = ">"
 
         def draft(self, screen):
@@ -56,7 +64,6 @@ def local(tmp_path, monkeypatch, capsys):
             pytest.fail("Relay must never inspect clear effectiveness")
 
         def conversation_reader(self, path):
-            from agentop.core.conversation import Message
 
             def read(row, context):
                 if "id" in row and "text" in row:
@@ -83,9 +90,6 @@ def local(tmp_path, monkeypatch, capsys):
 
         def _launch(self, role, params, name, resumed):
             launches.append(Launch(self.name, role, params.get("model"), name, resumed))
-            if role in ("proof", "cross-check"):
-                task = next(t for t in pursuit.open_tasks("pilot") if t["session"] == role)
-                assert task["model"] == params.get("model") and task["dispatch"]["session"] == name
             live[name] = 0
             conversations[name] = resumed or f"conversation-{len(launches)}"
             return StartResult(name, len(launches), 1.0, agent_session_id=conversations[name])
@@ -130,105 +134,42 @@ def local(tmp_path, monkeypatch, capsys):
         if event == 'Stop':
             status[name] = SessionStatus.of(name, 'done', time.time(), 'hook')
 
-    class Terminal:
-        id = '%1'
-        server_pid = 'fixture'
-        browser_attached = False
-
-        def __init__(self, name, live):
-            self.name = name
-            self.live = live
-            self.pane_pid = registry.load()['sessions'][name]['agent_pid']
-            self.text = None
-
-        def screen(self, escapes=False):
-            return drafts.get(self.name, cleared.get(self.name, 'old'))
-
-        def for_relay(self, session):
-            assert session == self.name
-            return self
-
-        def submit(self, text):
-            assert text == '/clear'
-            clears.append(self.name)
-            saved = snapshot_state()
-            assert 'clear_after' not in saved
-            assert self.name == saved['roles']['fox']['session']
-            item = max((row for row in saved['deliveries'].values() if row['kind'] == 'boundary'),
-                       key=lambda row: row['created_at'])
-            assert item['head']['completion_checkpoint_id'] == item['checkpoint_id']
-            assert item['head']['next']
-            assert track.find_action(track.load_plan('pilot'), 1, int(item['action'].split('A')[1]))['status'] == 'done'
-            assert any(row['event_id'] == item['outcome']['event_id'] for row in saved['events'])
-            if here.clear_mode == 'confirm':
-                confirm_clear(self.name)
-            elif here.clear_mode == 'interrupt':
-                from agentop.core.tmux import PasteError
-                raise PasteError('simulated terminal write failure')
-
     def confirm_clear(name):
         conversations[name] = f'{name}-reset-{len(clears)}'
         cleared[name] = 'fresh'
         signal(name, 'SessionStart', source='clear')
 
-    boundary = import_module('agentop.plugins.relay.boundary')
-    workers = boundary.workers
-    wake = boundary.wake
-    monkeypatch.setattr(boundary, 'psutil', SimpleNamespace(
-        Process=lambda pid: SimpleNamespace(pid=pid, create_time=lambda: 1.0, parents=list),
-        Error=RuntimeError))
-    monkeypatch.setattr(boundary, '_foreground', lambda process: True)
-    monkeypatch.setattr(PromptPane, 'active', lambda name, live, **kwargs: Terminal(name, live))
-    monkeypatch.setattr(StopPane, 'active', lambda name: StopPane(name, '$1', '%1', 1, 1, 1) if name in live else None)
-    monkeypatch.setattr(StopPane, 'present', lambda pane: pane.session in live)
-
-    def worker_process(identity):
-        pid = identity['agent_pid']
-        if launches[pid - 1].name in live:
-            return SimpleNamespace(pid=pid, parents=lambda: [SimpleNamespace(pid=1)])
-        return None
-
-    monkeypatch.setattr(workers, '_process', worker_process)
-    monkeypatch.setattr(workers, 'foreground', lambda process: True)
-
     def record(name, text):
         messages.setdefault(name, []).append(text)
-        cleared.pop(name, None)
         signal(name, 'UserPromptSubmit')
-        if not here.transcript:
-            return
-        sid = registry.load()['sessions'][name]['agent_session_id']
-        with (tmp_path / f'{sid}.jsonl').open('a') as handle:
-            handle.write(json.dumps({'id': str(len(messages[name])), 'text': text}) + '\n')
 
-    def send(target, text, project=None, **kwargs):
-        assert project == 'pilot' and target in live
-        wakes.append((target, text, project))
-        if not here.drop_wake:
-            record(target, text)
+    class FakeSession:
+        def __init__(self, sid):
+            self.id = sid
+            record = registry.load()['sessions'][sid]
+            self.pid = record['agent_pid']
+            self.started_at = record['agent_started']
+            self.project = record['project']
+            self.tool = record['tool']
+            self.conversation_id = conversations[sid]
+            self.harness = harnesses.get_agent(self.tool)
+        def input_problem(self):
+            return 'draft' if drafts.get(self.id) else None
+        def send(self, text, **kwargs):
+            prompts[self.id] = text
+            record(self.id, text)
+        def messages(self):
+            return [Message(str(i), 'user', text) for i, text in enumerate(messages.get(self.id, []))]
 
-    def stop(name, sessions=None, *, pane=None, agent_alive=None, guard=None):
-        records = pursuit.load_tasks('pilot')
-        role = registry.load()['sessions'][name]['display_name']
-        if role not in ('Paxton', 'Fox'):
-            assert any(t['status'] in ('accepted', 'failed') and t['dispatch']['session'] == name for t in records)
-            saved = next(row for row in snapshot_state()['deliveries'].values()
-                         if row['kind'] == 'stop' and row['target'] == name)
-            assert saved['delivery_state'] == 'sending'
-            assert saved['identity']['pane']['session'] == pane.session == name
-            with guard():
-                assert agent_alive()
-        stops.append(name)
-        del live[name]
-        return StopResult(True, True, False, True)
+    def stop(sid, project=None):
+        stops.append(sid)
+        live.pop(sid, None)
+        return {'id': sid}
 
-    monkeypatch.setattr(ops, 'send', send)
-    monkeypatch.setattr(ops, 'stop', stop)
-    monkeypatch.setattr(wake.Pane, 'screen', lambda pane, escapes=False: drafts.get(pane.sid, cleared.get(pane.sid, '')))
-    monkeypatch.setattr(wake, 'fetch', lambda _state, sid: status.get(sid, SessionStatus.of(sid, 'idle', 1, 'hook')))
-    # The service imports Relay afresh, so its fresh wake module reads these.
-    monkeypatch.setattr(CapturePane, 'screen', staticmethod(lambda name, escapes=False: drafts.get(name, cleared.get(name, ''))))
-    monkeypatch.setattr(feed, 'fetch', lambda _state, sid: status.get(sid, SessionStatus.of(sid, 'idle', 1, 'hook')))
+    monkeypatch.setattr(Sessions, 'get', lambda sid: FakeSession(sid))
+    monkeypatch.setattr(delivery, 'kick', lambda name: None)
+    monkeypatch.setattr(ops, 'stop_session', stop)
+    monkeypatch.setattr(ops, 'clear_after_turn', lambda sid, project=None, **kwargs: clears.append(sid))
 
     def run(*args, code=0):
         monkeypatch.setattr(sys, "argv", ["agentop", *args])
@@ -249,7 +190,7 @@ def local(tmp_path, monkeypatch, capsys):
     return SimpleNamespace(run=run, here=here, live=live, launches=launches, prompts=prompts,
                            wakes=wakes, stops=stops, set_flags=set_flags, root=tmp_path, drafts=drafts, status=status,
                            messages=messages, record=record, cleared=cleared, signal=signal, clears=clears,
-                           restores=restores, confirm_clear=confirm_clear, boundary=boundary,
+                           restores=restores, confirm_clear=confirm_clear,
                            conversations=conversations)
 
 
@@ -265,153 +206,8 @@ def snapshot_state():
     return json.loads((Projects.meta_dir('pilot') / 'relay.json').read_text())
 
 
-def test_default_off_and_other_projects_are_untouched(local):
-    other = Projects.create("other", owner=Projects.CORE)
-    before = snapshot(other.dir)
-    result = local.run("relay", "agents", code="plugin is disabled")
-    assert not result.out and not local.launches
-
-    local.set_flags(**{"relay": True})
-    failed = local.run("relay", "status", "--project", "other", code=3)
-    assert "not a Relay project" in failed.err
-    local.run("relay", "create", "other", *PAIR_ARGS, code=3)
-    assert snapshot(Projects.folder("other")) == before
-
-    relay = local.run("relay", "create", "pilot", *PAIR_ARGS, "--json")
-    assert [p.name for p in Projects.list(owner="relay")] == ["pilot"]
-    assert Projects.get("other").owner == Projects.CORE
-
-    local.set_flags(**{"relay": False})
-    local.run("relay", "status", "--project", "pilot", code="plugin is disabled")
-    assert relay["paxton_session"] in local.live
-
-
-def test_service_discovers_and_enables_the_cli_only_plugin(local, monkeypatch):
-    from fastapi import FastAPI
-
-    from agentop.core import transcripts
-    from agentop.plugin import DEFAULT_ROOT
-    from agentop.service.v3.common.plugins import PluginHost
-    from agentop.service.v3.common.stream import SessionStream
-
-    monkeypatch.setattr(transcripts, "archive_roots", transcripts.archive_roots)
-
-    async def check():
-        host = PluginHost(SessionStream())
-        monkeypatch.setattr(host, "_folders", lambda: [DEFAULT_ROOT / "relay"])
-        host.attach(FastAPI(), [])
-        await host.startup()
-        try:
-            assert host.get("relay")["state"] == "disabled"
-            await host.set_enabled("relay", True)
-            assert host.is_enabled("relay")
-            assert local.run("relay", "agents", "--json")
-        finally:
-            await host.shutdown()
-
-    asyncio.run(check())
-
-
-def test_another_owner_cannot_claim_a_relay_project_while_its_record_is_being_written(local, monkeypatch):
-    from agentop.core import project_records as core_projects
-
-    write = core_projects.write_json_atomic
-    ready, finish, other_started = Event(), Event(), Event()
-
-    def write_when_released(path, record):
-        if record["owner"] == 'relay':
-            ready.set()
-            assert finish.wait(5)
-        write(path, record)
-
-    def create_other():
-        other_started.set()
-        return Projects.create("pilot", owner=Projects.CORE)
-
-    monkeypatch.setattr(core_projects, "write_json_atomic", write_when_released)
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        relay = pool.submit(Projects.create, "pilot", owner='relay', fresh=True)
-        try:
-            assert ready.wait(5)
-            other = pool.submit(create_other)
-            assert other_started.wait(5)
-            with pytest.raises(TimeoutError):
-                other.result(timeout=0.1)
-        finally:
-            finish.set()
-        assert relay.result().owner == 'relay'
-        with pytest.raises(ProjectError, match="already"):
-            other.result()
-    assert Projects.get("pilot").owner == 'relay'
-
-
-def test_catalog_and_invalid_role_pairs_write_nothing(local):
-    local.set_flags(**{"relay": True})
-    rows = local.run("relay", "agents", "--json")
-    assert {row["tool"] for row in rows} == {"codex", "claude"}
-    assert {m["id"] for row in rows if row["tool"] == "codex" for m in row["models"]} >= {"gpt-6-luna", "gpt-6.2-sol"}
-    rows = local.run("relay", "agents", "--all", "--json")
-    absent = next(row for row in rows if row["tool"] == "antigravity")
-    assert absent.pop("discovery")["source"] is None
-    assert absent == {"tool": "antigravity", "installed": False, "quota": None,
-                      "models": [{"id": None, "label": "Configured default", "tier": None}]}
-    before = snapshot(paths.data_dir())
-    invalid = (
-        ("--fox-tool", "antigravity"),
-        ("--fox-model", "gpt-6-luna"),
-        ("--paxton-tool", "imaginary"),
-    )
-    for override in invalid:
-        local.run("relay", "create", "invalid", *PAIR_ARGS, *override, code=2)
-        assert snapshot(paths.data_dir()) == before and not local.launches
-
-
-@pytest.mark.parametrize(("model_args", "model"), [
-    (("--paxton-model", "GPT-6.2-Sol", "--fox-model", "gpt-6.2-sol"), "gpt-6.2-sol"),
-    ((), None),
-])
-def test_matching_role_pairs_launch_separate_sessions(local, model_args, model):
-    local.set_flags(**{"relay": True})
-    run = local.run
-    created = run("relay", "create", "pilot", "--paxton-tool", "codex", "--fox-tool", "codex",
-                  *model_args, "--json")
-    assert created["selections"] == {role: {"tool": "codex", "model": model} for role in ("paxton", "fox")}
-    assert Projects.get("pilot").settings == created["selections"]
-    paxton = local.here.session = created["paxton_session"]
-    plan = local.root / "plan.json"
-    plan.write_text(json.dumps({
-        "schema_version": 1, "direction": "Check matching selections",
-        "milestones": [{"title": "Pilot", "actions": [
-            {"title": "Check roles", "goal": "Launch both roles", "acceptance": ["Two managed sessions"]},
-        ]}],
-    }))
-    run("relay", "plan", "publish", "--file", str(plan), "--approval", "Owner approved")
-    fox = run("relay", "run", "start", "--revision", "P1R1", "--json")["fox_session"]
-    assert paxton != fox
-    assert local.launches == [
-        Launch("codex", "Paxton", model, paxton, None),
-        Launch("codex", "Fox", model, fox, None),
-    ]
-    sessions = registry.load()["sessions"]
-    assert sessions[paxton]["managed"] and sessions[fox]["managed"]
-    assert sessions[paxton].get("human_input", "normal") == "normal"
-    assert sessions[fox]["human_input"] == "guarded"
-    assert "Paxton" in sessions[fox]["human_input_notice"]
-    assert sessions[paxton]["agent_session_id"] != sessions[fox]["agent_session_id"]
-
-
 def served_after_startup(names):
     """The sessions the real service serves first after starting with Relay, its background task held back."""
-    from fastapi.testclient import TestClient
-
-    from agentop.api import create_app
-    from agentop.core import SessionTracker
-    from agentop.plugin import DEFAULT_ROOT
-    from agentop.service.v3.common import plugins as plugin_mod
-    from agentop.service.v3.common.instance import Config, Identity
-    from agentop.service.v3.common.stream import SessionStream
-    from tests.conftest import signed_in
-
     # No process scan: a scan would write agent fields into the records and change the Workers' pinned identity.
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(SessionTracker, '_collect', staticmethod(
@@ -433,1147 +229,597 @@ def served_after_startup(names):
     return {row['id']: row for row in rows}
 
 
-def test_relay_worker_lifecycle_with_role_recovery_and_two_selections(local):
-    local.set_flags(**{"relay": True, "projects": False})
-    run = local.run
-    create = ("relay", "create", "pilot", *PAIR_ARGS)
-    created = run(*create, "--json")
-    project = Path(created["folder"])
-    settings = created["selections"]
-    assert settings == Projects.get("pilot").settings
-    assert local.launches[-1][:3] == ("codex", "Paxton", "gpt-6.2-sol")
-    assert run(*create, "--json")["paxton_session"] == created["paxton_session"]
-    assert len(local.launches) == 1
-    original_paxton = registry.load()["sessions"][created["paxton_session"]]["agent_session_id"]
-    del local.live[created["paxton_session"]]
-    local.here.session = run(*create, "--json")["paxton_session"]
-    assert local.launches[-1][:3] == ("codex", "Paxton", "gpt-6.2-sol")
-    assert local.launches[-1].resumed == original_paxton
-    assert "PAXTON_SKILL.md" in local.prompts[local.here.session]
-    assert '<relay-skill role="paxton">' in local.prompts[local.here.session]
-    paxton = local.here.session
-
-    plan = local.root / "plan.json"
-    plan.write_text(json.dumps({"schema_version": 1, "direction": "Verify the local pilot", "milestones": [
-        {"title": "Pilot", "actions": [
-            {"title": "Record proof", "goal": "Produce reproducible evidence", "acceptance": ["Evidence includes PASS"]},
-            {"title": "Cross-check", "goal": "Independently check the result", "acceptance": ["Evidence includes CHECKED"]},
-        ]},
-    ]}))
-    assert run("relay", "plan", "publish", "--file", str(plan), "--approval", "Owner approved", "--json")["approved_revision"] == "P1R1"
-    run("relay", "run", "start", "--revision", "P1R2", code=3)
-    start = ("relay", "run", "start", "--revision", "P1R1")
-    original_fox = run(*start, "--json")["fox_session"]
-    assert local.launches[-1][:3] == ("claude", "Fox", settings["fox"]["model"])
-    assert run(*start, "--json")["fox_session"] == original_fox
-    original_fox_thread = registry.load()["sessions"][original_fox]["agent_session_id"]
-    local.here.session = original_fox
-    chosen = run("relay", "task", "recommend", "--tier", "light", "--json")
-    assert chosen["tool"] == "claude" and "95%" in chosen["why"]
-
-    worker = ("relay", "task", "start", "proof", "--revision", "P1R1", "--action", "M1A1", "--cwd", str(project),
-              "--artifact", "results/proof.md", "--selection-reason", "Use a light Codex model for routine verification")
-    before = snapshot(paths.data_dir())
-    for invalid in (("--tool", "codex", "--model", "Sonnet 5.5"), ("--tool", "antigravity")):
-        run(*worker, *invalid, code=2)
-        assert snapshot(paths.data_dir()) == before
-    task = run(*worker, "--tool", "codex", "--model", "GPT-6-Luna", "--json")
-    assert task["id"] == "P1_M1A1-1" and task["delivery_state"] == "unknown"
-    assert task["dispatch"]["revision"] == "P1R1"
-    assert local.launches[-1][:3] == ("codex", "proof", "gpt-6-luna")
-    worker_session = local.launches[-1].name
-    assert registry.load()["sessions"][worker_session]["human_input"] == "locked"
-    for target in (original_fox, worker_session):
-        registry.upsert_session(target, {"human_input": None, "human_input_notice": None})
-    registry.upsert_session('unrelated-fox', {'project': 'pilot', 'managed': True, 'display_name': 'Fox'})
-    served = served_after_startup([original_fox, worker_session, 'unrelated-fox', paxton])
-    assert served[original_fox]['human_input'] == 'guarded' and 'Paxton' in served[original_fox]['human_input_notice']
-    assert served[worker_session]['human_input'] == 'locked'
-    assert served['unrelated-fox']['human_input'] == 'normal' and served[paxton]['human_input'] == 'normal'
-    guarded = registry.load()['sessions']
-    assert guarded[original_fox]['human_input'] == 'guarded'
-    assert guarded[worker_session]['human_input'] == 'locked'
-    assert 'human_input' not in guarded['unrelated-fox']
-    assert task["dispatch"]["selection_reason"] in local.prompts[worker_session]
-    assert task["artifact"] in local.prompts[worker_session]
-    run(*worker, "--tool", "codex", "--model", "GPT-6-Luna", code=3)
-
-    report = ("relay", "task", "report", "--task", task["id"], "--round", "1", "--summary", "Recorded PASS")
-    run(*report, code=3)
-    local.here.session = worker_session
-    run(*report, code=3)
-    artifact = project / task["artifact"]
-    artifact.parent.mkdir()
-    artifact.write_text("PASS\n")
-    del local.live[original_fox]
-    report_result = run(*report, "--json")
-    assert report_result["fox_wake_error"] == "Fox is offline"
-    assert not local.wakes
-
-    local.here.session = paxton
-    fox = run(*start, "--json")["fox_session"]
-    assert local.launches[-1][:3] == ("claude", "Fox", settings["fox"]["model"])
-    assert local.launches[-1].resumed == original_fox_thread
-    local.here.session = fox
-    report_id = run("relay", "task", "show", task["id"], "--json")["pending_report_id"]
-    assert report_id == report_result["report_id"]
-    accept = ("relay", "task", "accept", task["id"], "--checked", "Read the artifact and verified PASS")
-    run(*accept, "--report", "stale", code=3)
-    decided = run(*accept, "--report", report_id, "--json")
-    assert decided["status"] == "accepted" and decided["checked"] == "Read the artifact and verified PASS"
-    assert local.stops == [worker_session]
-    assert track.find_action(track.load_plan("pilot"), 1, 1)["status"] == "done"
-    execution = track.execution_path("pilot", 1, 1).read_text()
-    assert task["artifact"] in execution and "verified PASS" in execution and task["dispatch"]["selection_reason"] in execution
-
-    assert relay_command(local, 'recovery')['recovery']['verified_outcome']['report_id'] == report_id
-    assert not local.clears
-    second = run("relay", "task", "start", "cross-check", "--revision", "P1R1", "--action", "M1A2",
-                 "--cwd", str(project), "--artifact", "results/cross.md", "--tool", chosen["tool"], "--model", chosen["model"],
-                 "--selection-reason", chosen["why"], "--json")
-    assert (second["tool"], second["model"]) != (decided["tool"], decided["model"])
-    assert local.launches[-1][:3] == (chosen["tool"], "cross-check", chosen["model"])
-    assert second["dispatch"]["selection_reason"] == chosen["why"]
-    (project / second["artifact"]).write_text("CHECKED\n")
-    local.here.session = second["dispatch"]["session"]
-    report2 = run("relay", "task", "report", "--task", second["id"], "--round", "1", "--summary", "Recorded CHECKED", "--json")
-    assert local.wakes[-1][0] == fox and report2["delivery_state"] == "unknown"
-    local.here.session = fox
-    run("relay", "task", "accept", second["id"], "--report", report2["report_id"], "--checked", "Verified CHECKED")
-    status = run("relay", "status", "--json")
-    assert status["roles"]["fox"]["effective_model"] == settings["fox"]["model"]
-    assert all(task["status"] == "accepted" for task in status["tasks"])
-
-
-def test_uncertain_paxton_startup_leaves_error_and_can_recover_with_configured_default(local):
-    local.set_flags(**{"relay": True})
-    create = ("relay", "create", "pilot", "--paxton-tool", "codex", "--fox-tool", "claude")
-    local.here.fail_prompt = True
-    local.run(*create, code=1)
-    first = local.launches[-1]
-    assert first.model is None
-    status = local.run("relay", "status", "--project", "pilot", "--json")
-    assert status["roles"]["paxton"]["startup_error"] == "simulated missing prompt"
-    assert status["roles"]["paxton"]["effective_model"] == "Configured default"
-    local.run(*create, code=3)
-    assert len(local.launches) == 1
-    del local.live[first.name]
-    local.here.fail_prompt = False
-    local.run(*create, "--json")
-    assert local.launches[-1].model is None
-    assert local.launches[-1].resumed == "conversation-1"
-    assert "You are Paxton" in local.prompts[local.launches[-1].name]
-
 
 def relay_command(local, *args, code=0):
     return local.run('relay', *args, '--json', code=code)
 
 
-def publish(local, document, base, change, replace=None, extra=()):
-    source = local.root / 'plan.json'
-    source.write_text(json.dumps(document))
-    draft = relay_command(local, 'plan', 'draft', 'save', '--base', base, '--file', str(source),
-                          *(('--replace', replace) if replace else ()))
-    args = ('plan', 'publish', '--draft', draft['draft_id'], '--expect', base, '--change', change,
-            '--approval', 'Owner approved the direction and criteria', '--request-id', f'publish-{base}', *extra)
-    return draft, args, relay_command(local, *args)
+def document(count=2, dependent=False):
+    actions = [{'title': f'Check {n}', 'goal': f'Verify {n}', 'acceptance': [f'Evidence {n}']}
+               for n in range(1, count + 1)]
+    if dependent:
+        actions[1]['depends_on'] = ['M1A1']
+    return {'schema_version': 1, 'direction': 'Verify Relay', 'milestones': [{'title': 'Pilot', 'actions': actions}]}
 
 
-def pilot(local, *, count=2, fox_args=PAIR_ARGS[4:]):
-    local.set_flags(**{'relay': True})
-    local.here.transcript = True
-    created = relay_command(local, 'create', 'pilot', *PAIR_ARGS[:4], *fox_args)
+def pilot(local, *, count=2, dependent=False):
+    local.set_flags(relay=True)
+    created = relay_command(local, 'create', 'pilot', *PAIR_ARGS)
     local.here.session = created['paxton_session']
-    document = {'schema_version': 1, 'direction': 'Verify the local Relay lifecycle', 'milestones': [
-        {'title': 'Pilot', 'actions': [{'title': f'Check {n}', 'goal': f'Verify result {n}', 'acceptance': [f'Evidence {n}']}
-                                      for n in range(1, count + 1)]},
-    ]}
-    draft, args, initial = publish(local, document, 'none', 'initial')
-    assert relay_command(local, *args)['published_revision'] == initial['published_revision'] == 'P1R1'
-    start = ('run', 'start', '--revision', 'P1R1', '--request-id', 'start')
-    started = relay_command(local, *start)
-    fox = started['fox_session']
-    assert started['delivery_state'] == 'confirmed'
-    assert relay_command(local, *start)['instruction_id'] == started['instruction_id']
-    assert len(local.messages[fox]) == 1
-    assert f"[Relay delivery {started['instruction_id']}]" in local.messages[fox][0]
-    return SimpleNamespace(folder=Path(created['folder']), paxton=created['paxton_session'], fox=fox,
-                           draft=draft, start=start)
+    source = local.root / 'plan.json'
+    source.write_text(json.dumps(document(count, dependent)))
+    relay_command(local, 'paxton', 'new-plan', str(source), '--approval', 'Owner approved')
+    delivery.tick('pilot')
+    data = engine.load('pilot')
+    return SimpleNamespace(folder=Path(created['folder']), paxton=created['paxton_session'],
+                           fox=data['roles']['fox']['session'])
 
 
-def dispatch(local, p, action='M1A1', revision='P1R1', request='dispatch', name='worker', code=0):
-    return relay_command(local, 'task', 'start', name, '--action', action, '--revision', revision,
-                         '--cwd', str(p.folder), '--artifact', 'results/evidence.md', '--tool', 'codex',
-                         '--model', 'GPT-6-Luna', '--selection-reason', 'Local proof', '--request-id', request, code=code)
-
-
-
-def finish_boundary(local, fox, *, stop=True):
-    if stop:
-        local.signal(fox, 'Stop')
-    item = relay_command(local, 'recovery')['reset']
-    for _ in range(4):
-        relay_command(local, 'reconcile')
-    return relay_command(local, 'recovery', '--reset', item['event_id'])['reset']
-
-
-def report(local, p, task, round_n=1, *, blocked=False):
-    artifact = p.folder / task['artifact']
-    artifact.parent.mkdir(exist_ok=True)
-    artifact.write_text(f'Evidence {round_n}\n')
-    local.here.session = task['dispatch']['session']
-    args = ('task', 'report', '--task', task['id'], '--round', str(round_n), '--summary', 'Recorded local evidence',
-            '--request-id', f"report-{task['id']}-{round_n}", *(('--blocked',) if blocked else ()))
-    return args, relay_command(local, *args)
-
-
-def test_drafts_append_revise_and_direction_preserve_pinned_worker_criteria(local, monkeypatch):
-    track = local.boundary.track
-    p = pilot(local, count=3)
+def execute(local, p, action='M1A1'):
     local.here.session = p.fox
-    relay_command(local, 'plan', 'show', '--draft', code=3)
-    task = dispatch(local, p)
-    assert task['delivery_state'] == 'confirmed'
-    assert dispatch(local, p)['id'] == task['id']
-    dispatch(local, p, action='M1A2', code=3)
-    assert len(local.launches) == 3
-    _, submitted = report(local, p, task)
-    local.here.session = p.paxton
-    doc = relay_command(local, 'plan', 'show')['document']
-    doc['milestones'][0]['actions'].append({'key': 'extra', 'title': 'Append', 'goal': 'Extra check',
-                                            'acceptance': ['Extra proof'], 'depends_on': ['M1A2']})
-    draft, _, appended = publish(local, doc, 'P1R1', 'append', p.draft['draft_id'])
-    assert appended['executing_revision'] == 'P1R2' and appended['keys'] == {'extra': 'M1A4'}
-    assert track.find_action(track.load_plan('pilot'), 1, 1)['status'] == 'in progress'
-    doc = relay_command(local, 'plan', 'show')['document']
-    doc['milestones'][0]['actions'][0]['acceptance'] = ['New requirement']
-    revised, revise_args, result = publish(local, doc, 'P1R2', 'revise', draft['draft_id'], ('--stop-affected',))
-    assert result['queued_revision'] == 'P1R3' and result['executing_revision'] == 'P1R2'
-    assert result['affected_actions'] == ['M1A1']
-    relay_command(local, *revise_args[:-3], '--request-id', 'stale', code=3)
-    local.here.session = p.fox
-    dispatch(local, p, 'M1A1', 'P1R2', 'held', code=3)
-    dispatch(local, p, 'M1A4', 'P1R2', 'dependency', code=3)
-    other = dispatch(local, p, 'M1A3', 'P1R2', 'other', 'second-worker')
-    reject = ('task', 'reject', task['id'], '--report', submitted['report_id'], '--feedback', 'Redo', '--request-id', 'reject')
-    relay_command(local, *reject, code=3)
-    with monkeypatch.context() as patch:
-        patch.setattr(ops, 'stop', lambda *a, **kw: StopResult(True, False, True, True))
-        decided = relay_command(local, 'task', 'accept', task['id'], '--report', submitted['report_id'],
-                                '--checked', 'Verified Evidence 1', '--request-id', 'accept')
-    assert decided['executing_revision'] == 'P1R2'
-    assert decided['worker_cleanup']['cleanup_outcome'] == 'failed'
-    verified = relay_command(local, 'reconcile', '--retry', decided['delivery_id'],
-                             '--reason', 'Verified the original Worker is still present')
-    assert verified['executing_revision'] == 'P1R3' and decided['accept'] == ['Evidence 1']
-    assert 'Revision P1R3 is now executing' in local.messages[p.fox][-1]
-    assert 'FOX_SKILL.md completely' in local.messages[p.fox][-1]
-    assert decided['dispatch']['revision'] == 'P1R1'
-    assert track.find_action(track.load_plan('pilot'), 1, 1)['status'] == 'planned'
-    local.here.session = p.paxton
-    new_doc = relay_command(local, 'plan', 'show')['document']
-    new_doc['direction'] = 'Second direction with revised goals'
-    new_doc['milestones'][0]['actions'] = new_doc['milestones'][0]['actions'][:1]
-    _, _, next_direction = publish(local, new_doc, 'P1R3', 'direction', revised['draft_id'])
-    assert next_direction['queued_revision'] == 'P2R1' and track.generation('pilot') == 1
-    local.here.session = p.fox
-    dispatch(local, p, 'M1A2', 'P1R3', 'held-direction', code=3)
-    original_save = track.save_plan
+    result = relay_command(local, 'fox', 'execute', action, '--brief', 'Write and demonstrate the result', '--tool', 'codex')
+    delivery.tick('pilot')
+    return result
 
-    def fail_new_projection(project, plan, n=None):
+
+def report_worker(local, p, wid, *, blocked=False):
+    w = engine.load('pilot')['workers'][wid]
+    path = p.folder / w['artifact']
+    path.parent.mkdir(exist_ok=True)
+    if not blocked:
+        path.write_text(f'Result round {len(w["rounds"])}')
+    local.here.session = w['session']
+    result = relay_command(local, 'worker', 'report', '--summary', 'Evidence ready', *(('--blocked',) if blocked else ()))
+    local.here.session = p.fox
+    return result
+
+
+def test_dependencies_round_snapshots_and_signoff(local):
+    p = pilot(local, dependent=True)
+    assert engine.eligible(engine.load('pilot')) == ['M1A1']
+    result = execute(local, p)
+    execute_wrong = relay_command(local, 'fox', 'execute', 'M1A2', '--brief', 'No', '--tool', 'codex', code=3)
+    assert 'cannot start' in execute_wrong.err
+    relay_command(local, 'fox', 'signoff', 'M1A1', '--checked', 'Premature', code=3)
+    report_worker(local, p, result['worker'])
+    relay_command(local, 'fox', 'push-back', 'M1A1', '--gap', 'Show the test output')
+    data = engine.load('pilot')
+    assert not data.get('clear_requested')
+    assert data['workers'][result['worker']]['session'] == result['session']
+    report_worker(local, p, result['worker'])
+    relay_command(local, 'fox', 'signoff', 'M1A1', '--checked', 'Read both rounds and verified criterion')
+    data = engine.load('pilot')
+    assert engine.eligible(data) == ['M1A2']
+    assert data.get('clear_requested')
+    w = data['workers'][result['worker']]
+    assert [Path(p.folder / r['artifact']).read_text() for r in w['rounds']] == ['Result round 1', 'Result round 2']
+    relay_command(local, 'fox', 'signoff', 'M1A1', '--checked', 'Twice', code=3)
+
+
+def test_parallel_count_and_give_up_reexecution(local):
+    p = pilot(local)
+    a = execute(local, p)
+    b = execute(local, p, 'M1A2')
+    report_worker(local, p, a['worker'])
+    relay_command(local, 'fox', 'signoff', 'M1A1', '--checked', 'Criteria verified')
+    data = engine.load('pilot')
+    assert len(engine.open_workers(data)) == 1 and not data.get('clear_requested')
+    relay_command(local, 'fox', 'give-up', 'M1A2', '--learned', 'Wrong approach')
+    data = engine.load('pilot')
+    assert len(engine.open_workers(data)) == 0 and data.get('clear_requested')
+    retry = execute(local, p, 'M1A2')
+    assert retry['artifact'] != b['artifact'] and retry['session'] != b['session']
+
+
+def test_push_back_budget_spans_workers_and_confirmation_grants_five_more(local):
+    p = pilot(local, count=1)
+    w = execute(local, p)['worker']
+    for n in range(5):
         if n == 2:
-            raise OSError('interrupted writing the new direction')
-        return original_save(project, plan, n)
-
-    monkeypatch.setattr(track, 'save_plan', fail_new_projection)
-    fail = ('task', 'fail', other['id'], '--note', 'Stopped after inspecting partial effects', '--request-id', 'fail-other')
-    relay_command(local, *fail, code=1)
-    monkeypatch.setattr(track, 'save_plan', original_save)
-    assert relay_command(local, *fail)['executing_revision'] == 'P2R1'
-    assert track.generation('pilot') == 2
-    assert 'partial effects' in track.execution_path('pilot', 1, 1).read_text()
-    assert 'direction changed to 2' in track.plan_path('pilot', 1).read_text()
-    assert relay_command(local, 'plan', 'show', '--revision', 'P1R1')['document']['milestones'][0]['actions'][0]['acceptance'] == ['Evidence 1']
-
-
-def test_missing_delivery_retries_and_correction_rounds(local):
-    p = pilot(local)
-    local.here.session = p.fox
-    local.here.drop_brief = True
-    task = dispatch(local, p)
-    assert task['delivery_state'] == 'unknown' and 'unverified' in task['delivery_error']
-    assert dispatch(local, p)['delivery_id'] == task['delivery_id']
-    assert len(local.launches) == 3 and not local.wakes
-    local.here.drop_brief = False
-    retry = relay_command(local, 'reconcile', '--retry', task['delivery_id'], '--reason', 'Pane is idle and has no brief')
-    assert retry['deliveries'][0]['delivery_state'] == 'confirmed' and len(local.launches) == 3
-    local.here.drop_wake = True
-    args, result = report(local, p, task)
-    assert result['report_id'] == f"{task['id']}:1" and result['delivery_state'] == 'unknown'
-    assert relay_command(local, *args)['report_id'] == result['report_id']
-    assert len(local.wakes) == 2
-    local.here.drop_wake = False
-    local.here.session = p.fox
-    relay_command(local, 'reconcile', '--retry', result['report_id'], '--reason', 'Fox transcript has no wake')
-    assert local.wakes[-2][1] == local.wakes[-1][1]
-    reject = ('task', 'reject', task['id'], '--report', result['report_id'], '--feedback', 'Produce a second sample',
-              '--request-id', 'revision-round-2')
-    corrected = relay_command(local, *reject)
-    assert corrected['delivery_state'] == 'confirmed' and corrected['task_round'] == 2
-    assert relay_command(local, *reject)['delivery_id'] == corrected['delivery_id']
-    assert 'Produce a second sample' in local.wakes[-1][1] and '--round 2' in local.wakes[-1][1]
-    assert not local.stops and task['dispatch']['session'] in local.live
-    assert corrected['worker_cleanup'] is None
-    local.here.session = task['dispatch']['session']
-    relay_command(local, 'task', 'report', '--task', task['id'], '--round', '1', '--summary', 'Too late', code=3)
-    _, result2 = report(local, p, task, 2)
-    local.here.session = p.fox
-    accept = ('task', 'accept', task['id'], '--report', result2['report_id'], '--checked', 'Verified second sample',
-              '--request-id', 'accept-2')
-    (p.folder / task['artifact']).write_text('Changed after report')
-    relay_command(local, *accept, code=3)
-    (p.folder / task['artifact']).write_text('Evidence 2\n')
-    assert relay_command(local, *accept)['status'] == 'accepted'
-    assert local.stops == [task['dispatch']['session']]
-
-
-def test_exhausted_correction_rounds_offer_working_relay_failure_command(local):
-    import shlex
-
-    p = pilot(local, count=1)
-    local.here.session = p.fox
-    task = dispatch(local, p)
-    for round_n in range(1, 4):
-        _, submitted = report(local, p, task, round_n)
-        local.here.session = p.fox
-        args = ('task', 'reject', task['id'], '--report', submitted['report_id'],
-                '--feedback', 'Criterion 1 still needs evidence', '--request-id', f'reject-{round_n}')
-        if round_n < 3:
-            assert relay_command(local, *args)['task_round'] == round_n + 1
-        else:
-            failed = relay_command(local, *args, code=3)
-    assert 'all 3 rounds' in failed.err
-    assert 'ask Paxton to replan' in failed.err
-    command = failed.err.split('Close it with ', 1)[1].split(', then ', 1)[0]
-    fields = shlex.split(command)
-    assert fields[:5] == ['agentop', 'relay', 'task', 'fail', task['id']]
-    assert '--note' in fields and '--request-id' in fields
-    before = relay_command(local, 'task', 'show', task['id'])
-    assert before['status'] == 'open' and len(before['rounds']) == 3
-    assert not local.stops and not local.clears
-    fields[fields.index('--note') + 1] = 'Three rounds exhausted; ask Paxton to replan'
-    fields[fields.index('--request-id') + 1] = 'fail-exhausted'
-    terminal = relay_command(local, *fields[2:])
-    assert terminal['status'] == 'failed' and terminal['worker_cleanup']['cleanup_outcome'] == 'stopped'
-    assert local.stops == [task['dispatch']['session']] and not local.clears
-
-def test_accept_rejects_legacy_keep_before_committing(local):
-    p = pilot(local)
-    local.here.session = p.fox
-    task = dispatch(local, p)
-    _, submitted = report(local, p, task)
-    local.here.session = p.fox
-    args = ('task', 'accept', task['id'], '--report', submitted['report_id'], '--checked', 'Verified proof',
-            '--request-id', 'accept')
-    rejected = relay_command(local, *args, '--keep', code=3)
-    assert 'no longer supported' in rejected.err and 'yield' in rejected.err
-    assert not local.stops and pursuit.load_tasks('pilot')[0]['status'] == 'open'
-    result = relay_command(local, *args)
-    assert 'continue eligible work' in result['next_step']
-    assert result['worker_cleanup']['cleanup_outcome'] == 'stopped'
-    assert result['worker_cleanup']['process_exited'] and result['worker_cleanup']['tmux_absent']
-    assert relay_command(local, *args) == result
-    assert local.stops == [task['dispatch']['session']]
-
-
-def test_worker_cleanup_unknown_does_not_prevent_independent_dispatch_and_can_retry(local, monkeypatch):
-    p = pilot(local)
-    local.here.session = p.fox
-    task = dispatch(local, p)
-    _, submitted = report(local, p, task)
-    local.here.session = p.fox
-    original_stop = ops.stop
-
-    def stop_without_exit(*args, **kwargs):
-        # The stop wrapper can claim tmux was killed while the original remains visible.
-        return StopResult(True, False, True, True)
-
-    monkeypatch.setattr(ops, 'stop', stop_without_exit)
-    result = relay_command(local, 'task', 'accept', task['id'], '--report', submitted['report_id'],
-                           '--checked', 'Verified proof', '--request-id', 'accept')
-    cleanup = result['worker_cleanup']
-    assert result['status'] == 'accepted' and cleanup['delivery_state'] == 'unknown'
-    assert cleanup['cleanup_outcome'] == 'failed' and not cleanup['process_exited'] and not cleanup['tmux_absent']
-    assert snapshot_state()['deliveries'][cleanup['event_id']]['attempt_count'] == 1
-    assert dispatch(local, p, 'M1A2', request='next-action')['delivery_state'] == 'confirmed'
-    assert relay_command(local, 'recovery')['recovery']['worker_cleanup']['cleanup_outcome'] == 'failed'
-    assert snapshot_state()['deliveries'][cleanup['event_id']]['attempt_count'] == 1
-    monkeypatch.setattr(ops, 'stop', original_stop)
-    relay_command(local, 'reconcile', '--retry', cleanup['event_id'], '--reason', 'Original session still present')
-    after = relay_command(local, 'recovery')['recovery']
-    assert after['worker_cleanup']['cleanup_outcome'] == 'stopped'
-    assert not local.clears and local.stops == [task['dispatch']['session']]
-
-
-@pytest.mark.parametrize('change', ['registry', 'pane', 'role', 'assignment', 'foreign', 'renamed'])
-def test_terminal_cleanup_never_targets_reassigned_workers(local, monkeypatch, change):
-    p = pilot(local)
-    local.here.session = p.fox
-    task = dispatch(local, p)
-    _, submitted = report(local, p, task)
-    local.here.session = p.fox
-    target = task['dispatch']['session']
-    inv = Session.list_all
-    monkeypatch.setattr(Session, 'list_all', lambda: None)
-    result = relay_command(local, 'task', 'accept', task['id'], '--report', submitted['report_id'],
-                           '--checked', 'Verified proof', '--request-id', 'accept')
-    assert result['worker_cleanup']['cleanup_outcome'] == 'offline'
-    monkeypatch.setattr(Session, 'list_all', inv)
-    if change == 'registry':
-        registry.upsert_session(target, {'agent_started': 10.0})
-    elif change == 'foreign':
-        Projects.create('foreign', owner='relay')
-        registry.move_session(target, 'foreign')
-    elif change == 'pane':
-        monkeypatch.setattr(StopPane, 'active', lambda name: StopPane(name, '$2', '%2', 1, 1, 2))
-    elif change == 'role':
-        saved = snapshot_state()
-        saved['roles']['paxton']['session'] = target
-        import_module('agentop.plugins.relay.relay').save('pilot', saved)
-    elif change == 'renamed':
-        local.live['moved'] = local.live.pop(target)
-        monkeypatch.setattr(StopPane, 'present', lambda pane: True)
-    else:
-        # Plugin loading can replace the Projects module between tests.
-        task_store = import_module('agentop.plugins.relay.recovery').pursuit
-        load = task_store.load_tasks
-
-        def reassigned(project, **kwargs):
-            return [*load(project, **kwargs), {**task, 'id': 'reassigned', 'status': 'open'}]
-
-        monkeypatch.setattr(task_store, 'load_tasks', reassigned)
-    relay_command(local, 'reconcile', '--retry', result['delivery_id'], '--reason', 'Check the original launch')
-    cleanup = snapshot_state()['deliveries'][result['delivery_id']]
-    assert cleanup['cleanup_outcome'] == 'unknown' and not cleanup.get('attempt_count')
-    assert ('moved' if change == 'renamed' else target) in local.live and not local.stops
-
-
-def test_cleanup_replays_after_stop_with_a_lost_result(local, monkeypatch):
-    p = pilot(local)
-    local.here.session = p.fox
-    task = dispatch(local, p)
-    original_stop = ops.stop
-
-    def interrupted(*args, **kwargs):
-        original_stop(*args, **kwargs)
-        raise RuntimeError('Simulated service interruption after stopping')
-
-    monkeypatch.setattr(ops, 'stop', interrupted)
-    args = ('task', 'fail', task['id'], '--note', 'Closed terminal failure', '--request-id', 'fail')
-    with pytest.raises(RuntimeError, match='interruption'):
-        relay_command(local, *args)
-    saved = snapshot_state()['deliveries'][f"{task['id']}:stop"]
-    assert saved['delivery_state'] == 'sending' and saved['attempt_count'] == 1
-    monkeypatch.setattr(ops, 'stop', original_stop)
-    result = relay_command(local, *args)
-    assert result['status'] == 'failed'
-    assert result['worker_cleanup']['cleanup_outcome'] == 'stopped'
-    assert local.stops == [task['dispatch']['session']] and not local.clears
-
-
-def test_checkpoint_recovery_after_acceptance_and_before_passive_ping(local, monkeypatch):
-    track, pursuit = local.boundary.track, local.boundary.pursuit
-    p = pilot(local, count=1)
-    local.drafts[p.paxton] = 'The owner is still writing this prompt'
-    local.status[p.paxton] = SessionStatus.of(p.paxton, 'working', time.time(), 'hook')
-    paxton_prompts = list(local.messages[p.paxton])
-    paxton_thread = registry.load()['sessions'][p.paxton]['agent_session_id']
-    local.here.session = p.fox
-    task = dispatch(local, p)
-    _, submitted = report(local, p, task)
-    local.here.session = p.fox
-    accept = ('task', 'accept', task['id'], '--report', submitted['report_id'],
-              '--checked', 'Reproduced and verified Evidence 1', '--request-id', 'accept')
-    project_write = track.write_task_entry
-
-    def interrupt_task(project, saved):
-        if saved['status'] == 'accepted':
-            raise OSError('interrupted after committing the task and journal')
-        return project_write(project, saved)
-
-    monkeypatch.setattr(track, 'write_task_entry', interrupt_task)
-    relay_command(local, *accept, code=1)
-    assert pursuit.load_tasks('pilot')[0]['status'] == 'accepted' and not local.stops
-    saved = snapshot_state()
-    saved['pending_task']['keep'] = True
-    import_module('agentop.plugins.relay.relay').save('pilot', saved)
-    assert relay_command(local, 'inbox', 'list', '--project', 'pilot', code=3).err
-    monkeypatch.setattr(track, 'write_task_entry', project_write)
-    relay_command(local, 'reconcile')
-    assert relay_command(local, *accept)['status'] == 'accepted'
-    assert local.stops == [task['dispatch']['session']]
-    assert len([event for event in track.task_log('pilot') if event['event'] == 'accept']) == 1
-    assert len([event for event in pursuit.events('pilot') if event['kind'] == 'task.accept']) == 1
-    assert 'Reproduced and verified' in track.execution_path('pilot', 1, 1).read_text()
-    relay_command(local, 'milestone', 'close', 'M1', '--revision', 'P1R1', '--summary', 'Checked the evidence',
-                  '--request-id', 'milestone')
-    done = ('yield', 'done', '--revision', 'P1R1', '--evidence', task['artifact'], '--next',
-            'Await the next approved plan.', '--request-id', 'done', '--keep')
-    save_next = pursuit.write_next
-
-    def interrupt_ping(project, kind, next_text):
-        save_next(project, kind, next_text)
-        raise OSError('interrupted after writing NEXT.md and before committing the ping')
-
-    monkeypatch.setattr(pursuit, 'write_next', interrupt_ping)
-    relay_command(local, *done, code=1)
+            relay_command(local, 'fox', 'give-up', 'M1A1', '--learned', 'A different approach is needed')
+            w = execute(local, p)['worker']
+        report_worker(local, p, w)
+        relay_command(local, 'fox', 'push-back', 'M1A1', '--better', f'Concrete improvement {n}')
+    report_worker(local, p, w)
+    refusal = relay_command(local, 'fox', 'push-back', 'M1A1', '--gap', 'One more', code=3)
+    assert 'confirm' in refusal.err
+    q = relay_command(local, 'fox', 'confirm', '--question', 'Continue?', '--recommend', 'Yes, bounded improvement', '--action', 'M1A1')
     local.here.session = p.paxton
-    assert not relay_command(local, 'inbox', 'list')['entries']
-    local.set_flags(**{'relay': False})
-    local.run('relay', 'reconcile', '--project', 'pilot', code='plugin is disabled')
-    local.set_flags(**{'relay': True})
-    monkeypatch.setattr(pursuit, 'write_next', save_next)
+    relay_command(local, 'paxton', 'answer', q['id'], 'Yes', '--by', 'owner')
+    local.here.session = p.fox
+    relay_command(local, 'fox', 'push-back', 'M1A1', '--gap', 'One more')
+    assert engine.actions(engine.plan(engine.load('pilot')))['M1A1']['push_backs'] == 6
+
+
+@pytest.mark.parametrize('score,owner_only,allowed', [(70,False,False),(71,False,True),(100,True,False)])
+def test_decision_timeout_boundaries_and_late_owner(local, monkeypatch, score, owner_only, allowed):
+    p = pilot(local)
+    project = Projects.find('pilot')
+    data = engine.load('pilot')
+    q = engine.confirm(project, data, 'Choose?', 'Use A', 'M1A1', owner_only)
+    q['score'] = score
+    now = q['created_at']
+    monkeypatch.setattr(engine.time, 'time', lambda: now + 3599)
+    engine.save('pilot', data)
+    delivery.tick('pilot')
+    assert engine.load('pilot')['questions'][q['id']]['answer'] is None
+    monkeypatch.setattr(engine.time, 'time', lambda: now + 3600)
+    delivery.tick('pilot')
+    q = engine.load('pilot')['questions'][q['id']]
+    assert bool(q['answer']) == allowed
+    data = engine.load('pilot')
+    engine.answer(project, data, q['id'], 'Use B', 'owner')
+    assert data['questions'][q['id']]['answer'] == 'Use B'
+    with pytest.raises(ValueError):
+        engine.answer(project, data, q['id'], 'Use A', 'paxton')
+
+
+def test_expert_recommendation_replacement_invalidates_score(local):
+    p = pilot(local)
+    project = Projects.find('pilot')
+    data = engine.load('pilot')
+    q = engine.confirm(project, data, 'Choice', 'A')
+    q['score'] = 99
+    hired = engine.consult(project, data, q['id'], 'B', {'tool':'codex','model':None,'why':'test'})
+    assert q['recommend'] == 'B' and q['score'] is None
+    w = data['workers'][hired['worker']]
+    with pytest.raises(ValueError):
+        engine.report(project, data, w['session'], 'No result')
+    result = p.folder / w['artifact']
+    result.parent.mkdir(exist_ok=True)
+    result.write_text('Independent evidence')
+    engine.report(project, data, w['session'], 'Likely correct', likely=71)
+    assert q['score'] == 71 and w['status'] == 'accepted'
+
+
+def test_pause_switch_close_and_append(local):
+    p = pilot(local)
+    w = execute(local, p)['worker']
+    local.here.session = p.paxton
+    relay_command(local, 'paxton', 'pause')
+    assert not engine.eligible(engine.load('pilot'))
+    relay_command(local, 'paxton', 'resume')
+    source = local.root / 'next.json'
+    source.write_text(json.dumps(document(1)))
+    relay_command(local, 'paxton', 'new-plan', str(source), '--approval', 'New direction approved')
+    data = engine.load('pilot')
+    assert data['queued_plan'] == 'P2' and data['current_plan'] == 'P1'
+    assert not engine.eligible(data)
+    report_worker(local, p, w)
+    relay_command(local, 'fox', 'signoff', 'M1A1', '--checked', 'Evidence verified')
+    assert engine.load('pilot')['current_plan'] == 'P2'
+    local.here.session = p.paxton
+    relay_command(local, 'paxton', 'append', 'M1', '--title', 'Additional', '--goal', 'More', '--accept', 'Evidence')
+    relay_command(local, 'paxton', 'append', 'M1', '--title', 'Additional', '--goal', 'More', '--accept', 'Evidence', code=3)
+    relay_command(local, 'paxton', 'close', '--reason', 'Owner asked')
+    assert engine.load('pilot')['run_state'] == 'closed'
+
+
+@pytest.mark.parametrize('role,operation,args', [
+    ('paxton','append',('M1','--title','x','--goal','y','--accept','z')),
+    ('fox','execute',('M1A1','--brief','x','--tool','codex')),
+    ('worker','report',('--summary','x')),
+])
+def test_role_refusals(local, role, operation, args):
+    p = pilot(local)
+    local.here.session = p.fox if role != 'fox' else p.paxton
+    relay_command(local, role, operation, *args, code=3)
+
+
+@pytest.mark.parametrize('command', ['plan','run','task','yield','decision','inbox','recovery','note','milestone','execution','reconcile'])
+def test_old_commands_are_removed(local, command):
+    local.set_flags(relay=True)
+    relay_command(local, command, code=2)
+
+
+def test_old_history_is_read_only_and_new_generation_follows_it(local):
+    local.set_flags(relay=True)
+    project = Projects.create('pilot', owner='relay', settings={r:{'tool':'codex','model':None} for r in ('paxton','fox')})
+    folder = project.dir / 'track/1'
+    folder.mkdir(parents=True)
+    (folder / 'DIRECTION.md').write_text('# P1\n\n## Direction\n\nOld direction\n')
+    (folder / 'PLAN.md').write_text('# Old plan\n')
+    old = {'roles':{},'approved_revision':'P1R1','executing_revision':None,'plans':{},'run_state':'idle'}
+    relay.save('pilot', old)
+    before = snapshot(project.dir)
+    old_view = progress.read('pilot')
+    assert old_view['generation'] == 1
+    # The read must preserve every existing byte.
+    assert all(snapshot(project.dir)[k] == v for k,v in before.items())
     local.here.session = None
-    relay_command(local, 'reconcile', '--project', 'pilot')
-    local.here.session = p.fox
-    cp = relay_command(local, *done)['checkpoint_id']
-    numbers = relay_command(local, 'metrics')['pursuit']
-    assert numbers['yields']['done'] == 1 and numbers['owner_rate'] == 0
-    assert (numbers['opened'], numbers['accepted'], numbers['failed'], numbers['open']) == (1, 1, 0, [])
-    assert numbers['first_round_rate'] == 1 and numbers['rounds']['1'] == 1
-    assert not (p.folder / 'reviews').exists()
-    local.here.session = p.paxton
-    inbox = relay_command(local, 'inbox', 'list')['entries']
-    assert len(inbox) == 1 and inbox[0]['checkpoint_id'] == cp
-    assert inbox[0]['kind'] == 'done' and 'evidence' not in inbox[0]
-    assert 'Await the next approved plan' in pursuit.next_path('pilot').read_text()
-    assert relay_command(local, 'plan', 'show', '--draft')['draft_id'] == p.draft['draft_id']
-    assert local.drafts[p.paxton] == 'The owner is still writing this prompt'
-    assert local.messages[p.paxton] == paxton_prompts
-    assert registry.load()['sessions'][p.paxton]['agent_session_id'] == paxton_thread
-    assert all(target != p.paxton for target, *_ in local.wakes)
+    relay_command(local, 'paxton', 'append', 'M1', '--title', 'x', '--goal', 'y', '--accept', 'z', '--project', 'pilot', code=3)
+    source = local.root / 'new.json'
+    source.write_text(json.dumps(document(1)))
+    relay_command(local, 'paxton', 'new-plan', str(source), '--approval', 'Owner approved', '--project', 'pilot')
+    assert engine.load('pilot')['current_plan'] == 'P2'
+    assert json.loads((project.dir / '.project/relay-legacy.json').read_text()) == old
+    assert progress.read('pilot')['generation'] == 2
+    assert progress.read('pilot', 1)['direction'] == old_view['direction']
 
 
-def test_waiting_owner_blocked_clear_and_run_controls(local):
-    p = pilot(local)
-    local.here.session = p.fox
-    task = dispatch(local, p)
-    local.status[p.fox] = SessionStatus.of(p.fox, 'working', time.time(), 'hook')
-    args = ('yield', 'waiting', '--revision', 'P1R1', '--next', 'Check the Worker report when it arrives.',
-            '--request-id', 'waiting', '--clear')
-    relay_command(local, *args)
-    assert 'Check the Worker report' in pursuit.next_path('pilot').read_text()
+def test_progress_new_records_and_safe_results(local):
+    p = pilot(local, count=1)
+    w = execute(local, p)['worker']
+    report_worker(local, p, w)
+    relay_command(local, 'fox', 'signoff', 'M1A1', '--checked', 'Read and tested')
+    view = progress.read('pilot')
+    assert view['generation'] == 1 and len(view['completed']) == 1
+    assert view['completed'][0]['checked'] == 'Read and tested'
+    assert len(view['actions'][0]['results']) == 2
+    assert 'Verify Relay' in view['direction'] and 'Check 1' in view['plan']
+
+
+def test_fox_messages_held_while_clear_job_exists(local):
+    p = pilot(local, count=1)
+    data = engine.load('pilot')
+    data['clear_requested'] = {'session':p.fox,'at':time.time(),'scheduled':time.time()}
+    job = ops._after_turn_job(p.fox)
+    job.parent.mkdir(parents=True, exist_ok=True)
+    job.write_text('{}')
+    engine.queue(data, 'fox', 'Wait for the helper')
+    engine.save('pilot', data)
+    before = list(local.messages[p.fox])
+    delivery.tick('pilot')
+    assert local.messages[p.fox] == before
+    job.unlink()
     local.signal(p.fox, 'Stop')
-    relay_command(local, 'reconcile')
-    assert not local.clears and not local.restores
-    local.status[p.fox] = SessionStatus.of(p.fox, 'done', time.time(), 'hook')
+    delivery.tick('pilot')
+    assert 'Wait for the helper' in local.messages[p.fox][-1]
 
-    ask = ('yield', 'owner', '--revision', 'P1R1', '--action', 'M1A2', '--question', 'Do we need a second sample?',
-           '--recommend', 'Run it', '--default', 'Wait', '--next', 'Check pending reports while the owner decides.',
-           '--request-id', 'ask', '--keep')
-    asked = relay_command(local, *ask)
-    assert relay_command(local, *ask)['question_id'] == asked['question_id']
-    local.here.session = p.paxton
-    inbox = relay_command(local, 'inbox', 'list')
-    assert [entry['kind'] for entry in inbox['entries']] == ['owner']
-    qid = asked['question_id']
-    relay_command(local, 'inbox', 'ack', inbox['entries'][0]['event_id'], '--request-id', 'read-ask')
-    assert relay_command(local, 'inbox', 'list')['pending_decisions'] == [qid]
-    answer = ('decision', 'answer', qid, '--answer', 'Yes, collect another sample', '--request-id', 'answer')
-    response = relay_command(local, *answer)
-    assert response['delivery_state'] == 'confirmed'
-    assert relay_command(local, *answer)['answer_id'] == response['answer_id']
-    relay_command(local, 'decision', 'answer', qid, '--answer', 'Changed answer', '--request-id', 'different', code=3)
-    assert relay_command(local, 'decision', 'show', qid)['answer'] == 'Yes, collect another sample'
-    assert not relay_command(local, 'inbox', 'list')['pending_decisions']
 
-    pause = ('run', 'pause', '--revision', 'P1R1', '--reason', 'Owner paused scheduling', '--request-id', 'pause')
-    assert relay_command(local, *pause)['run_state'] == 'paused'
+def test_report_refusals_blocked_reports_and_repeat_execution(local):
+    p = pilot(local, count=1)
+    result = execute(local, p)
+    local.here.session = result['session']
+    assert 'result file' in relay_command(local, 'worker', 'report', '--summary', 'Missing', code=3).err
+    relay_command(local, 'worker', 'report', '--summary', 'Blocked by missing input', '--blocked')
+    relay_command(local, 'worker', 'report', '--summary', 'Duplicate', '--blocked', code=3)
     local.here.session = p.fox
-    dispatch(local, p, 'M1A2', request='paused', code=3)
-    _, submitted = report(local, p, task, blocked=True)
-    local.here.session = p.paxton
-    assert relay_command(local, 'run', 'resume', '--revision', 'P1R1', '--request-id', 'resume')['run_state'] == 'running'
-    local.here.session = p.fox
-    blocked = relay_command(local, 'yield', 'blocked', '--revision', 'P1R1', '--need', 'The sample service', '--tried',
-                            'Read the blocked report and inspected the partial result.', '--next',
-                            'Check the sample service before deciding the report.', '--request-id', 'blocked', '--keep')
-    status = relay_command(local, 'status')
-    assert status['checkpoint']['pending_reports'] == [submitted['report_id']] and status['run_state'] == 'blocked'
-    local.here.session = p.paxton
-    assert relay_command(local, 'inbox', 'list')['entries'][0]['checkpoint_id'] == blocked['checkpoint_id']
-    close = ('run', 'close', '--revision', 'P1R1', '--reason', 'Owner closed the pilot', '--request-id', 'close')
-    assert relay_command(local, *close)['run_state'] == 'closing'
-    local.here.session = p.fox
-    done = ('yield', 'done', '--revision', 'P1R1', '--evidence', 'The accepted closure record', '--next',
-            'The owner may inspect the preserved track.', '--request-id', 'closed', '--keep')
-    relay_command(local, *done, code=3)
-    relay_command(local, 'task', 'fail', task['id'], '--note', 'Recorded partial sample and stopped', '--request-id', 'fail')
-    relay_command(local, *done)
-    local.here.session = None
-    assert relay_command(local, 'status', '--project', 'pilot')['run_state'] == 'closed'
-    assert 'closed by Fox' in track.closed_state('pilot')
-    relay_command(local, 'create', 'pilot', *PAIR_ARGS, code=3)
-    assert p.paxton in local.stops and p.fox in local.stops
-    assert (p.folder / task['artifact']).is_file()
-    relay = import_module('agentop.plugins.relay.relay')
-    tasks_before = pursuit.load_tasks('pilot')
-    reopened = relay.reopen_project('pilot')
-    assert relay.state('pilot')['run_state'] == 'idle'
-    assert reopened['paxton_session'] in local.live
-    assert local.launches[-1].role == 'Paxton' and local.launches[-1].resumed
-    assert p.fox not in local.live
-    assert pursuit.load_tasks('pilot') == tasks_before
-    assert 'reopened by the owner, in the app' in track.closed_state('pilot')
-    recovery = import_module('agentop.plugins.relay.recovery')
-    with relay.locked('pilot'):
-        recovery.reconcile('pilot', relay.state('pilot'))
-    assert reopened['paxton_session'] in local.live
+    relay_command(local, 'fox', 'execute', 'M1A1', '--brief', 'Duplicate', '--tool', 'codex', code=3)
+    relay_command(local, 'fox', 'give-up', 'M1A1', '--learned', 'Missing input; try another approach')
+    assert engine.actions(engine.plan(engine.load('pilot')))['M1A1']['status'] == 'pending'
 
 
-def test_superseded_ids_are_not_reused_and_invalid_drafts_leave_current_one(local):
-    p = pilot(local, count=2)
-    local.here.session = p.paxton
-    shown = relay_command(local, 'plan', 'show')['document']
-    shown['milestones'][0]['actions'].pop()
-    draft, _, revised = publish(local, shown, 'P1R1', 'revise', p.draft['draft_id'])
-    assert revised['affected_actions'] == ['M1A2']
-    assert track.find_action(track.load_plan('pilot'), 1, 2)['status'] == 'dropped'
-    shown['milestones'][0]['actions'].append({'key': 'new-check', 'title': 'New check', 'goal': 'Collect new evidence',
-                                            'acceptance': ['New evidence'], 'depends_on': ['M1A1']})
-    shown['milestones'][0]['actions'][0]['depends_on'] = ['new-check']
-    plan_file = local.root / 'invalid.json'
-    plan_file.write_text(json.dumps(shown))
-    invalid = relay_command(local, 'plan', 'draft', 'save', '--base', 'P1R2', '--file', str(plan_file),
-                            '--replace', draft['draft_id'], code=2)
-    assert 'Dependency cycle' in invalid.err
-    assert relay_command(local, 'plan', 'show', '--draft')['draft_id'] == draft['draft_id']
-    shown['milestones'][0]['actions'][0].pop('depends_on')
-    plan_file.write_text(json.dumps(shown))
-    assert 'Current draft' in relay_command(local, 'plan', 'draft', 'save', '--base', 'P1R2',
-                                           '--file', str(plan_file), '--replace', p.draft['draft_id'], code=3).err
-    draft, _, appended = publish(local, shown, 'P1R2', 'append', draft['draft_id'])
-    assert appended['keys'] == {'new-check': 'M1A3'}
-    assert (Projects.meta_dir('pilot') / 'relay.json').stat().st_mode & 0o777 == 0o600
-    replay = relay_command(local, 'plan', 'draft', 'save', '--base', 'P1R2', '--file', str(plan_file))
-    assert replay['draft_id'] == draft['draft_id']
+def test_plan_validation_refuses_cycles_unknown_dependencies_and_empty_fields(local):
+    for invalid in ('cycle', 'unknown', 'empty', 'duplicate'):
+        source = document()
+        actions = source['milestones'][0]['actions']
+        if invalid == 'cycle':
+            actions[0]['depends_on'] = ['M1A2']
+            actions[1]['depends_on'] = ['M1A1']
+        elif invalid == 'unknown':
+            actions[0]['depends_on'] = ['M9A9']
+        elif invalid == 'empty':
+            actions[0]['acceptance'] = []
+        else:
+            actions[1]['title'] = actions[0]['title']
+        with pytest.raises(ValueError):
+            engine.normalize(source)
 
 
-def test_recovery_service_rechecks_a_queued_report_after_restart(local, monkeypatch):
-    from fastapi import FastAPI
-
-    from agentop.plugin import DEFAULT_ROOT
-    from agentop.service.v3.common.plugins import PluginHost
-    from agentop.service.v3.common.stream import SessionStream
-
+def test_closing_drains_workers_without_feedback_or_new_dispatch(local):
     p = pilot(local)
-    local.here.session = p.fox
-    task = dispatch(local, p)
-    local.drafts[p.fox] = 'Fox has a draft'
-    args, pending = report(local, p, task)
-    assert pending['delivery_state'] == 'queued'
-    assert not local.wakes
-    local.here.session = None
-    local.set_flags(**{'relay': False})
-
-    async def check():
-        host = PluginHost(SessionStream())
-        monkeypatch.setattr(host, '_folders', lambda: [DEFAULT_ROOT / 'relay'])
-        host.attach(FastAPI(), [])
-        await host.startup()
-        try:
-            await asyncio.sleep(0)
-            assert not local.wakes
-            local.drafts.pop(p.fox)
-            await host.set_enabled('relay', True)
-            async with asyncio.timeout(3):
-                while not local.wakes:
-                    await asyncio.sleep(0.02)
-            assert local.wakes[-1][0] == p.fox and pending['report_id'] in local.wakes[-1][1]
-        finally:
-            await host.shutdown()
-
-    asyncio.run(check())
-    local.here.session = task['dispatch']['session']
-    assert relay_command(local, *args)['delivery_state'] == 'confirmed'
-    assert len(local.wakes) == 1
-
-
-@pytest.mark.parametrize('interrupted', [False, True])
-def test_direct_note_completes_action_and_replays_once(local, monkeypatch, interrupted):
-    track = local.boundary.track
-    p = pilot(local, count=1)
-    (p.folder / 'proof.md').write_text('Proof\n')
-    local.here.session = p.fox
-    args = ('note', 'M1A1', '--revision', 'P1R1', '--text', 'Verified the proof', '--evidence', 'proof.md',
-            '--done', '--request-id', 'note-1')
-    path = track.execution_path('pilot', 1, 1)
-    if interrupted:
-        def interrupt(*args):
-            raise OSError('interrupted after recording the note')
-
-        with monkeypatch.context() as patch:
-            patch.setattr(track, 'set_action', interrupt)
-            assert 'interrupted after recording the note' in relay_command(local, *args, code=1).err
-        original = path.read_text()
-        # The earlier parser appended another copy on every retry of an outstanding note.
-        path.write_text(original + '\n' + original[original.index('<!-- agentop entry'):])
-        assert track.find_action(track.load_plan('pilot'), 1, 1)['status'] == 'planned'
-        local.signal(p.fox, 'Stop')
-
-    result = relay_command(local, *args)
-    assert local.clears == ([p.fox] if interrupted else [])
-    assert relay_command(local, *args)['event_id'] == result['event_id']
-    assert track.find_action(track.load_plan('pilot'), 1, 1)['status'] == 'done'
-    assert track.has_entry('pilot', 'M1A1')
-    assert path.read_text().count('Verified the proof') == 1
-    notes = progress.read('pilot')['notes']
-    assert [note['id'] for note in notes] == [f"P1_M1A1 note relay-{result['event_id']}"]
-    assert 'proof.md' in notes[0]['body']
-    relay_command(local, 'milestone', 'close', 'M1', '--revision', 'P1R1', '--summary', 'Checked the proof',
-                  '--request-id', 'milestone')
-
-
-@pytest.mark.parametrize('defer_delivery', [False, True])
-def test_next_run_wakes_existing_fox_once(local, defer_delivery):
-    p = pilot(local, count=1)
-    local.here.session = p.fox
-    task = dispatch(local, p)
-    _, submitted = report(local, p, task)
-    local.here.session = p.fox
-    relay_command(local, 'task', 'accept', task['id'], '--report', submitted['report_id'],
-                  '--checked', 'Verified the evidence', '--request-id', 'accept-1')
-    state = snapshot_state()
-    legacy = local.boundary.latest(state)
-    legacy.update(clear_state='unknown', restore_state='pending', delivery_state='unknown',
-                  clear_at=time.time())
-    local.boundary.relay.save('pilot', state)
-    relay_command(local, 'milestone', 'close', 'M1', '--revision', 'P1R1', '--summary', 'Verified',
-                  '--request-id', 'milestone-1')
-    relay_command(local, 'yield', 'done', '--revision', 'P1R1', '--evidence', task['artifact'], '--next',
-                  'Wait for another approved plan', '--request-id', 'done-1', '--keep')
+    w = execute(local, p)['worker']
     local.here.session = p.paxton
-    doc = relay_command(local, 'plan', 'show', '--revision', 'P1R1')['document']
-    args = ('run', 'start', '--revision', 'P1R2', '--request-id', 'start-2')
-    assert 'Latest approved revision is P1R1' in relay_command(local, *args, code=3).err
-    doc['milestones'][0]['actions'].append({'title': 'Check again', 'goal': 'Verify new work', 'acceptance': ['Evidence']})
-    publish(local, doc, 'P1R1', 'append', replace=p.draft['draft_id'])
-    assert not local.clears and not local.restores
+    relay_command(local, 'paxton', 'close', '--reason', 'Owner asked now')
+    assert engine.load('pilot')['run_state'] == 'closing'
+    report_worker(local, p, w)
+    relay_command(local, 'fox', 'push-back', 'M1A1', '--gap', 'Polish', code=3)
+    relay_command(local, 'fox', 'execute', 'M1A2', '--brief', 'No', '--tool', 'codex', code=3)
+    relay_command(local, 'fox', 'signoff', 'M1A1', '--checked', 'Partial work meets its criteria')
+    assert engine.load('pilot')['run_state'] == 'closed'
+
+
+def test_ambiguous_delivery_uses_conversation_receipt_and_stale_reports_drop(local):
+    p = pilot(local)
+    data = engine.load('pilot')
+    local.signal(p.fox, 'Stop')
+    mid = engine.queue(data, 'fox', 'A durable instruction')
+    marker = f'[relay message {mid}]'
+    data['messages'][mid].update(state='sending', sending_at=time.time()-20)
+    engine.save('pilot', data)
+    local.messages[p.fox].append(marker + '\nA durable instruction')
     before = len(local.messages[p.fox])
-    if defer_delivery:
-        local.drafts[p.fox] = 'Fox has an unsent prompt'
-    result = relay_command(local, *args)
-    assert result['fox_session'] == p.fox and result['executing_revision'] == 'P1R2'
-    if defer_delivery:
-        assert result['delivery_state'] == 'queued' and len(local.messages[p.fox]) == before
-        local.drafts.pop(p.fox)
-        local.here.session = None
-        relay_command(local, 'reconcile', '--project', 'pilot')
-        local.here.session = p.paxton
-    else:
-        assert result['delivery_state'] == 'confirmed'
-    retried = relay_command(local, *args)
-    assert retried['instruction_id'] == result['instruction_id'] and retried['delivery_state'] == 'confirmed'
-    assert len(local.messages[p.fox]) == before + 1
-    assert f"[Relay delivery {result['instruction_id']}]" in local.messages[p.fox][-1]
-    assert 'Paxton started revision P1R2' in local.messages[p.fox][-1]
-    assert 'agentop relay status' in local.messages[p.fox][-1]
-    assert [launch.name for launch in local.launches if launch.role == 'Fox'] == [p.fox]
+    delivery.tick('pilot')
+    assert len(local.messages[p.fox]) == before
+    assert engine.load('pilot')['messages'][mid]['state'] == 'sent'
+    w = execute(local, p)['worker']
+    report_worker(local, p, w)
+    relay_command(local, 'fox', 'push-back', 'M1A1', '--gap', 'Evidence')
+    delivery.tick('pilot')
+    reports = [m for m in engine.load('pilot')['messages'].values() if m.get('worker') == w and m['target'] == 'fox']
+    assert all(m['state'] == 'dropped' for m in reports)
 
 
-def test_owner_http_routes_share_creation_and_keep_reads_passive(local, monkeypatch):
-    from fastapi.testclient import TestClient
+def test_new_progress_cannot_follow_records_or_result_links_outside_project(local):
+    p = pilot(local, count=1)
+    outside = local.root / 'secret.txt'
+    outside.write_text('DO NOT DISPLAY')
+    results = p.folder / 'results'
+    results.mkdir(exist_ok=True)
+    (results / 'P1_M1A1_link.md').symlink_to(outside)
+    view = progress.read('pilot')
+    assert view['actions'][0]['results'][0]['problem'] == 'outside'
+    record = p.folder / '.project/relay.json'
+    record.unlink()
+    record.symlink_to(outside)
+    view = progress.read('pilot')
+    assert 'DO NOT DISPLAY' not in json.dumps(view)
 
-    from agentop.api import create_app
-    from agentop.plugin import DEFAULT_ROOT
-    from agentop.service.v3.common.instance import Config, Identity
-    from agentop.service.v3.common.plugins import PluginHost
-    from tests.conftest import signed_in
-    from tests.test_plugins import QuietStream
 
-    store = QuietStream()
-    host = PluginHost(store, roots=[DEFAULT_ROOT], data_dir=paths.data_dir())
-    monkeypatch.setattr(host, '_folders', lambda: [DEFAULT_ROOT / 'relay'])
-    app = create_app(Config(), Identity('service-token', 'iid', 'test'), store, host,
-                     clients=signed_in('test-token'))
-    auth = {'Authorization': 'Bearer test-token'}
-    base = '/api/v3/plugin/relay'
-    body = {'name': 'pilot', 'paxton': {'tool': 'codex', 'model': 'GPT-6.2-Sol'},
-            'fox': {'tool': 'claude', 'model': None}}
+def test_pause_survives_queued_plan_adoption(local):
+    p = pilot(local)
+    w = execute(local, p)['worker']
+    project = Projects.find('pilot')
+    data = engine.load('pilot')
+    engine.new_plan(project, data, document(1), 'Owner approved replacement')
+    engine.control(project, data, 'pause')
+    engine.save('pilot', data)
+    report_worker(local, p, w)
+    relay_command(local, 'fox', 'signoff', 'M1A1', '--checked', 'Verified')
+    data = engine.load('pilot')
+    assert data['current_plan'] == 'P2' and data['run_state'] == 'paused'
+    assert not engine.eligible(data)
+
+
+def test_detached_message_helper_does_not_take_over_service_timers(local, monkeypatch):
+    p = pilot(local)
+    project = Projects.find('pilot')
+    data = engine.load('pilot')
+    q = engine.confirm(project, data, 'Choice', 'Green')
+    q.update(score=71, created_at=time.time()-3601)
+    engine.save('pilot', data)
+    delivery.tick('pilot', timed=False)
+    assert engine.load('pilot')['questions'][q['id']]['answer'] is None
+    delivery.tick('pilot')
+    assert engine.load('pilot')['questions'][q['id']]['answered_by'] == 'timeout'
+
+
+def test_blocked_expert_cannot_check_a_recommendation(local):
+    p = pilot(local)
+    project = Projects.find('pilot')
+    data = engine.load('pilot')
+    q = engine.confirm(project, data, 'Choose?', 'Green')
+    hire = engine.consult(project, data, q['id'], 'Green', {'tool':'codex','model':None,'why':'test'})
+    w = data['workers'][hire['worker']]
+    engine.report(project, data, w['session'], 'No access to evidence', blocked=True, likely=99)
+    assert q['score'] is None and w['status'] == 'failed'
+
+
+def test_metrics_deduplicate_primary_fox_usage_and_preserve_measured_zero(local, monkeypatch):
+    p = pilot(local)
+    data = engine.load('pilot')
+    row = {'id':'provider-request','at':time.time(),'kind':'request', **dict.fromkeys(FIELDS)}
+    row[FIELDS[0]] = 0
+    seen = []
+    def usage(tool, conversation):
+        seen.append((tool, conversation))
+        return 'observed', [row]
+    monkeypatch.setattr(metrics.session_files, 'request_usage', usage)
+    metrics.capture_new(data, 'M1A1')
+    metrics.capture_new(data, 'M1A2')
+    report = metrics.new_report(Projects.find('pilot'), data)
+    assert report['measured_usage']['coverage']['samples'] == 1
+    assert report['measured_usage']['tokens'][FIELDS[0]] == 0
+    assert report['measured_usage']['tokens'][FIELDS[1]] is None
+    assert seen == [('claude',local.conversations[p.fox])] * 2
+    assert 'unavailable' in metrics.format_text(report)
+
+
+def test_http_history_reads_and_closed_project_rows_use_the_new_records(local):
+    p = pilot(local, count=1)
+    data = engine.load('pilot')
+    data['run_state'] = 'closed'
+    engine.save('pilot', data)
+    http = import_module('agentop.plugins.relay.http')
+    api = SimpleNamespace(id='relay', routes=APIRouter())
+    http.register_routes(api)
+    app = FastAPI()
+    app.include_router(api.routes, prefix='/relay')
+    before = snapshot(p.folder)
     with TestClient(app) as client:
-        assert client.get(f'{base}/agents', headers=auth).status_code == 404
-        enabled = client.post('/api/v3/plugin/relay/enable', headers=auth)
-        assert enabled.status_code == 200, enabled.text
-        assert enabled.json()['params']['ui'] == ['feature']
-        assert client.get(f'{base}/agents').status_code == 401
-        agents = client.get(f'{base}/agents', headers=auth).json()
-        assert {row['tool'] for row in agents} == {'codex', 'claude'}
-        for change in ({'name': 'default'}, {'fox': {'tool': 'antigravity'}},
-                       {'fox': {'tool': 'claude', 'model': 'no-such-model'}}):
-            bad = client.post(f'{base}/projects', json={**body, **change}, headers=auth)
-            assert bad.status_code == 400, bad.text
-        assert not Projects.exists('pilot')
-        assert client.post(f'{base}/projects', json={**body, 'command': 'run start'}, headers=auth).status_code == 422
-        # A service inherited from a managed shell still represents its authenticated owner.
-        Projects.create('other', owner=Projects.CORE)
-        registry.upsert_session('owner-session', {'managed': True, 'project': 'other', 'display_name': 'Worker'})
-        local.here.session = 'owner-session'
-        before = ops.current_session()
-        created = client.post(f'{base}/projects', json=body, headers=auth)
-        assert created.status_code == 201, created.text
-        assert ops.current_session() == before
-        assert [launch.role for launch in local.launches] == ['Paxton']
-        assert created.json()['selections']['fox']['model'] is None
-        assert client.post(f'{base}/projects', json=body, headers=auth).json()['paxton_session'] == created.json()['paxton_session']
-        assert client.post(f'{base}/projects', json={**body, 'fox': {'tool': 'codex'}}, headers=auth).status_code == 409
-        assert [p['name'] for p in client.get(f'{base}/projects', headers=auth).json()] == ['pilot']
-        for suffix in ('status', 'progress'):
-            assert client.get(f'{base}/projects/pilot/{suffix}', headers=auth).status_code == 200
-            assert client.get(f'{base}/projects/other/{suffix}', headers=auth).status_code == 404
-            assert client.get(f'{base}/projects/missing/{suffix}', headers=auth).status_code == 404
-        assert client.get(f'{base}/projects/pilot/progress?generation=0', headers=auth).status_code == 422
-        local.here.session = None
-        local.run('relay', 'status', '--project', 'pilot', '--json')
-        assert [launch.role for launch in local.launches] == ['Paxton']
-        local.here.fail_prompt = True
-        failed = client.post(f'{base}/projects', json={**body, 'name': 'launch-error'}, headers=auth)
-        assert failed.status_code == 502 and 'simulated missing prompt' in failed.json()['detail']
-        local.here.fail_prompt = False
-        relay = import_module('agentop.plugins.relay.relay')
-        with relay.locked('pilot'):
-            data = relay.state('pilot')
-            data.update(run_state='closed', closed_by='Paxton', close_reason='Owner finished')
-            relay.save('pilot', data)
-        before = len(local.launches)
-        assert 'pilot' not in [p['name'] for p in client.get(f'{base}/projects', headers=auth).json()]
-        assert [p['name'] for p in client.get(f'{base}/projects/closed', headers=auth).json()] == ['pilot']
-        assert len(local.launches) == before
-        assert client.post(f'{base}/projects/other/reopen', headers=auth).status_code == 404
-        reopened = client.post(f'{base}/projects/pilot/reopen', headers=auth)
-        assert reopened.status_code == 200, reopened.text
-        assert relay.state('pilot')['run_state'] == 'idle'
-        assert Projects.get('pilot').settings['fox']['tool'] == 'claude'
-        assert 'reopened by the owner, in the app' in track.closed_state('pilot')
-        assert client.get(f'{base}/projects/closed', headers=auth).json() == []
-        assert client.post(f'{base}/projects/pilot/reopen', headers=auth).status_code == 409
-        assert [launch.role for launch in local.launches].count('Fox') == 0
-        assert client.post('/api/v3/plugin/relay/disable', headers=auth).status_code == 200
-        assert client.get(f'{base}/projects/pilot/status', headers=auth).status_code == 404
+        rows = client.get('/relay/projects/closed').json()
+        assert rows[0]['name'] == 'pilot' and rows[0]['folder'] == str(p.folder)
+        assert client.get('/relay/projects/pilot/status').json()['run_state'] == 'closed'
+        assert client.get('/relay/projects/pilot/progress').json()['generation'] == 1
+        assert snapshot(p.folder) == before
+        assert client.post('/relay/projects/pilot/reopen').status_code == 200
+    assert engine.load('pilot')['run_state'] == 'idle'
 
 
-class UsageFixture:
-    def __init__(self, local, fox, tool):
-        self.local, self.fox, self.tool = local, fox, tool
-        self.totals = {}
-
-    def request(self, sample, tokens, output):
-        local = self.local
-        conversation = local.conversations[self.fox]
-        at = time.time()
-        read, write = tokens // 5, 5
-        if self.tool == 'codex':
-            last = {'input_tokens': tokens, 'cached_input_tokens': read, 'cache_write_input_tokens': write,
-                    'output_tokens': output}
-            total = self.totals.setdefault(conversation, Counter())
-            total.update(last)
-            rows = [{'type': 'turn_context', 'payload': {'model': 'gpt-fixture'}}, codex_count(at, dict(total), last)]
-            rows.append(rows[-1])
-        else:
-            counts = {'input_tokens': tokens - read - write, 'cache_read_input_tokens': read,
-                      'cache_creation_input_tokens': write, 'output_tokens': output}
-            rows = [claude_message(at, sample, {**counts, 'output_tokens': 0}),
-                    claude_message(at, f'{sample}-side', counts, isSidechain=True),
-                    claude_message(at, sample, counts)]
-        with (local.root / f'{conversation}.jsonl').open('a') as stream:
-            stream.writelines(json.dumps(row) + '\n' for row in rows)
+def test_new_plan_follows_legacy_generation_even_when_track_is_missing(local):
+    project = Projects.create('pilot', owner='relay', settings={r:{'tool':'codex','model':None} for r in ('paxton','fox')})
+    relay.save('pilot', {'roles':{}, 'plans':{}, 'approved_revision':'P7R3', 'executing_revision':None})
+    data = engine.load('pilot')
+    assert engine.new_plan(project, data, document(1), 'Owner approved')['plan'] == 'P8'
 
 
-def direct_completion(local, p, action='M1A1'):
-    proof = p.folder / f'{action}.md'
-    proof.write_text(f'Evidence for {action}\n')
-    return relay_command(local, 'note', action, '--revision', 'P1R1', '--done', '--evidence', proof.name,
-                         '--text', f'Verified {action}', '--request-id', f'complete-{action}')
-
-
-def install_fake_antigravity(local):
-    binary = local.root / 'bin' / 'missing-antigravity-relay-test'
-    binary.write_text('#!/bin/sh\nexit 99\n')
-    binary.chmod(0o755)
-    catalogue_from_path()
-
-
-@pytest.mark.parametrize('tool', ['codex', 'claude', 'antigravity'])
-def test_twenty_completions_continue_without_clear_hooks(local, monkeypatch, tool):
-    if tool == 'antigravity':
-        install_fake_antigravity(local)
-    p = pilot(local, count=20, fox_args=('--fox-tool', tool))
-    monkeypatch.setattr(local.boundary.wake, 'hook_events', lambda pane: None)
-    monkeypatch.setattr(local.boundary.wake.Pane, 'conversation', lambda pane: local.conversations[pane.sid])
-    local.here.session = p.fox
-    usage = UsageFixture(local, p.fox, tool)
-    for i in range(1, 21):
-        action = f'M1A{i}'
-        if tool != 'antigravity':
-            usage.request(f'sample-{i}', 100 + i, i)
-        if i % 2 == 1:
-            result = direct_completion(local, p, action)
-        else:
-            task = dispatch(local, p, action, request=f'open-{i}')
-            _, submitted = report(local, p, task)
-            assert submitted['delivery_state'] == 'confirmed'
-            local.here.session = p.fox
-            result = relay_command(local, 'task', 'accept', task['id'], '--report', submitted['report_id'],
-                                   '--checked', f'Verified {action}', '--request-id', f'accept-{i}')
-            assert result['worker_cleanup']['cleanup_outcome'] == 'stopped'
-        head = relay_command(local, 'recovery')['recovery']
-        assert head['completion']['action'] == action and head['reset_id'] == result['reset_id']
-        assert head['verified_outcome']['rationale'] == f'Verified {action}'
-        assert len(json.dumps(head).encode()) < 3000
-        assert (head['next_action'] or {}).get('action') == (f'M1A{i + 1}' if i < 20 else None)
-        artifact, = head['verified_outcome']['artifacts']['first']
-        assert artifact['sha256'] == hashlib.sha256((p.folder / artifact['path']).read_bytes()).hexdigest()
-    metrics = relay_command(local, 'metrics')
-    assert len(metrics['actions']) == 20
-    assert set(metrics) == {'project', 'schema_version', 'pursuit', 'measured_usage', 'actions'}
-    measured = metrics['measured_usage']['tokens']['total_input_tokens']
-    assert measured == (None if tool == 'antigravity' else sum(range(101, 121)))
-    assert not local.clears and not local.restores
-
-
-@pytest.mark.parametrize('obstacle', ['draft', 'busy', 'owner-input', 'unsupported', 'missing-hooks',
-                                       'replaced', 'newer-turn', 'pause'])
-def test_automatic_clear_skips_unsafe_or_unverifiable_panes(local, monkeypatch, obstacle):
-    if obstacle == 'unsupported':
-        install_fake_antigravity(local)
-    p = pilot(local, count=3, fox_args=('--fox-tool', 'antigravity' if obstacle == 'unsupported' else 'claude'))
-    local.here.session = p.fox
-    direct_completion(local, p)
-    if obstacle == 'draft':
-        local.drafts[p.fox] = 'Owner draft'
-    elif obstacle == 'replaced':
-        registry.upsert_session(p.fox, {'agent_pid': 999, 'agent_started': 2.0})
-    elif obstacle == 'missing-hooks':
-        monkeypatch.setattr(local.boundary.wake, 'hook_events', lambda pane: None)
-        monkeypatch.setattr(local.boundary, 'CLEAR_WAIT', -1)
-    elif obstacle == 'newer-turn':
-        local.signal(p.fox, 'UserPromptSubmit')
-    elif obstacle == 'pause':
-        local.here.session = p.paxton
-        assert relay_command(local, 'run', 'pause', '--revision', 'P1R1', '--reason', 'Owner paused',
-                             '--request-id', 'pause')['run_state'] == 'paused'
-        local.here.session = p.fox
+def test_fox_continues_after_helper_skips_clear_without_checking_clear_effectiveness(local, monkeypatch):
+    p = pilot(local)
+    data = engine.load('pilot')
+    now = time.time()
+    data['clear_requested'] = {'session':p.fox,'at':now,'scheduled':now,'job_id':'finished'}
+    engine.save('pilot', data)
     local.signal(p.fox, 'Stop')
-    if obstacle == 'busy':
-        local.status[p.fox] = SessionStatus.of(p.fox, 'input', time.time(), 'hook')
-    if obstacle == 'owner-input':
-        with typing(p.fox, owner_input=True):
-            local.boundary.try_clear('pilot', snapshot_state(), local.live)
+    delivery.tick('pilot')
+    assert not engine.load('pilot').get('clear_requested')
+    monkeypatch.setattr(delivery.time, 'time', lambda: now + 3)
+    delivery.tick('pilot')
+    assert delivery.CONTINUE in local.messages[p.fox][-1]
+
+
+def test_reconcile_restores_existing_role_and_worker_input_guards(local):
+    p = pilot(local)
+    w = execute(local, p)
+    registry.upsert_session(p.fox, {'human_input': None})
+    registry.upsert_session(w['session'], {'human_input': None})
+    relay.sync_input_policies('pilot', engine.load('pilot'))
+    saved = registry.load()['sessions']
+    assert saved[p.fox]['human_input'] == 'guarded'
+    assert saved[w['session']]['human_input'] == 'locked'
+    assert saved[p.paxton].get('human_input') is None
+
+
+def test_progress_documents_cannot_expose_project_metadata(local):
+    p = pilot(local, count=1)
+    secret = p.folder / '.project/private.txt'
+    secret.write_text('PRIVATE METADATA')
+    direction = p.folder / 'track/1/DIRECTION.md'
+    direction.unlink()
+    direction.symlink_to(secret)
+    view = progress.read('pilot')
+    assert view['direction'] is None and view['missing']['direction']
+    assert 'PRIVATE METADATA' not in json.dumps(view)
+    assert any('.project' in issue for issue in view['issues'])
+
+
+def test_paxton_consultation_does_not_hold_fox_context_after_last_action(local):
+    p = pilot(local, count=1)
+    w = execute(local, p)['worker']
+    data = engine.load('pilot')
+    engine.consult(Projects.find('pilot'), data, None, 'Check a planning idea', {'tool':'codex','model':None,'why':'test'})
+    engine.save('pilot', data)
+    report_worker(local, p, w)
+    result = relay_command(local, 'fox', 'signoff', 'M1A1', '--checked', 'Criteria verified')
+    data = engine.load('pilot')
+    assert result['open_workers'] == 0 and data.get('clear_requested')
+    assert len(engine.open_workers(data, 'paxton')) == 1
+    delivery.tick('pilot')
+    assert p.fox in local.clears
+
+
+def test_progress_follows_execution_until_a_queued_plan_is_adopted(local):
+    p = pilot(local)
+    w = execute(local, p)['worker']
+    project = Projects.find('pilot')
+    data = engine.load('pilot')
+    engine.new_plan(project, data, document(1), 'Owner approved replacement')
+    engine.save('pilot', data)
+    engine.render(project, data)
+    current = progress.read('pilot')
+    assert current['current'] == current['generation'] == 1
+    queued = progress.read('pilot', 2)
+    assert queued['current'] == 1 and queued['generation'] == 2
+    report_worker(local, p, w)
+    relay_command(local, 'fox', 'signoff', 'M1A1', '--checked', 'Verified old action')
+    assert progress.read('pilot')['generation'] == 2
+
+
+def test_metrics_refresh_streamed_fields_without_counting_a_request_twice(local, monkeypatch):
+    pilot(local)
+    data = engine.load('pilot')
+    first = {'id':'streamed-message','at':time.time(),'kind':'request', **dict.fromkeys(FIELDS)}
+    first[FIELDS[0]] = 0
+    last = {**first, FIELDS[3]: 12}
+    responses = iter([first, last])
+    monkeypatch.setattr(metrics.session_files, 'request_usage', lambda *args: ('observed', [next(responses)]))
+    metrics.capture_new(data, 'M1A1')
+    metrics.capture_new(data, 'M1A2')
+    report = metrics.new_report(Projects.find('pilot'), data)
+    assert report['measured_usage']['coverage']['samples'] == 1
+    assert report['measured_usage']['tokens'][FIELDS[3]] == 12
+    assert next(iter(data['fox_usage'].values()))['action'] == 'M1A1'
+
+
+EXPERT = {'tool': 'codex', 'model': None, 'why': 'test'}
+
+
+def test_a_clear_that_cannot_start_does_not_hold_fox_messages(local, monkeypatch):
+    p = pilot(local)
+
+    def gone(*args, **kwargs):
+        raise OpsError('No such session')
+
+    monkeypatch.setattr(ops, 'clear_after_turn', gone)
+    data = engine.load('pilot')
+    data['clear_requested'] = {'session': p.fox, 'at': time.time()}
+    engine.queue(data, 'fox', 'Go on')
+    engine.save('pilot', data)
+    local.signal(p.fox, 'Stop')
+    delivery.tick('pilot')
+    assert not engine.load('pilot').get('clear_requested')
+    assert 'Go on' in local.messages[p.fox][-1]
+
+
+def test_a_job_left_by_a_dead_helper_stops_holding_messages(local):
+    p = pilot(local)
+    data = engine.load('pilot')
+    job = ops._after_turn_job(p.fox)
+    job.parent.mkdir(parents=True, exist_ok=True)
+    job.write_text('{}')
+    data['clear_requested'] = {'session': p.fox, 'at': time.time(), 'scheduled': time.time()}
+    assert delivery.clear_pending(data)
+    data['clear_requested']['scheduled'] -= delivery.CLEAR_TIMEOUT
+    assert not delivery.clear_pending(data)
+
+
+def test_a_checked_question_does_not_go_out_or_block_the_loop_while_closing(local):
+    p = pilot(local)
+    execute(local, p)
+    project, data = Projects.find('pilot'), engine.load('pilot')
+    q = engine.confirm(project, data, 'Choose?', 'A')
+    q.update(score=99, created_at=0)
+    engine.control(project, data, 'close', 'Owner asked')
+    engine.save('pilot', data)
+    delivery.tick('pilot')
+    data = engine.load('pilot')
+    assert data['run_state'] == 'closing' and data['questions'][q['id']]['answer'] is None
+
+
+@pytest.mark.parametrize('change', ['switch', 'close', 'consult'])
+def test_a_hanging_expert_holds_nothing_up(local, change):
+    pilot(local)
+    project, data = Projects.find('pilot'), engine.load('pilot')
+    q = engine.confirm(project, data, 'Choose?', 'A')
+    expert = data['workers'][engine.consult(project, data, q['id'], 'A', EXPERT)['worker']]
+    if change == 'switch':
+        engine.new_plan(project, data, document(1), 'Approved')
+        assert data['current_plan'] == 'P2'
+    elif change == 'close':
+        engine.control(project, data, 'close', 'Owner asked')
+        assert data['run_state'] == 'closed'
     else:
-        relay_command(local, 'reconcile')
-    assert not local.clears and not local.restores
-    if obstacle == 'draft':
-        assert local.drafts[p.fox] == 'Owner draft'
-    if obstacle != 'pause':
-        assert dispatch(local, p, 'M1A3', request='new-action', name='next-worker')['status'] == 'open'
+        engine.consult(project, data, q['id'], 'B', EXPERT)
+        assert len(engine.open_workers(data, 'paxton')) == 1
+    assert expert['status'] == 'failed'
 
 
-def test_accepted_progress_clears_only_fox_after_the_turn_ends(local):
+def test_an_answer_before_the_limit_does_not_raise_it(local):
+    pilot(local)
+    project, data = Projects.find('pilot'), engine.load('pilot')
+    action = engine.actions(engine.plan(data))['M1A1']
+    action['push_backs'] = 2
+    q = engine.confirm(project, data, 'Choose?', 'A', 'M1A1')
+    engine.answer(project, data, q['id'], 'A', 'owner')
+    assert action['allowance'] == 0
+
+
+def test_an_unsubmitted_message_is_sent_again_after_the_conversation_changed(local):
     p = pilot(local)
-    local.here.session = p.fox
-    task = dispatch(local, p)
-    _, submitted = report(local, p, task)
-    local.here.session = p.fox
-    accepted = relay_command(local, 'task', 'accept', task['id'], '--report', submitted['report_id'],
-                             '--checked', 'Verified artifact against the criteria', '--request-id', 'accept')
-    local.signal(p.fox, 'PostToolUse')
-    relay_command(local, 'reconcile')
-    assert snapshot_state()['clear_after'] == accepted['reset_id'] and not local.clears
+    data = engine.load('pilot')
+    mid = engine.queue(data, 'paxton', 'A report')
+    data['messages'][mid].update(state='sending', sending_at=time.time() - 20, session=p.paxton, conversation='before-clear')
+    engine.save('pilot', data)
     local.signal(p.paxton, 'Stop')
-    local.signal(p.fox, 'Stop')
-    relay_command(local, 'reconcile')
-    assert local.clears == [p.fox]
-    assert 'FOX_SKILL.md completely' in local.messages[p.fox][-1]
-    assert local.stops == [task['dispatch']['session']]
+    delivery.tick('pilot')
+    delivery.tick('pilot')
+    assert engine.load('pilot')['messages'][mid]['state'] == 'sent'
+    assert 'A report' in local.messages[p.paxton][-1]
 
 
-@pytest.mark.parametrize('tool', ['codex', 'claude'])
-@pytest.mark.parametrize('mode', ['confirm', 'no-result', 'interrupt', 'process-lost'])
-def test_automatic_clear_and_pursuit_are_independent(local, monkeypatch, tool, mode):
-    p = pilot(local, count=3, fox_args=('--fox-tool', tool))
-    local.here.session = p.fox
-    local.status[p.fox] = SessionStatus.of(p.fox, 'working', time.time(), 'hook')
-    result = direct_completion(local, p)
-    assert snapshot_state()['clear_after'] == result['reset_id']
-    assert not local.clears
-    local.here.clear_mode = mode
-    local.signal(p.paxton, 'Stop')
-    local.signal(p.fox, 'Stop')
-
-    class ProcessLost(BaseException):
-        pass
-
-    if mode == 'process-lost':
-        terminal = type(PromptPane.active(p.fox, None))
-        send = terminal.submit
-
-        def interrupted(self, text):
-            send(self, text)
-            raise ProcessLost
-
-        with monkeypatch.context() as patch:
-            patch.setattr(terminal, 'submit', interrupted)
-            with pytest.raises(ProcessLost):
-                relay_command(local, 'reconcile')
-    reset = finish_boundary(local, p.fox, stop=False)
-    assert 'clear_after' not in snapshot_state()
-    assert not {'clear_state', 'restore_state', 'clear_proof', 'restore_proof'} & reset.keys()
-    relay_command(local, 'reconcile', '--retry', result['reset_id'], '--reason', 'Cannot retry a checkpoint', code=3)
-    assert local.clears == [p.fox] and not local.restores
-    assert "Read the project's FOX_SKILL.md completely" in local.messages[p.fox][-1]
-    assert 'Continue the approved run from the recorded progress.' in local.messages[p.fox][-1]
-    head = relay_command(local, 'recovery')['recovery']
-    assert head['verified_outcome']['rationale'] == 'Verified M1A1'
-    assert head['next_action']['action'] == 'M1A2'
-    task = dispatch(local, p, 'M1A2', request='next-action')
-    _, report_result = report(local, p, task)
-    assert report_result['delivery_state'] == 'confirmed'
-    assert 'FOX_SKILL.md completely' in local.messages[p.fox][-1]
-    local.here.session = p.fox
-    relay_command(local, 'task', 'accept', task['id'], '--report', report_result['report_id'],
-                  '--checked', 'Verified', '--request-id', 'finish-second')
-    assert dispatch(local, p, 'M1A3', request='last-action')['delivery_state'] == 'confirmed'
-
-
-def test_metrics_preserve_samples_without_polling_historical_restoration(local):
-    p = pilot(local, fox_args=('--fox-tool', 'codex'))
-    local.here.session = p.fox
-    usage = UsageFixture(local, p.fox, 'codex')
-    usage.request('first', 120, 8)
-    direct_completion(local, p)
-    state = snapshot_state()
-    item = local.boundary.latest(state)
-    item.update(clear_state='confirmed', restore_state='confirmed', restored_at=time.time(),
-                post_conversation=local.conversations[p.fox])
-    local.boundary.relay.save('pilot', state)
-    usage.request('second', 55, 4)
-    local.here.clear_mode = 'no-result'
-    local.signal(p.fox, 'Stop')
-    relay_command(local, 'reconcile')
-    assert 'recovery' not in snapshot_state()['fox_metrics'][item['event_id']]
-    direct_completion(local, p, 'M1A2')
-    metrics = relay_command(local, 'metrics')
-    assert metrics['measured_usage']['tokens']['total_input_tokens'] == 175
-    first, second = metrics['actions']
-    assert first['measured_usage']['tokens']['total_input_tokens'] == 120
-    assert second['measured_usage']['tokens']['total_input_tokens'] == 55
-    assert relay_command(local, 'metrics', '--action', 'M1A2')['measured_usage'] == second['measured_usage']
-
-
-def test_concurrent_reports_stay_individually_reviewable_across_one_boundary(local, monkeypatch):
-    p = pilot(local, count=3)
-    local.here.session = p.fox
-    tasks = [dispatch(local, p, f'M1A{i}', request=f'open-{i}', name=f'worker-{i}') for i in (2, 3)]
-    (p.folder / 'direct.md').write_text('Direct action evidence\n')
-    relay_command(local, 'note', 'M1A1', '--revision', 'P1R1', '--done', '--evidence', 'direct.md',
-                  '--text', 'Verified the direct action', '--request-id', 'complete')
-
-    context = thread_local()
-    barrier = Barrier(len(tasks))
-    relay_cli = import_module('agentop.plugins.relay.cli')
-    current = ops.current_session
-    monkeypatch.setattr(ops, 'current_session', lambda: getattr(context, 'here', None) or current())
-
-    def submit(task):
-        artifact = p.folder / task['artifact']
-        artifact.parent.mkdir(exist_ok=True, parents=True)
-        artifact.write_text(f"Evidence for {task['id']}\n")
-        context.here = (task['dispatch']['session'], 'pilot')
-        barrier.wait(timeout=10)
-        return relay_cli.task_report(SimpleNamespace(project='pilot', task=task['id'], round=1,
-                                                     summary='Worker evidence', blocked=False, request_id='report'))
-
-    with ThreadPoolExecutor(len(tasks)) as pool:
-        reports = list(pool.map(submit, tasks))
-    assert {report['delivery_state'] for report in reports} == {'confirmed'}
-    head = relay_command(local, 'recovery')['recovery']
-    assert set(head['pending_reports']['first']) == {report['report_id'] for report in reports}
-    assert all(any(report['report_id'] in text for text in local.messages[p.fox]) for report in reports)
-    for i, (task, report_result) in enumerate(zip(tasks, reports, strict=True), 2):
-        assert relay_command(local, 'task', 'show', task['id'])['pending_report_id'] == report_result['report_id']
-        result = relay_command(local, 'task', 'accept', task['id'], '--report', report_result['report_id'],
-                               '--checked', 'Independently checked artifact and criteria', '--request-id', f'accept-{i}')
-        assert result['worker_cleanup']['cleanup_outcome'] == 'stopped'
-    assert not relay_command(local, 'recovery')['recovery']['pending_reports']['count']
-    assert not local.clears and not local.restores
-
-
-@pytest.mark.parametrize('clear_state', ['pending', 'skipped', 'failed', 'unknown', 'unrecognized'])
-def test_legacy_context_records_do_not_gate_delivery_adoption_or_close(local, clear_state):
+def test_a_role_that_cannot_start_does_not_hold_up_worker_messages(local, monkeypatch):
     p = pilot(local)
-    local.here.session = p.fox
-    result = direct_completion(local, p)
-    state = snapshot_state()
-    item = state['deliveries'][result['reset_id']]
-    item.update(clear_state=clear_state, restore_state='unknown', delivery_state='unknown',
-                restore_head={'next': 'Stale reset head'})
-    state['deliveries']['old-clear'] = {'event_id': 'old-clear', 'kind': 'clear', 'target': 'fox',
-                                        'attempted_session': p.fox, 'delivery_state': 'unknown'}
-    local.boundary.relay.save('pilot', state)
-    assert relay_command(local, 'recovery', '--reset', result['reset_id'])['recovery']['next'] == 'Stale reset head'
-    assert relay_command(local, 'recovery')['recovery']['next_action']['action'] == 'M1A2'
-    assert relay_command(local, 'recovery', '--reset', 'old-clear')['reset']['delivery_state'] == 'unknown'
+    wid = execute(local, p)['worker']
+    data = engine.load('pilot')
+    w = data['workers'][wid]
+    engine.queue(data, 'paxton', 'Held')
+    engine.queue(data, w['session'], 'For the Worker')
+    engine.save('pilot', data)
 
-    local.here.session = p.paxton
-    pause = relay_command(local, 'run', 'pause', '--revision', 'P1R1', '--reason', 'Owner pause', '--request-id', 'pause')
-    assert pause['delivery_state'] == 'confirmed'
-    doc = relay_command(local, 'plan', 'show')['document']
-    doc['milestones'][0]['actions'].append({'title': 'New check', 'goal': 'Verify new work', 'acceptance': ['Evidence']})
-    _, _, published = publish(local, doc, 'P1R1', 'append', replace=p.draft['draft_id'])
-    assert published['executing_revision'] == 'P1R2'
-    local.here.session = p.fox
-    assert 'paused' in dispatch(local, p, 'M1A2', 'P1R2', 'paused', code=3).err
-    local.here.session = p.paxton
-    resume = relay_command(local, 'run', 'resume', '--revision', 'P1R2', '--request-id', 'resume')
-    assert resume['delivery_state'] == 'confirmed'
-    local.here.session = p.fox
-    head = relay_command(local, 'recovery')['recovery']
-    assert head['executing_revision'] == 'P1R2' and head['completion']['revision'] == 'P1R1'
-    task = dispatch(local, p, 'M1A2', 'P1R2', request='next-action')
-    assert task['delivery_state'] == 'confirmed'
-    _, submitted = report(local, p, task)
-    assert submitted['delivery_state'] == 'confirmed'
-    local.here.session = p.paxton
-    close = relay_command(local, 'run', 'close', '--revision', 'P1R2', '--reason', 'Owner closed', '--request-id', 'close')
-    assert close['run_state'] == 'closing' and close['delivery_state'] == 'confirmed'
-    local.here.session = p.fox
-    args = ('yield', 'done', '--revision', 'P1R2', '--evidence', task['artifact'], '--next',
-            'The owner can inspect saved evidence.', '--request-id', 'close-done')
-    assert 'pending reports' in relay_command(local, *args, code=3).err
-    relay_command(local, 'task', 'accept', task['id'], '--report', submitted['report_id'],
-                  '--checked', 'Verified', '--request-id', 'accept-final')
-    relay_command(local, *args)
-    local.here.session = None
-    assert relay_command(local, 'status', '--project', 'pilot')['run_state'] == 'closed'
-    assert {p.fox, p.paxton, task['dispatch']['session']} == set(local.stops)
-    assert snapshot_state()['deliveries'][result['reset_id']]['clear_state'] == clear_state
-    assert not local.clears and not local.restores
+    def uncertain(*args, **kwargs):
+        raise relay.Conflict('startup is uncertain')
 
-
-def test_uncertain_fox_wake_is_not_replayed_when_role_reopens(local):
-    p = pilot(local)
-    local.here.session = p.fox
-    task = dispatch(local, p)
-    local.here.drop_wake = True
-    _, submitted = report(local, p, task)
-    assert submitted['delivery_state'] == 'unknown'
-    local.here.drop_wake = False
-    del local.live[p.fox]
-    local.here.session = p.paxton
-    resumed = relay_command(local, *p.start)['fox_session']
-    assert resumed != p.fox
-    assert len([wake for wake in local.wakes if submitted['report_id'] in wake[1]]) == 1
-    local.here.session = resumed
-    assert relay_command(local, 'recovery')['recovery']['pending_reports']['first'] == [submitted['report_id']]
-    relay_command(local, 'task', 'accept', task['id'], '--report', submitted['report_id'],
-                  '--checked', 'Verified from the recorded report', '--request-id', 'accept')
-    assert snapshot_state()['deliveries'][submitted['report_id']]['delivery_state'] == 'superseded'
+    monkeypatch.setattr(relay, 'ensure_role', uncertain)
+    local.signal(w['session'], 'Stop')
+    delivery.tick('pilot')
+    assert 'For the Worker' in local.messages[w['session']][-1]

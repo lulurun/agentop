@@ -7,15 +7,17 @@ import sys
 import time
 import uuid
 from pathlib import Path
+from typing import Self
+
+from tools.isolation import Isolation, redact
+from tools.processes import reap
+from tools.sandbox import Sandbox
 
 from agentop.core import Session, Sessions
 from agentop.harnesses import catalogue
 from agentop.harnesses.base import Harness
 from agentop.paths import HOME_ENV
 from tools import tmux
-from tools.isolation import Isolation, redact
-from tools.processes import reap
-from tools.sandbox import Sandbox
 
 BANNERS = {"claude": "Claude Code v", "codex": ">_ OpenAI Codex", "antigravity": "Antigravity CLI"}
 TIMEOUTS = {"startup": 60.0, "response": 120.0, "role": 300.0, "control": 30.0}
@@ -41,9 +43,9 @@ def wait(what: str, check, limit: str = "control"):
     return found
 
 
-def model_for(harness: Harness, tier: str = "light") -> str | None:
-    """AGENTOP_SPEC_MODEL_<TOOL>, else the first model of the tier the tool lists, else its own default."""
-    listed = (m.id for m in catalogue.models_for(harness.name) if m.tier == tier)
+def model_for(harness: Harness) -> str | None:
+    """AGENTOP_SPEC_MODEL_<TOOL>, else the first standard model the tool lists, else its own default."""
+    listed = (m.id for m in catalogue.models_for(harness.name) if m.tier == "standard")
     return os.environ.get(f"AGENTOP_SPEC_MODEL_{harness.name.upper()}") or next(listed, None)
 
 
@@ -62,7 +64,7 @@ class Bench:
         self.isolation = Isolation(folder / "cli", folder / "cwd")
         self.sessions: list[Session] = []
 
-    def __enter__(self) -> "Bench":
+    def __enter__(self) -> Self:
         self.isolation.root.mkdir(parents=True)
         self._outer = dict(os.environ)
         return self
@@ -83,8 +85,10 @@ class Bench:
 
     def __exit__(self, kind, error, trace) -> None:
         if error is not None:
-            for session in self.sessions:
-                (self.folder / f"screen-{session.id}.txt").write_text(redact(tmux.screen(session.id, history=True)))
+            names = {s.id for s in self.sessions}
+            names.update(tmux.run("list-sessions", "-F", "#{session_name}").stdout.splitlines())
+            for name in names:
+                (self.folder / f"screen-{name}.txt").write_text(redact(tmux.screen(name, history=True)))
         try:
             tmux.kill_server()
             survivors = reap(self.id)
@@ -106,9 +110,9 @@ class Bench:
     def step(self, text: str) -> None:
         print(f"    {text}", flush=True)
 
-    def start(self, harness: Harness, name: str = "session1", tier: str = "light") -> Session:
+    def start(self, harness: Harness, name: str = "session1") -> Session:
         """Start a session with the core, and return it once its screen shows the CLI waiting for a prompt."""
-        session = Sessions.start(harness.name, str(self.cwd(harness)), display_name=name, model=model_for(harness, tier))
+        session = Sessions.start(harness.name, str(self.cwd(harness)), display_name=name, model=model_for(harness))
         self.sessions.append(session)
         wait(f"{harness.name}'s start screen", lambda: BANNERS[harness.name] in tmux.screen(session.id), "startup")
         self.settle(session, "startup")
@@ -121,6 +125,8 @@ class Bench:
 
         def still():
             text = tmux.screen(session.id)
+            if "You’ve hit your usage limit" in text or "You've hit your usage limit" in text:
+                raise AssertionError("the agent CLI reports its usage limit")
             if text != last["text"]:
                 last.update(text=text, at=time.monotonic())
             return time.monotonic() - last["at"] >= STILL and session.input_problem() is None

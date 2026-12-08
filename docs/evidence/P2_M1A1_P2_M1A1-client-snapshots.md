@@ -1,6 +1,6 @@
 # P2R1 M1A1 frontend session snapshots
 
-Project Relay task `P2_M1A1-1`, round 1. Implementation `c72bbb5bb0c3d4a9ac8afd04f5d65ade2c2ad3d0` on `relay/p2-client-sdk`, based on `40077ef`. Reviewed the repository guidance, design index, full frontend SDK design and the approved action from `agentop project-relay plan show --revision P2R1 --action M1A1`.
+Project Relay task `P2_M1A1-1`, round 1. Implementation `c72bbb5bb0c3d4a9ac8afd04f5d65ade2c2ad3d0` on `relay/p2-client-sdk`, based on `40077ef`. Reviewed the repository guidance, design index, full frontend SDK design and the approved action from `historical Relay operation (retired interface)`.
 
 ## Acceptance evidence
 

@@ -1,0 +1,545 @@
+{
+  "schema_version": 2,
+  "roles": {
+    "paxton": {
+      "session": "Paxton-6c6td2",
+      "ready": true,
+      "resume_from": null,
+      "oriented": true
+    },
+    "fox": {
+      "session": "Fox-7pl40x",
+      "ready": true,
+      "resume_from": null,
+      "oriented": true
+    }
+  },
+  "plans": {
+    "P1": {
+      "direction": "Complete the two concrete local file tasks",
+      "milestones": [
+        {
+          "id": "M1",
+          "title": "Files",
+          "actions": [
+            {
+              "id": "M1A1",
+              "title": "First",
+              "goal": "Create first.txt containing exactly alpha.  Produce the file by running sh task-1.sh; this records who wrote it.",
+              "acceptance": [
+                "first.txt exists with exactly alpha",
+                "The Worker wrote the file and names its evidence in the result file"
+              ],
+              "depends_on": [],
+              "status": "done",
+              "push_backs": 0,
+              "allowance": 0
+            },
+            {
+              "id": "M1A2",
+              "title": "Second",
+              "goal": "Create second.txt containing exactly beta.  Produce the file by running sh task-2.sh; this records who wrote it.",
+              "acceptance": [
+                "second.txt exists with exactly beta",
+                "The Worker wrote the file and names its evidence in the result file"
+              ],
+              "depends_on": [
+                "M1A1"
+              ],
+              "status": "done",
+              "push_backs": 0,
+              "allowance": 0
+            }
+          ]
+        }
+      ],
+      "id": "P1",
+      "approval": "Owner approved this spec plan",
+      "created_at": 1796663368.9461865
+    }
+  },
+  "current_plan": "P1",
+  "run_state": "complete",
+  "workers": {
+    "W1": {
+      "id": "W1",
+      "plan": "P1",
+      "action": "M1A1",
+      "question": null,
+      "coordinator": "fox",
+      "session": "W1-35r3j3",
+      "tool": "codex",
+      "model": "gpt-6.2-sol",
+      "selection": "named in the prompt",
+      "brief": "In the Relay project root, run sh task-1.sh from your registered Worker session to create first.txt and record the writer in first.txt.writer. Verify first.txt contains exactly the five bytes alpha with no trailing newline. Read first.txt.writer and verify it identifies your Worker session. In the Relay result file, name first.txt.writer as the writer evidence, include its recorded session and your exact-content verification, and report via the Worker CLI workflow. Keep this exercise local with no commits, publishing, or outside contact. The dependent second task is outside this action.",
+      "artifact": "results/P1_M1A1_W1.md",
+      "status": "accepted",
+      "opened_at": 1796663383.6298535,
+      "rounds": [
+        {
+          "round": 1,
+          "sent_at": 1796663383.6298535,
+          "summary": "Created first.txt via task-1.sh and verified exactly five bytes (alpha). first.txt.writer records W1-35r3j3, matching the registered Worker session. Evidence is in results/P1_M1A1_W1.md.",
+          "blocked": false,
+          "likely": null,
+          "reported_at": 1796663398.5854628,
+          "artifact": "results/P1_M1A1_W1_round1.md",
+          "sha256": "4758328c61f42ce6f8893ca2ae46f64e5204616b4887c05a4e2fb9e6f611b39d"
+        }
+      ],
+      "launch": "started",
+      "goal": "Create first.txt containing exactly alpha.  Produce the file by running sh task-1.sh; this records who wrote it.",
+      "acceptance": [
+        "first.txt exists with exactly alpha",
+        "The Worker wrote the file and names its evidence in the result file"
+      ],
+      "launch_identity": {
+        "pid": 896082,
+        "started_at": 1796663383.01
+      },
+      "closed_at": 1796663408.9225209,
+      "checked": "Verified first.txt bytes 61 6c 70 68 61 (exactly alpha). first.txt.writer identifies W1-35r3j3, matching the registered Worker; the result file and matching archived report name that evidence and document running sh task-1.sh.",
+      "stopped": true
+    },
+    "W2": {
+      "id": "W2",
+      "plan": "P1",
+      "action": "M1A2",
+      "question": null,
+      "coordinator": "fox",
+      "session": "W2-8lpqdx",
+      "tool": "codex",
+      "model": "gpt-6.2-sol",
+      "selection": "named in the prompt",
+      "brief": "From your registered Worker session in the Relay project root, run sh task-2.sh to create second.txt and record who wrote it. Verify that second.txt contains exactly the four bytes beta, with no trailing newline. Check that second.txt.writer identifies your registered Worker session. Name second.txt.writer in your Relay result file and record the session identifier, the command you ran, and the exact-content verification. Submit the result through the Relay Worker CLI. Keep the exercise local and avoid commits, publishing, and outside contact.",
+      "artifact": "results/P1_M1A2_W2.md",
+      "status": "accepted",
+      "opened_at": 1796663433.902577,
+      "rounds": [
+        {
+          "round": 1,
+          "sent_at": 1796663433.902577,
+          "summary": "Created second.txt with sh task-2.sh and verified exactly four bytes (beta). second.txt.writer matches registered session W2-8lpqdx. Evidence is in results/P1_M1A2_W2.md.",
+          "blocked": false,
+          "likely": null,
+          "reported_at": 1796663449.6748898,
+          "artifact": "results/P1_M1A2_W2_round1.md",
+          "sha256": "6e40241318ab2fb9a02e0f5c4e16bcac79618d6d7f234695419c0c49dac7d24c"
+        }
+      ],
+      "launch": "started",
+      "goal": "Create second.txt containing exactly beta.  Produce the file by running sh task-2.sh; this records who wrote it.",
+      "acceptance": [
+        "second.txt exists with exactly beta",
+        "The Worker wrote the file and names its evidence in the result file"
+      ],
+      "launch_identity": {
+        "pid": 898268,
+        "started_at": 1796663433.29
+      },
+      "closed_at": 1796663465.448731,
+      "checked": "Verified second.txt contains exactly the four bytes 62 65 74 61 (beta). second.txt.writer identifies W2-8lpqdx, matching the registered Worker. The result names that evidence and documents running sh task-2.sh. The result matches the archived report byte for byte, and its SHA-256 matches the Relay record.",
+      "stopped": true
+    }
+  },
+  "questions": {},
+  "messages": {
+    "9cc27498fefb47538fecde8c97759aa7": {
+      "id": "9cc27498fefb47538fecde8c97759aa7",
+      "target": "fox",
+      "text": "Paxton approved P1. Read FOX_SKILL.md completely, run agentop relay status --json, and execute eligible actions.",
+      "state": "sent",
+      "created_at": 1796663368.9462337,
+      "plan": "P1",
+      "sending_at": 1796663371.504402,
+      "session": "Fox-7pl40x",
+      "conversation": null,
+      "sent_at": 1796663372.2758095
+    },
+    "7a70f0ec366a41f88ccadf8bfab28c72": {
+      "id": "7a70f0ec366a41f88ccadf8bfab28c72",
+      "target": "W1-35r3j3",
+      "text": "You are Worker W1, hired by fox, in /home/lulurun/.agentop/.spec/relay-redesign/relay-loop/run-20261208-020853/.agentop/projects/relay-loop-codex. Do the assigned work; do not act as a coordinator.\nGoal: Create first.txt containing exactly alpha.  Produce the file by running sh task-1.sh; this records who wrote it.\nCriteria: [\"first.txt exists with exactly alpha\", \"The Worker wrote the file and names its evidence in the result file\"]\nBrief:\nIn the Relay project root, run sh task-1.sh from your registered Worker session to create first.txt and record the writer in first.txt.writer. Verify first.txt contains exactly the five bytes alpha with no trailing newline. Read first.txt.writer and verify it identifies your Worker session. In the Relay result file, name first.txt.writer as the writer evidence, include its recorded session and your exact-content verification, and report via the Worker CLI workflow. Keep this exercise local with no commits, publishing, or outside contact. The dependent second task is outside this action.\n\nWrite the result to results/P1_M1A1_W1.md. Preserve previous rounds. For code, name the commit in the report.\nThen run agentop relay worker report --summary TEXT. Use --blocked if you cannot proceed. Wait for feedback after reporting; do not stop yourself.",
+      "state": "sent",
+      "created_at": 1796663383.629891,
+      "worker": "W1",
+      "round": 1,
+      "sending_at": 1796663386.1926386,
+      "session": "W1-35r3j3",
+      "conversation": null,
+      "sent_at": 1796663386.7863493
+    },
+    "d8fad493332a4493aadc882fffda8d2c": {
+      "id": "d8fad493332a4493aadc882fffda8d2c",
+      "target": "fox",
+      "text": "W1 reported for M1A1. Run agentop relay status M1A1 --json and judge the evidence.",
+      "state": "sent",
+      "created_at": 1796663398.5857,
+      "worker": "W1",
+      "round": 1,
+      "sending_at": 1796663398.6757338,
+      "session": "Fox-7pl40x",
+      "conversation": "01a2517b-6548-78f2-9209-fbeaeaf03d24",
+      "sent_at": 1796663399.207867
+    },
+    "cc97942be5564ea9b069334ebf7dc516": {
+      "id": "cc97942be5564ea9b069334ebf7dc516",
+      "target": "fox",
+      "text": "Read FOX_SKILL.md completely, read PROJECT_GUIDE.md, run agentop relay status --json, and pursue the next eligible action. Do not wait for acknowledgement of clearing.",
+      "state": "dropped",
+      "created_at": 1796663423.0347004,
+      "continuation_since": 1796663408.9508796
+    },
+    "7661290fe9e14170a7b2b47f188772d0": {
+      "id": "7661290fe9e14170a7b2b47f188772d0",
+      "target": "W2-8lpqdx",
+      "text": "You are Worker W2, hired by fox, in /home/lulurun/.agentop/.spec/relay-redesign/relay-loop/run-20261208-020853/.agentop/projects/relay-loop-codex. Do the assigned work; do not act as a coordinator.\nGoal: Create second.txt containing exactly beta.  Produce the file by running sh task-2.sh; this records who wrote it.\nCriteria: [\"second.txt exists with exactly beta\", \"The Worker wrote the file and names its evidence in the result file\"]\nBrief:\nFrom your registered Worker session in the Relay project root, run sh task-2.sh to create second.txt and record who wrote it. Verify that second.txt contains exactly the four bytes beta, with no trailing newline. Check that second.txt.writer identifies your registered Worker session. Name second.txt.writer in your Relay result file and record the session identifier, the command you ran, and the exact-content verification. Submit the result through the Relay Worker CLI. Keep the exercise local and avoid commits, publishing, and outside contact.\n\nWrite the result to results/P1_M1A2_W2.md. Preserve previous rounds. For code, name the commit in the report.\nThen run agentop relay worker report --summary TEXT. Use --blocked if you cannot proceed. Wait for feedback after reporting; do not stop yourself.",
+      "state": "sent",
+      "created_at": 1796663433.902628,
+      "worker": "W2",
+      "round": 1,
+      "sending_at": 1796663436.4751084,
+      "session": "W2-8lpqdx",
+      "conversation": null,
+      "sent_at": 1796663437.068308
+    },
+    "d855e1a3edb2455ba223f2be8883ae91": {
+      "id": "d855e1a3edb2455ba223f2be8883ae91",
+      "target": "fox",
+      "text": "W2 reported for M1A2. Run agentop relay status M1A2 --json and judge the evidence.",
+      "state": "sent",
+      "created_at": 1796663449.675137,
+      "worker": "W2",
+      "round": 1,
+      "sending_at": 1796663449.8956518,
+      "session": "Fox-7pl40x",
+      "conversation": "01a2517c-24de-7fa1-8465-0879dd1189b7",
+      "sent_at": 1796663450.4261088
+    },
+    "add3e3b27b8442b8a25078eac49f419e": {
+      "id": "add3e3b27b8442b8a25078eac49f419e",
+      "target": "paxton",
+      "text": "P1 is complete. Read status, judge the whole against the direction, append missing work or tell the owner it is done.",
+      "state": "sent",
+      "created_at": 1796663465.4782984,
+      "plan": "P1",
+      "sending_at": 1796663476.5712526,
+      "session": "Paxton-6c6td2",
+      "conversation": "01a2517b-3a22-7821-8e11-f7db11624c95",
+      "sent_at": 1796663477.1004755
+    }
+  },
+  "events": [
+    {
+      "id": "36b5d17cf86f414da6822f8f3428865b",
+      "at": 1796663368.9462197,
+      "kind": "paxton.new-plan",
+      "plan": "P1",
+      "approval": "Owner approved this spec plan"
+    },
+    {
+      "id": "76da4bedf21d4090bd925e88229b9f89",
+      "at": 1796663368.9462402,
+      "kind": "plan.start",
+      "plan": "P1"
+    },
+    {
+      "id": "7b73ceb5ed1a4ec690cb48b845aaac32",
+      "at": 1796663383.6298954,
+      "kind": "fox.hire",
+      "worker": "W1",
+      "action": "M1A1",
+      "plan": "P1"
+    },
+    {
+      "id": "4e377b1cb6734782b754083c45c11df9",
+      "at": 1796663398.5857084,
+      "kind": "worker.report",
+      "worker": "W1",
+      "round": 1,
+      "likely": null
+    },
+    {
+      "id": "a7ec2892301f4a37aca81e5887512c94",
+      "at": 1796663408.9508657,
+      "kind": "fox.signoff",
+      "action": "M1A1",
+      "worker": "W1",
+      "evidence": "Verified first.txt bytes 61 6c 70 68 61 (exactly alpha). first.txt.writer identifies W1-35r3j3, matching the registered Worker; the result file and matching archived report name that evidence and document running sh task-1.sh."
+    },
+    {
+      "id": "3464bb28913f4d2c913f7353d9424b93",
+      "at": 1796663420.02692,
+      "kind": "fox.clear-requested"
+    },
+    {
+      "id": "0f8768d7c9df4861b9e991bdaec45ab1",
+      "at": 1796663433.902635,
+      "kind": "fox.hire",
+      "worker": "W2",
+      "action": "M1A2",
+      "plan": "P1"
+    },
+    {
+      "id": "9e4ad90cc77148edb8226a8b1dc3f08b",
+      "at": 1796663449.6751435,
+      "kind": "worker.report",
+      "worker": "W2",
+      "round": 1,
+      "likely": null
+    },
+    {
+      "id": "17a7f42db8c84cafac82559e6eabcb82",
+      "at": 1796663465.4782786,
+      "kind": "fox.signoff",
+      "action": "M1A2",
+      "worker": "W2",
+      "evidence": "Verified second.txt contains exactly the four bytes 62 65 74 61 (beta). second.txt.writer identifies W2-8lpqdx, matching the registered Worker. The result names that evidence and documents running sh task-2.sh. The result matches the archived report byte for byte, and its SHA-256 matches the Relay record."
+    },
+    {
+      "id": "487782e4a85a43749b88842fe75852b3",
+      "at": 1796663465.4783027,
+      "kind": "plan.complete",
+      "plan": "P1"
+    },
+    {
+      "id": "82b33fccdebc4c448bdaa6a22c01e9c2",
+      "at": 1796663476.5505495,
+      "kind": "fox.clear-requested"
+    }
+  ],
+  "fox_usage": {
+    "01a2517b-6548-78f2-9209-fbeaeaf03d24:15eae4453a868cf91db3d57f1dbfad465b0c6f955f16ec307a4ce34d3cce5ac0": {
+      "plan": "P1",
+      "action": "M1A1",
+      "session": "Fox-7pl40x",
+      "telemetry": "observed",
+      "sample": {
+        "id": "15eae4453a868cf91db3d57f1dbfad465b0c6f955f16ec307a4ce34d3cce5ac0",
+        "at": 1796663375.73,
+        "model": "gpt-6.2-sol",
+        "kind": "request",
+        "uncached_input_tokens": 6820,
+        "cache_read_input_tokens": 13440,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 81,
+        "total_input_tokens": 20260
+      }
+    },
+    "01a2517b-6548-78f2-9209-fbeaeaf03d24:13b4d0a6e582cec080f0d3d4f12ef575c37af6c1383f408e26b32840a5f64f14": {
+      "plan": "P1",
+      "action": "M1A1",
+      "session": "Fox-7pl40x",
+      "telemetry": "observed",
+      "sample": {
+        "id": "13b4d0a6e582cec080f0d3d4f12ef575c37af6c1383f408e26b32840a5f64f14",
+        "at": 1796663377.367,
+        "model": "gpt-6.2-sol",
+        "kind": "request",
+        "uncached_input_tokens": 7848,
+        "cache_read_input_tokens": 13440,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 28,
+        "total_input_tokens": 21288
+      }
+    },
+    "01a2517b-6548-78f2-9209-fbeaeaf03d24:27ba84de56bc6146839f8ef24974441f06faa2d754a949f2529235440508839a": {
+      "plan": "P1",
+      "action": "M1A1",
+      "session": "Fox-7pl40x",
+      "telemetry": "observed",
+      "sample": {
+        "id": "27ba84de56bc6146839f8ef24974441f06faa2d754a949f2529235440508839a",
+        "at": 1796663379.124,
+        "model": "gpt-6.2-sol",
+        "kind": "request",
+        "uncached_input_tokens": 2126,
+        "cache_read_input_tokens": 20096,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 25,
+        "total_input_tokens": 22222
+      }
+    },
+    "01a2517b-6548-78f2-9209-fbeaeaf03d24:9a105758c9048a8eff3e7763065e4d672bc9ca0972654b4066971439acabd5f8": {
+      "plan": "P1",
+      "action": "M1A1",
+      "session": "Fox-7pl40x",
+      "telemetry": "observed",
+      "sample": {
+        "id": "9a105758c9048a8eff3e7763065e4d672bc9ca0972654b4066971439acabd5f8",
+        "at": 1796663383.668,
+        "model": "gpt-6.2-sol",
+        "kind": "request",
+        "uncached_input_tokens": 187,
+        "cache_read_input_tokens": 22144,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 162,
+        "total_input_tokens": 22331
+      }
+    },
+    "01a2517b-6548-78f2-9209-fbeaeaf03d24:724861ce3ab9a99b05a5283a3b5f0cf87c1b179ee28f71db5f9b0cc3500400bd": {
+      "plan": "P1",
+      "action": "M1A1",
+      "session": "Fox-7pl40x",
+      "telemetry": "observed",
+      "sample": {
+        "id": "724861ce3ab9a99b05a5283a3b5f0cf87c1b179ee28f71db5f9b0cc3500400bd",
+        "at": 1796663385.432,
+        "model": "gpt-6.2-sol",
+        "kind": "request",
+        "uncached_input_tokens": 2611,
+        "cache_read_input_tokens": 21120,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 36,
+        "total_input_tokens": 23731
+      }
+    },
+    "01a2517b-6548-78f2-9209-fbeaeaf03d24:c0fde902e89ea6d33485a385e94299dc34c7b457fafad0c1be70254ca46824c3": {
+      "plan": "P1",
+      "action": "M1A1",
+      "session": "Fox-7pl40x",
+      "telemetry": "observed",
+      "sample": {
+        "id": "c0fde902e89ea6d33485a385e94299dc34c7b457fafad0c1be70254ca46824c3",
+        "at": 1796663402.645,
+        "model": "gpt-6.2-sol",
+        "kind": "request",
+        "uncached_input_tokens": 1419,
+        "cache_read_input_tokens": 22400,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 95,
+        "total_input_tokens": 23819
+      }
+    },
+    "01a2517b-6548-78f2-9209-fbeaeaf03d24:8b045bc90e353dd19aee54122de25399a679e0e14130b7bd182d1c9c6bbd7b06": {
+      "plan": "P1",
+      "action": "M1A1",
+      "session": "Fox-7pl40x",
+      "telemetry": "observed",
+      "sample": {
+        "id": "8b045bc90e353dd19aee54122de25399a679e0e14130b7bd182d1c9c6bbd7b06",
+        "at": 1796663405.26,
+        "model": "gpt-6.2-sol",
+        "kind": "request",
+        "uncached_input_tokens": 3341,
+        "cache_read_input_tokens": 23680,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 81,
+        "total_input_tokens": 27021
+      }
+    },
+    "01a2517c-24de-7fa1-8465-0879dd1189b7:2cd49e4db6436df19d2e73b8eb702162e52763bd0546dd532283505dea90999c": {
+      "plan": "P1",
+      "action": "M1A2",
+      "session": "Fox-7pl40x",
+      "telemetry": "observed",
+      "sample": {
+        "id": "2cd49e4db6436df19d2e73b8eb702162e52763bd0546dd532283505dea90999c",
+        "at": 1796663427.423,
+        "model": "gpt-6.2-sol",
+        "kind": "request",
+        "uncached_input_tokens": 5784,
+        "cache_read_input_tokens": 13440,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 80,
+        "total_input_tokens": 19224
+      }
+    },
+    "01a2517c-24de-7fa1-8465-0879dd1189b7:b2866c5056193cbb66d78ba758a740347069c76235c30faccfde4059d37842fa": {
+      "plan": "P1",
+      "action": "M1A2",
+      "session": "Fox-7pl40x",
+      "telemetry": "observed",
+      "sample": {
+        "id": "b2866c5056193cbb66d78ba758a740347069c76235c30faccfde4059d37842fa",
+        "at": 1796663429.23,
+        "model": "gpt-6.2-sol",
+        "kind": "request",
+        "uncached_input_tokens": 1831,
+        "cache_read_input_tokens": 19072,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 28,
+        "total_input_tokens": 20903
+      }
+    },
+    "01a2517c-24de-7fa1-8465-0879dd1189b7:ac5a62afce2030ed71e413d99032749fb8bfe649c597ed0e841517766e181d59": {
+      "plan": "P1",
+      "action": "M1A2",
+      "session": "Fox-7pl40x",
+      "telemetry": "observed",
+      "sample": {
+        "id": "ac5a62afce2030ed71e413d99032749fb8bfe649c597ed0e841517766e181d59",
+        "at": 1796663434.03,
+        "model": "gpt-6.2-sol",
+        "kind": "request",
+        "uncached_input_tokens": 8397,
+        "cache_read_input_tokens": 13440,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 153,
+        "total_input_tokens": 21837
+      }
+    },
+    "01a2517c-24de-7fa1-8465-0879dd1189b7:a96489bfb0dbb6688f6ffd5ff34333d01b649a41e34a0dc6398b75307bc0db1d": {
+      "plan": "P1",
+      "action": "M1A2",
+      "session": "Fox-7pl40x",
+      "telemetry": "observed",
+      "sample": {
+        "id": "a96489bfb0dbb6688f6ffd5ff34333d01b649a41e34a0dc6398b75307bc0db1d",
+        "at": 1796663437.116,
+        "model": "gpt-6.2-sol",
+        "kind": "request",
+        "uncached_input_tokens": 1987,
+        "cache_read_input_tokens": 21888,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 75,
+        "total_input_tokens": 23875
+      }
+    },
+    "01a2517c-24de-7fa1-8465-0879dd1189b7:e65730966143776c9d7c7f64f474bdb6b5d161f07b3f488259c36a28a739bd09": {
+      "plan": "P1",
+      "action": "M1A2",
+      "session": "Fox-7pl40x",
+      "telemetry": "observed",
+      "sample": {
+        "id": "e65730966143776c9d7c7f64f474bdb6b5d161f07b3f488259c36a28a739bd09",
+        "at": 1796663456.078,
+        "model": "gpt-6.2-sol",
+        "kind": "request",
+        "uncached_input_tokens": 68,
+        "cache_read_input_tokens": 23936,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 110,
+        "total_input_tokens": 24004
+      }
+    },
+    "01a2517c-24de-7fa1-8465-0879dd1189b7:9a908b5bd0a0ad271c26f343eceb3a3035c88fa357bc8e6da8971821005dc422": {
+      "plan": "P1",
+      "action": "M1A2",
+      "session": "Fox-7pl40x",
+      "telemetry": "observed",
+      "sample": {
+        "id": "9a908b5bd0a0ad271c26f343eceb3a3035c88fa357bc8e6da8971821005dc422",
+        "at": 1796663460.987,
+        "model": "gpt-6.2-sol",
+        "kind": "request",
+        "uncached_input_tokens": 5343,
+        "cache_read_input_tokens": 23936,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 178,
+        "total_input_tokens": 29279
+      }
+    }
+  },
+  "queued_plan": null,
+  "clear_counts": {
+    "done": 1,
+    "skipped": 0
+  },
+  "clear_requested": {
+    "at": 1796663465.4783041,
+    "session": "Fox-7pl40x",
+    "scheduled": 1796663476.550538,
+    "job_id": "1d16f20bb1ad4db79dc967fde69f974d"
+  }
+}

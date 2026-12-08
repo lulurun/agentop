@@ -1,0 +1,36 @@
+{"at": 1796656639.412954, "event": "SessionStart", "kind": "", "tool": "codex", "conversation": "01a25114-a6a6-7ea1-8dcf-eadc1576fabb", "source": "startup"}
+{"at": 1796656639.4272413, "event": "UserPromptSubmit", "kind": "", "tool": "codex", "conversation": "01a25114-a6a6-7ea1-8dcf-eadc1576fabb"}
+{"at": 1796656641.7009716, "event": "PreToolUse", "kind": "Bash", "tool": "codex", "conversation": "01a25114-a6a6-7ea1-8dcf-eadc1576fabb"}
+{"at": 1796656641.8447626, "event": "PostToolUse", "kind": "Bash", "tool": "codex", "conversation": "01a25114-a6a6-7ea1-8dcf-eadc1576fabb"}
+{"at": 1796656643.831949, "event": "PreToolUse", "kind": "Bash", "tool": "codex", "conversation": "01a25114-a6a6-7ea1-8dcf-eadc1576fabb"}
+{"at": 1796656643.832388, "event": "PreToolUse", "kind": "Bash", "tool": "codex", "conversation": "01a25114-a6a6-7ea1-8dcf-eadc1576fabb"}
+{"at": 1796656643.8571157, "event": "PostToolUse", "kind": "Bash", "tool": "codex", "conversation": "01a25114-a6a6-7ea1-8dcf-eadc1576fabb"}
+{"at": 1796656643.8574317, "event": "PostToolUse", "kind": "Bash", "tool": "codex", "conversation": "01a25114-a6a6-7ea1-8dcf-eadc1576fabb"}
+{"at": 1796656647.8447313, "event": "PreToolUse", "kind": "Bash", "tool": "codex", "conversation": "01a25114-a6a6-7ea1-8dcf-eadc1576fabb"}
+{"at": 1796656647.9964836, "event": "PostToolUse", "kind": "Bash", "tool": "codex", "conversation": "01a25114-a6a6-7ea1-8dcf-eadc1576fabb"}
+{"at": 1796656650.5159287, "event": "Stop", "kind": "", "tool": "codex", "conversation": "01a25114-a6a6-7ea1-8dcf-eadc1576fabb"}
+{"at": 1796656665.428, "event": "UserPromptSubmit", "kind": "", "tool": "codex", "conversation": "01a25114-a6a6-7ea1-8dcf-eadc1576fabb"}
+{"at": 1796656668.7262385, "event": "PreToolUse", "kind": "Bash", "tool": "codex", "conversation": "01a25114-a6a6-7ea1-8dcf-eadc1576fabb"}
+{"at": 1796656668.7262378, "event": "PreToolUse", "kind": "Bash", "tool": "codex", "conversation": "01a25114-a6a6-7ea1-8dcf-eadc1576fabb"}
+{"at": 1796656668.7262573, "event": "PreToolUse", "kind": "Bash", "tool": "codex", "conversation": "01a25114-a6a6-7ea1-8dcf-eadc1576fabb"}
+{"at": 1796656668.7268329, "event": "PreToolUse", "kind": "Bash", "tool": "codex", "conversation": "01a25114-a6a6-7ea1-8dcf-eadc1576fabb"}
+{"at": 1796656668.753436, "event": "PostToolUse", "kind": "Bash", "tool": "codex", "conversation": "01a25114-a6a6-7ea1-8dcf-eadc1576fabb"}
+{"at": 1796656668.7540004, "event": "PostToolUse", "kind": "Bash", "tool": "codex", "conversation": "01a25114-a6a6-7ea1-8dcf-eadc1576fabb"}
+{"at": 1796656668.8690708, "event": "PostToolUse", "kind": "Bash", "tool": "codex", "conversation": "01a25114-a6a6-7ea1-8dcf-eadc1576fabb"}
+{"at": 1796656668.869073, "event": "PostToolUse", "kind": "Bash", "tool": "codex", "conversation": "01a25114-a6a6-7ea1-8dcf-eadc1576fabb"}
+{"at": 1796656670.8399186, "event": "PreToolUse", "kind": "Bash", "tool": "codex", "conversation": "01a25114-a6a6-7ea1-8dcf-eadc1576fabb"}
+{"at": 1796656670.8658633, "event": "PostToolUse", "kind": "Bash", "tool": "codex", "conversation": "01a25114-a6a6-7ea1-8dcf-eadc1576fabb"}
+{"at": 1796656673.9799855, "event": "PreToolUse", "kind": "Bash", "tool": "codex", "conversation": "01a25114-a6a6-7ea1-8dcf-eadc1576fabb"}
+{"at": 1796656674.155015, "event": "PostToolUse", "kind": "Bash", "tool": "codex", "conversation": "01a25114-a6a6-7ea1-8dcf-eadc1576fabb"}
+{"at": 1796656676.7536192, "event": "Stop", "kind": "", "tool": "codex", "conversation": "01a25114-a6a6-7ea1-8dcf-eadc1576fabb"}
+{"at": 1796656687.6551836, "event": "SessionStart", "kind": "", "tool": "codex", "conversation": "01a25115-60d7-7711-8e6f-d7d0e13b67c0", "source": "clear"}
+{"at": 1796656687.667464, "event": "UserPromptSubmit", "kind": "", "tool": "codex", "conversation": "01a25115-60d7-7711-8e6f-d7d0e13b67c0"}
+{"at": 1796656690.5565014, "event": "PreToolUse", "kind": "Bash", "tool": "codex", "conversation": "01a25115-60d7-7711-8e6f-d7d0e13b67c0"}
+{"at": 1796656690.5565393, "event": "PreToolUse", "kind": "Bash", "tool": "codex", "conversation": "01a25115-60d7-7711-8e6f-d7d0e13b67c0"}
+{"at": 1796656690.583976, "event": "PostToolUse", "kind": "Bash", "tool": "codex", "conversation": "01a25115-60d7-7711-8e6f-d7d0e13b67c0"}
+{"at": 1796656690.7039022, "event": "PostToolUse", "kind": "Bash", "tool": "codex", "conversation": "01a25115-60d7-7711-8e6f-d7d0e13b67c0"}
+{"at": 1796656692.1244812, "event": "PreToolUse", "kind": "Bash", "tool": "codex", "conversation": "01a25115-60d7-7711-8e6f-d7d0e13b67c0"}
+{"at": 1796656692.151028, "event": "PostToolUse", "kind": "Bash", "tool": "codex", "conversation": "01a25115-60d7-7711-8e6f-d7d0e13b67c0"}
+{"at": 1796656695.889241, "event": "PreToolUse", "kind": "Bash", "tool": "codex", "conversation": "01a25115-60d7-7711-8e6f-d7d0e13b67c0"}
+{"at": 1796656696.041948, "event": "PostToolUse", "kind": "Bash", "tool": "codex", "conversation": "01a25115-60d7-7711-8e6f-d7d0e13b67c0"}
+{"at": 1796656698.350227, "event": "Stop", "kind": "", "tool": "codex", "conversation": "01a25115-60d7-7711-8e6f-d7d0e13b67c0"}

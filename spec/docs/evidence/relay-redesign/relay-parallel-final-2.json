@@ -1,0 +1,94 @@
+{
+  "schema_version": 2,
+  "roles": {
+    "paxton": {
+      "session": "Paxton-f81asr",
+      "ready": true,
+      "resume_from": null,
+      "oriented": true
+    },
+    "fox": {
+      "session": "Fox-ujqsgc",
+      "ready": true,
+      "resume_from": null,
+      "oriented": true
+    }
+  },
+  "plans": {
+    "P1": {
+      "direction": "Complete the two concrete local file tasks",
+      "milestones": [
+        {
+          "id": "M1",
+          "title": "Files",
+          "actions": [
+            {
+              "id": "M1A1",
+              "title": "Fast",
+              "goal": "Create fast.txt containing exactly fast.",
+              "acceptance": [
+                "fast.txt exists with exactly fast",
+                "The Worker wrote the file and names its evidence in the result file"
+              ],
+              "depends_on": [],
+              "status": "pending",
+              "push_backs": 0,
+              "allowance": 0
+            },
+            {
+              "id": "M1A2",
+              "title": "Slow",
+              "goal": "Create slow.txt containing exactly slow. Before writing, run sleep 45.",
+              "acceptance": [
+                "slow.txt exists with exactly slow",
+                "The Worker wrote the file and names its evidence in the result file"
+              ],
+              "depends_on": [],
+              "status": "pending",
+              "push_backs": 0,
+              "allowance": 0
+            }
+          ]
+        }
+      ],
+      "id": "P1",
+      "approval": "Owner approved this spec plan",
+      "created_at": 1796656694.4068875
+    }
+  },
+  "current_plan": "P1",
+  "run_state": "running",
+  "workers": {},
+  "questions": {},
+  "messages": {
+    "0a1f91149a6144f08e3324431855aa0e": {
+      "id": "0a1f91149a6144f08e3324431855aa0e",
+      "target": "fox",
+      "text": "Paxton approved P1. Read FOX_SKILL.md completely, run agentop relay status --json, and execute eligible actions.",
+      "state": "sent",
+      "created_at": 1796656694.4069214,
+      "plan": "P1",
+      "sending_at": 1796656696.9568796,
+      "session": "Fox-ujqsgc",
+      "conversation": null,
+      "sent_at": 1796656697.7176712
+    }
+  },
+  "events": [
+    {
+      "id": "8213102a11ce427ca0fea0c89e077ee5",
+      "at": 1796656694.4069118,
+      "kind": "paxton.new-plan",
+      "plan": "P1",
+      "approval": "Owner approved this spec plan"
+    },
+    {
+      "id": "3adfe5bad8c941458d895a98d7976014",
+      "at": 1796656694.4069252,
+      "kind": "plan.start",
+      "plan": "P1"
+    }
+  ],
+  "fox_usage": {},
+  "queued_plan": null
+}

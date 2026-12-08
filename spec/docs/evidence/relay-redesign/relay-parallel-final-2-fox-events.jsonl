@@ -1,0 +1,6 @@
+{"at": 1796656698.0495212, "event": "SessionStart", "kind": "", "tool": "codex", "conversation": "01a25115-8c9c-7d23-8fc8-8d9f8405cb34", "source": "startup"}
+{"at": 1796656698.0629268, "event": "UserPromptSubmit", "kind": "", "tool": "codex", "conversation": "01a25115-8c9c-7d23-8fc8-8d9f8405cb34"}
+{"at": 1796656700.4617195, "event": "PreToolUse", "kind": "Bash", "tool": "codex", "conversation": "01a25115-8c9c-7d23-8fc8-8d9f8405cb34"}
+{"at": 1796656700.4617195, "event": "PreToolUse", "kind": "Bash", "tool": "codex", "conversation": "01a25115-8c9c-7d23-8fc8-8d9f8405cb34"}
+{"at": 1796656700.4931083, "event": "PostToolUse", "kind": "Bash", "tool": "codex", "conversation": "01a25115-8c9c-7d23-8fc8-8d9f8405cb34"}
+{"at": 1796656700.611017, "event": "PostToolUse", "kind": "Bash", "tool": "codex", "conversation": "01a25115-8c9c-7d23-8fc8-8d9f8405cb34"}

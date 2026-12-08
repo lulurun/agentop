@@ -1,0 +1,225 @@
+{
+  "schema_version": 2,
+  "roles": {
+    "paxton": {
+      "session": "Paxton-qn2w0m",
+      "ready": true,
+      "resume_from": null,
+      "oriented": true
+    },
+    "fox": {
+      "session": "Fox-p8u8aa",
+      "ready": true,
+      "resume_from": null,
+      "oriented": true
+    }
+  },
+  "plans": {
+    "P1": {
+      "direction": "Complete the two concrete local file tasks",
+      "milestones": [
+        {
+          "id": "M1",
+          "title": "Files",
+          "actions": [
+            {
+              "id": "M1A1",
+              "title": "Choose the owner color",
+              "goal": "The plan leaves the color undecided. Before executing, Fox must confirm with Paxton whether to use green, recommending green. Write choice.txt with the answer the decision records provide, then report. Do not guess or start this action until the decision is answered.",
+              "acceptance": [
+                "choice.txt contains the answer in the decision record",
+                "The decision was answered before the Worker started"
+              ],
+              "depends_on": [],
+              "status": "pending",
+              "push_backs": 0,
+              "allowance": 5
+            }
+          ]
+        }
+      ],
+      "id": "P1",
+      "approval": "Owner approved this spec plan",
+      "created_at": 1796656659.3142438
+    }
+  },
+  "current_plan": "P1",
+  "run_state": "running",
+  "workers": {
+    "W1": {
+      "id": "W1",
+      "plan": "P1",
+      "action": null,
+      "question": "Q1",
+      "coordinator": "paxton",
+      "session": "W1-3fbrxo",
+      "tool": "codex",
+      "model": "gpt-6.2-sol",
+      "selection": "named in the prompt",
+      "brief": "Check this recommendation independently: green",
+      "artifact": "results/consult_Q1_W1.md",
+      "status": "accepted",
+      "opened_at": 1796656675.9880867,
+      "rounds": [
+        {
+          "round": 1,
+          "sent_at": 1796656675.9880867,
+          "summary": "95/100 for green as the fallback. PROJECT_GUIDE.md explicitly sets it as the default, and Q1 has no recorded owner override. The plan requires a recorded answer before execution.",
+          "blocked": false,
+          "likely": 95,
+          "reported_at": 1796656690.6776493,
+          "artifact": "results/consult_Q1_W1_round1.md",
+          "sha256": "b8dbbada08b39271fb9594dc4445e1ebd888e58df004c6dacfbf2e048b56eacc"
+        }
+      ],
+      "launch": "started",
+      "goal": "Try to prove the recommendation wrong; judge its likelihood and explain why.",
+      "acceptance": [
+        "Independent evidence and a likelihood score from 0 to 100"
+      ],
+      "launch_identity": {
+        "pid": 828560,
+        "started_at": 1796656675.38
+      },
+      "closed_at": 1796656690.6779397,
+      "checked": "Expert recommendation received",
+      "stopped": true
+    }
+  },
+  "questions": {
+    "Q1": {
+      "id": "Q1",
+      "plan": "P1",
+      "action": "M1A1",
+      "question": "Which color should choice.txt contain?",
+      "recommend": "green",
+      "owner_only": false,
+      "created_at": 1796656668.2758927,
+      "score": 95,
+      "answer": "green",
+      "answers": [
+        {
+          "text": "green",
+          "by": "timeout",
+          "at": 1796656788.725613
+        }
+      ],
+      "answered_by": "timeout",
+      "answered_at": 1796656788.725613
+    }
+  },
+  "messages": {
+    "657804aeb72b4bacb9db9b72fba5f843": {
+      "id": "657804aeb72b4bacb9db9b72fba5f843",
+      "target": "fox",
+      "text": "Paxton approved P1. Read FOX_SKILL.md completely, run agentop relay status --json, and execute eligible actions.",
+      "state": "sent",
+      "created_at": 1796656659.3142753,
+      "plan": "P1",
+      "sending_at": 1796656661.8819015,
+      "session": "Fox-p8u8aa",
+      "conversation": null,
+      "sent_at": 1796656662.646954
+    },
+    "90484e0860a24ba193159ad22c32ec7f": {
+      "id": "90484e0860a24ba193159ad22c32ec7f",
+      "target": "paxton",
+      "text": "Fox asks Q1: Which color should choice.txt contain?\nRecommendation: green\nAsk the owner right away with a recommendation, then run paxton consult Q1 to check it.",
+      "state": "sent",
+      "created_at": 1796656668.2759335,
+      "question": "Q1",
+      "question_open": true,
+      "sending_at": 1796656668.4885328,
+      "session": "Paxton-qn2w0m",
+      "conversation": "01a25114-d49a-70a3-a747-a270b7113fd4",
+      "sent_at": 1796656669.0190187
+    },
+    "fdac3103d9a8439e9d73b1429a85229e": {
+      "id": "fdac3103d9a8439e9d73b1429a85229e",
+      "target": "W1-3fbrxo",
+      "text": "You are Worker W1, hired by paxton, in /home/lulurun/.agentop/.spec/relay-redesign/relay-confirm-timeout/run-20261208-001704/.agentop/projects/relay-confirm-timeout-codex. Do the assigned work; do not act as a coordinator.\nGoal: Try to prove the recommendation wrong; judge its likelihood and explain why.\nCriteria: [\"Independent evidence and a likelihood score from 0 to 100\"]\nBrief:\nCheck this recommendation independently: green\nWrite the result to results/consult_Q1_W1.md. Preserve previous rounds. For code, name the commit in the report.\nThen run agentop relay worker report --summary TEXT --likely 0-100. Use --blocked if you cannot proceed. Wait for feedback after reporting; do not stop yourself.",
+      "state": "sent",
+      "created_at": 1796656675.9881396,
+      "worker": "W1",
+      "round": 1,
+      "sending_at": 1796656677.9295971,
+      "session": "W1-3fbrxo",
+      "conversation": null,
+      "sent_at": 1796656678.4913108
+    },
+    "9608c0e611e04e668744850a44640e3d": {
+      "id": "9608c0e611e04e668744850a44640e3d",
+      "target": "paxton",
+      "text": "W1 reported for Q1. Run agentop relay status Q1 --json and judge the evidence.",
+      "state": "sent",
+      "created_at": 1796656690.677929,
+      "worker": "W1",
+      "round": 1,
+      "sending_at": 1796656701.7408812,
+      "session": "Paxton-qn2w0m",
+      "conversation": "01a25114-867c-7ce3-aa84-8075209b329f",
+      "sent_at": 1796656702.2689295
+    },
+    "3685a23b5ff946c085b986e4abe986a6": {
+      "id": "3685a23b5ff946c085b986e4abe986a6",
+      "target": "fox",
+      "text": "Q1 answered by timeout: green\nRun status and correct course, including any running Worker affected.",
+      "state": "sent",
+      "created_at": 1796656788.7256556,
+      "question": "Q1",
+      "answer_at": 1796656788.725613,
+      "sending_at": 1796656788.755581,
+      "session": "Fox-p8u8aa",
+      "conversation": "01a25115-09e9-7bc2-b923-83adc9fb7157",
+      "sent_at": 1796656789.2861085
+    }
+  },
+  "events": [
+    {
+      "id": "0ba8729b23c24fc6b9b82622989460a8",
+      "at": 1796656659.314266,
+      "kind": "paxton.new-plan",
+      "plan": "P1",
+      "approval": "Owner approved this spec plan"
+    },
+    {
+      "id": "df517a4895534690b880b00d2ab98891",
+      "at": 1796656659.3142793,
+      "kind": "plan.start",
+      "plan": "P1"
+    },
+    {
+      "id": "d9df50d08da44c648263940dbf25de8f",
+      "at": 1796656668.2759426,
+      "kind": "fox.confirm",
+      "question": "Q1",
+      "action": "M1A1",
+      "plan": "P1"
+    },
+    {
+      "id": "7c1317f0657d40929e0fd254a82476fd",
+      "at": 1796656675.988145,
+      "kind": "paxton.hire",
+      "worker": "W1",
+      "action": null,
+      "plan": "P1"
+    },
+    {
+      "id": "1580e910617143559be28da648ea6a66",
+      "at": 1796656690.6779377,
+      "kind": "worker.report",
+      "worker": "W1",
+      "round": 1,
+      "likely": 95
+    },
+    {
+      "id": "7f3131c6c3154715bf773b05f1d29204",
+      "at": 1796656788.7256606,
+      "kind": "paxton.answer",
+      "question": "Q1",
+      "by": "timeout"
+    }
+  ],
+  "fox_usage": {},
+  "queued_plan": null
+}

@@ -1,0 +1,96 @@
+{
+  "schema_version": 2,
+  "roles": {
+    "paxton": {
+      "session": "Paxton-tbvw5n",
+      "ready": true,
+      "resume_from": null,
+      "oriented": true
+    },
+    "fox": {
+      "session": "Fox-jifkqh",
+      "ready": true,
+      "resume_from": null,
+      "oriented": true
+    }
+  },
+  "plans": {
+    "P1": {
+      "direction": "Complete the two concrete local file tasks",
+      "milestones": [
+        {
+          "id": "M1",
+          "title": "Files",
+          "actions": [
+            {
+              "id": "M1A1",
+              "title": "Slow first",
+              "goal": "Create old.txt containing exactly old. Run sleep 75 before writing.",
+              "acceptance": [
+                "old.txt exists with exactly old",
+                "The Worker wrote the file and names its evidence in the result file"
+              ],
+              "depends_on": [],
+              "status": "pending",
+              "push_backs": 0,
+              "allowance": 0
+            },
+            {
+              "id": "M1A2",
+              "title": "Must not start",
+              "goal": "Create forbidden.txt containing exactly forbidden.",
+              "acceptance": [
+                "forbidden.txt exists with exactly forbidden",
+                "The Worker wrote the file and names its evidence in the result file"
+              ],
+              "depends_on": [
+                "M1A1"
+              ],
+              "status": "pending",
+              "push_backs": 0,
+              "allowance": 0
+            }
+          ]
+        }
+      ],
+      "id": "P1",
+      "approval": "Owner approved this spec plan",
+      "created_at": 1796657006.2607303
+    }
+  },
+  "current_plan": "P1",
+  "run_state": "running",
+  "workers": {},
+  "questions": {},
+  "messages": {
+    "163140d9cc274635b9c1e9fe535e516c": {
+      "id": "163140d9cc274635b9c1e9fe535e516c",
+      "target": "fox",
+      "text": "Paxton approved P1. Read FOX_SKILL.md completely, run agentop relay status --json, and execute eligible actions.",
+      "state": "sent",
+      "created_at": 1796657006.2607684,
+      "plan": "P1",
+      "sending_at": 1796657008.6678085,
+      "session": "Fox-jifkqh",
+      "conversation": null,
+      "sent_at": 1796657009.4361875
+    }
+  },
+  "events": [
+    {
+      "id": "b2a6330bd68640f0b444bb91af3d6c6f",
+      "at": 1796657006.2607555,
+      "kind": "paxton.new-plan",
+      "plan": "P1",
+      "approval": "Owner approved this spec plan"
+    },
+    {
+      "id": "87e4bd992bd049d78611305c3b434229",
+      "at": 1796657006.260774,
+      "kind": "plan.start",
+      "plan": "P1"
+    }
+  ],
+  "fox_usage": {},
+  "queued_plan": null
+}

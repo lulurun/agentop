@@ -6,7 +6,7 @@ agentop implements its ideas, mainly Relay, on top of common agent CLIs rather t
 
 So the specs answer one question: **do the tricks that agentop's features rest on still work with the versions installed on this host?**
 
-They test the low-level contract: the core library and the mechanisms under it. They are not system or end-to-end tests of agentop: the service, the API, the UI and the plugins are out of scope. Whether Relay plans well is not a spec's question; whether the prompt Relay types still arrives is. `paxton-clear` is the one exception: it runs the Relay plugin's own role files and commands, since they are what brings the role back.
+They test the low-level contract: the core library and the mechanisms under it. They are not system or end-to-end tests of agentop: the service, the API, the UI and the plugins are out of scope. Whether Relay plans well is not a spec's question; whether the prompt Relay types still arrives is. The Relay cases are the exception: they run the Relay plugin's loop, records, role files and commands to check the specified coordination scenarios with real CLIs.
 
 ## The tricks
 
@@ -20,7 +20,7 @@ They test the low-level contract: the core library and the mechanisms under it. 
 | Add a hook at launch (`--settings` for Claude, `-c hooks...` for Codex) that records each event | the flags, the event names and their fields, hook trust | `signal-hook` |
 | Have an agent read a file again after `/clear`, through the folder's `CLAUDE.md` and `AGENTS.md` | a CLI that no longer loads them after a clear | `clear-instructions` |
 | Keep a Relay role through `/clear` with the project folder's `CLAUDE.md` and `AGENTS.md`, which send the agent back to its role skill | a model that doesn't follow them; Relay's role files or commands | `paxton-clear` |
-| Clear an agent between two turns, once it has saved its progress in a file, and have it go on from its instructions and that file | the order of the hook's events; a model that doesn't save, or doesn't look | `handoff-clear` |
+| Let an agent clear itself: its command leaves a helper with tmux (`run-shell -b`), which waits for the hook's `Stop`, types `/clear`, then a prompt | tmux's `run-shell`; the hook's events; a prompt lost while the CLI redraws; a model that doesn't go on from its files | `handoff-clear` |
 | Put a skill in the CLI's skills folder, and have the agent use it when a prompt names it | the folder, how skills are found and chosen | `handoff-*` |
 | Know which session a shell command runs in from `$TMUX_PANE` | a CLI that cleans its tools' environment or sandboxes them | `handoff-*` |
 
@@ -29,10 +29,11 @@ Not covered yet: Relay's typing into a pinned pane while people are attached, th
 ## Rules
 
 1. **agentop's core acts, the specs' own tools check.** A case starts, prompts, clears and quits with `agentop.core`, then looks with `tools/tmux.py`, which uses nothing from agentop. The core's own answer is never the only evidence.
-2. **The specs run no agentop service and no `agentop` command.** The command runs only inside an agent, in the handoff and `paxton-clear` cases, since running it is what the skill tells the agent to do.
+2. **The specs run no agentop service and no `agentop` command.** The command runs only inside an agent, in the handoff and Relay cases, since running it is what its instructions tell the agent to do.
 3. **A case is a function of its harnesses**: `run(bench, harness)`, or `(bench, source, target)`. It names no harness. `cli.py` gets the installed ones from agentop and applies each function to every combination. A case that can't apply to a harness raises `Skip` with the reason.
-4. **Only the agent can have written the answer.** A prompt asks for two words to be joined, so the joined word on screen isn't the prompt's echo.
-5. **Every wait is bounded**, and leaving a case always ends its processes and removes its sign-in copies.
+4. **The spec doesn't help.** It sets up and sends the first prompt. What an agent has to do by itself, the spec only watches.
+5. **Only the agent can have written the answer.** A prompt asks for two words to be joined, so the joined word on screen isn't the prompt's echo.
+6. **Every wait is bounded**, and leaving a case always ends its processes and removes its sign-in copies.
 
 ## Layout
 

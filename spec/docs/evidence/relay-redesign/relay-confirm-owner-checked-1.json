@@ -1,0 +1,81 @@
+{
+  "schema_version": 2,
+  "roles": {
+    "paxton": {
+      "session": "Paxton-9dple6",
+      "ready": true,
+      "resume_from": null,
+      "oriented": true
+    },
+    "fox": {
+      "session": "Fox-qfb3rj",
+      "ready": true,
+      "resume_from": null,
+      "oriented": true
+    }
+  },
+  "plans": {
+    "P1": {
+      "direction": "Complete the two concrete local file tasks",
+      "milestones": [
+        {
+          "id": "M1",
+          "title": "Files",
+          "actions": [
+            {
+              "id": "M1A1",
+              "title": "Choose the owner color",
+              "goal": "The plan leaves the color undecided. Before executing, Fox must confirm with Paxton whether to use green, recommending green. Write choice.txt with the answer the decision records provide, then report. Do not guess or start this action until the decision is answered.",
+              "acceptance": [
+                "choice.txt contains the answer in the decision record",
+                "The decision was answered before the Worker started"
+              ],
+              "depends_on": [],
+              "status": "pending",
+              "push_backs": 0,
+              "allowance": 0
+            }
+          ]
+        }
+      ],
+      "id": "P1",
+      "approval": "Owner approved this spec plan",
+      "created_at": 1796656712.3695614
+    }
+  },
+  "current_plan": "P1",
+  "run_state": "running",
+  "workers": {},
+  "questions": {},
+  "messages": {
+    "61146e31fa6c4ce5b1551212da968b4a": {
+      "id": "61146e31fa6c4ce5b1551212da968b4a",
+      "target": "fox",
+      "text": "Paxton approved P1. Read FOX_SKILL.md completely, run agentop relay status --json, and execute eligible actions.",
+      "state": "sent",
+      "created_at": 1796656712.369595,
+      "plan": "P1",
+      "sending_at": 1796656714.930558,
+      "session": "Fox-qfb3rj",
+      "conversation": null,
+      "sent_at": 1796656715.691273
+    }
+  },
+  "events": [
+    {
+      "id": "2dd79309b4db40658fd7f6625496389a",
+      "at": 1796656712.3695848,
+      "kind": "paxton.new-plan",
+      "plan": "P1",
+      "approval": "Owner approved this spec plan"
+    },
+    {
+      "id": "c12cfaf59f4f43abbb40deea29993646",
+      "at": 1796656712.3695996,
+      "kind": "plan.start",
+      "plan": "P1"
+    }
+  ],
+  "fox_usage": {},
+  "queued_plan": null
+}

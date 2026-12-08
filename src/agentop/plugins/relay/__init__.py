@@ -1,14 +1,15 @@
-def register(api) -> None:
-    import asyncio
+"""Relay plugin service loop."""
 
-    from agentop.core import Projects
+import asyncio
 
-    from . import recovery, relay, role_instructions, workflow
-    from .http import register_routes
-    from .names import OWNER
+from agentop.core import OpsError, Projects
 
-    register_routes(api)
+from . import delivery, http, relay, role_instructions
+from .names import OWNER
 
+
+def register(api):
+    http.register_routes(api)
     for project in Projects.list(owner=OWNER):
         try:
             with relay.locked(project.name, wait=False):
@@ -18,24 +19,15 @@ def register(api) -> None:
             api.log.warning('Cannot initialize Relay %s: %s', project.name, exc)
 
     def tick():
+        if not relay.enabled():
+            return
         for project in Projects.list(owner=OWNER):
-            if not relay.enabled():
-                return
-            name = project.name
             try:
-                with relay.locked(name, wait=False):
-                    data = relay.state(name)
-                    relay.sync_input_policies(name, data)
-                    if (data.get('pending_task') or data.get('pending_record') or data.get('queued_revision') or
-                        not data.get('checkpoint', {}).get('projected', True) or data['run_state'] == 'closed' or
-                        data.get('clear_after') or any(d['kind'] not in ('boundary', 'clear', 'resume') and
-                            d['delivery_state'] not in ('confirmed', 'superseded') for d in data['deliveries'].values())):
-                        workflow.recover_task(name, data)
-                        recovery.reconcile(name, data)
+                delivery.tick(project.name)
             except BlockingIOError:
-                continue
-            except (OSError, ValueError) as exc:
-                api.log.warning('Cannot reconcile Relay %s: %s', name, exc)
+                pass
+            except (OpsError, OSError, ValueError) as exc:
+                api.log.warning('Cannot reconcile Relay %s: %s', project.name, exc)
 
     async def recover():
         while True:

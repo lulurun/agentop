@@ -1,0 +1,2 @@
+{"at": 1796656716.047544, "event": "SessionStart", "kind": "", "tool": "codex", "conversation": "01a25115-d1cb-7541-9bdf-91abc2e09671", "source": "startup"}
+{"at": 1796656716.0612867, "event": "UserPromptSubmit", "kind": "", "tool": "codex", "conversation": "01a25115-d1cb-7541-9bdf-91abc2e09671"}

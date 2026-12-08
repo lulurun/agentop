@@ -20,9 +20,9 @@ python spec/cli.py lifecycle signal-hook             # some cases, on every harn
 python spec/cli.py lifecycle:codex handoff-reply:codex:claude   # single combinations
 ```
 
-It exits 0 when nothing failed and at least one case passed. A full run with three harnesses takes about 15 minutes.
+It exits 0 when nothing failed and at least one case passed. Relay combinations each launch several real agent sessions and take several minutes. Their acceptance requires three consecutive passes per case.
 
-It needs tmux and at least one agent CLI, signed in; for Antigravity, run `agy` once first to finish its setup. The cases use **real model turns on your subscriptions**, on each CLI's first light model, or its first standard one for `clear-instructions`, `paxton-clear` and the first agent of `handoff-clear`.
+It needs tmux and at least one agent CLI, signed in; for Antigravity, run `agy` once first to finish its setup. The cases use **real model turns on your subscriptions**, on each CLI's first standard model.
 
 | Setting | Meaning |
 |---------|---------|
