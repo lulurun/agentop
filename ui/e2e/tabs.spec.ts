@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Service } from "./service";
-import { startFromPrompt } from "./start";
+import { startSessionFromForm } from "./start";
 
 const services: Service[] = [];
 
@@ -26,7 +26,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 async function startSession(page: Page, name: string, cwd: string) {
-  await startFromPrompt(page, { cwd: cwd, name: name, tool: "claude" });
+  await startSessionFromForm(page, { cwd: cwd, name: name, tool: "claude" });
   await expect(page.getByRole("tab", { name, selected: true })).toBeVisible();
   await expect(shownTerminals(page).first().locator(".xterm-rows")).toContainText("fake agent ready", { timeout: 15_000 });
 }

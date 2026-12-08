@@ -3,7 +3,7 @@ import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { startProxy } from "./proxy";
 import { Service } from "./service";
-import { startFromPrompt } from "./start";
+import { startSessionFromForm } from "./start";
 
 /**
  * The real setup: a service on this machine, and a devhost reached through a
@@ -42,7 +42,7 @@ async function proxied(s: Service, options?: Parameters<typeof startProxy>[1]) {
 const terminalText = (page: Page) => page.getByTestId("terminal").locator(".xterm-rows");
 
 async function startSession(page: Page, s: Service, name: string) {
-  await startFromPrompt(page, { cwd: join(s.root, "project"), name });
+  await startSessionFromForm(page, { cwd: join(s.root, "project"), name });
 }
 
 test("the app on a local service connects to a devhost through the proxy", async ({ page }) => {
@@ -50,7 +50,7 @@ test("the app on a local service connects to a devhost through the proxy", async
   const devhost = await service("devhost");
   const proxy = await proxied(devhost);
   await page.goto(pc.signedInUrl);
-  await expect(page.getByRole("heading", { name: /Start a session/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New session", exact: true })).toBeVisible();
 
   await page.locator(".switcher-current").click();
   await page.getByRole("menuitem", { name: "Connect to a service" }).click();
@@ -89,7 +89,7 @@ test("a proxy that drops WebSockets is named, and the app recovers when it is fi
 
   broken.setWebsockets(true);
   await expect(page.getByRole("alert")).toHaveCount(0, { timeout: 15_000 });
-  await expect(page.getByRole("heading", { name: /Start a session/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New session", exact: true })).toBeVisible();
   await startSession(page, devhost, "after-the-fix");
   await expect(terminalText(page)).toContainText("fake agent ready", { timeout: 15_000 });
 });
@@ -110,7 +110,7 @@ test("a rejected token can be seen and replaced, and isn't kept", async ({ page 
   await expect(page.getByRole("heading", { name: `Enter the token for ${host}` })).toBeVisible();
   await box.fill(devhost.token);
   await page.getByRole("button", { name: "Connect" }).click();
-  await expect(page.getByRole("heading", { name: /Start a session/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New session", exact: true })).toBeVisible();
 });
 
 test("the app's old address through the proxy leads to the app", async ({ page }) => {

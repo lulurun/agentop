@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Service } from "./service";
-import { startFromPrompt } from "./start";
+import { startSessionFromForm } from "./start";
 
 let s: Service;
 
@@ -23,7 +23,7 @@ async function withInputBar(page: Page) {
   writeFileSync(join(s.root, "state", "state", "plugins.json"), JSON.stringify({ input: { enabled: true } }));
   await s.start();
   await page.goto(s.signedInUrl);
-  await startFromPrompt(page, { cwd: join(s.root, "project"), name: "phone" });
+  await startSessionFromForm(page, { cwd: join(s.root, "project"), name: "phone" });
   await expect(screen(page)).toContainText("fake agent ready", { timeout: 15_000 });
 }
 
@@ -114,7 +114,7 @@ test("a human-locked terminal sends tmux only wheel scrolling: no middle-click p
 
   // Automated delivery is not a human's input: the service's send, which agentop send uses, still reaches it.
   const headers = await page.evaluate(() => ({ Authorization: `Bearer ${JSON.parse(localStorage.getItem("agentop.connections") ?? "[]")[0].token}` }));
-  const sent = await page.request.post(`${s.url}/api/v2/send`, { headers, data: { target: "phone", text: "automated while locked" } });
+  const sent = await page.request.post(`${s.url}/api/v3/core/sessions/${session}/send`, { headers, data: { prompt: "automated while locked" } });
   expect(sent.ok(), await sent.text()).toBeTruthy();
   await expect.poll(pane).toContain("got: automated while locked");
 });
@@ -180,7 +180,7 @@ test("reception holds a prompt that looks like new work, and clears first when a
 
   let answer = () => ({ id: "c1", verdict: "clear", reason: "The session is fixing the login flow; this asks for a deployment guide.", by: "test" });
   let hold: Promise<void> = Promise.resolve();
-  await page.route("**/plugins/input/sessions/*/check", async (route) => {
+  await page.route("**/plugin/input/sessions/*/check", async (route) => {
     await hold;
     await route.fulfill({ json: answer() });
   });

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { join } from "node:path";
 import { Service } from "./service";
-import { startFromPrompt } from "./start";
+import { startSessionFromForm } from "./start";
 
 const cleanup: (() => unknown)[] = [];
 test.afterEach(async () => {
@@ -25,7 +25,7 @@ async function open(page: Page, s: Service) {
 }
 
 async function startSession(page: Page, s: Service, name: string) {
-  await startFromPrompt(page, { cwd: join(s.root, "project"), name });
+  await startSessionFromForm(page, { cwd: join(s.root, "project"), name });
   await expect(page.getByTestId("terminal").locator(".xterm-rows")).toContainText("fake agent ready", { timeout: 15_000 });
 }
 
@@ -37,7 +37,7 @@ async function openPanel(page: Page) {
 
 /** Report one new commit, whatever the machine's real git state is. */
 async function pretendBehind(page: Page) {
-  await page.route("**/api/v2/admin/update", async (route) => {
+  await page.route("**/api/v3/ops/update", async (route) => {
     if (route.request().method() !== "GET") return route.continue();
     const response = await route.fetch();
     await route.fulfill({ response, json: { ...(await response.json()), check_error: null, behind: 1 } });
@@ -55,8 +55,7 @@ test("a session's name and description can be edited in place", async ({ page })
   await page.keyboard.press("Enter");
   await expect(page.locator(".sidebar")).toContainText("renamed");
 
-  // A session started from a prompt has its title as its description.
-  await details.getByRole("button", { name: "work on first" }).click();
+  await details.getByRole("button", { name: "Add a description" }).click();
   await details.getByLabel("Description").fill("fixing the login bug");
   await page.keyboard.press("Enter");
   await expect(details.getByRole("button", { name: "fixing the login bug" })).toBeVisible();

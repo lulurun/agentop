@@ -1,5 +1,6 @@
 """End-to-end tests: a real uvicorn server, real WebSockets, a private tmux server."""
 
+import contextlib
 import json
 import socket
 import threading
@@ -444,6 +445,15 @@ def _resources():
     return me.num_fds(), len(me.children())
 
 
+def _zombies():
+    found = set()
+    for child in psutil.Process().children():
+        with contextlib.suppress(psutil.NoSuchProcess):
+            if child.status() == psutil.STATUS_ZOMBIE:
+                found.add(child.pid)
+    return found
+
+
 def test_connect_cycles_leak_nothing(service):
     created = service.create()
     with service.terminal(created["id"]) as ws:
@@ -461,7 +471,12 @@ def test_connect_cycles_leak_nothing(service):
     fds, children = _resources()
     assert children <= before_children
     assert fds <= before_fds + 5
-    assert not [p for p in psutil.Process().children() if p.status() == psutil.STATUS_ZOMBIE]
+    # The service's scan runs tmux all the time, so a child may just have exited: a leaked zombie stays.
+    zombies = _zombies()
+    while zombies and time.monotonic() < deadline + 5:
+        time.sleep(0.1)
+        zombies &= _zombies()
+    assert not zombies
     assert Session.list_all()[created["id"]] == 0
 
 

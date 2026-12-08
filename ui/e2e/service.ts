@@ -169,7 +169,7 @@ export class Service {
 
   async start() {
     const command = process.env.AGENTOP_E2E_WEB_DIR
-      ? ["-c", "import os; from pathlib import Path; import agentop.service.app as app; app._WEB_DIR = Path(os.environ['AGENTOP_E2E_WEB_DIR']); from agentop.cli import main; main()"]
+      ? ["-c", "import os; from pathlib import Path; import agentop.api as api; api.WEB_DIR = Path(os.environ['AGENTOP_E2E_WEB_DIR']); from agentop.service.v3.common import instance; instance.WEB_INDEX = api.WEB_DIR / 'index.html'; from agentop.cli import main; main()"]
       : ["-m", "agentop.cli"];
     this.process = spawn(PYTHON, [...command, "serve", "--port", String(this.port), "--name", this.name], {
       env: this.env(),
@@ -195,7 +195,7 @@ export class Service {
 
   /** Change a session's registry record, as a plugin does: the service lists it at its next tick. */
   upsertRecord(session: string, fields: Record<string, unknown>) {
-    execFileSync(PYTHON, ["-c", "import json, sys; from agentop import registry; registry.upsert_session(sys.argv[1], json.loads(sys.argv[2]))",
+    execFileSync(PYTHON, ["-c", "import json, sys; from agentop.core import records; records.upsert_session(sys.argv[1], json.loads(sys.argv[2]))",
       session, JSON.stringify(fields)], { env: { ...this.env(), TMUX: "" } });
   }
 

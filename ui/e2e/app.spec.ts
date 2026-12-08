@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Service } from "./service";
-import { startFromPrompt } from "./start";
+import { startSessionFromForm } from "./start";
 
 const services: Service[] = [];
 
@@ -30,7 +30,7 @@ test.beforeEach(async ({ page }) => {
 const terminalText = (page: Page) => page.getByTestId("terminal").locator(".xterm-rows");
 
 async function startSession(page: Page, s: Service, name: string, tool = "claude", cwd = join(s.root, "project")) {
-  await startFromPrompt(page, { cwd, name, tool });
+  await startSessionFromForm(page, { cwd, name, tool });
 }
 
 const row = (page: Page, name: string) => page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name });
@@ -46,13 +46,13 @@ test("first visit without a token explains what to do", async ({ page }) => {
   await expect(page.getByRole("heading", { name: `${host} rejected the token` })).toBeVisible();
   await page.getByLabel("Token").fill(s.token);
   await page.getByRole("button", { name: "Connect" }).click();
-  await expect(page.getByRole("heading", { name: /Start a session/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New session", exact: true })).toBeVisible();
 });
 
 test("the token leaves the address bar", async ({ page }) => {
   const s = await service("alpha");
   await page.goto(s.signedInUrl);
-  await expect(page.getByRole("heading", { name: /Start a session/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New session", exact: true })).toBeVisible();
   expect(page.url()).not.toContain("token");
 });
 
@@ -62,7 +62,7 @@ const savedConnections = (page: Page) =>
 test("the browser keeps its own expiring token, never the service token", async ({ page }) => {
   const s = await service("alpha");
   await page.goto(s.signedInUrl);
-  await expect(page.getByRole("heading", { name: /Start a session/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New session", exact: true })).toBeVisible();
   const [home] = await savedConnections(page);
   expect(JSON.stringify(home)).not.toContain(s.token);
   expect(home.token).toBeTruthy();
@@ -73,7 +73,7 @@ test("the browser keeps its own expiring token, never the service token", async 
 test("an old token is renewed when the app comes back on screen", async ({ page }) => {
   const s = await service("alpha");
   await page.goto(s.signedInUrl);
-  await expect(page.getByRole("heading", { name: /Start a session/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New session", exact: true })).toBeVisible();
   const [before] = await savedConnections(page);
   // Make it look two hours old, then bring the page back to the front.
   await page.evaluate(() => {
@@ -82,7 +82,7 @@ test("an old token is renewed when the app comes back on screen", async ({ page 
     localStorage.setItem("agentop.connections", JSON.stringify(saved));
   });
   await page.reload();
-  await expect(page.getByRole("heading", { name: /Start a session/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New session", exact: true })).toBeVisible();
   await expect.poll(async () => (await savedConnections(page))[0].token).not.toBe(before.token);
   const [after] = await savedConnections(page);
   expect(after.clientId).toBe(before.clientId);
@@ -124,7 +124,7 @@ test("a service restart after a renewal keeps the app signed in with the new tok
 test("an expired sign-in asks for the service token again", async ({ page }) => {
   const s = await service("alpha");
   await page.goto(s.signedInUrl);
-  await expect(page.getByRole("heading", { name: /Start a session/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New session", exact: true })).toBeVisible();
   await page.evaluate(() => {
     const saved = JSON.parse(localStorage.getItem("agentop.connections")!);
     saved[0].expiresAt = Date.now() - 1000;
@@ -134,13 +134,13 @@ test("an expired sign-in asks for the service token again", async ({ page }) => 
   await expect(page.getByRole("heading", { name: "Signed out of alpha" })).toBeVisible();
   await page.getByLabel("Token").fill(s.token);
   await page.getByRole("button", { name: "Connect" }).click();
-  await expect(page.getByRole("heading", { name: /Start a session/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New session", exact: true })).toBeVisible();
 });
 
 test("signing out from the service dialog revokes this browser", async ({ page }) => {
   const s = await service("alpha");
   await page.goto(s.signedInUrl);
-  await expect(page.getByRole("heading", { name: /Start a session/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New session", exact: true })).toBeVisible();
   const [before] = await savedConnections(page);
   await page.locator(".switcher-current").click();
   await page.getByRole("menuitem", { name: "alpha status" }).click();
@@ -148,13 +148,14 @@ test("signing out from the service dialog revokes this browser", async ({ page }
   await expect(section).toContainText("(this app)");
   await section.getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByRole("heading", { name: "Enter the token for alpha" })).toBeVisible();
-  const response = await page.request.get(`${s.url}/api/v2/sessions`, { headers: { Authorization: `Bearer ${before.token}` } });
+  const response = await page.request.get(`${s.url}/api/v3/core/projects/default/sessions`, { headers: { Authorization: `Bearer ${before.token}` } });
   expect(response.status()).toBe(401);
 });
 
 test("form to working terminal, with no refresh", async ({ page }) => {
   const errors: string[] = [];
-  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  // The app asks whether the session has a memory folder; 404 is the answer "no".
+  page.on("console", (m) => m.type() === "error" && !m.location().url.includes("source=memory") && errors.push(`${m.text()} ${m.location().url}`));
   page.on("pageerror", (e) => errors.push(e.message));
   const s = await service("alpha");
   await page.goto(s.signedInUrl);
@@ -226,9 +227,8 @@ test("only the agent tools installed on the service can be picked", async ({ pag
   rmSync(join(created.root, "bin", "codex"));
   const s = await created.start();
   await page.goto(s.signedInUrl);
-  await page.getByPlaceholder("What should the new session do?").fill("look around");
-  await page.getByRole("button", { name: "Start a session with this prompt" }).click();
-  const agents = page.locator(".start-row").first().getByLabel("Agent").locator("option");
+  await page.getByRole("button", { name: "New session", exact: true }).click();
+  const agents = page.getByRole("region", { name: "New session", exact: true }).getByLabel("Harness").locator("option");
   await expect(agents).toHaveText(["claude", "antigravity"]);
 });
 
@@ -241,42 +241,23 @@ test("the service installs its skills for claude as it starts", async () => {
 test("a failed start shows why, and what can be done", async ({ page }) => {
   const s = await service("alpha");
   await page.goto(s.signedInUrl);
-  await startFromPrompt(page, { cwd: join(s.root, "project"), name: "broken", tool: "antigravity", wait: false });
-  await expect(page.getByText(/agy is not installed/)).toBeVisible({ timeout: 15_000 });
+  await startSessionFromForm(page, { cwd: join(s.root, "project"), name: "broken", tool: "antigravity", wait: false });
+  await expect(page.getByRole("region", { name: "New session", exact: true }).getByRole("alert")).toContainText("agy is not installed", { timeout: 15_000 });
+  await row(page, "broken").click();
   await expect(terminalText(page)).toContainText("command not found");
   await page.getByRole("button", { name: "Dismiss" }).click();
   await expect(row(page, "broken")).toBeHidden();
 });
 
-test("an agent exit curtains the terminal and offers to close the session", async ({ page }) => {
+test("an agent that exits closes its session", async ({ page }) => {
   const s = await service("alpha");
   await page.goto(s.signedInUrl);
   await startSession(page, s, "demo");
-  await expect(terminalText(page)).toContainText("fake agent ready", { timeout: 15_000 });
   await page.getByTestId("terminal").click();
   await page.keyboard.press("Control+d");
-
-  const curtain = page.getByRole("region", { name: "Session exited" });
-  await expect(curtain).toContainText("demo has exited", { timeout: 10_000 });
-  await expect(page.locator(".terminal[data-locked]")).toBeVisible();
-  await expect(curtain).toBeFocused();
-  await page.keyboard.press("Enter");
-  await page.waitForTimeout(300);
-  await expect(curtain).toBeVisible();
-
-  // The shell is still behind the curtain, but nothing typed reaches it.
-  await curtain.click({ position: { x: 5, y: 5 } });
-  await page.evaluate(() => document.querySelector<HTMLElement>(".xterm-helper-textarea")?.focus());
-  await page.keyboard.type("echo leaked-through\n");
-  await page.waitForTimeout(500);
-  await expect(terminalText(page)).not.toContainText("leaked-through");
-
-  await expect.poll(() => page.evaluate(() => {
-    const host = window.agentop.getHosts().find((host) => host.connected)!;
-    return window.agentop.getSession(host.id, "demo")?.running;
-  })).toBe(false);
-  await page.getByRole("button", { name: "Close session" }).click();
-  await expect(row(page, "demo")).toBeHidden();
+  await expect(row(page, "demo")).toBeHidden({ timeout: 10_000 });
+  await expect(page.getByTestId("terminal")).toHaveCount(0);
+  expect(s.tmux("list-sessions", "-F", "#{session_name}").trim()).toBe("keeper");
   await expect.poll(() => page.evaluate(() => {
     const host = window.agentop.getHosts().find((host) => host.connected)!;
     return window.agentop.getSession(host.id, "demo");
@@ -299,7 +280,7 @@ test("stop ends the session and leaves the rest of the app working", async ({ pa
   await actions.getByRole("button", { name: "Stop session" }).click();
   await page.getByRole("button", { name: "Stop demo" }).click();
   await expect(row(page, "demo")).toBeHidden({ timeout: 15_000 });
-  await expect(page.getByRole("heading", { name: /Start a session/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New session", exact: true })).toBeVisible();
 });
 
 async function addService(page: Page, other: Service) {
@@ -424,12 +405,12 @@ test("a different service at a saved address asks to sign in again", async ({ pa
   await expect(page.getByRole("heading", { name: "Signed out of beta" })).toBeVisible();
   await page.getByLabel("Token").fill(other.token);
   await page.getByRole("button", { name: "Connect" }).click();
-  await expect(page.getByRole("heading", { name: /Start a session/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New session", exact: true })).toBeVisible();
 });
 
 test("a path typed before the default directory loads is kept", async ({ page }) => {
   const s = await service("alpha");
-  await page.route("**/api/v2/fs/dirs?path=%7E*", async (route) => {
+  await page.route("**/api/v3/ui/dirs?path=~*", async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 500));
     await route.continue();
   });
@@ -501,7 +482,7 @@ test("Files reloads the list it shows, keeping open folders open", async ({ page
   writeFileSync(join(project, "src", "inner.txt"), "x");
   await page.goto(s.signedInUrl);
   // Files shows from the session's directory, so it needn't wait for the agent.
-  await startFromPrompt(page, { cwd: project, name: "one", wait: false });
+  await startSessionFromForm(page, { cwd: project, name: "one", wait: false });
 
   const files = page.locator(".details").getByRole("region", { name: "Files" });
   await files.getByRole("button", { name: "src" }).click();
@@ -515,7 +496,7 @@ test("Files reloads the list it shows, keeping open folders open", async ({ page
   await files.getByRole("button", { name: "Reload files" }).click();
   await expect(files.getByRole("button", { name: "added.txt", exact: true })).toBeVisible();
   await expect(files.getByRole("button", { name: "added-inner.txt" })).toBeVisible();
-  expect(requests.some((path) => /\/api\/v2\/sessions\/[^/]+\/files$/.test(path))).toBe(true);
+  expect(requests).toContain("/api/v3/plugin/files/list");
   // The title still folds the section; Reload is beside it, not inside it.
   await expect(files.getByRole("button", { name: /^Files/ })).toHaveAttribute("aria-expanded", "true");
 });
@@ -523,18 +504,18 @@ test("Files reloads the list it shows, keeping open folders open", async ({ page
 test("Active sessions counts only the shown project's sessions", async ({ page }) => {
   const s = await service("alpha");
   await page.goto(s.signedInUrl);
-  await expect(page.getByRole("heading", { name: /Start a session/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New session", exact: true })).toBeVisible();
   const [connection] = await savedConnections(page);
   const auth = { Authorization: `Bearer ${connection.token}` };
   expect((await page.request.post(`${s.url}/api/v3/core/projects`, { headers: auth, data: { name: "elsewhere" } })).ok()).toBe(true);
   for (const name of ["away-1", "away-2"]) {
-    const started = await page.request.post(`${s.url}/api/v2/sessions`, {
+    const started = await page.request.post(`${s.url}/api/v3/core/projects/elsewhere/sessions`, {
       headers: auth,
-      data: { tool: "claude", cwd: join(s.root, "project"), name, project: "elsewhere" },
+      data: { tool: "claude", work_dir: join(s.root, "project"), name },
     });
     expect(started.ok()).toBe(true);
   }
-  await startFromPrompt(page, { cwd: join(s.root, "project"), name: "here", wait: false });
+  await startSessionFromForm(page, { cwd: join(s.root, "project"), name: "here", wait: false });
   const active = page.getByRole("region", { name: "Active sessions" });
   await expect(active.getByRole("button", { name: /^here/ })).toBeVisible();
   await expect(active.locator(".session-count")).toHaveText("1/20");
@@ -544,7 +525,7 @@ test("the WebGL renderer draws the terminal", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("agentop.renderer", "auto"));
   const s = await service("alpha");
   await page.goto(s.signedInUrl);
-  await startFromPrompt(page, { cwd: join(s.root, "project"), name: "demo", wait: false });
+  await startSessionFromForm(page, { cwd: join(s.root, "project"), name: "demo", wait: false });
   await expect(page.getByTestId("terminal").locator("canvas").first()).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId("terminal").locator(".xterm-rows")).toHaveCount(0);
 });
@@ -604,72 +585,80 @@ test("dragging over the terminal copies the text from tmux", async ({ page, cont
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain("fake agent ready");
 });
 
-test("a service with a newer /api/v2 than the app offers a reload, and still connects", async ({ page }) => {
+test("a service with a newer API than the app offers a reload, and still connects", async ({ page }) => {
   const s = await service("alpha");
-  await page.route("**/api/v2/service", async (route) => {
+  await page.route("**/api/v3/conn/info", async (route) => {
     const response = await route.fetch();
     await route.fulfill({ response, json: { ...(await response.json()), api_version: 99 } });
   });
   await page.goto(s.signedInUrl);
-  await expect(page.getByRole("heading", { name: /Start a session/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New session", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Reload for the new version" })).toBeVisible();
 });
 
-test("a service of the app's own /api/v2 shows no reload", async ({ page }) => {
+test("a service of the app's own API version shows no reload", async ({ page }) => {
   const s = await service("alpha");
   await page.goto(s.signedInUrl);
-  await expect(page.getByRole("heading", { name: /Start a session/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New session", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Reload for the new version" })).toHaveCount(0);
 });
 
 test("a service that now serves another app shows a reload notice, and doesn't reload by itself", async ({ page }) => {
   const s = await service("alpha");
-  await page.route("**/api/v2/admin/version", async (route) => {
+  const newer = (state: { version: object }) => ({ ...state, version: { ...state.version, ui_build: "index-newer.js" } });
+  await page.route("**/api/v3/ops/update", async (route) => {
     const response = await route.fetch();
-    await route.fulfill({ response, json: { ...(await response.json()), ui_build: "index-newer.js" } });
+    await route.fulfill({ response, json: newer(await response.json()) });
   });
   await page.goto(s.signedInUrl);
-  await expect(page.getByRole("heading", { name: /Start a session/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New session", exact: true })).toBeVisible();
   const notice = page.getByRole("button", { name: "New version: reload" });
   await expect(notice).toBeVisible();
   await page.evaluate(() => ((window as unknown as { stayed: boolean }).stayed = true));
   await page.waitForTimeout(1500);
   expect(await page.evaluate(() => (window as unknown as { stayed?: boolean }).stayed)).toBe(true);
   await notice.click();
-  await expect(page.getByRole("heading", { name: /Start a session/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New session", exact: true })).toBeVisible();
   expect(await page.evaluate(() => (window as unknown as { stayed?: boolean }).stayed)).toBeUndefined();
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
+async function versionIs(page: Page, version: object) {
+  await page.route("**/api/v3/ops/update", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), version } });
+  });
+}
+
 test("a newer release than the service runs shows, and opens the service's Status", async ({ page }) => {
   const s = await service("alpha");
-  await page.route("**/api/v2/admin/version", (route) => route.fulfill({ json: { update_from: "release", current: "1.0.0", latest: "99.0.0", ui_build: null, checked_at: 0, check_error: null } }));
+  await versionIs(page, { update_from: "release", current: "1.0.0", latest: "99.0.0", ui_build: null, checked_at: 0, check_error: null });
   await page.goto(s.signedInUrl);
-  await expect(page.getByRole("heading", { name: /Start a session/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New session", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "agentop 99.0.0 is out" }).click();
   await expect(page.getByRole("tab", { name: "Status" })).toBeVisible();
 });
 
 test("new commits on main show too, and open the service's Status", async ({ page }) => {
   const s = await service("alpha");
-  await page.route("**/api/v2/admin/version", (route) => route.fulfill({ json: { update_from: "main", current: "a012345678", latest: "b012345678", ui_build: null, checked_at: 0, check_error: null } }));
+  await versionIs(page, { update_from: "main", current: "a012345678", latest: "b012345678", ui_build: null, checked_at: 0, check_error: null });
   await page.goto(s.signedInUrl);
-  await expect(page.getByRole("heading", { name: /Start a session/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New session", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "New commits on main" }).click();
   await expect(page.getByRole("tab", { name: "Status" })).toBeVisible();
 });
 
 test("nothing newer than the service shows nothing", async ({ page }) => {
   const s = await service("alpha");
-  await page.route("**/api/v2/admin/version", (route) => route.fulfill({ json: { update_from: "release", current: "1.0.0", latest: "1.0.0", ui_build: null, checked_at: 0, check_error: null } }));
+  await versionIs(page, { update_from: "release", current: "1.0.0", latest: "1.0.0", ui_build: null, checked_at: 0, check_error: null });
   await page.goto(s.signedInUrl);
-  await expect(page.getByRole("heading", { name: /Start a session/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New session", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /is out$|New commits|reload/ })).toHaveCount(0);
 });
 
 test("a service serving this very app shows no reload notice", async ({ page }) => {
   const s = await service("alpha");
   await page.goto(s.signedInUrl);
-  await expect(page.getByRole("heading", { name: /Start a session/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New session", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "New version: reload" })).toHaveCount(0);
 });

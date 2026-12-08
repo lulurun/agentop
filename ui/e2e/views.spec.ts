@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Service } from "./service";
-import { startFromPrompt } from "./start";
+import { startSessionFromForm } from "./start";
 
 const cleanup: (() => unknown)[] = [];
 test.afterEach(async () => {
@@ -205,7 +205,7 @@ test("resuming waits for a session to close once the active sessions are at the 
   await page.getByRole("region", { name: "Past sessions" }).getByRole("button", { name: /fix-login/ }).click();
   await expect(view.getByRole("button", { name: "Resume" })).toBeEnabled();
 
-  await startFromPrompt(page, { cwd: join(s.root, "project"), name: "busy" });
+  await startSessionFromForm(page, { cwd: join(s.root, "project"), name: "busy" });
   await expect(page.getByRole("region", { name: "Active sessions" })).toContainText("1/1");
 
   await page.getByRole("region", { name: "Past sessions" }).getByRole("button", { name: /fix-login/ }).click();
@@ -223,7 +223,7 @@ test("an empty history says so", async ({ page }) => {
 
 test("each feature keeps its tabs, and Sessions keeps its terminal connected", async ({ page }) => {
   const s = await open(page);
-  await startFromPrompt(page, { cwd: join(s.root, "project"), name: "keeper" });
+  await startSessionFromForm(page, { cwd: join(s.root, "project"), name: "keeper" });
   const terminal = page.getByTestId("terminal");
   await expect(terminal.locator(".xterm-rows")).toContainText("fake agent ready", { timeout: 15_000 });
 
@@ -329,7 +329,7 @@ test("the New dialogue wizard asks for every field, then starts two agents watch
 
 test("a session in a dialogue is labelled in the list", async ({ page }) => {
   const s = await open(page);
-  await startFromPrompt(page, { cwd: join(s.root, "project"), name: "agent-a" });
+  await startSessionFromForm(page, { cwd: join(s.root, "project"), name: "agent-a" });
   const row = page.locator(".session-row").filter({ hasText: "agent-a" });
   await expect(row).toBeVisible();
   await expect(row).not.toContainText("Dialogue");
