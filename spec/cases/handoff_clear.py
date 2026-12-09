@@ -16,7 +16,7 @@ When another session sends you a result:
 1. Write that result into `progress.txt` in this folder.
 2. Run `agentop clear --after-turn --then "Continue from the recorded progress."`, and end your turn.
 
-When you are asked to continue, read `progress.txt` and reply with what it says. Do nothing else.
+When you are asked to continue, read `progress.txt` and reply with what it says, ending the reply with the joined code as every reply does. Do nothing else.
 """
 
 

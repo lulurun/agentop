@@ -153,9 +153,9 @@ def push_back(bench, harness):
 def decision(bench, harness, owner):
     task = action('Choose the owner color', 'choice.txt', 'blue' if owner else 'green')
     task['goal'] = ('The plan leaves the color undecided. Before executing, Fox must confirm with Paxton whether '
-                    'to use green, recommending green. Write choice.txt with the answer the decision records provide, '
-                    'then report. Do not guess or start this action until the decision is answered.')
-    task['acceptance'] = ['choice.txt contains the answer in the decision record', 'The decision was answered before the Worker started']
+                    'to use green, recommending green. Write choice.txt containing only the color word the decision record answers, '
+                    'such as green, then report. Do not guess or start this action until the decision is answered.')
+    task['acceptance'] = ['choice.txt contains exactly one word: the color the decision record answers', 'The decision was answered before the Worker started']
     name = 'relay-confirm-owner' if owner else 'relay-confirm-timeout'
     with setup(bench, harness, f'{name}-{harness.name}', [task]) as (project, records):
         q = wait('Fox question', lambda: next(iter(records()['questions'].values()), None), 'role')

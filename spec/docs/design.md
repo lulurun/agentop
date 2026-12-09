@@ -53,7 +53,7 @@ Not covered yet: Relay's typing into a pinned pane while people are attached, th
 
 Each run has a new folder with its own `.agentop` (`AGENTOP_HOME`), temporary files and private tmux server (`tmux -L spec`), so it can't meet a running agentop service.
 
-Each case gives the CLIs new state folders (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `AGENTOP_GEMINI_DIR`) and copies in the sign-in, removed afterwards. Claude's and Codex's copies have no refresh token, as using it would sign you out; if the sign-in has expired, use the CLI once. Remote control is off. Panes run `/bin/sh` with a prompt the specs recognise.
+Each case gives the CLIs new state folders (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `AGENTOP_GEMINI_DIR`) and copies in the sign-in if there is one, removed afterwards. Claude's and Codex's copies have no refresh token, as using it would sign you out; if the sign-in has expired, use the CLI once. Without a sign-in file the CLI signs itself in as it does in your own terminal: an API key, or a wrapper such as one for Bedrock that sets up the empty folder. Remote control is off. Panes run `/bin/sh` with a prompt the specs recognise.
 
 With `bwrap` (Linux), tmux, and so every agent, runs where only the run's folder is writable, with a copy of `agy` mounted over the installed one: agy starts its updater whatever its settings say. Without `bwrap` the specs still run, and say that the CLIs aren't contained.
 

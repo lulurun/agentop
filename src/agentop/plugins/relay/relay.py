@@ -190,14 +190,12 @@ def _items(value, field: str) -> list:
     return value
 
 
-def create_project(name: str, selections: dict, *, caller: tuple | None = None) -> dict:
-    """Create or recover Paxton; a None caller represents the external owner."""
+def create_project(name: str, selections: dict) -> dict:
+    """Create or recover Paxton."""
     if name == Projects.DEFAULT or not Projects.is_valid_name(name):
         raise ValueError("Choose a non-default project name (1–96 lowercase letters, digits, '-' or '_')")
     settings = {role: pair(selections[role]["tool"], selections[role].get("model"))
                 for role in ROLE_NAMES}
-    if caller:
-        raise Conflict("Create or recover Paxton from outside a managed session")
     project = Projects.find(name)
     if project is None:
         project = Projects.create(name, owner=OWNER, fresh=True, settings=settings)

@@ -22,7 +22,7 @@ python spec/cli.py lifecycle:codex handoff-reply:codex:claude   # single combina
 
 It exits 0 when nothing failed and at least one case passed. Relay combinations each launch several real agent sessions and take several minutes. Their acceptance requires three consecutive passes per case.
 
-It needs tmux and at least one agent CLI, signed in; for Antigravity, run `agy` once first to finish its setup. The cases use **real model turns on your subscriptions**, on each CLI's first standard model.
+It needs tmux and at least one agent CLI that works when you start it in a terminal; for Antigravity, run `agy` once first to finish its setup. The cases use **real model turns** on your account, on each CLI's first standard model.
 
 | Setting | Meaning |
 |---------|---------|

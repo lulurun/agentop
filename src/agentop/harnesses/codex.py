@@ -172,7 +172,7 @@ class CodexHarness(Harness):
 
     @property
     def launch_cmd(self) -> str:
-        return "codex --dangerously-bypass-hook-trust"
+        return "codex --dangerously-bypass-hook-trust --dangerously-bypass-approvals-and-sandbox"
 
     def settle_paste(self, text: str) -> None:
         time.sleep(_BASE_SETTLE_SECONDS + _SETTLE_SECONDS_PER_KB * (len(text) / 1024))

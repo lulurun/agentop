@@ -106,7 +106,7 @@ def project_status(project):
 def invoke(args):
     if args.relay_command == 'create':
         return relay.create_project(args.name, {r: {'tool': getattr(args, f'{r}_tool'), 'model': getattr(args, f'{r}_model')}
-                                               for r in relay.ROLE_NAMES}, caller=ops.current_session())
+                                               for r in relay.ROLE_NAMES})
     project, here = project_of(args)
     with relay.locked(project.name):
         data = engine.load(project.name)

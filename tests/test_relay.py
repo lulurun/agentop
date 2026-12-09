@@ -766,7 +766,7 @@ def test_a_checked_question_does_not_go_out_or_block_the_loop_while_closing(loca
     assert data['run_state'] == 'closing' and data['questions'][q['id']]['answer'] is None
 
 
-@pytest.mark.parametrize('change', ['switch', 'close', 'consult'])
+@pytest.mark.parametrize('change', ['switch', 'close', 'consult', 'answer'])
 def test_a_hanging_expert_holds_nothing_up(local, change):
     pilot(local)
     project, data = Projects.find('pilot'), engine.load('pilot')
@@ -778,9 +778,13 @@ def test_a_hanging_expert_holds_nothing_up(local, change):
     elif change == 'close':
         engine.control(project, data, 'close', 'Owner asked')
         assert data['run_state'] == 'closed'
-    else:
+    elif change == 'consult':
         engine.consult(project, data, q['id'], 'B', EXPERT)
         assert len(engine.open_workers(data, 'paxton')) == 1
+    else:
+        other = engine.consult(project, data, None, 'An unrelated idea', EXPERT)['worker']
+        engine.answer(project, data, q['id'], 'B', 'owner')
+        assert engine.open_workers(data, 'paxton') == [data['workers'][other]]
     assert expert['status'] == 'failed'
 
 
@@ -823,3 +827,21 @@ def test_a_role_that_cannot_start_does_not_hold_up_worker_messages(local, monkey
     local.signal(w['session'], 'Stop')
     delivery.tick('pilot')
     assert 'For the Worker' in local.messages[w['session']][-1]
+
+
+def test_worker_report_succeeds_when_the_project_folder_is_reached_through_a_symlink(local, monkeypatch):
+    real = local.root / 'real'
+    real.mkdir()
+    link = local.root / 'link'
+    link.symlink_to(real, target_is_directory=True)
+    # The default ~/.agentop through a symlinked HOME; the CLI resolves only an explicit AGENTOP_HOME.
+    monkeypatch.setenv('HOME', str(link))
+    monkeypatch.delenv('AGENTOP_HOME')
+    p = pilot(local)
+    assert Projects.find('pilot').dir == link / '.agentop' / 'projects' / 'pilot'
+    result = execute(local, p)
+    report_worker(local, p, result['worker'])
+    w = engine.load('pilot')['workers'][result['worker']]
+    artifact = w['rounds'][-1]['artifact']
+    assert not Path(artifact).is_absolute()
+    assert (p.folder / artifact).read_text() == 'Result round 1'

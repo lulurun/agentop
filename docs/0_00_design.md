@@ -173,7 +173,7 @@ UI                          Service                       tmux
 - Start timeout: 30s without an agent process sets `failed`, or within a second or so when the shell reports the command is missing. The tmux session stays open for inspection until the user closes it.
 - Resume is `POST /api/v3/core/past_sessions/{id}/resume`, the same flow with the tool's resume command.
 - If the service restarts during a start, the record is marked `failed` on boot, unless reconciliation finds the agent alive.
-- Every Claude session runs with `--dangerously-skip-permissions`, and in the `default` project also with `--remote-control` ([0_06_security.md 3.1](0_06_security.md#31-what-the-service-allows)).
+- Every Claude session runs with `--dangerously-skip-permissions`, and in the `default` project also with `--remote-control`. Every Codex session runs with `--dangerously-bypass-approvals-and-sandbox`: Codex's own sandbox would leave an unattended agent without network or tmux, and no one to approve a way out ([0_06_security.md 3.1](0_06_security.md#31-what-the-service-allows)).
 
 ### 4.3 SessionTracker and SessionStream
 

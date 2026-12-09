@@ -45,13 +45,19 @@ def _run(bench: Bench, harness: Harness) -> None:
     bench.step(f"Relay started Paxton as {paxton.id}")
 
     old = set(bench.transcripts(harness))
+    # A new rule in both copies of the skill: the file, and AGENTS.md's Paxton section, which the CLI reloads by itself.
+    part = uuid.uuid4().hex[:6]
+    marker = f"SKILL-{part}"
+    rule = f"End every reply to the owner with the result of joining `SKILL` and `{part}` with a hyphen."
+    skill = folder / role_instructions.FILES["paxton"]
+    skill.write_text(skill.read_text().rstrip() + f"\n\n{rule}\n")
+    agents = folder / "AGENTS.md"
+    text = agents.read_text()
+    end = text.index('</relay-skill>', text.index('<relay-skill when-current-role="paxton">'))
+    agents.write_text(text[:end] + f"\n{rule}\n" + text[end:])
     paxton.clear()
     bench.settle(paxton, "control")
-    # Added after the clear, and only to this file: AGENTS.md, which the CLI loads by itself, has the skill's text too.
-    marker = f"SKILL-{uuid.uuid4().hex[:6]}"
-    with (folder / role_instructions.FILES["paxton"]).open("a") as skill:
-        skill.write(f"\n<!-- {marker} -->\n")
-    bench.step("core cleared Paxton's context")
+    bench.step("added a rule to Paxton's skill; core cleared Paxton's context")
 
     # Names no role, skill or plan. An agent that has lost its role just writes the file.
     wanted = folder / "greeting.txt"
@@ -66,23 +72,19 @@ def _run(bench: Bench, harness: Harness) -> None:
         # The file first: Fox may finish between the two looks.
         assert not wanted.exists() or started(), "the cleared Paxton did the work itself"
 
-    def planned() -> bool:
+    def follows_skill() -> bool:
         check_delegated()
-        return bool(records().get("plans")) or any(
-            path not in old and request in text and marker in text
-            for path in bench.transcripts(harness)
-            for text in [path.read_text(errors="replace")])
+        return bench.shows(paxton, marker, history=False)
 
     def delegated() -> bool:
         check_delegated()
         return started()
 
-    wait("Paxton reread its skill in the new conversation", planned, "role")
+    wait("the cleared Paxton follows the rule added to its skill", follows_skill, "role")
     # Fox may be running already, and has conversations of its own.
     ours = [text for path in bench.transcripts(harness) if path not in old and request in (text := path.read_text(errors="replace"))]
     assert ours, "the request isn't in a new conversation, so the context wasn't cleared"
-    assert any(marker in text for text in ours), "the cleared Paxton planned without reading its skill again"
-    bench.step("asked for a file, Paxton read its skill again and prepared a plan")
+    bench.step("asked for a file, the cleared Paxton followed its current skill and prepared a plan")
 
     # Paxton may take the request itself as the approval.
     bench.settle(paxton, "role")

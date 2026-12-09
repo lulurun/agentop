@@ -5,7 +5,7 @@
 | `lifecycle` | each | The core can start, prompt, clear and quit the CLI |
 | `signal-hook` | each with a hook (Claude, Codex) | The hook given at launch runs and records the turn |
 | `clear-instructions` | Claude, Codex | After `/clear`, the CLI still has the folder's `AGENTS.md`, and reads the skill file it names again |
-| `paxton-clear` | Claude, Codex | After `/clear`, Relay's Paxton reads its skill again by itself and goes on as Paxton |
+| `paxton-clear` | Claude, Codex | After `/clear`, Relay's Paxton follows its current skill and goes on as Paxton |
 | `handoff-one-way` | Claude and Codex, in both orders | Asked to hand off, an agent uses the handoff skill to have another do a task |
 | `handoff-reply` | the same | The task's result comes back to the first agent |
 | `handoff-clear` | the same | The first agent saves that result in a file, has itself cleared, and goes on from its instructions and the file |
@@ -44,7 +44,7 @@ If this fails, `paxton-clear` will too. If only `paxton-clear` fails, look at Re
 
 ## `paxton-clear`
 
-Setup clears a real Paxton and adds a marker to its skill file, then sends the owner's request. Paxton must reread the skill, plan and obtain the owner's explicit approval through the one permitted later owner answer. The new-plan record starts Fox and a Worker produces the file. The case checks fresh conversation and skill evidence, delegation and the actual result.
+Setup adds a rule to Paxton's skill, in both copies: `PAXTON_SKILL.md` and the Paxton section of `AGENTS.md`, which the CLI reloads by itself after `/clear`. It then clears a real Paxton and sends the owner's request. The cleared Paxton must follow the new rule, so either copy will do; it doesn't have to open the file again. It plans and obtains the owner's explicit approval through the one permitted later owner answer. The new-plan record starts Fox and a Worker produces the file. The case checks the fresh conversation, the rule on screen, delegation and the actual result.
 
 ## Relay cases
 

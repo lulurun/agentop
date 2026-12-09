@@ -27,13 +27,12 @@ def _private_json(path: Path, data) -> Path:
     return path
 
 
-def _read_auth(path: Path, key_env: str) -> dict | None:
+def _read_auth(path: Path) -> dict | None:
+    """The sign-in to copy, or None when the CLI signs itself in (an API key, or a wrapper such as Bedrock's)."""
     try:
         return json.loads(path.read_text())
-    except (OSError, ValueError) as exc:
-        if os.environ.get(key_env):
-            return None
-        raise AssertionError(f"No usable sign-in at {path} and {key_env} is unset ({type(exc).__name__})") from None
+    except (OSError, ValueError):
+        return None
 
 
 class Isolation:
@@ -56,7 +55,7 @@ class Isolation:
         moved = os.environ.get("CLAUDE_CONFIG_DIR")
         folder = Path(moved) if moved else self.source / ".claude"
         state = folder / ".claude.json" if moved else self.source / ".claude.json"
-        auth = _read_auth(folder / ".credentials.json", "ANTHROPIC_API_KEY")
+        auth = _read_auth(folder / ".credentials.json")
         if auth:
             oauth = {k: v for k, v in auth.get("claudeAiOauth", {}).items() if not k.startswith("refresh")}
             self.secrets.append(_private_json(self.claude / ".credentials.json", {"claudeAiOauth": oauth}))
@@ -74,7 +73,7 @@ class Isolation:
 
     def _prepare_codex(self) -> None:
         folder = Path(os.environ.get("CODEX_HOME") or self.source / ".codex")
-        auth = _read_auth(folder / "auth.json", "OPENAI_API_KEY")
+        auth = _read_auth(folder / "auth.json")
         self.codex.mkdir(parents=True, exist_ok=True, mode=0o700)
         if auth:
             if isinstance(auth.get("tokens"), dict):
@@ -89,7 +88,7 @@ class Isolation:
         folder = Path(os.environ.get("AGENTOP_GEMINI_DIR") or self.source / ".gemini") / "antigravity-cli"
         ours = self.gemini / "antigravity-cli"
         # Google's refresh token doesn't rotate, and the access token lasts only an hour.
-        auth = _read_auth(folder / "antigravity-oauth-token", "GEMINI_API_KEY")
+        auth = _read_auth(folder / "antigravity-oauth-token")
         if auth:
             self.secrets.append(_private_json(ours / "antigravity-oauth-token", auth))
         # Carries over the choices the person already made in first-run setup, rather than making them here.

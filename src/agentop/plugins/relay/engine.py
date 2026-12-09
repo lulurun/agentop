@@ -314,6 +314,7 @@ def answer(project, data, qid, text, by, *, timeout=False):
             raise relay.Conflict('The owner answer wins')
     q.update(answer=relay.text(text, 'answer'), answered_by='timeout' if timeout else by, answered_at=time.time())
     q['answers'].append({'text': text, 'by': q['answered_by'], 'at': q['answered_at']})
+    end_consults(data, f'{qid} was answered', lambda w: w['question'] == qid)
     if q.get('action'):
         a = actions(data['plans'].get(q['plan'])).get(q['action'])
         limit = settings(project)['push_backs']
@@ -343,7 +344,7 @@ def report(project, data, session, summary, blocked=False, likely=None):
             raise relay.Conflict('This round snapshot already exists with different content')
         if not target.exists():
             shutil.copyfile(source, target)
-        current.update(artifact=str(target.relative_to(project.dir)), sha256=hashlib.sha256(target.read_bytes()).hexdigest())
+        current.update(artifact=str(target.relative_to(project.dir.resolve())), sha256=hashlib.sha256(target.read_bytes()).hexdigest())
     queue(data, worker['coordinator'], f'{worker["id"]} reported for {worker.get("action") or worker.get("question") or "consultation"}. Run agentop relay status {worker.get("action") or worker.get("question") or worker["id"]} --json and judge the evidence.', worker=worker['id'], round=len(worker['rounds']))
     event(data, 'worker.report', worker=worker['id'], round=len(worker['rounds']), likely=likely)
     if worker['coordinator'] == 'paxton':

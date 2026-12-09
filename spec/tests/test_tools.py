@@ -58,8 +58,12 @@ def test_the_least_sign_in_is_copied_and_removed(tmp_path, monkeypatch):
     assert not list(made.root.rglob("auth.json")) and not list(made.root.rglob(".c*.json"))
     assert {p: p.read_bytes() for p in home.rglob("*") if p.is_file()} == before
     (home / ".codex" / "auth.json").unlink()
-    with pytest.raises(AssertionError, match="No usable sign-in"):
-        Isolation(tmp_path / "other", tmp_path / "cwd", source_home=home).prepare("codex")
+    (home / ".claude" / ".credentials.json").unlink()
+    signs_itself_in = Isolation(tmp_path / "other", tmp_path / "cwd", source_home=home)
+    signs_itself_in.prepare("claude")
+    signs_itself_in.prepare("codex")
+    assert not (signs_itself_in.claude / ".credentials.json").exists()
+    assert not (signs_itself_in.codex / "auth.json").exists()
 
 
 def test_only_the_cases_own_processes_are_ended():
