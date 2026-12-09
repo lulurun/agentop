@@ -9,9 +9,7 @@
 //! copy of the app that replaced itself in an update, or that crashed, still stops it.
 
 use serde::{Deserialize, Serialize};
-use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -109,17 +107,22 @@ impl Service {
         let config = read_config();
         let url = local_url(&config);
         let port = config.port.unwrap_or(DEFAULT_PORT);
-        let https = config.tls_cert.is_some();
         self.set(Startup::Starting);
 
-        if answers(port, https) {
-            // Started by an earlier copy of this app: still this app's to stop.
-            let adopted = read_pid().filter(|pid| alive(*pid));
-            self.inner.lock().unwrap().owned = adopted;
-            return self.set(Startup::Ready { url });
-        }
-        if std::env::var_os("AGENTOP_BIN").is_none() && !crate::setup::installed() {
+        // The app's own agentop asks, so the check always matches the service it runs.
+        let Some(bin) = health_bin() else {
             return self.set(Startup::NeedsSetup);
+        };
+        match health(&bin, port) {
+            Health::Healthy => {
+                // Started by an earlier copy of this app: still this app's to stop.
+                let adopted = read_pid().filter(|pid| alive(*pid));
+                self.inner.lock().unwrap().owned = adopted;
+                return self.set(Startup::Ready { url });
+            }
+            // Starting another would only fail on the busy port.
+            Health::NotHealthy(message) => return self.set(Startup::Failed { message, log: log_display() }),
+            Health::NotAnswering => {}
         }
         {
             let mut inner = self.inner.lock().unwrap();
@@ -127,7 +130,7 @@ impl Service {
                 if matches!(child.try_wait(), Ok(None)) {
                     // Already starting, from another call.
                     drop(inner);
-                    return self.wait(port, https, url);
+                    return self.wait(&bin, port, url);
                 }
             }
         }
@@ -141,14 +144,24 @@ impl Service {
             }
             Err(message) => return self.set(Startup::Failed { message, log: log_display() }),
         }
-        self.wait(port, https, url)
+        self.wait(&bin, port, url)
     }
 
-    fn wait(&self, port: u16, https: bool, url: String) -> Startup {
-        let deadline = Instant::now() + START_TIMEOUT;
-        while Instant::now() < deadline {
-            if answers(port, https) {
-                return self.set(Startup::Ready { url });
+    fn wait(&self, bin: &Path, port: u16, url: String) -> Startup {
+        let mut check = match health_command(bin, port, START_TIMEOUT).spawn() {
+            Ok(check) => check,
+            Err(e) => return self.set(Startup::Failed { message: format!("Couldn't run {}: {e}", bin.display()), log: log_display() }),
+        };
+        loop {
+            if let Ok(Some(_)) = check.try_wait() {
+                return match Health::from_output(check.wait_with_output()) {
+                    Health::Healthy => self.set(Startup::Ready { url }),
+                    Health::NotAnswering => self.set(Startup::Failed {
+                        message: format!("The service didn't answer on port {port} within {} seconds.", START_TIMEOUT.as_secs()),
+                        log: log_display(),
+                    }),
+                    Health::NotHealthy(message) => self.set(Startup::Failed { message, log: log_display() }),
+                };
             }
             let exited = {
                 let mut inner = self.inner.lock().unwrap();
@@ -162,15 +175,13 @@ impl Service {
                 }
             };
             if let Some(code) = exited {
+                let _ = check.kill();
+                let _ = check.wait();
                 remove_pid();
                 return self.set(Startup::Failed { message: exit_message(code), log: log_display() });
             }
             std::thread::sleep(Duration::from_millis(200));
         }
-        self.set(Startup::Failed {
-            message: format!("The service didn't answer on port {port} within {} seconds.", START_TIMEOUT.as_secs()),
-            log: log_display(),
-        })
     }
 
     fn set(&self, startup: Startup) -> Startup {
@@ -273,34 +284,51 @@ fn login_shell_command(bin: &std::path::Path, args: &[String]) -> Command {
     command
 }
 
-/// Whether the service answers its health check. With TLS, whether the port is open.
-pub fn answers(port: u16, https: bool) -> bool {
-    let address = SocketAddr::from(([127, 0, 0, 1], port));
-    let Ok(mut stream) = TcpStream::connect_timeout(&address, Duration::from_millis(500)) else {
-        return false;
-    };
-    if https {
-        return true;
-    }
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-    let request = format!("GET /api/v2/health HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
-    if stream.write_all(request.as_bytes()).is_err() {
-        return false;
-    }
-    let mut head = [0u8; 16];
-    let mut read = 0;
-    while read < head.len() {
-        match stream.read(&mut head[read..]) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => read += n,
-        }
-    }
-    is_ok_status(&head[..read])
+/// What `agentop service health` said, by its exit code: 0, 1, or anything else.
+#[derive(Debug, PartialEq)]
+pub enum Health {
+    Healthy,
+    NotAnswering,
+    NotHealthy(String),
 }
 
-fn is_ok_status(head: &[u8]) -> bool {
-    let text = String::from_utf8_lossy(head);
-    text.starts_with("HTTP/1.") && text.get(9..12) == Some("200")
+impl Health {
+    fn from_output(output: std::io::Result<std::process::Output>) -> Health {
+        match output {
+            Ok(output) => match output.status.code() {
+                Some(0) => Health::Healthy,
+                Some(1) => Health::NotAnswering,
+                _ => {
+                    let said = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                    Health::NotHealthy(if said.is_empty() { format!("agentop service health failed: {}", output.status) } else { said })
+                }
+            },
+            Err(e) => Health::NotHealthy(format!("Couldn't run agentop service health: {e}")),
+        }
+    }
+}
+
+/// The agentop to ask: `AGENTOP_BIN`, or the app's own copy once set up.
+fn health_bin() -> Option<PathBuf> {
+    if let Some(bin) = std::env::var_os("AGENTOP_BIN") {
+        return Some(PathBuf::from(bin));
+    }
+    crate::setup::installed().then(crate::setup::agentop_bin).flatten()
+}
+
+fn health_command(bin: &Path, port: u16, wait: Duration) -> Command {
+    let mut command = Command::new(bin);
+    command
+        .args(["service", "health", "--host", "127.0.0.1", "--port", &port.to_string()])
+        .args(["--wait", &wait.as_secs().to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    command
+}
+
+pub fn health(bin: &Path, port: u16) -> Health {
+    Health::from_output(health_command(bin, port, Duration::ZERO).output())
 }
 
 fn read_pid() -> Option<u32> {
@@ -381,44 +409,48 @@ mod tests {
         assert_eq!(local_url(&config), "https://127.0.0.1:9000");
     }
 
-    #[test]
-    fn only_a_200_is_healthy() {
-        assert!(is_ok_status(b"HTTP/1.1 200 OK\r\n"));
-        assert!(is_ok_status(b"HTTP/1.0 200 OK\r\n"));
-        assert!(!is_ok_status(b"HTTP/1.1 404 Not"));
-        assert!(!is_ok_status(b"SSH-2.0-OpenSSH"));
-        assert!(!is_ok_status(b""));
-    }
-
-    fn serve_once(response: &'static [u8]) -> u16 {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        std::thread::spawn(move || {
-            if let Ok((mut stream, _)) = listener.accept() {
-                let mut buffer = [0u8; 512];
-                let _ = stream.read(&mut buffer);
-                let _ = stream.write_all(response);
-            }
-        });
-        port
+    /// A stand-in for agentop that exits with `code`, saying `said` on stderr, and keeps its arguments.
+    fn fake_agentop(name: &str, code: i32, said: &str) -> (PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("agentop-desktop-health-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (bin, argv) = (dir.join("agentop"), dir.join("argv"));
+        let script = format!("#!/bin/sh\necho \"$@\" > '{}'\necho '{said}' >&2\nexit {code}\n", argv.display());
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (bin, argv)
     }
 
     #[test]
-    fn answers_when_the_health_check_does() {
-        let port = serve_once(b"HTTP/1.1 200 OK\r\ncontent-length: 15\r\n\r\n{\"status\":\"ok\"}");
-        assert!(answers(port, false));
+    fn asks_agentop_about_loopback_on_the_port() {
+        let (bin, argv) = fake_agentop("args", 0, "");
+        assert_eq!(health(&bin, 9123), Health::Healthy);
+        let asked = std::fs::read_to_string(argv).unwrap();
+        assert_eq!(asked.trim(), "service health --host 127.0.0.1 --port 9123 --wait 0");
     }
 
     #[test]
-    fn something_else_on_the_port_does_not_answer() {
-        let port = serve_once(b"HTTP/1.1 404 Not Found\r\n\r\n");
-        assert!(!answers(port, false));
+    fn exit_1_is_nothing_answering() {
+        let (bin, _) = fake_agentop("down", 1, "Nothing is answering");
+        assert_eq!(health(&bin, 9123), Health::NotAnswering);
     }
 
     #[test]
-    fn a_closed_port_does_not_answer() {
+    fn any_other_exit_is_not_healthy_with_what_agentop_said() {
+        let (bin, _) = fake_agentop("other", 2, "answered with 404");
+        assert_eq!(health(&bin, 9123), Health::NotHealthy("answered with 404".into()));
+    }
+
+    #[test]
+    fn a_missing_agentop_is_not_healthy() {
+        assert!(matches!(health(Path::new("/nonexistent/agentop"), 9123), Health::NotHealthy(_)));
+    }
+
+    #[test]
+    fn a_closed_port_does_not_answer_the_real_agentop() {
+        let Some(bin) = std::env::var_os("AGENTOP_BIN") else { return };
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        assert!(!answers(port, false));
+        assert_eq!(health(Path::new(&bin), port), Health::NotAnswering);
     }
 
     #[test]
@@ -451,7 +483,7 @@ mod tests {
         assert!(again.owns_service());
 
         service.stop();
-        assert!(!answers(port, false));
+        assert_eq!(health(&health_bin().unwrap(), port), Health::NotAnswering);
         assert!(!alive(pid));
         assert!(read_pid().is_none());
 

@@ -376,7 +376,7 @@ The web app's header has no one-click Update yet ([backlog](9_backlog.md#service
 Every command and option is in [0_08_cli.md](0_08_cli.md). The CLI is a peer of the app, not a client of it:
 
 - **Session commands** (`list`, `start`, `stop`, `send`, `history`) call the same `ops` functions the service does, and work with no service running. `send` goes through the service when one answers, so its prompts queue with the app's ([4.6](#46-sending-between-sessions)).
-- **Service commands** (`serve`, `open`, `service status | stop | restart | update | token | clients | connect-info`) run the service or ask it. They sign in with the service token from `service.json`, for 60 seconds per command ([0_06_security.md 2](0_06_security.md#2-how-each-client-signs-in)).
+- **Service commands** (`serve`, `open`, `service status | health | stop | restart | update | token | clients | connect-info`) run the service or ask it. They sign in with the service token from `service.json`, for 60 seconds per command ([0_06_security.md 2](0_06_security.md#2-how-each-client-signs-in)).
 - **Project commands** (`project list | show | sessions | create | close`): create and close act on core projects only; a typed project is made and closed through its plugin's commands. Closing stops the sessions and drops the record; agentop never deletes a project's folder ([13](#13-projects)).
 - **Plugin commands** (`dialogue`, `recall`, `email-code`) come from plugins and never start the service; a disabled plugin's command says so ([0_12_00_plugins.md](0_12_00_plugins.md#cli-commands)).
 - Agents are a main user of the CLI: Relay's Paxton, Fox and Workers run the `agentop relay` commands, sessions reach each other with `agentop send`, and the skills `agentop serve` installs (`handoff`, `recall`) run it ([src/agentop/skills/](../src/agentop/skills/README.md)).
@@ -406,10 +406,10 @@ How to install, run and build it is in [1_setup.md](1_setup.md#desktop-app).
 
 The desktop app is a thin wrapper around this computer's service:
 
-1. **On open**, it checks whether a service answers `GET /api/v3/conn/health` on the configured port (`config.toml`, default 9775).
+1. **On open**, it runs its copy's `agentop service health --host 127.0.0.1 --port <port>` (`config.toml`, default 9775). The wrapper knows no API path: the CLI and the service come from the same checkout, so the check always matches the service it runs, and a wrapper never breaks when the API moves. Exit 0 is healthy, 1 nothing answering, 2 something else on the port, which the start page reports instead of starting a second service. Without the copy (and no `AGENTOP_BIN`), the start page runs first-run setup.
    - If one does (a unit, or `agentop serve` by hand), it uses it and **leaves it running** when it closes.
    - Otherwise it starts its own copy, `~/.agentop-desktop/venv/bin/agentop serve --host 127.0.0.1 --port <port> --update-from release`, through the user's login shell (`$SHELL -ilc 'exec … serve …'`), because an app opened from the desktop gets a short `PATH` that may lack tmux and the agent tools. Without the copy, the start page runs first-run setup. `AGENTOP_BIN` overrides it and skips setup. Output goes to `~/.agentop/logs/desktop-serve.log`. It always binds loopback.
-   - The app shows a start page, bundled in the app, until the service answers. If it doesn't start, the page says why and offers Try again and Run setup again.
+   - The app shows a start page, bundled in the app, until `agentop service health --wait 30` says it is healthy. If it doesn't start, the page says why and offers Try again and Run setup again.
 2. **Once the service answers**, the window opens the service's own page, `http://127.0.0.1:<port>/`, signed in with the token from `service.json`.
 3. **On close**, it sends the service it started `SIGTERM`. The service closes its terminals, which has a 5-second limit, and exits; `SIGKILL` follows after 10 seconds. tmux owns the sessions, so they keep running, and the next open finds them.
 

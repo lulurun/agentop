@@ -563,6 +563,52 @@ def cmd_service_status(args):
     print(_MANAGERS.get(info["manager"], "It can't stop, restart, or update itself."))
 
 
+HEALTHY, NOT_ANSWERING, NOT_HEALTHY = 0, 1, 2
+
+
+def service_health(host, port, tls, timeout=2.0):
+    """(exit code, message) for the service at host:port, asked on the health route of this same version."""
+    import socket
+    import ssl
+    import urllib.error
+    import urllib.request
+
+    try:
+        socket.create_connection((host, port), timeout=timeout).close()
+    except OSError:
+        return NOT_ANSWERING, f"Nothing is answering on {host}:{port}."
+    scheme = "https" if tls else "http"
+    url = f"{scheme}://{host}:{port}/api/v3/conn/health"
+    # Its own certificate may be self-signed, and this is the service on this machine.
+    context = ssl._create_unverified_context() if tls else None
+    try:
+        with urllib.request.urlopen(url, timeout=timeout, context=context) as response:
+            body = json.load(response)
+    except urllib.error.HTTPError as exc:
+        return NOT_HEALTHY, f"Something on {host}:{port} answered {url} with {exc.code}: not this version of agentop."
+    except (OSError, ValueError) as exc:
+        return NOT_HEALTHY, f"Something on {host}:{port} didn't answer {url} as agentop does: {exc}"
+    if body.get("status") != "ok":
+        return NOT_HEALTHY, f"The service on {host}:{port} says it isn't healthy: {body}"
+    return HEALTHY, f"agentop is healthy on {scheme}://{host}:{port}"
+
+
+def cmd_service_health(args):
+    from agentop.service.v3.common.instance import Config
+
+    config = Config.load()
+    host = args.host or ("127.0.0.1" if config.host in ("0.0.0.0", "::") else config.host)
+    port = args.port or config.port
+    deadline = time.monotonic() + args.wait
+    while True:
+        code, message = service_health(host, port, config.tls)
+        if code == HEALTHY or time.monotonic() >= deadline:
+            break
+        time.sleep(0.2)
+    print(message, file=sys.stdout if code == HEALTHY else sys.stderr)
+    sys.exit(code)
+
+
 def cmd_service_control(args):
     from agentop.service.v3.common.instance import Config
 
@@ -829,6 +875,12 @@ def main():
     p_service = sub.add_parser("service", help="Control the service, and get its access details")
     service_sub = p_service.add_subparsers(dest="service_command", metavar="<subcommand>")
     service_sub.add_parser("status", help="Show whether the service is running")
+    p_health = service_sub.add_parser(
+        "health", help="Check that the service answers as this version does. Exit 0 healthy, 1 nothing answering, 2 something else"
+    )
+    p_health.add_argument("--host", help="Where to ask (default: the configured host, 127.0.0.1 for 0.0.0.0)")
+    p_health.add_argument("--port", type=int, help="Port to ask (default: the configured port)")
+    p_health.add_argument("--wait", type=float, default=0, metavar="SECONDS", help="Keep asking until healthy, for up to this long")
     service_sub.add_parser("stop", help="Stop the service. Sessions keep running")
     service_sub.add_parser("restart", help="Restart the service. Sessions keep running")
     service_sub.add_parser("update", help="Update from git, and go back if the new version fails")
@@ -888,6 +940,7 @@ def main():
             sys.exit(0)
         {
             "status": cmd_service_status,
+            "health": cmd_service_health,
             "stop": cmd_service_control,
             "restart": cmd_service_control,
             "update": cmd_service_update,
