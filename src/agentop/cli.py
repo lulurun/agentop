@@ -568,6 +568,7 @@ HEALTHY, NOT_ANSWERING, NOT_HEALTHY = 0, 1, 2
 
 def service_health(host, port, tls, timeout=2.0):
     """(exit code, message) for the service at host:port, asked on the health route of this same version."""
+    import http.client
     import socket
     import ssl
     import urllib.error
@@ -586,7 +587,7 @@ def service_health(host, port, tls, timeout=2.0):
             body = json.load(response)
     except urllib.error.HTTPError as exc:
         return NOT_HEALTHY, f"Something on {host}:{port} answered {url} with {exc.code}: not this version of agentop."
-    except (OSError, ValueError) as exc:
+    except (http.client.HTTPException, OSError, ValueError) as exc:
         return NOT_HEALTHY, f"Something on {host}:{port} didn't answer {url} as agentop does: {exc}"
     if body.get("status") != "ok":
         return NOT_HEALTHY, f"The service on {host}:{port} says it isn't healthy: {body}"
