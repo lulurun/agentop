@@ -106,4 +106,3 @@ def test_wait_keeps_asking_until_it_answers(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "service_health", lambda *a, **k: next(answers))
     monkeypatch.setattr(cli.time, "sleep", lambda s: None)
     assert run(monkeypatch, "--port", "1", "--wait", "5") == cli.HEALTHY
-
