@@ -16,15 +16,26 @@ BEGIN = "<!-- agentop:relay-rules begin: agentop rewrites this block -->"
 END = "<!-- agentop:relay-rules end -->"
 MANIFEST = "relay-instructions.json"
 GUIDE = "PROJECT_GUIDE.md"
+DISCUSSION = "DISCUSSION.md"
+DISCUSSION_TEMPLATE = """# Track {n} discussion
+
+The conversation behind this track's direction and plan, newest last: what the
+owner asked, options weighed, recommendations, decisions and their reasons,
+corrections, findings, experiment results and open questions. Start recording
+here before a direction is approved, and keep going while it runs. Knowledge
+and rules every future track needs go in PROJECT_GUIDE.md instead.
+"""
 GUIDE_TEMPLATE = """# Project guide
 
-Keep durable project rules, preferences and working habits here. Paxton and Fox
-read this editable guide at initialization, reopening and after context resets.
-Paxton keeps project-specific notes, memos, corrections, useful findings and
-reminders worth retaining here, consolidating concise entries and distinguishing
-verified facts from open questions. Do not scatter this memory into note files
-or generated guidance; omit transient thoughts and logs.
-Keep approved plans, task evidence and run controls in Relay records.
+Project-wide knowledge only: what the project is, its rules, the owner's
+preferences and flavor, conventions, and verified facts that every direction
+needs. Paxton and Fox reread this guide after every context reset, so keep it
+short, consolidated and current; rewrite entries rather than appending history.
+
+Do not record steps, discussions, options, decisions about one direction or
+plan, progress or logs here. Those belong in that track's
+`track/<N>/DISCUSSION.md` (see `discussion` in `agentop relay status --json`).
+Approved plans, task evidence and run controls stay in Relay records.
 """
 RULES = """## Relay roles
 
@@ -37,7 +48,8 @@ the registered session. Resolve these relative files from the project root
 (`folder` in status), including when your current directory is elsewhere:
 
 - `paxton`: read `PAXTON_SKILL.md` completely and continue as Paxton. Recover the
-  direction, current plan, run state and questions. Route approved execution
+  direction, current plan, run state and questions, and the discussion files
+  listed under `discussion` in status. Route approved execution
   to Fox through Relay instead of doing the implementation yourself.
 - `fox`: read `FOX_SKILL.md` completely and continue as Fox. Recover the approved
   plan, Workers, reports and questions before dispatching or deciding reports.
@@ -52,8 +64,12 @@ folder, a session title or an old prompt. Reload the same skill after every
 context reset. `AGENTS.md`, `CLAUDE.md`, `PAXTON_SKILL.md` and `FOX_SKILL.md`
 are generated agentop guidance: agents must not edit them. Agentop updates them
 only when its shipped instruction templates change. Keep durable project rules,
-preferences and habits in editable `PROJECT_GUIDE.md`; Paxton and Fox maintain
-it as they learn the project. Do not put project memory into the generated files.
+preferences and flavor in editable `PROJECT_GUIDE.md`; Paxton and Fox maintain
+it as they learn the project. It holds only knowledge every direction needs.
+Record the conversation, options, decisions, findings and progress of one
+direction or plan in its `track/<N>/DISCUSSION.md`, even before the direction
+is approved; status `discussion` gives the paths. Do not put project memory
+into the generated files.
 The complete role guidance below
 is persistent context, not a role assignment: only the section matching
 `current_role` applies. If it is `null`, neither section applies. After a context
@@ -127,6 +143,22 @@ def _memory_section(filename: str, owner: str) -> str:
     return f'{marker}\n## Preserved from {filename}\n\n{scope}{owner}'
 
 
+def discussion(folder: Path) -> Path:
+    """Create `<track>/<n>/DISCUSSION.md` if missing and return its path."""
+    path = folder / DISCUSSION
+    if not path.exists():
+        folder.mkdir(parents=True, exist_ok=True)
+        _write(path, DISCUSSION_TEMPLATE.format(n=folder.name))
+    return path
+
+
+def _first_discussion(folder: Path) -> None:
+    """A new project discusses its first direction in track/1 before any plan exists."""
+    track = folder / "track"
+    if not (track.is_dir() and any(p.name.isdigit() for p in track.iterdir())):
+        discussion(track / "1")
+
+
 def write(project: Project) -> None:
     """Install a changed packaged bundle once, preserving project memory in the guide."""
     if project.owner != OWNER:
@@ -143,6 +175,7 @@ def write(project: Project) -> None:
         raise ValueError("Unsupported Relay instruction manifest")
     guide = folder / GUIDE
     if installed.get('template_sha256') == fingerprint:
+        _first_discussion(folder)
         if not guide.exists():
             _write(guide, GUIDE_TEMPLATE)
         return
@@ -162,6 +195,7 @@ def write(project: Project) -> None:
         section = _memory_section(filename, owner)
         if owner.strip() and section not in memory:
             memory += ('\n' if memory.endswith('\n') else '\n\n') + section
+    _first_discussion(folder)
     _write(guide, memory)
     for filename, text in contents.items():
         _write(folder / filename, text)

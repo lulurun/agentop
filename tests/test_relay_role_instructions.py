@@ -232,6 +232,7 @@ def test_service_startup_migrates_legacy_projects_without_starting_or_prompting_
 def test_corrupt_manifest_or_markers_preserve_all_files(local):
     result = create(local)
     folder = Path(result['folder'])
+    shutil.rmtree(folder / 'track')
     manifest = folder / '.project' / instructions.MANIFEST
     manifest.write_text('invalid json')
     before = snapshot(folder)
@@ -301,6 +302,7 @@ def test_fresh_context_has_full_conditional_skills_without_initial_prompt(local)
             section = text.split(start)[1].split('</relay-skill>')[0]
             assert section.strip() == (p.folder / instructions.FILES[role]).read_text().strip()
             assert '`agentop relay status --json`' in section
+            assert 'discussion.current' in section if role == 'fox' else 'next_direction' in section
         assert relay_command(local, 'status')['current_role'] == role
     assert not local.restores
 

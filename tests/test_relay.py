@@ -28,6 +28,7 @@ from agentop.harnesses.base import Harness, QuotaWindow
 from agentop.harnesses.usage import FIELDS
 from agentop.plugin import DEFAULT_ROOT
 from agentop.plugins.relay import delivery, engine, metrics, progress, relay
+from agentop.plugins.relay import role_instructions as instructions
 from agentop.service.v3.common import plugins as plugin_mod
 from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.stream import SessionStream
@@ -845,3 +846,46 @@ def test_worker_report_succeeds_when_the_project_folder_is_reached_through_a_sym
     artifact = w['rounds'][-1]['artifact']
     assert not Path(artifact).is_absolute()
     assert (p.folder / artifact).read_text() == 'Result round 1'
+
+
+def test_discussion_starts_in_track_one_and_names_the_next_direction(local):
+    local.set_flags(relay=True)
+    created = relay_command(local, 'create', 'pilot', *PAIR_ARGS)
+    folder = Path(created['folder'])
+    first = folder / 'track' / '1' / 'DISCUSSION.md'
+    assert first.read_text().startswith('# Track 1 discussion')
+    local.here.session = created['paxton_session']
+    status = relay_command(local, 'status')
+    assert status['discussion'] == {'current': None, 'next_direction': 'track/1/DISCUSSION.md'}
+    first.write_text(first.read_text() + '\n- Owner wants X; options A or B.\n')
+    source = local.root / 'plan.json'
+    source.write_text(json.dumps(document(1)))
+    relay_command(local, 'paxton', 'new-plan', str(source), '--approval', 'Owner approved')
+    delivery.tick('pilot')
+    assert 'options A or B' in first.read_text()
+    status = relay_command(local, 'status')
+    assert status['plan']['id'] == 'P1'
+    assert status['discussion'] == {'current': 'track/1/DISCUSSION.md', 'next_direction': 'track/2/DISCUSSION.md'}
+
+
+def test_track_holding_only_a_discussion_is_the_next_plan(local):
+    project = Projects.create('pilot', owner='relay', settings={r:{'tool':'codex','model':None} for r in ('paxton','fox')})
+    instructions.discussion(project.dir / 'track' / '1')
+    data = engine.load('pilot')
+    assert engine.new_plan(project, data, document(1), 'Owner approved')['plan'] == 'P1'
+
+
+def test_new_direction_discussion_follows_historical_tracks_and_survives_render(local):
+    project = Projects.create('pilot', owner='relay', settings={r:{'tool':'codex','model':None} for r in ('paxton','fox')})
+    historical = project.dir / 'track' / '12'
+    historical.mkdir(parents=True)
+    (historical / 'PLAN.md').write_text('Historical plan')
+    discussion = instructions.discussion(project.dir / 'track' / '13')
+    discussion.write_text('Owner chose option B after consultation.\n')
+    data = engine.load('pilot')
+    assert engine.overview(project, data)['discussion']['next_direction'] == 'track/13/DISCUSSION.md'
+    assert engine.new_plan(project, data, document(1), 'Owner approved')['plan'] == 'P13'
+    engine.render(project, data)
+    assert discussion.read_text() == 'Owner chose option B after consultation.\n'
+    assert engine.overview(project, data)['discussion'] == {
+        'current': 'track/13/DISCUSSION.md', 'next_direction': 'track/14/DISCUSSION.md'}

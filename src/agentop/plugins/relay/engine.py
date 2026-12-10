@@ -13,7 +13,8 @@ from graphlib import CycleError, TopologicalSorter
 from agentop import harnesses, jsonfile
 from agentop.core import Projects
 
-from . import chooser, metrics, relay
+from . import chooser, metrics, relay, role_instructions
+from .role_instructions import DISCUSSION
 
 DEFAULTS = {'decision_timeout': 3600, 'decision_score': 70, 'push_backs': 5}
 
@@ -126,6 +127,16 @@ def normalize(document):
     return {'direction': direction, 'milestones': milestones}
 
 
+def next_generation(project, data):
+    """The number the next plan takes; a track folder holding only its discussion is still that next one."""
+    generations = [int(k[1:]) for k in data['plans']] + [data.get('legacy_generation', 0)]
+    track = project.dir / 'track'
+    if track.is_dir():
+        generations += [int(p.name) for p in track.iterdir()
+                        if p.name.isdigit() and p.is_dir() and any(f.name != DISCUSSION for f in p.iterdir())]
+    return max(generations, default=0) + 1
+
+
 def new_plan(project, data, document, approval):
     normalized = normalize(document)
     approval = relay.text(approval, 'owner approval')
@@ -134,11 +145,7 @@ def new_plan(project, data, document, approval):
     if data.get('queued_plan'):
         raise relay.Conflict('A plan change is already waiting for Workers to finish')
     previous = data['current_plan']
-    generations = [int(k[1:]) for k in data['plans']] + [data.get('legacy_generation', 0)]
-    track = project.dir / 'track'
-    if track.is_dir():
-        generations += [int(p.name) for p in track.iterdir() if p.name.isdigit()]
-    pid = f'P{max(generations, default=0) + 1}'
+    pid = f'P{next_generation(project, data)}'
     if data.pop('legacy', False):
         source = Projects.meta_dir(project.name) / 'relay.json'
         archive = source.with_name('relay-legacy.json')
@@ -442,6 +449,10 @@ def overview(project, data, here=None, identity=None):
             raise relay.Conflict(f'No current action, question or Worker {identity}')
         result['record'] = found
         result['workers'] = [w for w in workers if w.get('action') == identity or w.get('question') == identity or w['id'] == identity]
+    current = data.get('current_plan')
+    result['discussion'] = {
+        'current': f'track/{current[1:]}/{DISCUSSION}' if current else None,
+        'next_direction': f'track/{next_generation(project, data)}/{DISCUSSION}'}
     result['next'] = ('End this turn; the helper will continue Fox.' if data.get('clear_requested') else
                       f'Review {result["waiting_reports"]}; execute eligible actions {result["eligible"]}; pursue unresolved questions.')
     return result
@@ -451,6 +462,7 @@ def render(project, data):
     for pid, p in data['plans'].items():
         folder = project.dir / 'track' / pid[1:]
         folder.mkdir(parents=True, exist_ok=True)
+        role_instructions.discussion(folder)
         write_text(folder / 'DIRECTION.md', f'# {pid}\n\n## Direction\n\n{p["direction"]}\n')
         lines = [f'# {pid} plan\n']
         for m in p['milestones']:

@@ -12,7 +12,7 @@ from agentop.core.status import hooks
 
 from . import engine, relay
 
-CONTINUE = 'Read FOX_SKILL.md completely, read PROJECT_GUIDE.md, run agentop relay status --json, and pursue the next eligible action. Do not wait for acknowledgement of clearing.'
+CONTINUE = 'Read FOX_SKILL.md completely, read PROJECT_GUIDE.md, run agentop relay status --json, read the current track DISCUSSION.md, and pursue the next eligible action. Do not wait for acknowledgement of clearing.'
 
 # Longer than the helper can take: a job file it left behind, such as at a reboot, must not hold Fox's messages.
 CLEAR_TIMEOUT = 180
