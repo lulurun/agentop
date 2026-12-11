@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { create } from "zustand";
 import { isShown, useActiveClient, useApp, type ViewOwner } from "../../store";
 import type { PluginContext } from "../types";
 import { ClosedProjects } from "./ClosedProjects";
 import { EMPTY_DRAFT, FEATURE, isCreator, listing, NAME_PATTERN, openProject, preferredTool, updateDraft, useDrafts } from "./state";
+import { SelectField } from "../../components/Select";
 type Selection = { tool: string; model: string };
 type Roles = Record<"paxton" | "fox", Selection>;
 export type Agent = { tool: string; installed: boolean; models: { id: string | null; label: string }[] };
@@ -63,15 +64,9 @@ export function NewProject({ plugin }: { plugin: PluginContext }) {
     useApp.getState().closeTabsIn(owner, isCreator);
     if (isShown(useApp.getState(), owner)) await openProject(service, wanted, true);
   }
-  function onKeyDown(event: KeyboardEvent<HTMLFormElement>) {
-    if (event.key === "Enter" && event.target instanceof HTMLSelectElement) {
-      event.preventDefault();
-      void submit();
-    }
-  }
   return (
     <section className="view project-creator" aria-label="New project">
-      <form onSubmit={(event) => void submit(event)} onKeyDown={onKeyDown} aria-busy={draft.busy}>
+      <form onSubmit={(event) => void submit(event)} aria-busy={draft.busy}>
         <h2>New project</h2>
         <p className="view-row-meta">Plan with Paxton. Fox starts execution when Paxton starts an approved run.</p>
         <label className="field">Name<input ref={nameRef} value={draft.name} disabled={draft.busy} maxLength={96} autoComplete="off" spellCheck={false} aria-invalid={badName || undefined} aria-describedby="relay-name-hint" onChange={(e) => updateDraft(service, { name: e.target.value, error: "" })} /></label>
@@ -81,14 +76,22 @@ export function NewProject({ plugin }: { plugin: PluginContext }) {
           const label = role === "paxton" ? "Paxton" : "Fox";
           const agent = agents?.find((a) => a.tool === pair.tool);
           return <div key={role}>
-            <label className="field">{label} tool<select value={pair.tool} disabled={draft.busy || !agents?.length} onChange={(e) => change(role, { tool: e.target.value, model: "" })}>
-              {!agents?.length && <option value="">{agents ? "No agent tool installed" : "Loading…"}</option>}
-              {agents?.map((a) => <option key={a.tool} value={a.tool}>{a.tool}</option>)}
-            </select></label>
-            <label className="field">{label} model<select value={pair.model} disabled={draft.busy || !agent} onChange={(e) => change(role, { ...pair, model: e.target.value })}>
-              <option value="">Configured default</option>
-              {agent?.models.filter((m) => m.id).map((m) => <option key={m.id!} value={m.id!}>{m.label}</option>)}
-            </select></label>
+            <SelectField
+              className="field"
+              label={`${label} tool`}
+              value={pair.tool}
+              disabled={draft.busy || !agents?.length}
+              options={[...(agents?.length ? [] : [{ value: "", label: agents ? "No agent tool installed" : "Loading…" }]), ...(agents ?? []).map((a) => ({ value: a.tool, label: a.tool }))]}
+              onChange={(v) => change(role, { tool: v, model: "" })}
+            />
+            <SelectField
+              className="field"
+              label={`${label} model`}
+              value={pair.model}
+              disabled={draft.busy || !agent}
+              options={[{ value: "", label: "Configured default" }, ...(agent?.models.filter((m) => m.id).map((m) => ({ value: m.id!, label: m.label })) ?? [])]}
+              onChange={(v) => change(role, { ...pair, model: v })}
+            />
           </div>;
         })}
         {agents?.length === 0 && <p className="form-error" role="alert">No agent tool is installed on this service.</p>}

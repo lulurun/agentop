@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, w
 import { join } from "node:path";
 import { Service } from "./service";
 import { startSessionFromForm } from "./start";
+import { expectValue, optionsOf, pick } from "./select";
 
 const cleanup: (() => unknown)[] = [];
 test.afterEach(async () => {
@@ -135,9 +136,9 @@ async function historyFlow(page: Page, withOverAge: boolean) {
     return ["docs", "fix-login", "scratch"].map((name) => window.agentop.getSession(host.id, name));
   })).toEqual([undefined, undefined, undefined]);
   const history = page.getByRole("region", { name: "Past sessions" });
-  await history.getByLabel("CLI").selectOption("codex");
+  await pick(history.getByLabel("CLI"), "codex");
   await expect(pastRows(page)).toHaveText(["docs"]);
-  await history.getByLabel("CLI").selectOption("");
+  await pick(history.getByLabel("CLI"), "");
   await history.getByLabel("Filter history").fill("login bug");
   await expect(pastRows(page)).toHaveText(["fix-login"]);
   await history.getByLabel("Filter history").fill("");
@@ -305,7 +306,13 @@ async function dialogueWizardFlow(page: Page, closeTimeout?: number) {
   await page.locator(".sidebar").getByRole("button", { name: "New dialogue", exact: true }).click();
 
   const wizard = page.getByRole("region", { name: "New dialogue", exact: true });
-  await wizard.getByLabel("Scenario").selectOption("shelf/pm-sde");
+  const scenario = wizard.getByLabel("Scenario");
+  await expect(scenario).toHaveAttribute("aria-required", "true");
+  await scenario.click();
+  await expect(page.getByRole("group", { name: "Scenarios", exact: true })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Older scenarios", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await pick(scenario, "shelf/pm-sde");
   const start = wizard.getByRole("button", { name: "Start dialogue" });
   await expect(start).toBeDisabled();
   await wizard.getByLabel("Title").fill("Ship the widget");
@@ -389,12 +396,12 @@ test("settings change the theme, terminal font and renderer, and persist", async
   const background = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--surface").trim());
 
   await page.getByRole("button", { name: "Settings" }).click();
-  await page.getByLabel("Theme").selectOption("light");
+  await pick(page.getByLabel("Appearance"), "light");
   const light = await background();
-  await page.getByLabel("Theme").selectOption("dark");
+  await pick(page.getByLabel("Appearance"), "dark");
   expect(await background()).not.toBe(light);
   await page.getByLabel("Terminal font size").fill("16");
-  await page.getByLabel("Terminal drawing").selectOption("auto");
+  await pick(page.getByLabel("Terminal drawing"), "auto");
   await page.getByRole("button", { name: "Close", exact: true }).click();
 
   await page.reload();
@@ -437,9 +444,9 @@ test("Status default models persist on their own service and are shared with Sta
   const claude = defaults.getByLabel("claude default model");
   await openStatus(page);
   await expect(defaults.getByRole("heading")).toHaveText("Default models on box");
-  await expect(claude).toHaveValue("claude-sonnet-5-5");
-  await expect(defaults.getByLabel("codex default model").locator("option", { hasText: "GPT Fake Discovered" })).toHaveAttribute("value", "gpt-fake-discovered");
-  await claude.selectOption("claude-opus-5-5");
+  await expectValue(claude, "claude-sonnet-5-5");
+  expect(await optionsOf(defaults.getByLabel("codex default model"))).toContain("gpt-fake-discovered=GPT Fake Discovered (gpt-fake-discovered)");
+  await pick(claude, "claude-opus-5-5");
   const changed = { ...boxSettings, default_models: { ...boxSettings.default_models, claude: "claude-opus-5-5" } };
   await expect.poll(() => saved(box)).toEqual(changed);
   expect(saved(other)).toEqual(otherSettings);
@@ -455,8 +462,8 @@ test("Status default models persist on their own service and are shared with Sta
   const sinceSwitch = requests.length;
   await openStatus(page, "other");
   await expect(defaults.getByRole("heading")).toHaveText("Default models on other");
-  await expect(claude).toHaveValue("claude-haiku-5-5");
-  await claude.selectOption("");
+  await expectValue(claude, "claude-haiku-5-5");
+  await pick(claude, "");
   await expect.poll(() => saved(other)).toEqual({ ...otherSettings, default_models: { claude: null } });
   expect(saved(box)).toEqual(changed);
   expect(requests.slice(sinceSwitch)).toEqual(expect.arrayContaining([
@@ -467,21 +474,21 @@ test("Status default models persist on their own service and are shared with Sta
   expect(requests.slice(sinceSwitch).every((request) => request.origin === other.url)).toBe(true);
 
   await openStatus(page, "box");
-  await expect(claude).toHaveValue("claude-opus-5-5");
+  await expectValue(claude, "claude-opus-5-5");
   await page.reload();
   await expect(page.locator(".link-connected")).toBeVisible();
   await openStatus(page);
-  await expect(claude).toHaveValue("claude-opus-5-5");
-  await claude.selectOption("");
+  await expectValue(claude, "claude-opus-5-5");
+  await pick(claude, "");
   await expect.poll(() => saved(box)).toEqual({ ...boxSettings, default_models: { ...boxSettings.default_models, claude: null } });
 
   // "How agentop chooses" went with the start buffer (bc55477): the New session form preselects the saved defaults itself.
   await page.getByRole("region", { name: "Create new session", exact: true }).getByRole("button", { name: "New session", exact: true }).click();
   const form = page.getByRole("region", { name: "New session", exact: true });
-  await form.getByLabel("Harness").selectOption("claude");
-  await expect(form.getByLabel("Model")).toHaveValue("");
-  await form.getByLabel("Harness").selectOption("codex");
-  await expect(form.getByLabel("Model")).toHaveValue("gpt-6.2-sol");
+  await pick(form.getByLabel("Harness"), "claude");
+  await expectValue(form.getByLabel("Model"), "");
+  await pick(form.getByLabel("Harness"), "codex");
+  await expectValue(form.getByLabel("Model"), "gpt-6.2-sol");
 });
 
 test("Status lists the service's plugins, and switches them", async ({ page }) => {

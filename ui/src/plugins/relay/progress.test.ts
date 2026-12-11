@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, ServiceClient, type PluginInfo, type Session } from "../../api/client";
 import type { PluginContext } from "../types";
 import { DetailsPanel } from "../../components/DetailsPanel";
+import { choose, combo, optionsOf } from "../../components/selectTest";
 import { Workbench } from "../../components/Workbench";
 import { useApp, layoutOf } from "../../store";
 import { plugin as relayPlugin } from "./index";
@@ -224,30 +225,30 @@ describe("Progress Viewer", () => {
     render();
     calls[0].resolve(progress());
     await settle();
-    const select = q<HTMLSelectElement>("select")!;
-    act(() => {
-      select.value = "1";
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    const select = combo(container, "Direction");
+    expect(await optionsOf(select)).toEqual(["2=2 (current)", "1=1"]);
+    await choose(select, "1");
     expect(calls[1].path).toBe("/projects/alpha/progress?generation=1");
-    act(() => {
-      select.value = "2";
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    await choose(select, "2");
     calls[2].resolve(progress());
     await settle();
     calls[1].resolve(progress({ generation: 1, direction: "OLD DIRECTION", active: [], completed: [], notes: [] }));
     await settle();
     expect(container.textContent).not.toContain("OLD DIRECTION");
 
-    act(() => {
-      select.value = "1";
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    await choose(select, "1");
     calls[3].resolve(progress({ generation: 1, direction: "Direction one", active: [], completed: [], notes: [] }));
     await settle();
     click(byText("button", "Refresh"));
     expect(calls[4].path).toBe("/projects/alpha/progress?generation=1");
+  });
+
+  it("shows the direction picker when there is more than one direction", async () => {
+    render();
+    calls[0].resolve(progress());
+    await settle();
+    expect(q('[role="combobox"]')).not.toBeNull();
+    expect(q("select")).toBeNull();
   });
 
   it("opens a fresh view per project and drops a pending answer from the previous one", async () => {
@@ -290,7 +291,7 @@ describe("Progress Viewer", () => {
       issues: ["track/tasks.jsonl has 1 unreadable line; skipped"], missing: { track: false, direction: false, plan: true, executions: true },
     }));
     await settle();
-    expect(q("select")).toBeNull();
+    expect(q('[role="combobox"]')).toBeNull();
     for (const part of ["The direction isn't written yet.", "PLAN.md is missing from track/1.", "No execution recorded", "1 unreadable line"]) {
       expect(container.textContent).toContain(part);
     }

@@ -24,6 +24,7 @@ import {
   type SessionHit,
   type SessionInfo,
 } from "./state";
+import { Select } from "../../components/Select";
 
 const TOOLS = ["claude", "codex", "antigravity"];
 const SINCE_LABELS: Record<number, string> = {
@@ -418,21 +419,8 @@ export function SearchView({ plugin }: { plugin: PluginContext }) {
             <h2 className="memory-recent-title">Recent sessions{sessions > 0 && <span className="memory-scope-count">{sessions}</span>}</h2>
           )}
           <div className="memory-filters">
-            <select aria-label="CLI" value={tool} onChange={(event) => setFilter({ tool: event.target.value })}>
-              <option value="">All CLIs</option>
-              {TOOLS.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
-            <select aria-label="Since" value={sinceDays} onChange={(event) => setFilter({ sinceDays: Number(event.target.value) })}>
-              {SINCE_DAYS.map((d) => (
-                <option key={d} value={d}>
-                  {SINCE_LABELS[d]}
-                </option>
-              ))}
-            </select>
+            <Select aria-label="CLI" compact value={tool} onChange={(v) => setFilter({ tool: v })} options={[{ value: "", label: "All CLIs" }, ...TOOLS.map((t) => ({ value: t, label: t }))]} />
+            <Select aria-label="Since" compact value={String(sinceDays)} onChange={(v) => setFilter({ sinceDays: Number(v) })} options={SINCE_DAYS.map((d) => ({ value: String(d), label: SINCE_LABELS[d] }))} />
           </div>
         </div>
         {error && <p className="form-error">{error}</p>}

@@ -215,15 +215,7 @@ input::placeholder { color: var(--quiet); }
 .project-creator form, .project-creator .closed-projects { flex-shrink: 0; width: 100%; max-width: 520px; }
 .project-creator .closed-projects { margin-top: 32px; }
 .project-creator form, .new-session form { width: 100%; max-width: 520px; }
-.project-creator select, .new-session select {
-  width: 100%;
-  padding: 6px 9px;
-  background: var(--ink);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  color: var(--text);
-  font: inherit;
-}
+.project-creator .select-trigger[data-variant], .new-session .select-trigger[data-variant], .dialogue-wizard .select-trigger[data-variant] { padding: 6px 9px; background: var(--ink); }
 .project-creator .field-hint, .project-creator .form-error, .new-session .field-hint, .new-session .form-error { margin: -6px 0 12px; font-size: 13px; }
 .new-session form { flex-shrink: 0; }
 .dir-list { height: 220px; margin: -4px 0 8px; padding: 4px; overflow: auto; list-style: none; border: 1px solid var(--line); border-radius: 6px; }
@@ -957,18 +949,8 @@ body[data-resizing] iframe { pointer-events: none; }
 .settings-version dt::after { content: ":"; }
 .settings-version dd { margin: 0; }
 .settings-field input[type="number"] { flex: none; width: 72px; }
-.settings-field select, .features-compact {
-  flex: none;
-  width: 220px;
-  padding: 6px 8px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--surface);
-  color: inherit;
-  font: inherit;
-}
-.model-defaults .settings-field select { flex: 0 1 280px; min-width: 0; }
-.settings-field select:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: 1px; }
+.settings-field .select-trigger[data-variant] { flex: none; width: 220px; }
+.model-defaults .settings-field .select-trigger[data-variant] { flex: 0 1 280px; min-width: 0; }
 
 /* Plugins: Settings → Plugins, and the box a plugin's left-column view renders into. */
 .settings-plugins { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
@@ -1008,10 +990,10 @@ body[data-resizing] iframe { pointer-events: none; }
 }
 .features button:hover:not([aria-current]) { color: var(--text); background: var(--line); }
 .features button[aria-current] { color: var(--text); background: var(--line); font-weight: 600; cursor: default; }
-.features-compact { display: none; flex: none; }
+.select-trigger[data-variant].features-compact { display: none; flex: none; width: auto; }
 @media (max-width: 599px) {
   .features { display: none; }
-  .features-compact { display: block; }
+  .select-trigger[data-variant].features-compact { display: flex; }
   .header { gap: 6px; padding: 0 6px; }
   .header-tools { gap: 0; }
   .header-tools button.icon, button.icon.header-left { width: 28px; }
@@ -1020,7 +1002,6 @@ body[data-resizing] iframe { pointer-events: none; }
 /* Sessions stays mounted under the other features, at full size so its terminals don't resize. */
 .workbench[hidden] { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
 
-.features-compact { width: auto; padding: 4px 6px; }
 
 .status-view { max-width: 1100px; }
 .status-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 24px; align-items: start; }
@@ -1042,7 +1023,6 @@ body[data-resizing] iframe { pointer-events: none; }
 
 .dialogue-wizard form { width: 100%; max-width: 760px; }
 .dialogue-wizard h3 { margin: 18px 0 8px; font-size: 14px; color: var(--text); }
-.dialogue-wizard select,
 .dialogue-wizard textarea {
   width: 100%;
   padding: 6px 9px;
@@ -1138,16 +1118,7 @@ body[data-resizing] iframe { pointer-events: none; }
 .memory-scope-count { margin-left: 6px; color: var(--quiet); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
 .memory-recent-title { margin: 0; padding: 6px 2px 9px; font-size: 13px; font-weight: 600; }
 .memory-filters { display: flex; gap: 6px; padding-bottom: 6px; }
-.memory-filters select {
-  width: auto;
-  padding: 2px 6px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--surface);
-  color: inherit;
-  font: inherit;
-  font-size: 12.5px;
-}
+.memory-filters .select-trigger[data-variant] { width: auto; padding: 2px 6px; font-size: 12.5px; }
 .memory-results { padding-top: 4px; }
 .memory-results[aria-busy="true"] { opacity: 0.6; }
 .memory-results-list { list-style: none; margin: 0; padding: 0; }
@@ -1243,16 +1214,7 @@ button.icon.section-action:hover { background: var(--raised); color: var(--text)
 .session-count[data-full] { color: var(--failed); font-weight: 600; }
 .history-tools { display: flex; gap: 6px; padding-top: 4px; }
 .history-tools input { flex: 1; min-width: 0; }
-.history-tools select {
-  flex: none;
-  max-width: 40%;
-  padding: 4px 6px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--surface);
-  color: inherit;
-  font: inherit;
-}
+.history-tools .select-trigger[data-variant] { flex: none; width: auto; max-width: 40%; padding: 4px 6px; }
 /* A past session's row has no status mark, so its name starts where a mark would be. */
 .history-row { grid-template-columns: minmax(0, 1fr); --row-edge: var(--action); }
 .history-row .session-meta { grid-column: 1; }
@@ -1465,6 +1427,7 @@ button.icon.section-action:hover { background: var(--raised); color: var(--text)
 .progress-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
 .progress-toolbar button { margin-left: auto; }
 .progress-pick { display: flex; align-items: center; gap: 6px; color: var(--quiet); }
+.progress-pick .select-trigger[data-variant] { width: auto; }
 .progress-error { margin: 4px 0 8px; }
 .progress-error .form-error { margin-bottom: 6px; }
 .progress-issues { margin: 0 0 8px; padding-left: 18px; color: var(--starting); font-size: 12.5px; }
@@ -1511,9 +1474,9 @@ button.progress-result-name:hover { text-decoration: underline; }
 }
 .select-trigger[data-variant="bordered"] { padding: 6px 8px; background: var(--surface); border-color: var(--line); }
 .select-trigger[data-variant="ghost"] { padding: 4px 8px; background: none; border-color: transparent; }
-.select-trigger[data-variant]:hover:not(:disabled), .select-trigger[aria-expanded="true"] { background: var(--line); }
+.select-trigger[data-variant]:hover:not(:disabled), .select-trigger[data-variant][aria-expanded="true"] { background: var(--line); }
 .select-trigger[data-variant="bordered"]:hover:not(:disabled) { border-color: var(--quiet); }
-.select-trigger:focus-visible { outline: 2px solid var(--action); outline-offset: 1px; }
+.select-trigger:focus-visible { outline: 2px solid var(--focus, var(--action)); outline-offset: 1px; }
 .select-value { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .select-caret {
   flex: none;

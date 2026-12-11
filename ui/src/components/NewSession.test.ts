@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ApiError, type StartTool } from "../api/client";
 import { activeClient, useApp } from "../store";
 import { NewSession } from "./NewSession";
+import { choose, combo, optionsOf, valueOf } from "./selectTest";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -15,18 +16,17 @@ let host: HTMLDivElement;
 let root: Root;
 
 const field = <T extends HTMLElement>(label: string) =>
-  [...host.querySelectorAll("label")].find((l) => l.textContent!.trim().startsWith(label))!.querySelector<T>("input, select")!;
+  [...host.querySelectorAll("label")].find((l) => l.textContent!.trim().startsWith(label))!.querySelector<T>("input")!;
 const button = (text: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === text)!;
-const type = (el: HTMLInputElement | HTMLSelectElement, value: string) =>
+const type = (el: HTMLInputElement, value: string) =>
   act(async () => {
-    const proto = el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
-    Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, value);
-    el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }));
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
   });
 const name = () => field<HTMLInputElement>("Name");
 const folder = () => field<HTMLInputElement>("Working directory");
-const harness = () => field<HTMLSelectElement>("Harness");
-const models = () => field<HTMLSelectElement>("Model");
+const harness = () => combo(host, "Harness");
+const models = () => combo(host, "Model");
 
 beforeEach(async () => {
   useApp.setState({ connections: [{ id: "ns", label: "A", url: "http://a.test", token: "t" }], activeId: "ns" });
@@ -51,12 +51,12 @@ afterEach(() => {
 
 it("starts in the service user's home, on the first installed harness and its default model", async () => {
   expect(folder().value).toBe("/home/me");
-  expect(harness().value).toBe("claude");
-  expect(models().value).toBe("cat-2");
+  expect(valueOf(harness())).toBe("claude");
+  expect(valueOf(models())).toBe("cat-2");
   // A default its harness no longer lists isn't offered.
-  await type(harness(), "codex");
-  expect(models().value).toBe("");
-  expect([...models().options].map((o) => o.value)).toEqual(["", "dog-1"]);
+  await choose(harness(), "codex");
+  expect(valueOf(models())).toBe("");
+  expect(await optionsOf(models())).toEqual(["=CLI default", "dog-1=dog-1"]);
 });
 
 it("starts the session as filled in, and opens it in place of the page", async () => {

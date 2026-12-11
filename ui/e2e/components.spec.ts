@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "
 import { join } from "node:path";
 import { Service } from "./service";
 import { startSessionFromForm } from "./start";
+import { expectValue, pick as choose } from "./select";
 
 const services: Service[] = [];
 
@@ -311,7 +312,7 @@ test("Status default models persist on their own service and are shared with Sta
   };
 
   await openStatus("box");
-  await claude.selectOption("claude-opus-5-5");
+  await choose(claude, "claude-opus-5-5");
   await expect.poll(() => saved(box)).toMatchObject({ claude: "claude-opus-5-5" });
   expect(saved(other)).toBeNull();
 
@@ -326,24 +327,24 @@ test("Status default models persist on their own service and are shared with Sta
 
   const sinceSwitch = requests.length;
   await openStatus("other");
-  await expect(claude).toHaveValue("");
-  await claude.selectOption("claude-haiku-5-5");
+  await expectValue(claude, "");
+  await choose(claude, "claude-haiku-5-5");
   await expect.poll(() => saved(other)).toMatchObject({ claude: "claude-haiku-5-5" });
   expect(saved(box)).toMatchObject({ claude: "claude-opus-5-5" });
   expect(requests.slice(sinceSwitch).map((request) => request.method)).toEqual(expect.arrayContaining(["GET", "POST"]));
   expect(requests.slice(sinceSwitch).every((request) => request.origin === other.url)).toBe(true);
 
   await openStatus("box");
-  await expect(claude).toHaveValue("claude-opus-5-5");
+  await expectValue(claude, "claude-opus-5-5");
   await page.reload();
   await expect(page.locator(".link-connected")).toBeVisible();
   await openStatus("box");
-  await expect(claude).toHaveValue("claude-opus-5-5");
+  await expectValue(claude, "claude-opus-5-5");
 
   await page.locator(".sidebar").getByRole("button", { name: "New session", exact: true }).click();
   const form = page.getByRole("region", { name: "New session", exact: true });
-  await form.getByLabel("Harness").selectOption("claude");
-  await expect(form.getByLabel("Model")).toHaveValue("claude-opus-5-5");
+  await choose(form.getByLabel("Harness"), "claude");
+  await expectValue(form.getByLabel("Model"), "claude-opus-5-5");
 });
 
 // Stands in for e2e/views.spec.ts:461 and :520, which mock the retired /api/v2/plugins.

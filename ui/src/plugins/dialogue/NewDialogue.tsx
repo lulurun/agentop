@@ -8,6 +8,7 @@ import type { ToolInfo } from "../../api/client";
 import { isShown, ownerOf, useApp } from "../../store";
 import type { PluginContext } from "../types";
 import { closeWizard, FEATURE, refreshDialogues, selectDialogue, type Scenario } from "./state";
+import { SelectField } from "../../components/Select";
 
 /** `acceptance_criteria` → `Acceptance criteria`. */
 export function fieldLabel(name: string): string {
@@ -94,32 +95,20 @@ export function NewDialogue({ plugin }: { plugin: PluginContext }) {
     <section className="view dialogue-wizard" aria-label="New dialogue">
       <form onSubmit={(event) => void submit(event)}>
         <h2>New dialogue</h2>
-        <label className="field">
-          Scenario
-          <select required value={scenarioId} onChange={(event) => pick(event.target.value)} disabled={scenarios === null} data-autofocus>
-            <option value="" disabled>
-              {scenarios === null ? "Loading…" : "Choose a scenario"}
-            </option>
-            {main.length > 0 && (
-              <optgroup label="Scenarios">
-                {main.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </optgroup>
-            )}
-            {shelf.length > 0 && (
-              <optgroup label="Older scenarios">
-                {shelf.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </optgroup>
-            )}
-          </select>
-        </label>
+        <SelectField
+          className="field"
+          label="Scenario"
+          required
+          value={scenarioId}
+          onChange={pick}
+          disabled={scenarios === null}
+          data-autofocus
+          options={[
+            { value: "", label: scenarios === null ? "Loading…" : "Choose a scenario", disabled: true },
+            ...(main.length > 0 ? [{ label: "Scenarios", options: main.map((s) => ({ value: s.id, label: s.name })) }] : []),
+            ...(shelf.length > 0 ? [{ label: "Older scenarios", options: shelf.map((s) => ({ value: s.id, label: s.name })) }] : []),
+          ]}
+        />
 
         {scenario && (
           <>
@@ -159,26 +148,8 @@ export function NewDialogue({ plugin }: { plugin: PluginContext }) {
 
             <h3>Agents</h3>
             <div className="dialogue-agents">
-              <label className="field">
-                {scenario.name_a} (A)
-                <select required value={agentA} onChange={(event) => setAgentA(event.target.value)}>
-                  {tools.map((t) => (
-                    <option key={t.name} value={t.name}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                {scenario.name_b} (B)
-                <select required value={agentB} onChange={(event) => setAgentB(event.target.value)}>
-                  {tools.map((t) => (
-                    <option key={t.name} value={t.name}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <SelectField className="field" label={`${scenario.name_a} (A)`} required value={agentA} onChange={setAgentA} options={tools.map((t) => ({ value: t.name, label: t.name }))} />
+              <SelectField className="field" label={`${scenario.name_b} (B)`} required value={agentB} onChange={setAgentB} options={tools.map((t) => ({ value: t.name, label: t.name }))} />
               <label className="field">
                 Max turns
                 <input type="number" required min={1} max={500} value={maxTurns} onChange={(event) => setMaxTurns(event.target.value)} />

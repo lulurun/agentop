@@ -70,6 +70,7 @@ function place(trigger: HTMLElement, list: HTMLElement) {
   const height = view?.height ?? window.innerHeight;
   const left = view?.offsetLeft ?? 0;
   const top = view?.offsetTop ?? 0;
+  const scrolled = list.scrollTop;
   list.style.minWidth = `${rect.width}px`;
   list.style.maxWidth = `${Math.max(0, width - 2 * MARGIN)}px`;
   list.style.maxHeight = "none";
@@ -79,6 +80,7 @@ function place(trigger: HTMLElement, list: HTMLElement) {
   const downward = natural <= Math.min(MAX_HEIGHT, below) || below >= above;
   const room = Math.min(MAX_HEIGHT, Math.max(downward ? below : above, 40));
   list.style.maxHeight = `${room}px`;
+  list.scrollTop = scrolled;
   const shown = Math.min(natural, room);
   list.style.top = `${downward ? rect.bottom + GAP : rect.top - GAP - shown}px`;
   const wide = list.offsetWidth;
@@ -171,12 +173,14 @@ export function Select(props: SelectProps) {
     };
     reposition();
     window.addEventListener("resize", resized);
-    window.addEventListener("scroll", reposition, true);
+    // The list's own scrolling is not the page moving.
+    const scrolledAway = (event: Event) => !list.current?.contains(event.target as Node) && reposition();
+    window.addEventListener("scroll", scrolledAway, true);
     window.visualViewport?.addEventListener("resize", resized);
     window.visualViewport?.addEventListener("scroll", reposition);
     return () => {
       window.removeEventListener("resize", resized);
-      window.removeEventListener("scroll", reposition, true);
+      window.removeEventListener("scroll", scrolledAway, true);
       window.visualViewport?.removeEventListener("resize", resized);
       window.visualViewport?.removeEventListener("scroll", reposition);
     };
@@ -336,5 +340,19 @@ export function SelectLabel({ id, target, className, children }: { id: string; t
     <span id={id} className={className} onClick={() => target.current?.click()}>
       {children}
     </span>
+  );
+}
+
+/** A Select with its visible name beside it. An `aria-label` given keeps its own accessible name. */
+export function SelectField({ label, className, ...select }: Omit<SelectProps, "labelledBy" | "ref"> & { label: ReactNode; className: string }) {
+  const id = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  return (
+    <div className={className}>
+      <SelectLabel id={id} target={trigger}>
+        {label}
+      </SelectLabel>
+      <Select {...select} ref={trigger} labelledBy={select["aria-label"] ? undefined : id} />
+    </div>
   );
 }

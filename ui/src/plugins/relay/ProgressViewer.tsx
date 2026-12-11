@@ -9,6 +9,7 @@ import {
   actionCompletion, byAction, byLatestClosure, canOpen, chosenAfter, latestOnly, pick, progressPath, resultMeta, stateLabel, when,
   type ActionGroup, type Choice, type NoteRow, type Progress, type ResultFile, type TaskRow,
 } from "./progress";
+import { SelectField } from "../../components/Select";
 
 const Markdown = lazy(() => import("./Markdown"));
 
@@ -290,23 +291,18 @@ export function ProgressViewer({ plugin, project }: { plugin: PluginContext; pro
     <div className="progress-viewer" aria-busy={loading}>
       <div className="progress-toolbar">
         {data && data.generations.length > 1 && (
-          <label className="progress-pick">
-            <span>Direction</span>
-            <select
-              value={data.generation}
-              onChange={(event) => {
-                const next = pick(Number(event.target.value), data.current);
-                setChoice(next);
-                void fetchFor(next);
-              }}
-            >
-              {data.generations.map((n) => (
-                <option key={n} value={n}>
-                  {n === data.current ? `${n} (current)` : n}
-                </option>
-              ))}
-            </select>
-          </label>
+          <SelectField
+            className="progress-pick"
+            compact
+            label="Direction"
+            value={String(choice.generation ?? data.generation)}
+            options={data.generations.map((n) => ({ value: String(n), label: n === data.current ? `${n} (current)` : String(n) }))}
+            onChange={(v) => {
+              const next = pick(Number(v), data.current);
+              setChoice(next);
+              void fetchFor(next);
+            }}
+          />
         )}
         <button type="button" onClick={refresh} disabled={loading}>
           {loading && data ? "Refreshing…" : "Refresh"}

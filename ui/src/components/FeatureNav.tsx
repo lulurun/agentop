@@ -1,6 +1,7 @@
 import { featureKey } from "../hotkeys";
 import { currentFeature, useApp } from "../store";
 import { featuresFor, type FeatureInfo } from "../features";
+import { Select } from "./Select";
 
 export function useFeatures(): { list: FeatureInfo[]; current: FeatureInfo } {
   const plugins = useApp((s) => s.plugins);
@@ -32,13 +33,15 @@ export function FeatureNav() {
           );
         })}
       </nav>
-      <select className="features-compact" aria-label="Feature" value={current.id} onChange={(event) => setFeature(event.target.value as FeatureInfo["id"])}>
-        {list.map((w) => (
-          <option key={w.id} value={w.id}>
-            {w.label}
-          </option>
-        ))}
-      </select>
+      <Select
+        className="features-compact"
+        variant="ghost"
+        compact
+        aria-label="Feature"
+        value={current.id}
+        options={list.map((w) => ({ value: w.id, label: w.label }))}
+        onChange={(id) => setFeature(id as FeatureInfo["id"])}
+      />
     </>
   );
 }

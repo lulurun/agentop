@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Service } from "./service";
 import { startSessionFromForm } from "./start";
+import { optionsOf } from "./select";
 
 const services: Service[] = [];
 
@@ -228,8 +229,8 @@ test("only the agent tools installed on the service can be picked", async ({ pag
   const s = await created.start();
   await page.goto(s.signedInUrl);
   await page.getByRole("button", { name: "New session", exact: true }).click();
-  const agents = page.getByRole("region", { name: "New session", exact: true }).getByLabel("Harness").locator("option");
-  await expect(agents).toHaveText(["claude", "antigravity"]);
+  const harness = page.getByRole("region", { name: "New session", exact: true }).getByLabel("Harness");
+  expect(await optionsOf(harness)).toEqual(["claude=claude", "antigravity=antigravity"]);
 });
 
 test("the service installs its skills for claude as it starts", async () => {

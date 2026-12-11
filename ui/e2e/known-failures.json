@@ -1,25 +1,25 @@
 [
   {
     "id": "relay.spec.ts > Relay gating, independent creation, Paxton-first browsing, progress and new-plan starts Fox",
-    "line": 61,
+    "line": 62,
     "signature": "getByText('No track yet.', { exact: true })",
     "cause": "U1: a new Relay project's Progress lists missing-file notices (since c8e0947) instead of \"No track yet.\"; unresolved, not proven stale. Companion: Relay flow after the new-project notice line."
   },
   {
     "id": "views.spec.ts > history is under the active sessions: filtered, opened, deleted, and resumed under its name",
-    "line": 128,
+    "line": 129,
     "signature": "+   \"old\",",
     "cause": "P1: Past sessions ignores history_window (store.ts windowSeconds: null; client.ts past_sessions has no window), so the 40-day-old session is listed. Companion: history flow without an over-age session."
   },
   {
     "id": "views.spec.ts > an empty history says so",
-    "line": 233,
+    "line": 234,
     "signature": "No sessions ended in the last 30 days.",
     "cause": "P1: the empty-history text depends on history_window, which the app no longer receives."
   },
   {
     "id": "views.spec.ts > the New dialogue wizard asks for every field, then starts two agents watched read-only and kept out of the session list",
-    "line": 317,
+    "line": 324,
     "signature": "getByRole('region', { name: 'New dialogue', exact: true })",
     "cause": "P2: starting a dialogue blocks about 21s on the first agent's boot_seconds, so the wizard does not close within 5s. Companion: the same flow waiting for the 21s start."
   }

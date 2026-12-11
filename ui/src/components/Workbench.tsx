@@ -93,7 +93,15 @@ function TabButton({ feature, tab, area, active }: { feature: FeatureId; tab: Ta
   const [menu, setMenu] = useState<{ x: number; y: number; trigger: HTMLElement } | null>(null);
 
   return (
-    <div className="tab" role="presentation" data-active={active || undefined} data-kind={tab.content.kind} data-pinned={tab.pinned || undefined}>
+    // A press on the tab's own box, such as where an inactive tab's hidden × is, selects the tab.
+    <div
+      className="tab"
+      role="presentation"
+      data-active={active || undefined}
+      data-kind={tab.content.kind}
+      data-pinned={tab.pinned || undefined}
+      onClick={(event) => event.target === event.currentTarget && activateTab(feature, area, tab.id)}
+    >
       <button
         type="button"
         role="tab"

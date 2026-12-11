@@ -5,6 +5,7 @@ import type { ServiceClient, ServiceInfo, StartSettings, StartSettingsPatch, Sta
 import { loadStartSettings, saveStartSettings, useStartSettingsStore } from "../startSettings";
 import { connectionClient, useApp } from "../store";
 import { SettingsDialog } from "./SettingsDialog";
+import { choose, optionsOf } from "./selectTest";
 import { StatusView } from "./StatusView";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -69,14 +70,10 @@ function connect(id: string, host: Host): ServiceClient {
 }
 
 const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
-const select = (name: string, scope = ".status-view") => container.querySelector<HTMLSelectElement>(`${scope} select[aria-label="${name} default model"]`);
-const options = (s: HTMLSelectElement | null) => [...(s?.options ?? [])].map((o) => `${o.value}=${o.textContent}`);
+const select = (name: string, scope = ".status-view") => container.querySelector<HTMLButtonElement>(`${scope} [role="combobox"][aria-label="${name} default model"]`);
+const options = async (s: HTMLButtonElement | null) => (s ? optionsOf(s) : []);
 const alert = () => container.querySelector(".model-defaults [role=alert]")?.textContent;
 const text = () => container.querySelector(".model-defaults")!.textContent;
-async function choose(s: HTMLSelectElement, value: string) {
-  await act(async () => { s.value = value; s.dispatchEvent(new Event("change", { bubbles: true })); });
-  await flush();
-}
 async function open() {
   await act(async () => root.render(createElement(StatusView, { onClose: () => undefined })));
   await flush();
@@ -106,10 +103,10 @@ it("opens client Settings with version information and makes no model setup requ
   const save = vi.spyOn(client, "saveStartSettings");
   await act(async () => root.render(createElement(SettingsDialog)));
   const dialog = container.querySelector("dialog")!;
-  for (const label of ["Theme", "Terminal font size", "Terminal drawing", "This app", "box", "v1 (running), checkout after a restart"]) {
+  for (const label of ["Appearance", "Terminal font size", "Terminal drawing", "This app", "box", "v1 (running), checkout after a restart"]) {
     expect(dialog.textContent).toContain(label);
   }
-  expect(dialog.querySelectorAll("select")).toHaveLength(2);
+  expect(dialog.querySelectorAll('[role="combobox"]')).toHaveLength(2);
   expect(dialog.textContent).not.toContain("Default models");
   for (const call of [models, refresh, read, save]) expect(call).not.toHaveBeenCalled();
 });
@@ -120,16 +117,16 @@ describe("Status default models", () => {
     connect("sd-a", host);
     await open();
     expect(select("antigravity")).toBeNull();
-    expect(options(select("claude"))).toEqual(["=CLI default", "cat-1=Cat One (cat-1)", "cat-2=Cat Two (cat-2)"]);
-    expect(options(select("codex"))).toEqual(["=CLI default", "dog-1=Dog One (dog-1)"]);
-    expect(select("codex")!.value).toBe("dog-1");
+    expect(await options(select("claude"))).toEqual(["=CLI default", "cat-1=Cat One (cat-1)", "cat-2=Cat Two (cat-2)"]);
+    expect(await options(select("codex"))).toEqual(["=CLI default", "dog-1=Dog One (dog-1)"]);
+    expect(select("codex")!.dataset.value).toBe("dog-1");
 
     await choose(select("claude")!, "cat-2");
     await close();
     useStartSettingsStore.setState({ entries: new Map() });
     await open();
-    expect(select("claude")!.value).toBe("cat-2");
-    expect(select("codex")!.value).toBe("dog-1");
+    expect(select("claude")!.dataset.value).toBe("cat-2");
+    expect(select("codex")!.dataset.value).toBe("dog-1");
 
     await choose(select("claude")!, "");
     expect(host.patches).toEqual([{ default_models: { claude: "cat-2" } }, { default_models: { claude: null } }]);
@@ -154,11 +151,11 @@ describe("Status default models", () => {
     // Reopened before any answer: the service still has the old values.
     await close();
     await open();
-    expect([select("claude")!.value, select("codex")!.value]).toEqual(["cat-2", "dog-1"]);
+    expect([select("claude")!.dataset.value, select("codex")!.dataset.value]).toEqual(["cat-2", "dog-1"]);
     for (let i = 0; i < 3; i++) {
       await act(async () => sent[i].reply.resolve(host.commit(sent[i].patch)));
       await flush();
-      expect([select("claude")!.value, select("codex")!.value]).toEqual(["cat-2", "dog-1"]);
+      expect([select("claude")!.dataset.value, select("codex")!.dataset.value]).toEqual(["cat-2", "dog-1"]);
     }
     expect(host.settings.default_models).toEqual({ claude: "cat-2", codex: "dog-1" });
     expect(text()).not.toContain("Saving");
@@ -176,7 +173,7 @@ describe("Status default models", () => {
     await flush();
     await act(async () => slow.resolve(old));
     await flush();
-    expect(select("claude")!.value).toBe("cat-2");
+    expect(select("claude")!.dataset.value).toBe("cat-2");
   });
 
   it("shows a failed save, puts back the saved value, and still sends the next", async () => {
@@ -186,11 +183,11 @@ describe("Status default models", () => {
     const client = connect("sd-a", host);
     await open();
     await choose(select("claude")!, "cat-2");
-    expect(select("claude")!.value).toBe("cat-1");
+    expect(select("claude")!.dataset.value).toBe("cat-1");
     expect(alert()).toBe("Couldn't save: disk full");
     Object.assign(client, { saveStartSettings: save });
     await choose(select("claude")!, "cat-2");
-    expect(select("claude")!.value).toBe("cat-2");
+    expect(select("claude")!.dataset.value).toBe("cat-2");
     expect(alert()).toBeUndefined();
   });
 
@@ -220,8 +217,8 @@ describe("Status default models", () => {
     const stale = tool("claude", [model("cat-1", "Cat One")], { discovery: { status: "error", error: "timed out" } as never });
     connect("sd-a", fakeHost([stale, tool("codex", [])], { claude: "gone" }));
     await open();
-    expect(select("claude")!.value).toBe("gone");
-    expect(options(select("claude"))[1]).toBe("gone=gone (unavailable)");
+    expect(select("claude")!.dataset.value).toBe("gone");
+    expect((await options(select("claude")))[1]).toBe("gone=gone (unavailable)");
     expect(text()).toContain("gone is no longer offered");
     expect(text()).toContain("Couldn't list claude's models: timed out. Showing the last list.");
     expect(text()).toContain("codex lists no models.");
@@ -230,7 +227,7 @@ describe("Status default models", () => {
     connect("sd-a", fakeHost([tool("claude", [], { installed: false })]));
     await open();
     expect(text()).toContain("No agent CLI is installed");
-    expect(container.querySelector(".model-defaults select")).toBeNull();
+    expect(container.querySelector('.model-defaults [role="combobox"]')).toBeNull();
   });
 
   it("keeps late catalogue, settings and service metadata on their original connection", async () => {
@@ -260,8 +257,8 @@ describe("Status default models", () => {
     });
     expect(text()).toContain("Default models on host B");
     expect(select("codex")).toBeNull();
-    expect(options(select("claude"))).toEqual(["=CLI default", "fish=Fish (fish)"]);
-    expect(select("claude")!.value).toBe("fish");
+    expect(await options(select("claude"))).toEqual(["=CLI default", "fish=Fish (fish)"]);
+    expect(select("claude")!.dataset.value).toBe("fish");
     await choose(select("claude")!, "");
     expect(a.patches).toEqual([]);
     expect(b.patches).toEqual([{ default_models: { claude: null } }]);
@@ -291,7 +288,7 @@ describe("Status default models", () => {
     expect(select("claude")).toBeNull();
     expect(select("codex")).toBeNull();
     await act(async () => nextSettings.resolve(b.settings));
-    expect(select("claude")!.value).toBe("fish");
+    expect(select("claude")!.dataset.value).toBe("fish");
     await choose(select("claude")!, "");
     await act(async () => {
       if (result === "success") late.resolve(a.commit(a.patches[0]));
@@ -302,9 +299,16 @@ describe("Status default models", () => {
     expect(a.patches).toEqual([{ default_models: { claude: "cat-2" } }, { default_models: { codex: "dog-1" } }]);
     expect(a.settings.default_models).toEqual({ claude: result === "success" ? "cat-2" : "cat-1", codex: "dog-1" });
     expect(b.patches).toEqual([{ default_models: { claude: null } }]);
-    expect(select("claude")!.value).toBe("");
+    expect(select("claude")!.dataset.value).toBe("");
     expect(select("codex")).toBeNull();
     expect(alert()).toBeUndefined();
     expect(text()).not.toContain("Saving");
+  });
+
+  it("finds the comboboxes the absence checks look for, and none of the old native selects", async () => {
+    connect("sd-a", fakeHost(hostA, { claude: "cat-1" }));
+    await open();
+    expect(container.querySelectorAll('.model-defaults [role="combobox"]').length).toBeGreaterThan(0);
+    expect(container.querySelectorAll(".model-defaults select")).toHaveLength(0);
   });
 });

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, type DirListing, type StartTool } from "../api/client";
 import { useStartSettings } from "../startSettings";
 import { activeCount, ownerOf, useActiveClient, useApp } from "../store";
-import { ModelOptions } from "./ModelDefaults";
+import { modelOptions } from "./ModelDefaults";
+import { SelectField } from "./Select";
 
 const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
 const HOME = "~";
@@ -125,20 +126,22 @@ export function NewSession({ onClose }: { onClose(): void }) {
           </label>
         </div>
 
-        <label className="field">
-          Harness
-          <select value={tool?.name ?? ""} disabled={busy || !tool} onChange={(e) => setPickedTool(e.target.value)}>
-            {!tool && <option value="">{loadingTools ? "Loading…" : "None"}</option>}
-            {tools?.map((t) => <option key={t.name} value={t.name}>{t.name}</option>)}
-          </select>
-        </label>
-        <label className="field">
-          Model
-          <select value={loadingTools ? "" : model} disabled={busy || !tool || loadingTools} onChange={(e) => setPickedModels({ ...pickedModels, [tool!.name]: e.target.value })}>
-            <option value="">{loadingTools ? "Loading…" : "CLI default"}</option>
-            {tool && !loadingTools && <ModelOptions models={tool.models} value={model || null} />}
-          </select>
-        </label>
+        <SelectField
+          className="field"
+          label="Harness"
+          value={tool?.name ?? ""}
+          disabled={busy || !tool}
+          options={[...(tool ? [] : [{ value: "", label: loadingTools ? "Loading…" : "None" }]), ...(tools ?? []).map((t) => ({ value: t.name, label: t.name }))]}
+          onChange={setPickedTool}
+        />
+        <SelectField
+          className="field"
+          label="Model"
+          value={loadingTools ? "" : model}
+          disabled={busy || !tool || loadingTools}
+          options={[{ value: "", label: loadingTools ? "Loading…" : "CLI default" }, ...(tool && !loadingTools ? modelOptions(tool.models, model || null) : [])]}
+          onChange={(v) => setPickedModels({ ...pickedModels, [tool!.name]: v })}
+        />
         {tools?.length === 0 && <p className="form-error" role="alert">No agent CLI is installed on this service.</p>}
         {toolsError && <p className="form-error" role="alert">Couldn't load the harnesses: {toolsError}</p>}
         {loadError && <p className="form-error" role="alert">Couldn't load the default models: {loadError}</p>}

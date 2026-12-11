@@ -9,6 +9,7 @@ import { FilesSection } from "./FilesSection";
 import { formatBytes, formatTitle } from "./format";
 import { Section } from "./Section";
 import { ToolBadge } from "./Sidebar";
+import { Select } from "./Select";
 
 function when(seconds: number | null | undefined): string {
   return seconds != null ? new Date(seconds * 1000).toLocaleString() : "Unknown";
@@ -86,12 +87,7 @@ export function HistorySection({ selected, project = "default" }: { selected?: s
     >
       <div className="sidebar-actions history-tools">
         <input type="search" aria-label="Filter history" placeholder="Filter history" value={search} onChange={(event) => setSearch(event.target.value)} />
-        <select aria-label="CLI" value={tool} onChange={(event) => setTool(event.target.value)}>
-          <option value="">All CLIs</option>
-          {tools.map((t) => (
-            <option key={t} value={t}>{t}</option>
-          ))}
-        </select>
+        <Select aria-label="CLI" compact value={tool} onChange={setTool} options={[{ value: "", label: "All CLIs" }, ...tools.map((t) => ({ value: t, label: t }))]} />
       </div>
       <nav className="session-list" aria-label="Past sessions">
         {history.items === null ? (

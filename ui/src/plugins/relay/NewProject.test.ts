@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { activeClient, useApp } from "../../store";
 import type { PluginContext } from "../types";
+import { choose as chooseIn, combo, optionsOf } from "../../components/selectTest";
 import { NewProject, resolveSelection, type Agent } from "./NewProject";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -20,16 +21,10 @@ let asked: number;
 let plugin: PluginContext;
 
 const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
-const select = (label: string) =>
-  [...container.querySelectorAll("label")].find((l) => l.textContent?.startsWith(label))!.querySelector("select")!;
-const options = (label: string) => [...select(label).options].map((o) => `${o.value}=${o.textContent}`);
-async function choose(label: string, value: string) {
-  await act(async () => {
-    const el = select(label);
-    el.value = value;
-    el.dispatchEvent(new Event("change", { bubbles: true }));
-  });
-}
+const select = (label: string) => combo(container, label);
+// A disabled picker can't open; its one visible row is the evidence.
+const options = async (label: string) => (select(label).disabled ? [`${select(label).dataset.value}=${select(label).textContent}`] : optionsOf(select(label)));
+const choose = (label: string, value: string) => chooseIn(select(label), value);
 
 beforeEach(() => {
   useApp.setState({ activeId: `relay-test-${Math.random()}` });
@@ -56,31 +51,31 @@ afterEach(() => {
 });
 
 it("fills the role pickers from the discovered catalogue once it arrives, and swaps models with the tool", async () => {
-  expect(options("Paxton tool")).toEqual(["=Loading…"]);
+  expect(await options("Paxton tool")).toEqual(["=Loading…"]);
   expect(select("Paxton model").disabled).toBe(true);
   await act(async () => answer(agents));
   await flush();
 
-  expect(options("Paxton tool")).toEqual(["claude=claude", "codex=codex"]);
-  expect(select("Paxton tool").value).toBe("codex");
-  expect(options("Paxton model")).toEqual(["=Configured default", "dog-mid=Dog Mid"]);
+  expect(await options("Paxton tool")).toEqual(["claude=claude", "codex=codex"]);
+  expect(select("Paxton tool").dataset.value).toBe("codex");
+  expect(await options("Paxton model")).toEqual(["=Configured default", "dog-mid=Dog Mid"]);
 
   await choose("Paxton tool", "claude");
-  expect(select("Paxton model").value).toBe("");
-  expect(options("Paxton model")).toEqual(["=Configured default", "cat-big=Cat Big", "cat-small=Cat Small"]);
+  expect(select("Paxton model").dataset.value).toBe("");
+  expect(await options("Paxton model")).toEqual(["=Configured default", "cat-big=Cat Big", "cat-small=Cat Small"]);
   await choose("Paxton model", "cat-small");
-  expect(select("Paxton model").value).toBe("cat-small");
+  expect(select("Paxton model").dataset.value).toBe("cat-small");
 
   await choose("Paxton tool", "codex");
-  expect(select("Paxton model").value).toBe("");
-  expect(options("Paxton model")).toEqual(["=Configured default", "dog-mid=Dog Mid"]);
-  expect(select("Fox tool").value).toBe("codex");
+  expect(select("Paxton model").dataset.value).toBe("");
+  expect(await options("Paxton model")).toEqual(["=Configured default", "dog-mid=Dog Mid"]);
+  expect(select("Fox tool").dataset.value).toBe("codex");
 });
 
 it("says so when no CLI is installed and cannot create", async () => {
   await act(async () => answer([{ ...agents[2] }]));
   await flush();
-  expect(options("Fox tool")).toEqual(["=No agent tool installed"]);
+  expect(await options("Fox tool")).toEqual(["=No agent tool installed"]);
   expect(container.textContent).toContain("No agent tool is installed on this service.");
   expect(container.querySelector<HTMLButtonElement>("button[type=submit]")!.disabled).toBe(true);
 });
@@ -108,14 +103,14 @@ it("asks for the agents only once the connection's first model refresh has settl
     await flush();
     expect(ready).toHaveBeenCalled();
     expect(asked).toBe(0);
-    expect(options("Paxton tool")).toEqual(["=Loading…"]);
+    expect(await options("Paxton tool")).toEqual(["=Loading…"]);
 
     await act(async () => refreshed());
     await flush();
     expect(asked).toBe(1);
     await act(async () => answer(agents));
     await flush();
-    expect(options("Paxton tool")).toEqual(["claude=claude", "codex=codex"]);
+    expect(await options("Paxton tool")).toEqual(["claude=claude", "codex=codex"]);
   } finally {
     act(() => useApp.setState({ connections: original.connections }));
   }

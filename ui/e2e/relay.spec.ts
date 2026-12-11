@@ -2,6 +2,7 @@ import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Service } from "./service";
+import { expectValue, pick, pickLabel } from "./select";
 
 const services: Service[] = [];
 test.afterEach(async () => { await Promise.all(services.splice(0).map((s) => s.dispose())); });
@@ -10,7 +11,7 @@ test.beforeEach(async ({ page }) => {
 });
 async function feature(page: Page, label: string) {
   const compact = page.getByRole("combobox", { name: "Feature" });
-  if (await compact.isVisible()) await compact.selectOption({ label });
+  if (await compact.isVisible()) await pickLabel(compact, label);
   else await page.getByRole("navigation", { name: "Features" }).getByRole("button", { name: label, exact: true }).click();
 }
 const left = (page: Page) => page.getByRole("complementary", { name: "Left panel" });
@@ -37,12 +38,12 @@ async function relayFlow(page: Page, info: TestInfo, { expectNoTrack }: { expect
   await left(page).getByRole("button", { name: "New project", exact: true }).click();
   await expect(creator(page).getByLabel("Name", { exact: true })).toHaveValue("");
   await creator(page).getByLabel("Name", { exact: true }).fill("pilot");
-  await expect(creator(page).getByLabel("Paxton tool")).toHaveValue("codex");
-  await creator(page).getByLabel("Paxton model").selectOption("gpt-6.2-sol");
-  await creator(page).getByLabel("Fox tool").selectOption("claude");
-  await expect(creator(page).getByLabel("Fox model")).toHaveValue("");
-  await creator(page).getByLabel("Fox model").selectOption("claude-sonnet-5-5");
-  await expect(creator(page).getByLabel("Paxton model")).toHaveValue("gpt-6.2-sol");
+  await expectValue(creator(page).getByLabel("Paxton tool"), "codex", "codex");
+  await pick(creator(page).getByLabel("Paxton model"), "gpt-6.2-sol");
+  await pick(creator(page).getByLabel("Fox tool"), "claude");
+  await expectValue(creator(page).getByLabel("Fox model"), "", "Configured default");
+  await pick(creator(page).getByLabel("Fox model"), "claude-sonnet-5-5");
+  await expectValue(creator(page).getByLabel("Paxton model"), "gpt-6.2-sol");
   await page.screenshot({ path: info.outputPath("relay-creation.png") });
   const request = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/plugin/relay/projects"));
   await creator(page).getByRole("button", { name: "Create", exact: true }).click();
@@ -168,12 +169,19 @@ test("Relay narrow-screen creation submits from selects and keeps independent ro
   await expect(page.locator(".sidebar")).toHaveCount(0);
   await expect(creator(page).getByLabel("Name", { exact: true })).toBeFocused();
   await creator(page).getByLabel("Name", { exact: true }).fill("phone");
-  await creator(page).getByLabel("Paxton tool").selectOption("claude");
-  await expect(creator(page).getByLabel("Fox tool")).toHaveValue("codex");
-  await expect(creator(page).getByLabel("Paxton model")).toHaveValue("");
-  await expect(creator(page).getByLabel("Fox model")).toHaveValue("");
+  await pick(creator(page).getByLabel("Paxton tool"), "claude");
+  await expectValue(creator(page).getByLabel("Fox tool"), "codex", "codex");
+  await expectValue(creator(page).getByLabel("Paxton model"), "", "Configured default");
+  await expectValue(creator(page).getByLabel("Fox model"), "", "Configured default");
   await page.screenshot({ path: info.outputPath("relay-phone-creation.png") });
-  await creator(page).getByLabel("Fox model").press("Enter");
+  // Enter on a picker opens it (the old shortcut that submitted from it is gone); Escape closes it. Enter in Name submits.
+  const foxModel = creator(page).getByRole("combobox", { name: "Fox model" });
+  await foxModel.focus();
+  await foxModel.press("Enter");
+  await expect(foxModel).toHaveAttribute("aria-expanded", "true");
+  await foxModel.press("Escape");
+  await expect(foxModel).toHaveAttribute("aria-expanded", "false");
+  await creator(page).getByLabel("Name", { exact: true }).press("Enter");
   await expect(page.getByRole("tab", { name: "Paxton: phone", exact: true })).toBeVisible({ timeout: 30_000 });
   await page.getByRole("button", { name: "Toggle right area", exact: true }).click();
   await expect(page.getByRole("tab", { name: "Progress: phone", exact: true })).toBeVisible();
@@ -221,7 +229,7 @@ test("Relay Progress Viewer displays new records and read-only old history", asy
   await left(page).getByRole("button", { name: "history", exact: true }).click();
   await expect(page.getByText("New record direction", { exact: true })).toBeVisible();
   await page.screenshot({ path: info.outputPath("new-plan.png") });
-  await page.getByRole("combobox", { name: "Direction" }).selectOption("1");
+  await pick(page.getByRole("combobox", { name: "Direction" }), "1");
   await expect(page.getByText("Historical direction", { exact: true })).toBeVisible();
   await expect(page.getByText("Historical plan", { exact: true })).toBeVisible();
   await page.screenshot({ path: info.outputPath("old-plan.png") });

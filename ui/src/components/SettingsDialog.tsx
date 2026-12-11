@@ -4,6 +4,7 @@ import { FONT_SIZES, type Settings } from "../settings";
 import { activeConnection, useActiveClient, useApp } from "../store";
 import { connectionName } from "../connections";
 import { Dialog } from "./Dialog";
+import { SelectField } from "./Select";
 
 export function SettingsDialog() {
   const settings = useApp((s) => s.settings);
@@ -24,14 +25,17 @@ export function SettingsDialog() {
 
   return (
     <Dialog title="Settings">
-      <label className="settings-field">
-        Theme
-        <select value={settings.theme} onChange={(event) => update({ theme: event.target.value as Settings["theme"] })}>
-          <option value="system">Same as this device</option>
-          <option value="light">Light</option>
-          <option value="dark">Dark</option>
-        </select>
-      </label>
+      <SelectField
+        className="settings-field"
+        label="Appearance"
+        value={settings.theme}
+        options={[
+          { value: "system", label: "Same as this device" },
+          { value: "light", label: "Light" },
+          { value: "dark", label: "Dark" },
+        ]}
+        onChange={(v) => update({ theme: v as Settings["theme"] })}
+      />
       <label className="settings-field">
         Terminal font size
         <input
@@ -45,13 +49,16 @@ export function SettingsDialog() {
           }}
         />
       </label>
-      <label className="settings-field">
-        Terminal drawing
-        <select value={settings.renderer} onChange={(event) => update({ renderer: event.target.value as Settings["renderer"] })}>
-          <option value="auto">Fast, using the graphics card</option>
-          <option value="dom">Compatible</option>
-        </select>
-      </label>
+      <SelectField
+        className="settings-field"
+        label="Terminal drawing"
+        value={settings.renderer}
+        options={[
+          { value: "auto", label: "Fast, using the graphics card" },
+          { value: "dom", label: "Compatible" },
+        ]}
+        onChange={(v) => update({ renderer: v as Settings["renderer"] })}
+      />
       <dl className="settings-version">
         <div><dt>This app</dt><dd>{__UI_VERSION__}</dd></div>
         {service && (

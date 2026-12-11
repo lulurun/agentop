@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ServiceClient, StartModel, StartTool } from "../api/client";
 import { useStartSettings } from "../startSettings";
+import { SelectField, type SelectOption } from "./Select";
 
 interface Catalogue {
   client: ServiceClient;
@@ -54,13 +55,14 @@ export function ModelDefaults({ client, host }: { client: ServiceClient; host: s
       const unavailable = !!value && !t.models.some((m) => m.id === value);
       return (
         <div key={t.name}>
-          <label className="settings-field">
-            {t.name}
-            <select aria-label={`${t.name} default model`} value={value ?? ""} onChange={(e) => save({ default_models: { [t.name]: e.target.value || null } })}>
-              <option value="">CLI default</option>
-              <ModelOptions models={t.models} value={value} ids />
-            </select>
-          </label>
+          <SelectField
+            className="settings-field"
+            label={t.name}
+            aria-label={`${t.name} default model`}
+            value={value ?? ""}
+            options={[{ value: "", label: "CLI default" }, ...modelOptions(t.models, value, true)]}
+            onChange={(v) => save({ default_models: { [t.name]: v || null } })}
+          />
           {unavailable && <p className="settings-note">{value} is no longer offered: New session preselects the CLI default.</p>}
           {t.discovery?.status === "error" && <p className="settings-note">Couldn't list {t.name}'s models{t.discovery.error ? `: ${t.discovery.error}` : ""}.{t.models.length ? " Showing the last list." : ""}</p>}
           {t.discovery?.status !== "error" && !t.models.length && <p className="settings-note">{t.name} lists no models.</p>}
@@ -80,13 +82,9 @@ export function ModelDefaults({ client, host }: { client: ServiceClient; host: s
   );
 }
 
-export function ModelOptions({ models, value, ids = false }: { models: StartModel[]; value: string | null; ids?: boolean }) {
-  return (
-    <>
-      {value && !models.some((m) => m.id === value) && <option value={value}>{value} (unavailable)</option>}
-      {models.map((m) => (
-        <option key={m.id} value={m.id}>{ids && m.label !== m.id ? `${m.label} (${m.id})` : m.label}</option>
-      ))}
-    </>
-  );
+export function modelOptions(models: StartModel[], value: string | null, ids = false): SelectOption[] {
+  return [
+    ...(value && !models.some((m) => m.id === value) ? [{ value, label: `${value} (unavailable)` }] : []),
+    ...models.map((m) => ({ value: m.id, label: ids && m.label !== m.id ? `${m.label} (${m.id})` : m.label })),
+  ];
 }

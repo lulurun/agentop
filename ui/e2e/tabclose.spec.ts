@@ -46,7 +46,7 @@ const hittable = (page: Page, name: string) =>
 test.describe("on a touch screen", () => {
   test.use({ hasTouch: true, isMobile: true });
 
-  test("a tap on an inactive tab, even where its hidden × is, closes nothing and a tap on its label selects it", async ({ page }) => {
+  test("a tap on an inactive tab, even where its hidden × is, selects it and closes nothing", async ({ page }) => {
     test.setTimeout(120_000);
     await sessions(page, ["alpha", "beta"]);
     expect(await page.evaluate(() => ({ hover: matchMedia("(hover: none)").matches, coarse: matchMedia("(pointer: coarse)").matches }))).toEqual({ hover: true, coarse: true });
@@ -57,10 +57,14 @@ test.describe("on a touch screen", () => {
     expect(await hittable(page, "beta")).toBe(true);
     const box = (await cross(page, "alpha").boundingBox())!;
     await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
-    // It lands on the tab's own box, not on the hidden ×: nothing closes (before the fix, alpha closed).
-    await page.waitForTimeout(500);
+    // It lands on the tab's own box, not on the hidden ×: the tab is selected and nothing closes (before the fix, alpha closed).
+    await expect(tab(page, "alpha")).toHaveAttribute("aria-selected", "true");
+    await page.waitForTimeout(300);
     expect(await names(page)).toEqual(expect.arrayContaining(["alpha", "beta"]));
     await expect(cross(page, "alpha")).toHaveCount(1);
+    // And a tap on the label of the other tab selects that one.
+    await tab(page, "beta").tap();
+    await expect(tab(page, "beta")).toHaveAttribute("aria-selected", "true");
     await tab(page, "alpha").tap();
     await expect(tab(page, "alpha")).toHaveAttribute("aria-selected", "true");
     // The active tab's × is visible and closes.
