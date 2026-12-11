@@ -48,8 +48,22 @@ async function headerOrder(page: Page) {
   expect((await parts[0][1].boundingBox())!.x).toBeLessThanOrEqual(12);
 }
 
-/** Sessions with two areas: the start buffer on the left, Status on the right. */
+/** One area: no tab opens by default (the pinned start buffer went in bc55477), so the New session button opens one. */
+async function twoAreasOpenNew(page: Page) {
+  const create = page.getByRole("button", { name: "New session", exact: true });
+  // On a narrow screen the left panel is an overlay, closed until its toggle opens it.
+  const overlay = (await create.count()) === 0;
+  if (overlay) await page.getByRole("button", { name: "Toggle left panel", exact: true }).click();
+  await create.click();
+  if (overlay && (await page.locator(".sidebar").count()) > 0) await page.getByRole("button", { name: "Toggle left panel", exact: true }).click();
+  await expect(page.locator(".sidebar")).toHaveCount(overlay ? 0 : 1);
+  await expect(page.getByRole("tab", { name: "New session", exact: true })).toBeVisible();
+}
+
+/** Sessions with two areas: the New session tab on the left (opened from its button, as nothing opens by default), Status on the right. */
 async function twoAreas(page: Page) {
+  const newTab = page.getByRole("tab", { name: "New session", exact: true });
+  if ((await newTab.count()) === 0) await twoAreasOpenNew(page);
   await page.locator(".switcher-current").click();
   await page.getByRole("menuitem", { name: /status$/ }).click();
   await page.getByRole("tab", { name: "Status" }).click({ button: "right" });
@@ -66,6 +80,7 @@ test("the header holds the left panel toggle, connection and features on the lef
   const button = (name: string) => page.getByRole("button", { name, exact: true });
 
   // One area: nothing to hide beside it, so both area toggles are disabled, and so are their keys; the left one shows as on.
+  await twoAreasOpenNew(page);
   await page.keyboard.press("Control+Shift+Digit8");
   await page.keyboard.press("Control+Shift+Digit9");
   await expect(page.locator(".workbench[data-areas='1']")).toBeVisible();
@@ -105,7 +120,7 @@ test("the header holds the left panel toggle, connection and features on the lef
   await expect(button("Toggle left area")).toHaveAttribute("aria-pressed", "false");
   // The right area is the only one shown now, so it can't be hidden.
   await expect(button("Toggle right area")).toBeDisabled();
-  await expect.poll(() => layoutFile(s)?.["mid-panel"]?.left).toMatchObject({ open: false, tabs: [{ content: { kind: "start" } }] });
+  await expect.poll(() => layoutFile(s)?.["mid-panel"]?.left).toMatchObject({ open: false, tabs: [{ content: { kind: "new-session" } }] });
   expect(layoutFile(s).focused).toBe("right");
   await shot(page, info, "desktop-left-area-hidden");
 
@@ -114,7 +129,7 @@ test("the header holds the left panel toggle, connection and features on the lef
   await expect(right.getByRole("tab", { name: "Status" })).toBeVisible();
   await expect(left).toHaveCount(0);
   await button("Toggle left area").click();
-  await expect(left.getByRole("tab", { name: "New", exact: true })).toBeVisible();
+  await expect(left.getByRole("tab", { name: "New session", exact: true })).toBeVisible();
   await expect.poll(() => layoutFile(s)?.["mid-panel"]?.left?.open).toBe(true);
 
   // Ctrl+Shift+8 and 9 do what the area toggles' clicks do: hide the left area, not the only one left, then show it again.
