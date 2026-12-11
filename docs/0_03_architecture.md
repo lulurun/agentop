@@ -35,6 +35,8 @@ agentop has two parts: the core, which detects and manages agent sessions and se
 
 Run both deterministic Python suites with `python -m pytest`. Unit tests in `tests/agentop/` and integration tests in `integration/agentop/` follow the Python source layout. Shell-script integration tests live in `integration/scripts/`. Both suites use `testsupport/` for shared helpers and fixtures.
 
+The default is eight workers. Use `-n 0` for small selections to avoid worker startup overhead. On a large host, time a full run with `-n 16` before opting in. The benefit depends on the host and its load.
+
 ```
 src/agentop/
   cli.py                 CLI entry point (the `agentop` command)
