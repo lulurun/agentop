@@ -1527,3 +1527,79 @@ button.icon.section-action:hover { background: var(--raised); color: var(--text)
 button.progress-result-name { color: var(--action); cursor: pointer; }
 button.progress-result-name:hover { text-decoration: underline; }
 .progress-result[data-problem="missing"] .progress-result-name, .progress-result[data-problem="outside"] .progress-result-name { color: var(--quiet); }
+
+/* Select: the connection switcher's caret, radius, type and popup surface, closed and open. */
+.select-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
+  text-align: left;
+  color: var(--text);
+}
+.select-trigger[data-variant="bordered"] { padding: 6px 8px; background: var(--surface); border-color: var(--line); }
+.select-trigger[data-variant="ghost"] { padding: 4px 8px; background: none; border-color: transparent; }
+.select-trigger[data-variant]:hover:not(:disabled), .select-trigger[aria-expanded="true"] { background: var(--line); }
+.select-trigger[data-variant="bordered"]:hover:not(:disabled) { border-color: var(--quiet); }
+.select-trigger:focus-visible { outline: 2px solid var(--action); outline-offset: 1px; }
+.select-value { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.select-caret {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: -3px 3px 0;
+  border-right: 1.5px solid var(--quiet);
+  border-bottom: 1.5px solid var(--quiet);
+  transform: rotate(45deg);
+}
+.select-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  background: transparent;
+  color: inherit;
+}
+.select-list {
+  position: absolute;
+  padding: 5px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 10px 28px rgba(5, 8, 14, 0.45);
+  color: var(--text);
+  font: 14px/1.45 var(--ui);
+}
+.select-option {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.select-option-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.select-option[data-active] { background: var(--line); }
+.select-option[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+.select-check { flex: none; width: 5px; height: 9px; margin: -2px 3px 0; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); visibility: hidden; }
+.select-option[aria-selected="true"] .select-check { visibility: visible; }
+.select-group-label { padding: 6px 8px 2px; color: var(--quiet); font-size: 12px; }
+.select-system-font, .select-system-font .select-list { font-family: system-ui, sans-serif; }
+@media (pointer: coarse) {
+  .select-trigger[data-variant="bordered"]:not([data-compact]) { min-height: 44px; }
+  .select-option { min-height: 44px; }
+}
+@media (forced-colors: active) {
+  .select-trigger { border: 1px solid ButtonText; }
+  .select-list { background: Canvas; border: 1px solid CanvasText; }
+  .select-option[data-active] { background: Highlight; color: HighlightText; forced-color-adjust: none; }
+  .select-option[data-active] .select-check { border-color: HighlightText; }
+}
