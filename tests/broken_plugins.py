@@ -1,6 +1,6 @@
 """Plugins that are broken on purpose, each in its own way.
 
-tests/test_plugins.py checks that each one fails with its reason and leaves the
+integration/agentop/service/v3/common/test_plugins.py checks that each one fails with its reason and leaves the
 core working. To run the other suites with all of them installed:
 
     python -m tests.broken_plugins /tmp/broken-plugins
@@ -42,7 +42,7 @@ def write_plugin(root: Path, plugin_id: str, code: str | None, toml: str | None 
 
 
 # Each fails while loading: (code, plugin.toml, part of the reason it fails with).
-# register-hangs sleeps past the time limit that tests/test_plugins.py sets, 0.5s.
+# register-hangs sleeps past the time limit that integration/agentop/service/v3/common/test_plugins.py sets, 0.5s.
 BROKEN = {
     "bad-toml": (None, "id = [unclosed\n", "plugin.toml can't be read"),
     "no-name": ("def register(api): pass\n", 'id = "no-name"\nversion = "1"\nplugin_api = 1\n', "'name' must be a str"),

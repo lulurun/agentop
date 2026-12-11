@@ -33,6 +33,8 @@ agentop has two parts: the core, which detects and manages agent sessions and se
 
 ### Repository layout
 
+Run both deterministic Python suites with `python -m pytest`. Unit tests in `tests/agentop/` and integration tests in `integration/agentop/` follow the Python source layout. Shell-script integration tests live in `integration/scripts/`. Both suites use `testsupport/` for shared helpers and fixtures.
+
 ```
 src/agentop/
   cli.py                 CLI entry point (the `agentop` command)
@@ -142,7 +144,7 @@ At launch, Claude receives `--settings` hooks and Codex receives session-level h
 
 ## 3 The core's interface
 
-`agentop.core` is how the rest of agentop starts, stops, clears, sends to and reads sessions, and hears what they do ([0_02_core.md](0_02_core.md)): `core.start(StartSpec)` returns an `Agent`, a handle with `status`, `send_message`, `screen`, `last_reply`, `wait(IDLE, after=)`, `clear` and `stop`; `core.list()` the running ones, `core.history_list()` the ended ones as `PastSession`s. A status is `IDLE` or `NON_IDLE`, with a `detail` (working, input, done, unknown) for people. `tests/test_boundaries.py` keeps the core from importing anything above it, and the rest from reaching into its modules, besides a list that only shrinks.
+`agentop.core` is how the rest of agentop starts, stops, clears, sends to and reads sessions, and hears what they do ([0_02_core.md](0_02_core.md)): `core.start(StartSpec)` returns an `Agent`, a handle with `status`, `send_message`, `screen`, `last_reply`, `wait(IDLE, after=)`, `clear` and `stop`; `core.list()` the running ones, `core.history_list()` the ended ones as `PastSession`s. A status is `IDLE` or `NON_IDLE`, with a `detail` (working, input, done, unknown) for people. `tests/agentop/test_boundaries.py` keeps the core from importing anything above it, and the rest from reaching into its modules, besides a list that only shrinks.
 
 The Dialogue plugin's `Actor` (`plugins/dialogue/actor.py`) types a turn with the tool's `deliver`, waits for `core.status` to say the turn ended, and reads the scrollback.
 

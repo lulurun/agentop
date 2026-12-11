@@ -39,7 +39,7 @@ include = ["agentop*"]
 "*" = ["plugin.toml", "skills/*_SKILL.md"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "integration"]
 # Each test has its own tmux server, home and ports. `-n 0` runs one at a time.
 addopts = "-n 8"
 pythonpath = ["src"]

@@ -1,0 +1,145 @@
+import json
+import os
+import stat
+import time
+from importlib import import_module
+from types import SimpleNamespace
+
+import pytest
+
+from agentop import harnesses
+from agentop.harnesses import catalogue
+from agentop.harnesses.antigravity import AntigravityHarness
+from agentop.harnesses.claude import ClaudeHarness
+from agentop.harnesses.codex import CodexHarness
+
+CLAUDE_MODELS = [
+    {"value": "default", "resolvedModel": "claude-opus-9", "displayName": "Default (recommended)", "description": "Opus 9"},
+    {"value": "opus", "resolvedModel": "claude-opus-9", "displayName": "Opus 9", "description": "For complex work"},
+    {"value": "haiku", "resolvedModel": "claude-haiku-9", "displayName": "Haiku 9", "description": "Fastest for quick answers"},
+    {"value": "claude-sonnet-8", "resolvedModel": "claude-sonnet-8", "displayName": "Sonnet 8", "description": "Efficient for routine tasks"},
+]
+
+
+CODEX_MODELS = [
+    {"slug": "gpt-9-sol", "display_name": "GPT-9-Sol", "description": "Go-to model for coding.", "visibility": "list", "priority": 2},
+    {"slug": "gpt-9-astra", "display_name": "GPT-9-Astra", "description": "Our most capable model for complex coding.", "visibility": "list", "priority": 1},
+    {"slug": "gpt-9-luna", "display_name": "GPT-9-Luna", "description": "Fast and affordable model for easier tasks.", "visibility": "list", "priority": 3},
+    {"slug": "gpt-secret", "display_name": "Hidden", "description": "", "visibility": "hide", "priority": 0},
+]
+
+
+def script(path, body):
+    path.write_text("#!/bin/sh\n" + body)
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+
+
+@pytest.fixture
+def tools(tmp_path, monkeypatch):
+    """claude, codex and agy as scripts that answer only their listing commands, and fail on anything that would be a prompt."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
+    monkeypatch.setenv("SHELL", "/bin/sh")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("AGENTOP_HOME", str(tmp_path / "agentop"))
+    response = {"type": "control_response", "response": {"subtype": "success", "request_id": "agentop-models", "response": {
+        "models": CLAUDE_MODELS, "account": {"email": "owner@example.com", "token": "sk-ant-abcdefghijklmnopqrstu"}}}}
+    stdin_log = tmp_path / "claude-stdin"
+    script(bin_dir / "claude", f"""[ "$1" = --version ] && {{ echo "9.9.9 (Claude Code)"; exit 0; }}
+cat > {stdin_log}
+grep -q '"user"' {stdin_log} && exit 3
+grep -q '"initialize"' {stdin_log} || exit 4
+echo 'a hook said hello'
+echo '{json.dumps(response)}'
+""")
+    script(bin_dir / "codex", f"""[ "$1" = --version ] && {{ echo "codex-cli 9.0"; exit 0; }}
+[ "$1 $2" = "debug models" ] || exit 5
+echo '{json.dumps({"models": CODEX_MODELS})}'
+""")
+    script(bin_dir / "agy", """[ "$1" = --version ] && { echo 2.0.0; exit 0; }
+[ "$1" = models ] || exit 6
+echo "Fetching available models..." >&2
+printf 'gemini-9-low\\tGemini 9 (Low)\\ngemini-9-high\\tGemini 9 (High)\\ngemini-9-xhigh\\tGemini 9 (XHigh)\\n'
+""")
+    (tmp_path / ".codex").mkdir()
+    (tmp_path / ".codex/config.toml").write_text('model = "gpt-9-sol"\n[projects."/x"]\ntrust_level = "trusted"\n')
+    agents = [ClaudeHarness(), CodexHarness(), AntigravityHarness()]
+    monkeypatch.setattr(harnesses, "AGENTS", agents)
+    return SimpleNamespace(bin=bin_dir, agents={a.name: a for a in agents}, stdin=stdin_log)
+
+
+def test_each_installed_tool_is_asked_and_the_catalogue_saved(tools, private_harness_catalogue):
+    data = catalogue.refresh()
+    claude, codex, agy = (data["tools"][n] for n in ("claude", "codex", "antigravity"))
+    assert [claude["status"], codex["status"], agy["status"]] == ["ok"] * 3
+    assert claude["source"] == "claude initialize control request" and claude["version"] == "9.9.9 (Claude Code)"
+    assert claude["default_model"] == "claude-opus-9"
+    assert [(m["id"], m["tier"], m["aliases"]) for m in claude["models"]] == [
+        ("claude-opus-9", "complex", ["opus"]), ("claude-haiku-9", "light", ["haiku"]), ("claude-sonnet-8", "standard", [])]
+    assert [m["id"] for m in codex["models"]] == ["gpt-9-astra", "gpt-9-sol", "gpt-9-luna"]
+    assert [m["tier"] for m in codex["models"]] == ["complex", "standard", "light"]
+    assert codex["default_model"] == "gpt-9-sol" and codex["source"] == "codex debug models"
+    assert [(m["id"], m["tier"]) for m in agy["models"]] == [("gemini-9-low", "light"), ("gemini-9-high", "standard"), ("gemini-9-xhigh", "complex")]
+    # Only the initialize request went in, and nothing of the account came out.
+    assert "initialize" in tools.stdin.read_text()
+    saved = private_harness_catalogue.read_text()
+    assert "owner@example.com" not in saved and "sk-ant" not in saved
+    assert stat.S_IMODE(os.stat(private_harness_catalogue).st_mode) == 0o600
+    # Every tool now offers what it listed, not the builtin models.
+    assert tools.agents["claude"].model_id("opus") == tools.agents["claude"].model_id("Opus 9") == "claude-opus-9"
+    assert tools.agents["codex"].model_id("gpt 9 luna") == "gpt-9-luna"
+    with pytest.raises(ValueError):
+        tools.agents["codex"].model_id("gpt-secret")
+    with pytest.raises(ValueError):
+        tools.agents["claude"].model_id("claude-opus-5-5")
+
+
+def test_a_failed_refresh_keeps_the_last_models_and_says_why(tools, private_harness_catalogue):
+    first = catalogue.refresh()
+    script(tools.bin / "codex", '[ "$1" = --version ] && exit 1\necho "auth failed: Bearer abc.def owner@example.com" >&2\nexit 2\n')
+    data = catalogue.refresh()
+    codex = data["tools"]["codex"]
+    assert codex["status"] == "error" and codex["stale"] is True
+    assert [m["id"] for m in codex["models"]] == [m["id"] for m in first["tools"]["codex"]["models"]]
+    assert codex["ok_at"] == first["tools"]["codex"]["ok_at"] < codex["queried_at"]
+    assert "exited with 2" in codex["error"] and "owner@example.com" not in codex["error"] and "abc.def" not in codex["error"]
+    assert tools.agents["codex"].model_id("GPT-9-Sol") == "gpt-9-sol"
+    assert catalogue.describe(tools.agents["codex"])["stale"] is True
+    # Output it can't read is an error too, never an empty catalogue.
+    script(tools.bin / "agy", '[ "$1" = models ] && echo "Please sign in"\nexit 0\n')
+    agy = catalogue.refresh()["tools"]["antigravity"]
+    assert agy["status"] == "error" and "listed no models" in agy["error"] and len(agy["models"]) == 3
+
+
+def test_a_tool_no_longer_installed_is_marked_missing(tools):
+    catalogue.refresh()
+    (tools.bin / "agy").unlink()
+    agy = catalogue.refresh()["tools"]["antigravity"]
+    assert agy["status"] == "missing" and agy["installed"] is False and agy["models"] == []
+    assert catalogue.describe(tools.agents["antigravity"])["source"] is None
+    assert tools.agents["antigravity"].listed_models() == ()
+    assert tools.agents["antigravity"].models == AntigravityHarness.builtin_models
+
+
+def test_a_tool_that_hangs_is_given_up_on(tools):
+    script(tools.bin / "agy", "sleep 30\n")
+    started = time.monotonic()
+    data = catalogue.refresh(timeout=1)
+    assert time.monotonic() - started < 10
+    assert data["tools"]["antigravity"]["status"] == "error" and "took over 1s" in data["tools"]["antigravity"]["error"]
+    assert data["tools"]["claude"]["status"] == "ok"
+
+
+def test_relay_offers_and_accepts_the_discovered_models(tools):
+    catalogue.refresh()
+    relay = import_module("agentop.plugins.relay.relay")
+    rows = {row["tool"]: row for row in relay.catalog(False)}
+    assert [m["id"] for m in rows["codex"]["models"]] == ["gpt-9-astra", "gpt-9-sol", "gpt-9-luna"]
+    assert rows["codex"]["discovery"]["source"] == "codex debug models"
+    assert relay.pair("codex", "GPT-9-Luna") == {"tool": "codex", "model": "gpt-9-luna"}
+    with pytest.raises(ValueError):
+        relay.pair("codex", "gpt-6.2-sol")
+    relay_cli = import_module("agentop.plugins.relay.cli")
+    chosen = relay_cli.engine.choose(tier="light")
+    assert chosen["model"] in {"claude-haiku-9", "gpt-9-luna", "gemini-9-low"}
