@@ -437,3 +437,13 @@ it("opens when its label is clicked, exactly once", () => {
   expect(trigger().getAttribute("aria-expanded")).toBe("true");
   expect(document.activeElement).toBe(trigger());
 });
+
+it("a compact trigger holds every label, hidden, so it is as wide as the longest option; a full-width one holds none", () => {
+  render({ compact: true });
+  const sizer = trigger().querySelector(".select-sizer")!;
+  expect(sizer.getAttribute("aria-hidden")).toBe("true");
+  expect([...sizer.children].map((c) => c.textContent)).toEqual(["All", "Apple", "Apricot", "Banana", "Blueberry", "Cherry"]);
+  expect(trigger().getAttribute("aria-label")).toBe("Fruit");
+  render({ compact: false });
+  expect(trigger().querySelector(".select-sizer")).toBeNull();
+});

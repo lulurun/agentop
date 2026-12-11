@@ -131,15 +131,12 @@ export class Recorder {
   }
 }
 
-/** A Select's contract: what its list offers, read by opening it and closing it again. */
+/** A Select's contract: its label and state, and (when its list is open) what the list offers. */
 export async function describeSelect(select: Locator) {
-  const page = select.page();
   const label = await select.evaluate((el: HTMLElement) => el.getAttribute("aria-label") ?? document.getElementById(el.getAttribute("aria-labelledby") ?? "")?.textContent ?? null);
   const state = await select.evaluate((el: HTMLButtonElement) => ({ value: el.dataset.value ?? "", disabled: el.disabled, required: el.getAttribute("aria-required") === "true" }));
-  let options: { value: string; text: string; disabled: boolean; selected: boolean; group: string | null }[] = [];
-  if (!state.disabled) {
-    await select.click();
-    options = await page.getByRole("listbox").evaluate((list) =>
+  const options = await select.page().getByRole("listbox").evaluateAll((lists) =>
+    lists.flatMap((list) =>
       [...list.querySelectorAll<HTMLElement>('[role="option"]')].map((o) => ({
         value: o.dataset.value ?? "",
         text: o.textContent ?? "",
@@ -147,8 +144,7 @@ export async function describeSelect(select: Locator) {
         selected: o.getAttribute("aria-selected") === "true",
         group: o.closest('[role="group"]')?.querySelector(":scope > .select-group-label")?.textContent ?? null,
       })),
-    );
-    await select.press("Escape");
-  }
+    ),
+  );
   return { label, ...state, options };
 }

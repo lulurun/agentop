@@ -125,10 +125,12 @@ async function choose(page: Page, select: Locator, name: string) {
 async function selection(page: Page, rec: Recorder, name: string, select: Locator) {
   const trigger = select.and(page.getByRole("combobox"));
   await trigger.scrollIntoViewIfNeeded();
-  const options = await describeSelect(trigger);
   await trigger.evaluate((el: HTMLElement) => el.blur());
-  await rec.snap(page, `sel-${name}-closed`, { clip: trigger, options });
-  await trigger.click();
+  await rec.snap(page, `sel-${name}-closed`, { clip: trigger });
+  // The list is read once open, so the closed image is taken before anything touches the page.
+  if (await trigger.isEnabled()) await trigger.click();
+  const options = await describeSelect(trigger);
+  rec.entries.find((e) => e.name === `sel-${name}-closed`)!.options = options;
   await rec.snap(page, `sel-${name}-open`, { keepMouse: true, note: "the Select's own list" });
   await page.keyboard.press("Escape");
   await page.keyboard.press("Shift");

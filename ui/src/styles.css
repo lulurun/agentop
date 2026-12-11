@@ -990,7 +990,7 @@ body[data-resizing] iframe { pointer-events: none; }
 }
 .features button:hover:not([aria-current]) { color: var(--text); background: var(--line); }
 .features button[aria-current] { color: var(--text); background: var(--line); font-weight: 600; cursor: default; }
-.select-trigger[data-variant].features-compact { display: none; flex: none; width: auto; }
+.select-trigger[data-variant].features-compact { display: none; flex: none; width: auto; padding: 4px 5px 4px 6px; }
 @media (max-width: 599px) {
   .features { display: none; }
   .select-trigger[data-variant].features-compact { display: flex; }
@@ -1118,7 +1118,7 @@ body[data-resizing] iframe { pointer-events: none; }
 .memory-scope-count { margin-left: 6px; color: var(--quiet); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
 .memory-recent-title { margin: 0; padding: 6px 2px 9px; font-size: 13px; font-weight: 600; }
 .memory-filters { display: flex; gap: 6px; padding-bottom: 6px; }
-.memory-filters .select-trigger[data-variant] { width: auto; padding: 2px 6px; font-size: 12.5px; }
+.memory-filters .select-trigger[data-variant] { width: auto; padding: 2px 5px 2px 6px; font-size: 12.5px; line-height: 18px; }
 .memory-results { padding-top: 4px; }
 .memory-results[aria-busy="true"] { opacity: 0.6; }
 .memory-results-list { list-style: none; margin: 0; padding: 0; }
@@ -1214,7 +1214,7 @@ button.icon.section-action:hover { background: var(--raised); color: var(--text)
 .session-count[data-full] { color: var(--failed); font-weight: 600; }
 .history-tools { display: flex; gap: 6px; padding-top: 4px; }
 .history-tools input { flex: 1; min-width: 0; }
-.history-tools .select-trigger[data-variant] { flex: none; width: auto; max-width: 40%; padding: 4px 6px; }
+.history-tools .select-trigger[data-variant] { flex: none; width: auto; max-width: 40%; padding: 4px 5px 4px 6px; }
 /* A past session's row has no status mark, so its name starts where a mark would be. */
 .history-row { grid-template-columns: minmax(0, 1fr); --row-edge: var(--action); }
 .history-row .session-meta { grid-column: 1; }
@@ -1427,7 +1427,8 @@ button.icon.section-action:hover { background: var(--raised); color: var(--text)
 .progress-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
 .progress-toolbar button { margin-left: auto; }
 .progress-pick { display: flex; align-items: center; gap: 6px; color: var(--quiet); }
-.progress-pick .select-trigger[data-variant] { width: auto; }
+.progress-pick .select-trigger[data-variant] { width: auto; gap: 4px; padding: 0 2px 0 3px; font-size: 13.333px; line-height: 17px; }
+.progress-pick .select-caret { margin-right: 1px; }
 .progress-error { margin: 4px 0 8px; }
 .progress-error .form-error { margin-bottom: 6px; }
 .progress-issues { margin: 0 0 8px; padding-left: 18px; color: var(--starting); font-size: 12.5px; }
@@ -1472,12 +1473,16 @@ button.progress-result-name:hover { text-decoration: underline; }
   text-align: left;
   color: var(--text);
 }
-.select-trigger[data-variant="bordered"] { padding: 6px 8px; background: var(--surface); border-color: var(--line); }
-.select-trigger[data-variant="ghost"] { padding: 4px 8px; background: none; border-color: transparent; }
+.select-trigger[data-variant="bordered"] { line-height: 20px; padding: 6px 8px; background: var(--surface); border-color: var(--line); }
+.select-trigger[data-variant="ghost"] { line-height: 20px; padding: 4px 8px; background: none; border-color: transparent; }
 .select-trigger[data-variant]:hover:not(:disabled), .select-trigger[data-variant][aria-expanded="true"] { background: var(--line); }
 .select-trigger[data-variant="bordered"]:hover:not(:disabled) { border-color: var(--quiet); }
 .select-trigger:focus-visible { outline: 2px solid var(--focus, var(--action)); outline-offset: 1px; }
 .select-value { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* The <label> it replaces showed the default cursor. */
+.select-field { cursor: default; }
+.select-sizer { display: grid; height: 0; overflow: hidden; visibility: hidden; }
+.select-sizer > span { grid-area: 1 / 1; white-space: nowrap; }
 .select-caret {
   flex: none;
   width: 7px;

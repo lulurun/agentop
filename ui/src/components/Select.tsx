@@ -313,7 +313,17 @@ export function Select(props: SelectProps) {
         // Space clicks on keyup in some engines: keydown already opened it.
         onKeyUp={(event) => event.key === " " && event.preventDefault()}
       >
-        <span className="select-value">{current?.label ?? ""}</span>
+        <span className="select-value">
+          {current?.label ?? ""}
+          {compact && (
+            // An auto-width trigger is as wide as its longest option, like the native select it replaces.
+            <span className="select-sizer" aria-hidden="true">
+              {items.map((item) => (
+                <span key={item.value}>{item.label}</span>
+              ))}
+            </span>
+          )}
+        </span>
         <span className="select-caret" aria-hidden="true" />
       </button>
       {open && (
@@ -348,7 +358,7 @@ export function SelectField({ label, className, ...select }: Omit<SelectProps, "
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   return (
-    <div className={className}>
+    <div className={`select-field ${className}`}>
       <SelectLabel id={id} target={trigger}>
         {label}
       </SelectLabel>
