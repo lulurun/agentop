@@ -1,0 +1,139 @@
+import { defaultTheme } from "./default";
+import type { Overrides, Scheme, Tokens } from "./grammar";
+
+type Paint = string | readonly [fg: Paint, bg: Paint, coverage: number];
+type RGB = readonly [number, number, number];
+type Pair = { fg: Paint; bg: Paint; threshold: number; hook?: boolean; ansi?: number };
+
+export const standardAnsi = [
+  "#2e3436", "#cc0000", "#4e9a06", "#c4a000", "#3465a4", "#75507b", "#06989a", "#d3d7cf",
+  "#555753", "#ef2929", "#8ae234", "#fce94f", "#729fcf", "#ad7fa8", "#34e2e2", "#eeeeec",
+];
+const surfaces = ["ink", "surface", "raised", "line", "term-bg"];
+const statuses = ["running", "starting", "failed", "exited"];
+const tint = ["action", "surface", .14] as const;
+const chat = ["action", "surface", .16] as const;
+const pairs: Pair[] = [];
+const add = (fg: Paint, backgrounds: Paint[], threshold = 4.5) => {
+  for (const bg of backgrounds) pairs.push({ fg, bg, threshold });
+};
+
+for (const fg of ["text", "quiet", "action"]) add(fg, surfaces);
+for (const fg of statuses.slice(0, 3)) add(fg, ["ink", "surface", "raised", "term-bg"]);
+add("starting", ["line"]);
+add("action-ink", ["action", "starting", ["starting", "text", .85], ["action", "text", .85]]);
+add("text", [tint, chat]);
+add("quiet", [tint, chat]);
+add("action", [chat]);
+for (const fg of ["tool-claude", "tool-codex", "tool-antigravity", "quiet"]) {
+  add(fg, ["surface", "raised", "term-bg"].map((bg) => [fg, bg, .16]));
+}
+for (const fg of ["text", "quiet", "action"]) {
+  add(fg, ["ink", "surface", "raised", "term-bg", chat].map((bg) => ["starting", bg, .35]));
+}
+for (const fg of Object.keys(defaultTheme.dark).filter((token) => token.startsWith("syn-"))) add(fg, ["term-bg"]);
+for (const status of ["running", "failed"]) {
+  for (const fg of ["term-fg", "quiet", status]) add(fg, [[status, "term-bg", .16]]);
+}
+add(["quiet", "term-bg", .7], ["term-bg"]);
+add("failed", [["failed", "surface", .14], ["failed", "ink", .14]]);
+add("running", [["running", "surface", .13]]);
+add("text", [["starting", "term-bg", .18], ["starting", "surface", .18]]);
+for (const fg of ["text", "starting", "quiet"]) add(fg, [["starting", "term-bg", .11]]);
+add("term-fg", ["term-bg", "term-selection", "search-match", "search-active"]);
+add("term-cursor", ["term-bg"], 3);
+add("highlight-fg", ["highlight-bg"]);
+add("highlight-active-fg", ["highlight-active-bg"]);
+add("control-line", surfaces, 3);
+add("quiet", surfaces, 3);
+add("starting", ["surface", "line"], 3);
+add("failed", ["raised"], 3);
+add("focus", surfaces, 3);
+add(["focus", "control-line", .70], ["term-bg"], 3);
+add(["action", "control-line", .55], ["term-bg"], 3);
+for (const fg of statuses) add(fg, ["surface", "raised", "term-bg", "line"], 3);
+add("action", ["term-bg", "surface", tint, "raised", "ink"], 3);
+add("search-match-ruler", ["term-bg"], 3);
+add("search-active-ruler", ["term-bg"], 3);
+standardAnsi.forEach((fg, ansi) => pairs.push({ fg, bg: "term-bg", threshold: 4.5, ansi }));
+
+export const contrastExemptions = ["decorative separators", "disabled controls", "backdrops", "shadows"];
+
+function hookPairs(theme?: Overrides): Pair[] {
+  const selection = theme?.hooks["selection-style"];
+  const tab = theme?.hooks["tab-style"];
+  const result: Pair[] = [];
+  if (selection === "fill" || tab === "pill") {
+    result.push({ fg: "text", bg: tint, threshold: 4.5, hook: true });
+    for (const fg of statuses) result.push({ fg, bg: tint, threshold: 3, hook: true });
+  }
+  if (selection === "fill") result.push({ fg: "text", bg: ["starting", "surface", .35], threshold: 4.5, hook: true });
+  if (selection === "outline" || tab === "underline") result.push({ fg: "action", bg: "surface", threshold: 3, hook: true });
+  return result;
+}
+
+function mix(fg: RGB, bg: RGB, coverage: number): RGB {
+  return fg.map((value, i) => value * coverage + bg[i] * (1 - coverage)) as unknown as RGB;
+}
+
+function resolve(paint: Paint, tokens: Tokens): RGB {
+  if (typeof paint !== "string") return mix(resolve(paint[0], tokens), resolve(paint[1], tokens), paint[2]);
+  const value = tokens[paint] ?? paint;
+  const alias = /^var\(--([\w-]+)\)$/.exec(value);
+  if (alias) return resolve(alias[1], tokens);
+  const rgba = /^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/.exec(value);
+  const rgb: RGB = rgba
+    ? [Number(rgba[1]) / 255, Number(rgba[2]) / 255, Number(rgba[3]) / 255]
+    : [1, 3, 5].map((at) => parseInt(value.slice(at, at + 2), 16) / 255) as unknown as RGB;
+  if (paint === "term-selection") {
+    const alpha = rgba ? Number(rgba[4]) : value.length === 9 ? parseInt(value.slice(7), 16) / 255 : 1;
+    return mix(rgb, resolve("term-bg", tokens), alpha);
+  }
+  return rgb;
+}
+
+function luminance(rgb: RGB): number {
+  return rgb.reduce((sum, value, index) =>
+    sum + [0.2126, 0.7152, 0.0722][index] * (value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4), 0);
+}
+
+function ratio(fg: RGB, bg: RGB): number {
+  const a = luminance(fg);
+  const b = luminance(bg);
+  return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+}
+
+function describe(paint: Paint): string {
+  return typeof paint === "string" ? paint : `${describe(paint[0])} ${paint[2] * 100}% over ${describe(paint[1])}`;
+}
+
+export function contrastReport(theme?: Overrides) {
+  const failures: string[] = [];
+  const exceptions: string[] = [];
+  const ansi: string[] = [];
+  for (const scheme of ["dark", "light"] as const satisfies Scheme[]) {
+    const base = { ...defaultTheme.shared, ...defaultTheme[scheme] };
+    const effective: Tokens = { ...base, ...theme?.shared, ...theme?.[scheme] };
+    for (const pair of [...pairs, ...hookPairs(theme)]) {
+      const baseFg = resolve(pair.fg, base);
+      const baseBg = resolve(pair.bg, base);
+      const override = pair.ansi === undefined ? undefined : effective[`ansi-${pair.ansi}`];
+      const fg = resolve(override ?? pair.fg, effective);
+      const bg = resolve(pair.bg, effective);
+      const actual = ratio(fg, bg);
+      const changed = pair.hook || fg.some((value, i) => value !== baseFg[i] || bg[i] !== baseBg[i]);
+      const label = `${scheme} ${pair.ansi === undefined ? describe(pair.fg) : `ansi-${pair.ansi}`} / ${describe(pair.bg)}`;
+      if (pair.ansi !== undefined && !override) {
+        ansi.push(`${label}: ${actual.toFixed(2)} (xterm standard)`);
+        continue;
+      }
+      const floor = pair.hook || pair.threshold === 3 ? pair.threshold : Math.min(pair.threshold, ratio(baseFg, baseBg));
+      if ((changed || override !== undefined) && actual + 1e-12 < floor) {
+        failures.push(`${label}: ${actual.toFixed(2)} < ${floor.toFixed(2)}`);
+      } else if (actual < pair.threshold) {
+        exceptions.push(`${label}: ${actual.toFixed(2)}`);
+      }
+    }
+  }
+  return { failures, exceptions, ansi, exempt: contrastExemptions };
+}
