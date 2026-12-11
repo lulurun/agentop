@@ -102,7 +102,7 @@ test("the accessibility tree names the Select, its list, its options and the sel
   await expect(listbox(page)).toHaveCount(0);
 
   const form = dialog;
-  await expect(form.getByRole("combobox")).toHaveCount(2);
+  await expect(form.getByRole("combobox")).toHaveCount(3);
   const snapshot = await drawing.ariaSnapshot();
   expect(snapshot).toContain("combobox");
   expect(snapshot).toContain("Terminal drawing");
