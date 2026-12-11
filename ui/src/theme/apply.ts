@@ -7,7 +7,7 @@ import { writeAppearance, writeThemeColor, writeThemeStyle } from "./stylesheet"
 
 export type PreparedTheme = { cache: ThemeCache; assets: ThemeAssets };
 export type TerminalParticipant = {
-  suspend(): void;
+  suspend(): () => void;
   update(geometryChanged: boolean): void;
   fit(): void;
   release(): void;
@@ -56,18 +56,15 @@ export function commitTheme(theme: PreparedTheme | undefined, appearance: Settin
   const previous = shown;
   const nextGeometry = layoutFingerprint(theme, appearance, prefersLight);
   const geometryChanged = geometry !== "" && geometry !== nextGeometry;
-  const held: TerminalParticipant[] = [];
+  const held: { terminal: TerminalParticipant; restoreSize: () => void }[] = [];
   try {
-    for (const terminal of terminals) {
-      held.push(terminal);
-      terminal.suspend();
-    }
+    for (const terminal of terminals) held.push({ terminal, restoreSize: terminal.suspend() });
     setStyle(theme, appearance);
     if (id !== generation) return;
-    for (const terminal of held) terminal.update(geometryChanged);
+    for (const { terminal } of held) terminal.update(geometryChanged);
     if (geometryChanged) {
       for (const measure of composers) measure();
-      for (const terminal of held) terminal.fit();
+      for (const { terminal } of held) terminal.fit();
     }
     writeThemeColor(defaultTheme[resolvedScheme(appearance, prefersLight)].ink);
     shown = theme;
@@ -77,18 +74,24 @@ export function commitTheme(theme: PreparedTheme | undefined, appearance: Settin
     const restore = (operation: () => void) => {
       try { operation(); } catch { /* One participant must not prevent recovery of the others. */ }
     };
+    const defaultGeometry = layoutFingerprint(undefined, appearance, prefersLight);
+    // Refitting equivalent Default geometry would let a failed preview resize tmux.
+    const keepSize = geometry === defaultGeometry;
+    const geometryAffected = geometryChanged || !keepSize;
     restore(() => setStyle(undefined, appearance));
     shown = undefined;
-    geometry = layoutFingerprint(undefined, appearance, prefersLight);
-    for (const terminal of held) restore(() => terminal.update(geometryChanged));
-    if (geometryChanged) {
+    geometry = defaultGeometry;
+    for (const { terminal } of held) restore(() => terminal.update(geometryAffected));
+    if (geometryAffected) {
       for (const measure of composers) restore(measure);
-      for (const terminal of held) restore(() => terminal.fit());
+      for (const { terminal, restoreSize } of held) {
+        restore(keepSize ? restoreSize : () => terminal.fit());
+      }
     }
     restore(() => writeThemeColor(defaultTheme[resolvedScheme(appearance, prefersLight)].ink));
     throw error;
   } finally {
-    for (const terminal of held) terminal.release();
+    for (const { terminal } of held) terminal.release();
     for (const old of [previous, theme]) {
       if (old && old !== shown) for (const { face } of old.assets.faces) document.fonts.delete(face);
     }

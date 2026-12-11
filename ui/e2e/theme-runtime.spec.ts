@@ -635,36 +635,61 @@ test("E7 failed commit rolls back before releasing terminal sends and leaves typ
   await editor(page).focus();
   await expect.poll(() => sent.resizes.length).toBe(2);
   const before = sent.counts();
+  const size = () => page.evaluate(() => {
+    const { cols, rows } = window.__themeFixtureTerminal![0];
+    return { cols, rows };
+  });
+  const previousSize = await size();
   await page.evaluate(() => {
     const terminal = window.__themeFixtureTerminal![0];
-    const clear = terminal.clearTextureAtlas;
-    terminal.clearTextureAtlas = function () {
-      this.clearTextureAtlas = clear;
-      throw new Error("Injected texture invalidation failure");
+    const resize = terminal.resize;
+    terminal.resize = function (cols, rows) {
+      this.resize = resize;
+      resize.call(this, cols, rows);
+      throw new Error("Injected failure after the staged terminal resize");
     };
   });
   expect(await page.evaluate((fixture) => window.__themeFixture.install(
     new TextEncoder().encode(JSON.stringify(fixture)),
   ), fontTheme())).toBe("busy");
-  await expect(page.getByText(/Injected texture invalidation failure/)).toBeVisible();
+  await expect(page.getByText(/Injected failure after the staged terminal resize/)).toBeVisible();
   await expect(editor(page)).toBeFocused();
   await active(page, "default");
-  const settled = sent.counts();
-  const rollback = sent.resizes.slice(before[2]);
-  expect(settled.slice(0, 2)).toEqual(before.slice(0, 2));
-  expect(rollback.length).toBeLessThanOrEqual(1);
-  if (rollback.length) {
-    const dimensions = await page.evaluate(() => {
-      const { cols, rows } = window.__themeFixtureTerminal![0];
-      return { cols, rows };
-    });
-    expect(rollback[0]).toMatchObject(dimensions);
-  }
+  expect(await size()).toEqual(previousSize);
+  expect(sent.counts()).toEqual(before);
   const count = sent.inputs.length;
   await page.keyboard.type("z");
   await expect.poll(() => sent.inputs.length).toBe(count + 1);
-  expect(sent.counts()).toEqual(settled);
+  expect(sent.counts()).toEqual(before);
   expect(await page.evaluate(() => window.__themeFixtureTerminal?.[0]?.options.fontFamily)).toMatch(/^"JetBrains Mono"/);
+});
+
+test("E7 failed recolor of a packaged font refits Default once", async ({ page }) => {
+  const sent = frames(page);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await open(page);
+  await startSessionFromForm(page, { cwd: join(service.root, "project"), name: "rollback-color" });
+  await install(page, fontTheme());
+  await confirm(page);
+  const before = sent.counts();
+  const prior = sent.resizes.at(-1);
+  const restored = await page.evaluate(() => {
+    const terminal = window.__themeFixtureTerminal![0];
+    const clear = terminal.clearTextureAtlas;
+    terminal.clearTextureAtlas = function () {
+      this.clearTextureAtlas = clear;
+      throw new Error("Injected recolor failure");
+    };
+    window.__themeFixture.changeAppearance("light");
+    const { cols, rows, options } = terminal;
+    return { cols, rows, family: options.fontFamily };
+  });
+  expect(restored.family).toMatch(/^"JetBrains Mono"/);
+  expect(restored.cols).toBeGreaterThan(prior!.cols);
+  await expect(page.getByText(/Injected recolor failure/)).toBeVisible();
+  await active(page, "default");
+  await expect.poll(() => sent.counts()).toEqual([before[0], before[1], before[2] + 1]);
+  expect(sent.resizes.at(-1)).toMatchObject({ cols: restored.cols, rows: restored.rows });
 });
 
 test("E7 E8 two read-only dialogue terminals follow fonts without resizing tmux, including the display-none area", async ({ page }) => {

@@ -334,7 +334,15 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
 
     let fitFrame = 0;
     const unwatch = watchTerminal({
-      suspend() { held = true; },
+      suspend() {
+        held = true;
+        const { cols, rows } = terminal;
+        const fontSize = terminal.options.fontSize;
+        return () => {
+          if (terminal.options.fontSize !== fontSize) terminal.options.fontSize = fontSize;
+          if (terminal.cols !== cols || terminal.rows !== rows) terminal.resize(cols, rows);
+        };
+      },
       update(geometryChanged) {
         const token = terminalTokens();
         const fontFamily = token("code");

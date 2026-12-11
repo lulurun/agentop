@@ -47,7 +47,7 @@ declare global {
     __themeFixture: ThemeRuntime;
     __themeFixtureStorage: ThemeStorage;
     __themeFixtureDatabase: ThemeStorage;
-    __themeFixtureTerminal?: { options: { fontSize: number; fontFamily: string; theme: { background?: string } }; cols: number; rows: number; element?: HTMLElement; clearTextureAtlas(): void }[];
+    __themeFixtureTerminal?: { options: { fontSize: number; fontFamily: string; theme: { background?: string } }; cols: number; rows: number; element?: HTMLElement; resize(cols: number, rows: number): void; clearTextureAtlas(): void }[];
     __themeFixtureRelease?: () => void;
     __themeFixtureConfirmation?: Promise<void>;
     __themeFixtureSent?: number;
