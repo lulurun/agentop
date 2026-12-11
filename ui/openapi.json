@@ -2223,7 +2223,7 @@
   },
   "info": {
     "title": "agentop",
-    "version": "3.3.0"
+    "version": "5.0.1"
   },
   "openapi": "3.1.0",
   "paths": {
