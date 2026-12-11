@@ -9,7 +9,11 @@ export async function startSessionFromForm(
   await page.getByRole("button", { name: "New session", exact: true }).click();
   const form = page.getByRole("region", { name: "New session", exact: true });
   await form.getByLabel("Name").fill(name);
-  await form.getByLabel("Working directory").fill(cwd);
+  const directory = form.getByLabel("Working directory");
+  // The async Home response can replace the selection during fill.
+  await expect(directory).not.toHaveValue("");
+  await directory.fill(cwd);
+  await expect(directory).toHaveValue(cwd);
   await pick(form.getByLabel("Harness"), tool);
   await form.getByRole("button", { name: "Start session" }).click();
   if (!wait) return;
