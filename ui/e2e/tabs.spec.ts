@@ -36,26 +36,32 @@ const shownTerminals = (page: Page) => page.locator(".tab-pane:not([hidden])").g
 
 const row = (page: Page, name: string) => page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name });
 
-test("New session stays closed after reload and can be reopened", async ({ page }) => {
+test("New session opens nothing by default, opens from its button, and closes itself once a session starts", async ({ page }) => {
   const s = await service("alpha");
   await page.goto(s.signedInUrl);
   const main = page.locator(".main");
-  await expect(main.getByRole("tab", { name: "New", exact: true })).toBeVisible();
-  await main.getByRole("button", { name: "Close New", exact: true }).click();
+  const create = page.getByRole("region", { name: "Create new session", exact: true }).getByRole("button", { name: "New session", exact: true });
+  // The pinned New buffer went in bc55477: no tab opens by default, and none comes back with a reload.
+  await expect(page.getByRole("navigation", { name: "Sessions", exact: true })).toBeVisible();
   await expect(main.getByRole("tab")).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole("navigation", { name: "Sessions", exact: true })).toBeVisible();
   await expect(main.getByRole("tab")).toHaveCount(0);
-  await page.getByRole("region", { name: "New session", exact: true }).getByRole("button", { name: "New session", exact: true }).last().click();
+  // Its button opens it as a closable tab.
+  await create.click();
+  await expect(main.getByRole("tab", { name: "New session", exact: true })).toBeVisible();
+  await main.getByRole("button", { name: "Close New session", exact: true }).click();
+  await expect(main.getByRole("tab")).toHaveCount(0);
+  await create.click();
   await startSession(page, "one", join(s.root, "project"));
-  await main.getByRole("button", { name: "Close New", exact: true }).click();
+  // Starting closes the New session tab, leaving only the session's.
   await expect(main.getByRole("tab")).toHaveText(["one"]);
   await expect(row(page, "one")).toBeVisible();
   await page.reload();
   await expect(main.getByRole("tab")).toHaveText(["one"]);
   await expect(shownTerminals(page).locator(".xterm-rows")).toContainText("fake agent ready");
-  await page.getByRole("region", { name: "New session", exact: true }).getByRole("button", { name: "New session", exact: true }).last().click();
-  await expect(main.getByRole("tab", { name: "New", exact: true })).toBeVisible();
+  await create.click();
+  await expect(main.getByRole("tab", { name: "New session", exact: true })).toBeVisible();
 });
 
 test("clicking a session switches the tab, and a new tab or the side keeps both", async ({ page }) => {
@@ -67,17 +73,17 @@ test("clicking a session switches the tab, and a new tab or the side keeps both"
   await startSession(page, "two", other);
 
   const main = page.locator(".main");
-  // Each start opens a tab beside the start buffer, the newest first.
-  await expect(main.getByRole("tab")).toHaveText(["New", "two", "one"]);
+  // Each start opens a tab after the active one (insertAfterActive), and the New session tab it started from closes: oldest first.
+  await expect(main.getByRole("tab")).toHaveText(["one", "two"]);
 
   // Clicking a session already in a tab shows that tab.
   await row(page, "one").click();
-  await expect(main.getByRole("tab")).toHaveText(["New", "two", "one"]);
+  await expect(main.getByRole("tab")).toHaveText(["one", "two"]);
   await expect(main.getByRole("tab", { name: "one" })).toHaveAttribute("aria-selected", "true");
-  // Ctrl+Shift+A to K pick the active area's tabs by position.
+  // Ctrl+Shift+A to K pick the active area's tabs by position: S the second, then A the first.
   await page.keyboard.press("Control+Shift+KeyS");
   await expect(main.getByRole("tab", { name: "two" })).toHaveAttribute("aria-selected", "true");
-  await page.keyboard.press("Control+Shift+KeyD");
+  await page.keyboard.press("Control+Shift+KeyA");
   await expect(main.getByRole("tab", { name: "one" })).toHaveAttribute("aria-selected", "true");
 
   await row(page, "two").click({ button: "right" });
@@ -96,17 +102,19 @@ test("clicking a session switches the tab, and a new tab or the side keeps both"
 
   await page.getByRole("region", { name: "Right area" }).getByRole("button", { name: "Close two" }).click();
   await expect(page.getByRole("region", { name: "Right area" })).toHaveCount(0);
-  await expect(main.getByRole("tab")).toHaveText(["New", "two", "one"]);
+  await expect(main.getByRole("tab")).toHaveText(["one", "two"]);
 
   await page.reload();
-  await expect(page.locator(".main").getByRole("tab")).toHaveText(["New", "two", "one"]);
+  await expect(page.locator(".main").getByRole("tab")).toHaveText(["one", "two"]);
   // Ctrl+Shift+L closes the active tab; the session keeps running.
   await page.keyboard.press("Control+Shift+KeyL");
-  await expect(page.locator(".main").getByRole("tab")).toHaveText(["New", "two"]);
+  await expect(page.locator(".main").getByRole("tab")).toHaveText(["two"]);
+  // The pinned New tab, which Ctrl+Shift+L could not close, went in bc55477: the last tab closes like any other.
   await page.keyboard.press("Control+Shift+KeyA");
   await page.keyboard.press("Control+Shift+KeyL");
-  await expect(page.locator(".main").getByRole("tab")).toHaveText(["two"]);
+  await expect(page.locator(".main").getByRole("tab")).toHaveCount(0);
   await expect(row(page, "one")).toBeVisible();
+  await expect(row(page, "two")).toBeVisible();
 });
 
 test("a session shown before keeps its terminal, and only the last few are kept", async ({ page }) => {
@@ -119,7 +127,7 @@ test("a session shown before keeps its terminal, and only the last few are kept"
     await startSession(page, name, cwd);
   }
   // Each start opened a tab; the last few shown stay on the page out of sight.
-  await expect(page.locator(".main").getByRole("tab")).toHaveText(["New", "four", "three", "two", "one"]);
+  await expect(page.locator(".main").getByRole("tab")).toHaveText(["one", "two", "three", "four"]);
   await expect(page.getByTestId("terminal")).toHaveCount(3);
   await expect(shownTerminals(page)).toHaveCount(1);
 
@@ -163,7 +171,7 @@ test("a file from the right panel opens in the right group, beside the terminal"
 
   const left = page.getByRole("region", { name: "Left area" });
   const right = page.getByRole("region", { name: "Right area" });
-  await expect(left.getByRole("tab")).toHaveText(["New", "demo"]);
+  await expect(left.getByRole("tab")).toHaveText(["demo"]);
   await expect(right.getByRole("tab")).toHaveText(["hello.py"]);
   await expect(right).toHaveAttribute("data-focused", "true");
   await expect(right.getByLabel("Contents of src/hello.py")).toHaveText("print('hello')\nprint('again')\n");
@@ -182,7 +190,7 @@ test("a file from the right panel opens in the right group, beside the terminal"
   // A file can still be moved to the left.
   await right.getByRole("tab", { name: "hello.py" }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Move to the left area" }).click();
-  await expect(left.getByRole("tab")).toHaveText(["New", "demo", "hello.py"]);
+  await expect(left.getByRole("tab")).toHaveText(["demo", "hello.py"]);
   await expect(right.getByRole("tab")).toHaveText(["notes.txt"]);
 });
 
@@ -193,7 +201,7 @@ test("file buffers keep their scroll and mode, retain ten recent files, and rele
   for (const name of names) writeFileSync(join(project, name), Array.from({ length: 200 }, (_, i) => `Paragraph ${i}: ${name}\n`).join("\n"));
   let reads = 0;
   page.on("request", (request) => {
-    if (request.url().includes("/plugins/viewer/file?") && new URL(request.url()).searchParams.get("path") === names[0]) reads++;
+    if (request.url().includes("/plugin/viewer/file?") && new URL(request.url()).searchParams.get("path") === names[0]) reads++;
   });
   await page.goto(s.signedInUrl);
   await startSession(page, "reader", project);
@@ -396,7 +404,7 @@ test("a Markdown file opens drawn, with its links and images", async ({ page }) 
 
   // A link to a file beside it opens that file in a tab.
   await preview.getByRole("link", { name: "the other page" }).click();
-  await expect(main.getByRole("tab")).toHaveText(["New", "demo", "guide.md", "other.md"]);
+  await expect(main.getByRole("tab")).toHaveText(["demo", "guide.md", "other.md"]);
   await expect(main.getByLabel("Preview of docs/other.md").getByRole("heading", { name: "Other page" })).toBeVisible();
 });
 
@@ -413,7 +421,7 @@ test("an image file opens drawn in the middle of the tab", async ({ page }) => {
   await details.getByRole("button", { name: "dot.PNG" }).click();
 
   const main = page.locator(".main");
-  await expect(main.getByRole("tab")).toHaveText(["New", "demo", "dot.PNG"]);
+  await expect(main.getByRole("tab")).toHaveText(["demo", "dot.PNG"]);
   const image = main.getByRole("img", { name: "dot.PNG" });
   await expect(image).toHaveAttribute("src", /^data:image\/png;base64,/);
   expect(await image.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBe(1);
@@ -454,14 +462,14 @@ test("a file in the Changes list opens as its diff, and Open file shows its text
   await expect(changes.getByText("1 repository with changes.")).toBeVisible();
   await changes.getByRole("button", { name: "app.py" }).click();
   const main = page.locator(".main");
-  await expect(main.getByRole("tab")).toHaveText(["New", "demo", "app.py (unstaged diff)"]);
+  await expect(main.getByRole("tab")).toHaveText(["demo", "app.py (unstaged diff)"]);
   const diff = main.getByLabel("Changes to app.py");
   await expect(diff.locator('.diff-row[data-kind="del"]')).toHaveText(["2-two"]);
   await expect(diff.locator('.diff-row[data-kind="add"]')).toHaveText(["2+deux"]);
   await expect(main.locator(".viewer-meta")).toHaveText("+1 −1");
 
   await main.getByRole("button", { name: "Open file" }).click();
-  await expect(main.getByRole("tab")).toHaveText(["New", "demo", "app.py (unstaged diff)", "app.py"]);
+  await expect(main.getByRole("tab")).toHaveText(["demo", "app.py (unstaged diff)", "app.py"]);
   await expect(main.getByLabel("Contents of app.py")).toHaveText("one\ndeux\nthree\n");
 
   // A deleted file opens too, as its removed lines, with nothing to open.
@@ -557,7 +565,7 @@ test("Changes follows the selected session, and says when there is nothing to li
   // Turned off, the section goes; Files stays.
   const [connection] = await page.evaluate(() => JSON.parse(localStorage.getItem("agentop.connections") ?? "[]") as { token: string }[]);
   const auth = { Authorization: `Bearer ${connection.token}` };
-  expect((await page.request.patch(`${s.url}/api/v2/plugins/changes`, { headers: auth, data: { enabled: false } })).ok()).toBe(true);
+  expect((await page.request.post(`${s.url}/api/v3/plugin/changes/disable`, { headers: auth })).ok()).toBe(true);
   await expect(changes).toHaveCount(0);
   await expect(page.locator(".details").getByRole("region", { name: "Files" })).toBeVisible();
 });
