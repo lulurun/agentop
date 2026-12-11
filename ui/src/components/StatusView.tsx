@@ -5,6 +5,7 @@ import { connectionName, isEncrypted, isLoopback, type Connection } from "../con
 import { activeConnection, connectionClient, useApp } from "../store";
 import { ClientsSection } from "./ClientsSection";
 import { formatDuration } from "./format";
+import { KeyValueList, KeyValueRow } from "./KeyValue";
 import { ModelDefaults } from "./ModelDefaults";
 import { PluginsSection } from "./PluginsSection";
 
@@ -196,22 +197,22 @@ function ConnectionStatus({ connection, onClose }: { connection: Connection; onC
             />
           </label>
           <p className="field-hint">Only this app uses it. Leave it empty to use the service's own name.</p>
-          <dl className="service-facts">
-            {info && info.name !== name && <div className="detail-row"><dt>Service name</dt><dd>{info.name}</dd></div>}
-            <div className="detail-row"><dt>Address</dt><dd>{connection.url}</dd></div>
-            <div className="detail-row"><dt>Connection</dt><dd>{isEncrypted(connection.url) ? "Encrypted" : isLoopback(connection.url) ? "This computer" : "Not encrypted"}</dd></div>
+          <KeyValueList className="service-facts">
+            {info && info.name !== name && <KeyValueRow label="Service name">{info.name}</KeyValueRow>}
+            <KeyValueRow label="Address">{connection.url}</KeyValueRow>
+            <KeyValueRow label="Connection">{isEncrypted(connection.url) ? "Encrypted" : isLoopback(connection.url) ? "This computer" : "Not encrypted"}</KeyValueRow>
             {info && (
               <>
-                <div className="detail-row"><dt>Version</dt><dd>{info.commit ? `${info.ref ?? info.version} (${info.commit})` : info.version}</dd></div>
+                <KeyValueRow label="Version">{info.commit ? `${info.ref ?? info.version} (${info.commit})` : info.version}</KeyValueRow>
                 {info.checkout_commit && info.commit && info.checkout_commit !== info.commit && (
-                  <div className="detail-row"><dt>Checked out</dt><dd>{info.checkout_commit}, not running yet: Restart runs it</dd></div>
+                  <KeyValueRow label="Checked out">{info.checkout_commit}, not running yet: Restart runs it</KeyValueRow>
                 )}
-                <div className="detail-row"><dt>Running for</dt><dd>{formatDuration(info.uptime_seconds)}</dd></div>
-                <div className="detail-row"><dt>tmux</dt><dd>{info.tmux_version ?? "Not found"}</dd></div>
-                {can.update && <div className="detail-row"><dt>Updates</dt><dd>{updateSummary(update)}</dd></div>}
+                <KeyValueRow label="Running for">{formatDuration(info.uptime_seconds)}</KeyValueRow>
+                <KeyValueRow label="tmux">{info.tmux_version ?? "Not found"}</KeyValueRow>
+                {can.update && <KeyValueRow label="Updates">{updateSummary(update)}</KeyValueRow>}
               </>
             )}
-          </dl>
+          </KeyValueList>
           {update && <UpdateResult info={update} />}
           {info && info.manager === "none" && (
             <p className="service-note">

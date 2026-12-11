@@ -3,9 +3,9 @@
  * results, a conversation beside it opened at a hit, and its session's summary.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { platform } from "../../platform";
 import type { PluginContext } from "../types";
 import { Section } from "../../components/Section";
+import { KeyValueList, KeyValueRow } from "../../components/KeyValue";
 import {
   keyOf,
   loadRecent,
@@ -546,23 +546,6 @@ export function tabLabel(viewKey: string): string {
 
 // ------------------------------------------------------------------ the right panel
 
-function Row({ label, children, copy }: { label: string; children: ReactNode; copy?: string }) {
-  return (
-    <div className="detail-row">
-      <dt>{label}</dt>
-      <dd>
-        {copy ? (
-          <button type="button" className="copyable" title="Copy" onClick={() => void platform.copyText(copy)}>
-            {children}
-          </button>
-        ) : (
-          children
-        )}
-      </dd>
-    </div>
-  );
-}
-
 function SessionDetails({ plugin, tool, session }: { plugin: PluginContext; tool: string; session: string }) {
   const [info, setInfo] = useState<SessionInfo | null | undefined>(undefined);
   useEffect(() => {
@@ -623,20 +606,20 @@ function SessionDetails({ plugin, tool, session }: { plugin: PluginContext; tool
       )}
       </Section>
       <Section id="memory:session" title="Session">
-      <dl>
-        <Row label="Tool">{info.tool}</Row>
+      <KeyValueList>
+        <KeyValueRow label="Tool">{info.tool}</KeyValueRow>
         {info.project && (
-          <Row label="Directory" copy={info.project}>
+          <KeyValueRow label="Directory" copy={info.project}>
             {shortPath(info.project)}
-          </Row>
+          </KeyValueRow>
         )}
-        <Row label="Session ID" copy={info.session}>
+        <KeyValueRow label="Session ID" copy={info.session}>
           {info.session}
-        </Row>
-        <Row label="First">{when(info.first_at)}</Row>
-        <Row label="Last">{when(info.last_at)}</Row>
-        <Row label="Messages">{info.messages.toLocaleString()}</Row>
-      </dl>
+        </KeyValueRow>
+        <KeyValueRow label="First">{when(info.first_at)}</KeyValueRow>
+        <KeyValueRow label="Last">{when(info.last_at)}</KeyValueRow>
+        <KeyValueRow label="Messages">{info.messages.toLocaleString()}</KeyValueRow>
+      </KeyValueList>
       </Section>
     </div>
   );

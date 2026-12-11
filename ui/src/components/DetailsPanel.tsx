@@ -1,30 +1,13 @@
 import { memo, useState, type ReactNode } from "react";
 import type { Session, TokenUsage } from "../api/client";
-import { platform } from "../platform";
 import { PluginSlot } from "../plugins/Slot";
 import { focusedPastId, useApp } from "../store";
 import { FilesSection } from "./FilesSection";
 import { PastDetails } from "./HistoryView";
+import { KeyValueList, KeyValueRow } from "./KeyValue";
 import { Section } from "./Section";
 import { formatDuration, formatTitle, formatTokens } from "./format";
 import { selectedSession } from "./MainArea";
-
-export function Row({ label, value, copy }: { label: string; value: string; copy?: string }) {
-  return (
-    <div className="detail-row">
-      <dt>{label}</dt>
-      <dd>
-        {copy ? (
-          <button type="button" className="copyable" title="Copy" onClick={() => void platform.copyText(copy)}>
-            {value}
-          </button>
-        ) : (
-          value
-        )}
-      </dd>
-    </div>
-  );
-}
 
 /** Shows a value that becomes a text box on click. Enter or leaving it saves, Escape cancels. */
 function EditableRow({
@@ -77,25 +60,22 @@ function EditableRow({
 function BridgeRow({ url }: { url: string }) {
   if (!/^https?:\/\//i.test(url)) return null; // reported by the agent, so only ever a web link
   return (
-    <div className="detail-row">
-      <dt>Bridge</dt>
-      <dd>
-        <a href={url} target="_blank" rel="noopener noreferrer">
-          {url}
-        </a>
-      </dd>
-    </div>
+    <KeyValueRow label="Bridge">
+      <a href={url} target="_blank" rel="noopener noreferrer">
+        {url}
+      </a>
+    </KeyValueRow>
   );
 }
 
-/** Token counts, as rows of a `<dl>`. */
+/** Token counts, as rows of a `<KeyValueList>`. */
 export function TokenRows({ usage }: { usage: TokenUsage }) {
   return (
     <>
-      <Row label="Input" value={formatTokens(usage.input_tokens ?? 0)} />
-      <Row label="Output" value={formatTokens(usage.output_tokens ?? 0)} />
-      <Row label="Cache read" value={formatTokens(usage.cache_read_input_tokens ?? 0)} />
-      <Row label="Cache write" value={formatTokens(usage.cache_creation_input_tokens ?? 0)} />
+      <KeyValueRow label="Input" value={formatTokens(usage.input_tokens ?? 0)} />
+      <KeyValueRow label="Output" value={formatTokens(usage.output_tokens ?? 0)} />
+      <KeyValueRow label="Cache read" value={formatTokens(usage.cache_read_input_tokens ?? 0)} />
+      <KeyValueRow label="Cache write" value={formatTokens(usage.cache_creation_input_tokens ?? 0)} />
     </>
   );
 }
@@ -104,9 +84,9 @@ function Usage({ session }: { session: Session }) {
   const usage = session.token_usage;
   if (!usage) return <p className="detail-empty">Not reported by this tool yet.</p>;
   return (
-    <dl>
+    <KeyValueList>
       <TokenRows usage={usage} />
-    </dl>
+    </KeyValueList>
   );
 }
 
@@ -171,7 +151,7 @@ export const DetailsPanel = memo(function DetailsPanel({ actions }: { actions?: 
   return (
     <>
       <Section id="details" title="Details">
-        <dl>
+        <KeyValueList>
           {session.managed ? (
             <>
               <EditableRow
@@ -192,17 +172,17 @@ export const DetailsPanel = memo(function DetailsPanel({ actions }: { actions?: 
               />
             </>
           ) : (
-            <Row label="Name" value={session.display_name} />
+            <KeyValueRow label="Name" value={session.display_name} />
           )}
-          {session.ai_title && <Row label="Title" value={formatTitle(session.ai_title)} />}
-          <Row label="Tool" value={session.tool ?? "Unknown"} />
-          <Row label="Directory" value={session.cwd || "Unknown"} copy={session.cwd} />
+          {session.ai_title && <KeyValueRow label="Title" value={formatTitle(session.ai_title)} />}
+          <KeyValueRow label="Tool" value={session.tool ?? "Unknown"} />
+          <KeyValueRow label="Directory" value={session.cwd || "Unknown"} copy={session.cwd} />
           {session.bridge_url && <BridgeRow url={session.bridge_url} />}
-          {attach && <Row label="Attach" value={session.tmux!.session} copy={attach} />}
-          {session.pid != null && <Row label="Process" value={String(session.pid)} />}
-          {session.runtime_seconds != null && <Row label="Running for" value={formatDuration(session.runtime_seconds)} />}
-          {session.memory_mb != null && <Row label="Memory" value={`${Math.round(session.memory_mb)} MB`} />}
-        </dl>
+          {attach && <KeyValueRow label="Attach" value={session.tmux!.session} copy={attach} />}
+          {session.pid != null && <KeyValueRow label="Process" value={String(session.pid)} />}
+          {session.runtime_seconds != null && <KeyValueRow label="Running for" value={formatDuration(session.runtime_seconds)} />}
+          {session.memory_mb != null && <KeyValueRow label="Memory" value={`${Math.round(session.memory_mb)} MB`} />}
+        </KeyValueList>
         {actions && <section className="details-actions">{actions}</section>}
       </Section>
       <Section id="usage" title="Token usage">

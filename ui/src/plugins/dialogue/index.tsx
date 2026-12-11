@@ -1,8 +1,9 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { sessionIdsKey, useActiveClient, useApp } from "../../store";
 import { formatBytes } from "../../components/format";
 import { Section } from "../../components/Section";
 import { CreateSection } from "../../components/Sidebar";
+import { KeyValueList, KeyValueRow } from "../../components/KeyValue";
 import { TerminalView } from "../../terminal/TerminalView";
 import type { PluginClient, PluginContext, UiPlugin } from "../types";
 import { NewDialogue } from "./NewDialogue";
@@ -297,15 +298,6 @@ function FileView({ plugin, viewKey = "" }: { plugin: PluginContext; viewKey?: s
 
 // ------------------------------------------------------------------ the right panel
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="detail-row">
-      <dt>{label}</dt>
-      <dd>{children}</dd>
-    </div>
-  );
-}
-
 function FileLinks({ id, files }: { id: string; files: DialogueFile[] }) {
   return (
     <ul className="file-list dialogue-files">
@@ -424,45 +416,45 @@ function Info({ plugin, id }: { plugin: PluginContext; id: string }) {
     <div className="dialogue-info">
       <Section id="dialogue:info" title="Dialogue">
       <p className="dialogue-title">{d.title}</p>
-      <dl>
-        <Row label="Status">
+      <KeyValueList>
+        <KeyValueRow label="Status">
           <span className="dialogue-status" data-status={markOf(d)}>
             {statusLabel(d.status)}
           </span>
-        </Row>
-        <Row label="Scenario">{d.scenario}</Row>
-        <Row label="A">
+        </KeyValueRow>
+        <KeyValueRow label="Scenario">{d.scenario}</KeyValueRow>
+        <KeyValueRow label="A">
           {d.name_a} <span className="tool-badge" data-tool={d.agent_a ?? undefined}>{d.agent_a}</span>
-        </Row>
-        <Row label="B">
+        </KeyValueRow>
+        <KeyValueRow label="B">
           {d.name_b} <span className="tool-badge" data-tool={d.agent_b ?? undefined}>{d.agent_b}</span>
-        </Row>
-        <Row label="Started">{when(d.start_time)}</Row>
-        {d.end_time && <Row label="Ended">{when(d.end_time)}</Row>}
-        <Row label="Max turns">{d.max_turns}</Row>
-        <Row label="Folder">
+        </KeyValueRow>
+        <KeyValueRow label="Started">{when(d.start_time)}</KeyValueRow>
+        {d.end_time && <KeyValueRow label="Ended">{when(d.end_time)}</KeyValueRow>}
+        <KeyValueRow label="Max turns">{d.max_turns}</KeyValueRow>
+        <KeyValueRow label="Folder">
           <span className="dialogue-folder">{d.cwd}</span>
-        </Row>
-      </dl>
+        </KeyValueRow>
+      </KeyValueList>
       {d.error && <p className="form-error">{d.error}</p>}
       <Actions plugin={plugin} d={d} />
       </Section>
 
       <Section id="dialogue:stats" title={d.running ? "So far" : "Stats"}>
-      <dl>
-        <Row label="Turns">
+      <KeyValueList>
+        <KeyValueRow label="Turns">
           {s.turns} of {d.max_turns}
-        </Row>
-        <Row label={d.name_a}>
+        </KeyValueRow>
+        <KeyValueRow label={d.name_a}>
           {s.turns_a} messages, {s.words_a.toLocaleString()} words
-        </Row>
-        <Row label={d.name_b}>
+        </KeyValueRow>
+        <KeyValueRow label={d.name_b}>
           {s.turns_b} messages, {s.words_b.toLocaleString()} words
-        </Row>
-        {s.duration_seconds != null && <Row label="Took">{duration(s.duration_seconds)}</Row>}
-        {!d.running && <Row label="Ended by">{s.completed_by ? `${s.completed_by} marked it complete` : d.status === "completed" ? "Reached max turns" : statusLabel(d.status)}</Row>}
-        {s.retries > 0 && <Row label="Retries">{s.retries} replies missed the format and were asked again</Row>}
-      </dl>
+        </KeyValueRow>
+        {s.duration_seconds != null && <KeyValueRow label="Took">{duration(s.duration_seconds)}</KeyValueRow>}
+        {!d.running && <KeyValueRow label="Ended by">{s.completed_by ? `${s.completed_by} marked it complete` : d.status === "completed" ? "Reached max turns" : statusLabel(d.status)}</KeyValueRow>}
+        {s.retries > 0 && <KeyValueRow label="Retries">{s.retries} replies missed the format and were asked again</KeyValueRow>}
+      </KeyValueList>
       </Section>
 
       <Section id="dialogue:artifacts" title="Artifacts">

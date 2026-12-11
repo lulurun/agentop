@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import type { HistoryConversation, HistoryItem, HistoryStats } from "../api/client";
 import { activeCount, useApp } from "../store";
 import { ChatView } from "./Conversation";
-import { Row, TokenRows } from "./DetailsPanel";
+import { TokenRows } from "./DetailsPanel";
+import { KeyValueList, KeyValueRow } from "./KeyValue";
 import { PluginSlot } from "../plugins/Slot";
 import { FilesSection } from "./FilesSection";
 import { formatBytes, formatTitle } from "./format";
@@ -147,16 +148,16 @@ function TranscriptStats({ item }: { item: HistoryItem }) {
   const files = `${stats.files}${stats.truncated ? "+" : ""} ${stats.files === 1 ? "file" : "files"}`;
   return (
     <>
-      <dl>
-        <Row label="Prompts" value={String(stats.prompts)} />
-        <Row label="Replies" value={String(stats.replies)} />
-        <Row label="Size" value={`${formatBytes(stats.bytes)} in ${files}${stats.archived ? ", from the Memory archive" : ""}`} />
-      </dl>
+      <KeyValueList>
+        <KeyValueRow label="Prompts" value={String(stats.prompts)} />
+        <KeyValueRow label="Replies" value={String(stats.replies)} />
+        <KeyValueRow label="Size" value={`${formatBytes(stats.bytes)} in ${files}${stats.archived ? ", from the Memory archive" : ""}`} />
+      </KeyValueList>
       <h3>Tokens</h3>
       {stats.token_usage ? (
-        <dl>
+        <KeyValueList>
           <TokenRows usage={stats.token_usage} />
-        </dl>
+        </KeyValueList>
       ) : (
         <p className="detail-empty">Not recorded by {item.tool}.</p>
       )}
@@ -177,16 +178,16 @@ export function PastDetails({ historyId }: { historyId: string }) {
   return (
     <>
       <Section id="details" title="Details">
-        <dl>
-          <Row label="Name" value={item.name} />
-          <Row label="Title" value={item.title ? formatTitle(item.title) : "Untitled"} />
-          {item.description && <Row label="Description" value={item.description} />}
-          <Row label="Tool" value={item.tool} />
-          <Row label="Directory" value={item.cwd || "Unknown"} copy={item.cwd || undefined} />
-          <Row label="Started" value={when(item.created_at)} />
-          <Row label="Last used" value={when(item.last_active)} />
-          <Row label="Session ID" value={item.session_id} copy={item.session_id} />
-        </dl>
+        <KeyValueList>
+          <KeyValueRow label="Name" value={item.name} />
+          <KeyValueRow label="Title" value={item.title ? formatTitle(item.title) : "Untitled"} />
+          {item.description && <KeyValueRow label="Description" value={item.description} />}
+          <KeyValueRow label="Tool" value={item.tool} />
+          <KeyValueRow label="Directory" value={item.cwd || "Unknown"} copy={item.cwd || undefined} />
+          <KeyValueRow label="Started" value={when(item.created_at)} />
+          <KeyValueRow label="Last used" value={when(item.last_active)} />
+          <KeyValueRow label="Session ID" value={item.session_id} copy={item.session_id} />
+        </KeyValueList>
       </Section>
       <Section id="transcript" title="Transcript">
         <TranscriptStats item={item} />
