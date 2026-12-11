@@ -22,4 +22,3 @@ export async function twoAreas(page: Page) {
   await page.getByRole("menuitem", { name: "Move to the right area" }).click();
   await expect(page.locator(".workbench[data-areas='2']")).toBeVisible();
 }
-
