@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import sqlite3
+
 import pytest
 
 from agentop.plugins.memory import summaries as sm
@@ -161,3 +163,56 @@ def test_parse_takes_the_json_however_it_is_wrapped(text):
 def test_parse_refuses_an_unusable_answer(text):
     with pytest.raises(RuntimeError):
         sm.parse(text)
+
+
+TABLES = {"messages", "messages_fts", "files", "read_files", "summaries", "summaries_fts", "summary_failures"}
+
+
+def tables(db):
+    return {name for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+
+
+def test_the_first_connection_has_every_table(table):
+    db = table._connect()
+    assert TABLES <= tables(db)
+    db.close()
+
+
+def test_summaries_make_no_table_after_another_connection_is_in_use(table):
+    sweeper = table._connect()
+    made = sweeper.execute("PRAGMA schema_version").fetchone()
+    summaries = sm.Summaries(table)
+    summaries.status()
+    summaries.run(lambda prompt, system: answer(), "test")
+    assert sweeper.execute("PRAGMA schema_version").fetchone() == made
+    sweeper.close()
+
+
+def test_a_database_that_cannot_be_set_up_raises_to_every_caller(table):
+    summaries = sm.Summaries(table)
+    table.path.write_text("not a database, " * 100)
+    table.archive_dir.mkdir()
+    for call in (table.index, table.status, summaries.status):
+        with pytest.raises(sqlite3.DatabaseError):
+            call()
+
+
+def test_an_old_database_is_upgraded_whole(table):
+    db = sqlite3.connect(table.path)
+    db.executescript(
+        """
+        CREATE TABLE messages (
+            id INTEGER PRIMARY KEY, tool TEXT NOT NULL, record TEXT NOT NULL, session TEXT, project TEXT, turn TEXT,
+            at REAL, role TEXT NOT NULL, text TEXT NOT NULL, file TEXT NOT NULL, UNIQUE (tool, record)
+        );
+        CREATE TABLE files (path TEXT PRIMARY KEY, offset INTEGER NOT NULL, context TEXT NOT NULL);
+        INSERT INTO messages (tool, record, session, role, text, file) VALUES ('claude', 'r', 's', 'user', 'atama', 'f');
+        """
+    )
+    db.close()
+    summaries = sm.Summaries(table)
+    assert summaries.status()["summaries"] == 0
+    assert [h["snippet"] for h in table.search("atama")] == ["atama"]
+    db = table._connect()
+    assert TABLES <= tables(db)
+    db.close()

@@ -208,3 +208,17 @@ def test_a_session_has_its_details_and_summary(plugin_client):
     assert found["tool"] == "claude" and found["messages"] == 2
     assert found["first_at"] < found["last_at"] and found["summary"]["title"] == "Lunch plans"
     assert plugin_client.get("/api/v3/plugin/memory/session", params={"session": "nope"}, headers=AUTH).json() is None
+
+
+def test_a_database_that_cannot_be_set_up_fails_the_plugin(tmp_path, monkeypatch, home):
+    database = tmp_path / "flags" / "plugins" / "memory" / "messages.sqlite"
+    database.parent.mkdir(parents=True)
+    database.write_text("not a database, " * 100)
+    with start(tmp_path, monkeypatch, home) as client:
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            plugin = next(p for p in client.get("/api/v3/plugin/list", headers=AUTH).json() if p["id"] == "memory")
+            if plugin["state"] == "failed":
+                break
+            time.sleep(0.05)
+        assert plugin["state"] == "failed" and "file is not a database" in plugin["error"]

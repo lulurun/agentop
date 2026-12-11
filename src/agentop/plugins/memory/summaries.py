@@ -21,42 +21,6 @@ from dataclasses import dataclass
 
 from .messages import Messages, snippet, split_terms
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS summaries (
-    id INTEGER PRIMARY KEY,
-    tool TEXT NOT NULL,
-    session TEXT NOT NULL,
-    project TEXT,
-    first_at REAL,
-    last_at REAL,
-    messages INTEGER NOT NULL,   -- how many messages the summary covers
-    title TEXT NOT NULL,
-    summary TEXT NOT NULL,
-    keywords TEXT NOT NULL,      -- separated by \x1f, since a keyword may hold spaces
-    made_at REAL NOT NULL,
-    made_by TEXT NOT NULL,       -- the tool and model that wrote it
-    UNIQUE (tool, session)
-);
-CREATE VIRTUAL TABLE IF NOT EXISTS summaries_fts USING fts5(
-    title, summary, keywords, content='summaries', content_rowid='id', tokenize='trigram'
-);
-CREATE TRIGGER IF NOT EXISTS summaries_fts_insert AFTER INSERT ON summaries BEGIN
-    INSERT INTO summaries_fts (rowid, title, summary, keywords) VALUES (new.id, new.title, new.summary, new.keywords);
-END;
-CREATE TRIGGER IF NOT EXISTS summaries_fts_delete AFTER DELETE ON summaries BEGIN
-    INSERT INTO summaries_fts (summaries_fts, rowid, title, summary, keywords)
-    VALUES ('delete', old.id, old.title, old.summary, old.keywords);
-END;
--- A session the model failed on waits before it is tried again, so it can't hold up the rest.
-CREATE TABLE IF NOT EXISTS summary_failures (
-    tool TEXT NOT NULL,
-    session TEXT NOT NULL,
-    at REAL NOT NULL,
-    error TEXT NOT NULL,
-    PRIMARY KEY (tool, session)
-);
-"""
-
 # A session counts as finished once nothing has been said in it for this long.
 QUIET_SECONDS = 30 * 60
 # Summarized again once it has this many more messages, and half again as many.
@@ -101,9 +65,7 @@ class Summaries:
         self.path = messages.path
 
     def _connect(self) -> sqlite3.Connection:
-        db = self.messages._connect()
-        db.executescript(SCHEMA)
-        return db
+        return self.messages._connect()
 
     def due(self, now: float | None = None, limit: int = PER_SWEEP) -> list[Due]:
         """Sessions that have gone quiet and have no summary, or have grown since theirs, newest first."""
