@@ -2,7 +2,7 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { PREFIX, wipe } from "./leftovers";
+import { makeRoot, wipe } from "./leftovers";
 
 // What the service's harness catalogue reads: Codex's `debug models` and Claude's initialize response.
 const CODEX_MODELS = JSON.stringify({
@@ -96,7 +96,7 @@ for (const signal of ["SIGTERM", "SIGHUP"] as const) {
 
 /** A real service with its own state and its own private tmux server. */
 export class Service {
-  readonly root = mkdtempSync(join(tmpdir(), PREFIX));
+  readonly root = makeRoot();
   readonly socket = basename(this.root);
   process: ChildProcess | null = null;
   private readonly children: ChildProcess[] = [];
@@ -106,7 +106,6 @@ export class Service {
     readonly port = nextPort++,
   ) {
     live.add(this);
-    writeFileSync(join(this.root, "owner"), String(process.pid));
     const bin = join(this.root, "bin");
     mkdirSync(bin);
     mkdirSync(join(this.root, "project"));

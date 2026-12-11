@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 
@@ -15,6 +15,18 @@ function alive(pid: number) {
   } catch (e) {
     return (e as NodeJS.ErrnoException).code === "EPERM";
   }
+}
+
+/**
+ * A new test root, with its owner already written. It is built under a name the sweep ignores and renamed into place,
+ * so a concurrent run's sweep never sees a root without an owner and wipes it.
+ */
+export function makeRoot(): string {
+  const building = mkdtempSync(join(tmpdir(), "agentop-building-"));
+  writeFileSync(join(building, "owner"), String(process.pid));
+  const root = join(tmpdir(), PREFIX + basename(building).slice("agentop-building-".length));
+  renameSync(building, root);
+  return root;
 }
 
 /** PIDs of every process whose HOME is a test's root: its service, tmux server and agents. */
