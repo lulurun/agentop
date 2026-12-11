@@ -84,22 +84,18 @@ def test_a_failed_paste_is_an_error(fake_agents, tmp_path, monkeypatch):
         ops.send("Eiger", "deploy akimoto")
 
 
-def test_start_uses_the_same_name_throughout(fake_agents, cwd):
+def test_a_chosen_name_is_used(fake_agents, cwd):
+    assert ops.start("fakeagent", cwd, "demo", name="demo-abc123").name == "demo-abc123"
+
+
+def test_start_registers_the_session(fake_agents, cwd):
     steps = []
     result = ops.start("fakeagent", cwd, "demo", on_progress=steps.append)
     assert result.pid
     assert result.name.startswith("demo-")
     assert Session.has(result.name)
     assert steps == ["creating", "launching", "waiting", "confirming"]
-
-
-def test_a_chosen_name_is_used(fake_agents, cwd):
-    assert ops.start("fakeagent", cwd, "demo", name="demo-abc123").name == "demo-abc123"
-
-
-def test_start_registers_the_session(fake_agents, cwd):
-    name = ops.start("fakeagent", cwd, "demo").name
-    record = registry.load()["sessions"][name]
+    record = registry.load()["sessions"][result.name]
     assert record["managed"] and record["status"] == "running"
     assert record["tool"] == "fakeagent" and record["work_dir"] == cwd
     assert record["display_name"] == "demo"

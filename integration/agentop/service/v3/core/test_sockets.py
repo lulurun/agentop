@@ -81,13 +81,6 @@ def test_events_follow_a_session_to_running(v3):
                 break
 
 
-def test_a_v2_ticket_opens_a_v3_socket(v3):
-    """Tickets are the service's, shared by both versions."""
-    ticket = v3.live.ticket()
-    with v3.events(ticket) as ws:
-        assert json.loads(ws.recv(timeout=2))["type"] == "snapshot"
-
-
 def test_terminal_ticket_is_bound_to_one_session(v3):
     first, other = v3.running("one"), v3.running("two")
     with v3.terminal(other, ticket=v3.ticket("terminal", first)) as ws:

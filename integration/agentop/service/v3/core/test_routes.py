@@ -56,7 +56,9 @@ def test_projects_are_listed_shown_created_and_closed_the_same_way(api, capsys):
     answered = api("POST", "/projects", json={"name": "beta"})
     assert answered.status_code == 201
     assert set(made) == set(answered.json()) and (made["state"], made["owner"]) == ("OPEN", "core")
-    assert cli(capsys, "project", "list") == api("GET", "/projects").json()
+    listed = api("GET", "/projects")
+    assert listed.status_code == 200
+    assert cli(capsys, "project", "list") == listed.json()
     assert cli(capsys, "project", "show", "alpha") == api("GET", "/projects/alpha").json()
     assert api("GET", "/projects/nope").status_code == 404
     ag(capsys, "project", "show", "nope", code=1)

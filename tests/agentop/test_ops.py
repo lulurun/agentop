@@ -38,11 +38,6 @@ def test_the_target_is_looked_up_in_the_given_project():
         ops.clear("alpha/dev", sessions, "beta")
 
 
-def test_opting_out_of_remote_control_holds_in_the_default_project():
-    assert ops._launch_params({"remote_control": False}, "/tmp", "default")["remote_control"] is False
-    assert ops._launch_params(None, "/tmp", "default")["remote_control"] is True
-
-
 def test_after_turn_helper_rechecks_open_workers_before_clearing(tmp_path, monkeypatch):
     monkeypatch.setenv('AGENTOP_HOME', str(tmp_path))
     guard = tmp_path / 'relay.json'
@@ -119,6 +114,8 @@ def test_only_default_sessions_get_remote_control(tmp_path, monkeypatch):
     Projects.create("alpha", owner="plugin")
     assert ops._launch_params({}, str(tmp_path / "repo"), Projects.DEFAULT) == {"remote_control": True}
     assert "remote_control" not in ops._launch_params({}, str(tmp_path / "repo"), "alpha")
+    assert ops._launch_params({"remote_control": False}, "/tmp", "default")["remote_control"] is False
+    assert ops._launch_params(None, "/tmp", "default")["remote_control"] is True
     claude = ClaudeHarness()
     assert "--remote-control" not in claude.launch_cmd and "--remote-control" not in claude.get_resume_cmd("S")
     assert claude._build_cmd(claude.launch_cmd, {"remote_control": True}).endswith(" --remote-control")

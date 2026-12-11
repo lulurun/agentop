@@ -86,10 +86,6 @@ def test_conn_tells_the_host_and_keeps_default_models(client, private_harness_ca
     assert client.post(V3 + "/conn/default_models", json={"claude": "nope"}, headers=AUTH).status_code == 400
 
 
-def test_the_core_is_served_under_v3_too(client):
-    assert client.get(V3 + "/core/projects", headers=AUTH).status_code == 200
-
-
 def test_changes_lists_repos_their_changes_and_a_diff(client):
     repos = client.get(V3 + "/plugin/changes/repos?session=one", headers=AUTH).json()
     assert repos["repos"] == ["code/app"]
