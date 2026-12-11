@@ -128,7 +128,7 @@ export function parseJson(text: string): unknown {
       colon.lastIndex = match.index + word.length;
       if (!keys || !colon.test(text)) continue;
       const key: string = JSON.parse(word);
-      if (keys.has(key)) throw new Error("Duplicate JSON key.");
+      if (keys.has(key)) throw new Error(`Duplicate JSON key: "${key}".`);
       keys.add(key);
     }
   }

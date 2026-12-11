@@ -13,12 +13,11 @@ export type ThemePackage = Overrides & {
   id: string; rev: string; name: string; fonts: Face[]; image?: Image; warnings: string[];
 };
 
-function decode(input: unknown): Uint8Array<ArrayBuffer> {
-  if (typeof input !== "string" || !input.length || input.length > 4 * Math.ceil(mib / 3) || !base64.test(input)) {
-    throw new Error("Invalid or oversized base64 theme asset.");
-  }
+function decode(input: unknown, what: string): Uint8Array<ArrayBuffer> {
+  const refusal = `${what} is not valid base64 or is larger than 1 MiB.`;
+  if (typeof input !== "string" || !input.length || input.length > 4 * Math.ceil(mib / 3) || !base64.test(input)) throw new Error(refusal);
   const decoded = atob(input);
-  if (decoded.length > mib || btoa(decoded) !== input) throw new Error("Invalid or oversized base64 theme asset.");
+  if (decoded.length > mib || btoa(decoded) !== input) throw new Error(refusal);
   return Uint8Array.from(decoded, (character) => character.charCodeAt(0));
 }
 
@@ -58,43 +57,50 @@ function dimensions(bytes: Uint8Array, type: string): [number, number] {
       }
     }
   }
-  throw new Error("Invalid theme image header.");
+  throw new Error(`Theme image data is not a valid ${type.toUpperCase()} file.`);
 }
 
 function readImage(value: unknown): Image | undefined {
   const raw = object(value);
-  if (Object.keys(raw).some((key) => key !== "backdrop")) throw new Error("Unknown theme image slot.");
+  const slot = Object.keys(raw).find((key) => key !== "backdrop");
+  if (slot !== undefined) throw new Error(`Unknown theme image slot: ${slot}. Only "backdrop" exists.`);
   if (!Object.hasOwn(raw, "backdrop")) return;
   const url = raw.backdrop;
   const prefix = typeof url === "string" ? mimePrefix.exec(url) : null;
-  if (!prefix || typeof url !== "string") throw new Error("Unsupported theme image.");
-  const bytes = decode(url.slice(prefix[0].length));
+  if (!prefix || typeof url !== "string") throw new Error("Theme image must be an embedded PNG, JPEG or WebP data: URL. Other URLs are never loaded.");
+  const bytes = decode(url.slice(prefix[0].length), "Theme image");
   const [width, height] = dimensions(bytes, prefix[1]);
   if (width < 1 || height < 1 || width > 4096 || height > 4096 || width * height > 8_000_000) {
-    throw new Error("Theme image exceeds the dimension limit.");
+    throw new Error(`Theme image is ${width}x${height}. The limit is 4096 pixels per side and 8 megapixels.`);
   }
   return { url, bytes, type: `image/${prefix[1]}` };
 }
 
 function readFaces(value: unknown): Face[] {
   const raw = object(value);
-  if (Object.keys(raw).some((role) => !roles.includes(role as FontRole))) throw new Error("Unknown theme font role.");
+  const unknownRole = Object.keys(raw).find((role) => !roles.includes(role as FontRole));
+  if (unknownRole !== undefined) throw new Error(`Unknown theme font role: ${unknownRole}. Use "ui" or "code".`);
   return roles.flatMap((role) => {
     if (!Object.hasOwn(raw, role)) return [];
     const entries = raw[role];
-    if (!Array.isArray(entries) || entries.length > weights[role].length) throw new Error("Invalid theme font list.");
+    if (!Array.isArray(entries) || entries.length > weights[role].length) {
+      throw new Error(`Theme font list "${role}" must hold at most ${weights[role].length} faces, one per weight.`);
+    }
     const seen = new Set<number>();
     const faces = entries.map((entry: unknown) => {
       const { weight, data, ...rest } = object(entry);
-      if (Object.keys(rest).length || typeof weight !== "number" || !weights[role].includes(weight) || seen.has(weight)) {
-        throw new Error("Invalid or duplicate theme font weight.");
+      if (typeof weight === "number" && weights[role].includes(weight) && seen.has(weight)) {
+        throw new Error(`Duplicate theme font face: ${role} ${weight}.`);
+      }
+      if (Object.keys(rest).length || typeof weight !== "number" || !weights[role].includes(weight)) {
+        throw new Error(`Invalid theme font face in "${role}": allowed weights are ${weights[role].join(", ")}, with only "weight" and "data" fields.`);
       }
       seen.add(weight);
-      const bytes = decode(data);
-      if (!magic(bytes, 0, "wOF2")) throw new Error("Theme fonts must be WOFF2.");
+      const bytes = decode(data, `Theme font ${role} ${weight}`);
+      if (!magic(bytes, 0, "wOF2")) throw new Error(`Theme font ${role} ${weight} must be WOFF2.`);
       return { role, weight, bytes };
     });
-    if (faces.length && !seen.has(400)) throw new Error("Theme font requires weight 400.");
+    if (faces.length && !seen.has(400)) throw new Error(`Theme font list "${role}" requires a 400 weight.`);
     return faces;
   });
 }
@@ -111,7 +117,7 @@ export function parseTheme(bytes: Uint8Array<ArrayBuffer>): ThemePackage {
   if (format !== "agentop-theme") throw new Error("Unrecognized theme format.");
   if (schema !== 1) throw new Error("Theme package was made for a newer agentop.");
   if (!validId(id) || typeof name !== "string" || [...name].length < 1 || [...name].length > 64 || /[\p{Cc}\p{Cs}]/u.test(name)) {
-    throw new Error("Invalid theme ID or name.");
+    throw new Error("Invalid theme ID or name. The ID is 1 to 64 lowercase letters, digits or hyphens (not \"default\"); the name is 1 to 64 characters without control characters.");
   }
   const { hooks = {}, ...sharedTokens } = object(shared);
   if (Object.hasOwn(object(dark), "hooks") || Object.hasOwn(object(light), "hooks")) throw new Error("Theme hooks must be shared.");
@@ -120,7 +126,7 @@ export function parseTheme(bytes: Uint8Array<ArrayBuffer>): ThemePackage {
   const faces = readFaces(fonts);
   const image = readImage(images);
   if (faces.reduce((sum, face) => sum + face.bytes.length, image?.bytes.length ?? 0) > 4 * mib) {
-    throw new Error("Decoded theme assets exceed 4 MiB.");
+    throw new Error("Decoded theme assets exceed 4 MiB in total.");
   }
   return {
     id, name, rev: fnv1a64(bytes), warnings, fonts: faces, image,

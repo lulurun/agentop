@@ -56,8 +56,29 @@ export class ThemeRuntime {
   private bypass = false;
   private started = false;
   private ready: Promise<unknown> = Promise.resolve();
+  private listeners = new Set<() => void>();
+  private version = 0;
 
   constructor(private storage = new ThemeStorage()) {}
+
+  subscribe(listener: () => void) {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
+
+  /** A string that changes whenever the stored or pending selection may have. */
+  snapshot(): string {
+    try {
+      return `${localStorage.getItem(keys.id) ?? ""}|${localStorage.getItem(keys.pending) ?? ""}|${this.version}`;
+    } catch {
+      return `unreadable|${this.version}`;
+    }
+  }
+
+  private touch() {
+    this.version++;
+    for (const listener of [...this.listeners]) listener();
+  }
 
   private commit(prepared?: PreparedTheme) {
     commitTheme(prepared, this.appearance, this.system?.matches ?? false);
@@ -141,6 +162,7 @@ export class ThemeRuntime {
     this.review = undefined;
     clearTimeout(review.timer);
     review.view?.close();
+    this.touch();
   }
 
   private afterReset(result: Reset, notice?: string) {
@@ -155,6 +177,7 @@ export class ThemeRuntime {
     }
     if (result.failed) notice = "Default restored for this page. Theme settings could not be reset in storage.";
     if (notice) showThemeNotice(notice);
+    this.touch();
   }
 
   revert(notice?: string) {
@@ -208,6 +231,7 @@ export class ThemeRuntime {
       showThemeNotice(`Theme confirmation could not be finalized in storage. ${explanation(error)}`);
     }
     this.cleanup();
+    this.touch();
   }
 
   private allowed(expectedEpoch: number) {
@@ -240,6 +264,14 @@ export class ThemeRuntime {
   }
 
   handleStorage(key: string | null) {
+    try {
+      this.reconcile(key);
+    } finally {
+      this.touch();
+    }
+  }
+
+  private reconcile(key: string | null) {
     if (!this.started || (key !== null && key !== keys.id && key !== keys.pending)) return;
     try {
       if (localStorage.getItem(keys.pending) !== null) return;
@@ -287,6 +319,7 @@ export class ThemeRuntime {
     }
     const review: Review = { location, pending, epoch: expectedEpoch, cache, prior, ready: false, confirming: false };
     this.review = review;
+    this.touch();
     const apply = async () => {
       try {
         if (!pendingMatches(pending, expectedEpoch)) throw new Error("The theme review could not be saved.");
@@ -360,10 +393,11 @@ export class ThemeRuntime {
 
   async remove(id: string) {
     const expectedEpoch = epoch();
-    return this.storage.remove(id, () => {
+    await this.storage.remove(id, () => {
       if (!this.allowed(expectedEpoch) || currentTheme()?.cache.id === id) return false;
       return !localStorage.getItem(keys.id)?.startsWith(`${id}@`);
     });
+    this.touch();
   }
 }
 

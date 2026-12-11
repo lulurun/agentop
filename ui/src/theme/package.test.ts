@@ -58,7 +58,7 @@ describe("E15 theme package validation", () => {
     await expect(readThemeFile({ size: maxPackageBytes + 1, arrayBuffer } as unknown as File)).rejects.toThrow("6 MiB");
     expect(arrayBuffer).not.toHaveBeenCalled();
     const header = "\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR" + "\x00\x00\x10\x01".repeat(2) + "\x00".repeat(9);
-    expect(() => parse({ images: { backdrop: "data:image/png;base64," + btoa(header) } })).toThrow("dimension");
+    expect(() => parse({ images: { backdrop: "data:image/png;base64," + btoa(header) } })).toThrow("4097x4097");
   });
 });
 
