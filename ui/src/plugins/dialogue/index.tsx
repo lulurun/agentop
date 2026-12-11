@@ -4,6 +4,7 @@ import { formatBytes } from "../../components/format";
 import { Section } from "../../components/Section";
 import { CreateSection } from "../../components/Sidebar";
 import { KeyValueList, KeyValueRow } from "../../components/KeyValue";
+import { PluginWarning } from "../../components/PluginWarning";
 import { TerminalView } from "../../terminal/TerminalView";
 import type { PluginClient, PluginContext, UiPlugin } from "../types";
 import { NewDialogue } from "./NewDialogue";
@@ -349,23 +350,27 @@ function Actions({ plugin, d }: { plugin: PluginContext; d: DialogueDetail }) {
         </p>
       )}
       {confirming ? (
-        <div className="plugin-warning" role="alert">
-          <p>
-            Remove this dialogue and everything in it: the brief, both transcripts, the log and every artifact.
-            {d.running && " Both agents are stopped first."} This can't be undone.
-          </p>
-          <div className="plugin-warning-actions">
-            <button type="button" disabled={busy} onClick={() => setConfirming(false)}>
-              Keep
-            </button>
-            <button type="button" className="primary" disabled={busy} onClick={() => {
-              const connection = useApp.getState().activeId;
-              void run((c) => c.delete(dialoguePath(d.id)), () => forgetDialogue(d.id, connection));
-            }}>
-              {busy ? "Removing…" : "Remove for good"}
-            </button>
-          </div>
-        </div>
+        <PluginWarning
+          message={
+            <>
+              Remove this dialogue and everything in it: the brief, both transcripts, the log and every artifact.
+              {d.running && " Both agents are stopped first."} This can't be undone.
+            </>
+          }
+          actions={
+            <>
+              <button type="button" disabled={busy} onClick={() => setConfirming(false)}>
+                Keep
+              </button>
+              <button type="button" className="primary" disabled={busy} onClick={() => {
+                const connection = useApp.getState().activeId;
+                void run((c) => c.delete(dialoguePath(d.id)), () => forgetDialogue(d.id, connection));
+              }}>
+                {busy ? "Removing…" : "Remove for good"}
+              </button>
+            </>
+          }
+        />
       ) : (
         <button type="button" disabled={busy} onClick={() => setConfirming(true)}>
           Remove dialogue…

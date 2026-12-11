@@ -3,6 +3,7 @@ import type { PluginInfo } from "../api/client";
 import { missingFromApp, pluginsFor, UI_PLUGINS } from "../plugins/registry";
 import { PluginSlot, usePluginContext } from "../plugins/Slot";
 import { useApp } from "../store";
+import { PluginWarning } from "./PluginWarning";
 
 const STATE_TEXT: Record<PluginInfo["state"], string> = {
   enabled: "On",
@@ -53,22 +54,24 @@ function PluginEntry({ info }: { info: PluginInfo }) {
       </div>
       {info.description && <p className="plugin-description">{info.description}</p>}
       {warning && (
-        <div className="plugin-warning" role="alert">
-          <p>{warning}</p>
-          <div className="plugin-warning-actions">
-            <button type="button" onClick={() => setWarning(null)}>Keep it on</button>
-            <button
-              type="button"
-              className="primary"
-              onClick={() => {
-                setWarning(null);
-                void setEnabled(info.id, false);
-              }}
-            >
-              Turn it off
-            </button>
-          </div>
-        </div>
+        <PluginWarning
+          message={warning}
+          actions={
+            <>
+              <button type="button" onClick={() => setWarning(null)}>Keep it on</button>
+              <button
+                type="button"
+                className="primary"
+                onClick={() => {
+                  setWarning(null);
+                  void setEnabled(info.id, false);
+                }}
+              >
+                Turn it off
+              </button>
+            </>
+          }
+        />
       )}
       {info.error && <p className="form-error">{info.error}</p>}
       {info.state === "failed" && (
