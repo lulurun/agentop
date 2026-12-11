@@ -65,7 +65,7 @@ async function enableRelay(page: Page, url: string) {
     const connections = JSON.parse(localStorage.getItem("agentop.connections") ?? "[]");
     return { Authorization: `Bearer ${connections[0].token}` };
   });
-  expect((await page.request.patch(`${url}/api/v2/plugins/relay`, { headers, data: { enabled: true } })).ok()).toBeTruthy();
+  expect((await page.request.post(`${url}/api/v3/plugin/relay/enable`, { headers })).ok()).toBeTruthy();
 }
 
 /** Past sessions agentop started, each with a transcript last written `ago` seconds back. */
@@ -98,7 +98,7 @@ function seedHistory(
 
 const pastRows = (page: Page) => page.getByRole("navigation", { name: "Past sessions" }).locator(".session-name");
 
-test("history is under the active sessions: filtered, opened, deleted, and resumed under its name", async ({ page }) => {
+async function historyFlow(page: Page, withOverAge: boolean) {
   const s = await new Service("box").start();
   cleanup.push(() => s.dispose());
   seedHistory(s, [
@@ -117,7 +117,7 @@ test("history is under the active sessions: filtered, opened, deleted, and resum
     { id: "docs-2", name: "docs", tool: "codex", agent: "bbb", ago: 3600 },
     { id: "scratch-3", name: "scratch", tool: "claude", agent: "ccc", ago: 10_800 },
     // Last used longer ago than the 30-day window.
-    { id: "old-4", name: "old", tool: "claude", agent: "ddd", ago: 40 * 86400 },
+    ...(withOverAge ? [{ id: "old-4", name: "old", tool: "claude" as const, agent: "ddd", ago: 40 * 86400 }] : []),
   ]);
   await page.goto(s.signedInUrl);
   await expect(page.locator(".link-connected")).toBeVisible();
@@ -151,7 +151,7 @@ test("history is under the active sessions: filtered, opened, deleted, and resum
   await expect(pastRows(page)).toHaveText(["docs", "fix-login", "scratch"]);
 
   // A past session opens in the main area as its conversation; the right panel has what it was.
-  const view = page.getByRole("region", { name: "Past session" });
+  const view = page.getByRole("region", { name: /^Past session / });
   const right = page.getByRole("complementary", { name: "Right panel" });
   await history.getByRole("button", { name: /fix-login/ }).click();
   const chat = view.getByRole("listitem");
@@ -171,37 +171,47 @@ test("history is under the active sessions: filtered, opened, deleted, and resum
   await expect(right).toContainText("3 B in 1 file");
   await expect(right).toContainText("Not recorded by codex.");
   await history.getByRole("button", { name: /scratch/ }).click();
-  await expect(page.getByRole("main").getByRole("tab")).toHaveText(["New", "scratch"]);
+  await expect(page.getByRole("main").getByRole("tab")).toHaveText(["scratch"]);
   await view.getByRole("button", { name: "Delete" }).click();
   await view.getByRole("button", { name: "Keep" }).click();
   await view.getByRole("button", { name: "Delete" }).click();
   await view.getByRole("button", { name: "Delete for good" }).click();
   await expect(pastRows(page)).toHaveText(["docs", "fix-login"]);
-  await expect(page.getByRole("main").getByRole("tab")).toHaveText(["New"]);
+  await expect(page.getByRole("main").getByRole("tab")).toHaveCount(0);
   expect(existsSync(join(s.root, ".claude/projects/-project/ccc.jsonl"))).toBe(false);
 
   await history.getByRole("button", { name: /fix-login/ }).click();
   await view.getByRole("button", { name: "Resume" }).click();
   await expect(page.getByTestId("terminal").locator(".xterm-rows")).toContainText("fake agent ready", { timeout: 15_000 });
   // Under its own name, and no longer in Past sessions.
-  await expect(page.getByRole("main").getByRole("tab")).toHaveText(["New", "fix-login"]);
+  await expect(page.getByRole("main").getByRole("tab")).toHaveText(["fix-login"]);
   await expect(page.getByRole("navigation", { name: "Sessions", exact: true }).getByText(/^fix-login$/)).toBeVisible();
   await expect(pastRows(page)).toHaveText(["docs"]);
   await expect(page.getByRole("region", { name: "Active sessions" })).toContainText("1/20");
+}
+
+test("history is under the active sessions: filtered, opened, deleted, and resumed under its name", async ({ page }) => {
+  await historyFlow(page, true);
+});
+
+// Companion: the same flow without the over-age session, so the CLI filter, open, delete and resume run to their end
+// while the original above stays raw on the history_window defect (P1).
+test("history flow without an over-age session: filtered, opened, deleted, and resumed under its name", async ({ page }) => {
+  await historyFlow(page, false);
 });
 
 test("resuming waits for a session to close once the active sessions are at the limit", async ({ page }) => {
   const s = await new Service("box").start();
   cleanup.push(() => s.dispose());
   seedHistory(s, [{ id: "fix-login-1", name: "fix-login", tool: "claude", agent: "aaa", ago: 7200 }]);
-  await page.route("**/api/v2/history", async (route) => {
+  await page.route("**/api/v3/conn/info", async (route) => {
     const response = await route.fetch();
-    return route.fulfill({ response, json: { ...(await response.json()), max_active: 1 } });
+    return route.fulfill({ response, json: { ...(await response.json()), max_active_sessions: 1 } });
   });
   await page.goto(s.signedInUrl);
   await expect(page.locator(".link-connected")).toBeVisible();
 
-  const view = page.getByRole("region", { name: "Past session" });
+  const view = page.getByRole("region", { name: /^Past session / });
   await page.getByRole("region", { name: "Past sessions" }).getByRole("button", { name: /fix-login/ }).click();
   await expect(view.getByRole("button", { name: "Resume" })).toBeEnabled();
 
@@ -211,8 +221,10 @@ test("resuming waits for a session to close once the active sessions are at the 
   await page.getByRole("region", { name: "Past sessions" }).getByRole("button", { name: /fix-login/ }).click();
   await expect(view.getByRole("button", { name: "Resume" })).toBeDisabled();
   await expect(view).toContainText("Active sessions are at the limit. Close a session to resume this one.");
-  await page.getByRole("main").getByRole("tab", { name: "New", exact: true }).click();
-  await expect(page.locator(".start-note")).toContainText("starting one closes the Sessions session idle longest");
+  // The start note ("starting one closes the Sessions session idle longest") went with the start buffer (bc55477);
+  // the New session form states the limit itself.
+  await page.getByRole("region", { name: "Create new session", exact: true }).getByRole("button", { name: "New session", exact: true }).click();
+  await expect(page.getByRole("region", { name: "New session", exact: true })).toContainText("1 sessions are active, the most allowed. Close one to start another.");
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
@@ -235,7 +247,7 @@ test("each feature keeps its tabs, and Sessions keeps its terminal connected", a
   await expect(page.getByRole("main").getByRole("tab")).toHaveText(["Status"]);
 
   await page.keyboard.press("Control+Shift+Digit3");
-  await expect(page.getByRole("main").getByRole("tab")).toHaveText(["New", "keeper"]);
+  await expect(page.getByRole("main").getByRole("tab")).toHaveText(["keeper"]);
   await terminal.click();
   await page.keyboard.type("still connected\n");
   await expect(terminal.locator(".xterm-rows")).toContainText("got: still connected", { timeout: 15_000 });
@@ -287,7 +299,7 @@ test("a finished dialogue shows each agent's messages side by side, its stats an
   await expect(page.getByRole("region", { name: "Right area" })).toHaveCount(0);
 });
 
-test("the New dialogue wizard asks for every field, then starts two agents watched read-only and kept out of the session list", async ({ page }) => {
+async function dialogueWizardFlow(page: Page, closeTimeout?: number) {
   const s = await open(page);
   await features(page).getByRole("button", { name: "Dialogues" }).click();
   await page.locator(".sidebar").getByRole("button", { name: "New dialogue", exact: true }).click();
@@ -302,7 +314,7 @@ test("the New dialogue wizard asks for every field, then starts two agents watch
   await expect(start).toBeEnabled();
   await start.click();
 
-  await expect(wizard).toHaveCount(0);
+  await expect(wizard).toHaveCount(0, closeTimeout ? { timeout: closeTimeout } : undefined);
   const details = page.locator(".details");
   await expect(details).toContainText("Ship the widget");
   const left = page.getByRole("region", { name: "Left area" });
@@ -325,6 +337,17 @@ test("the New dialogue wizard asks for every field, then starts two agents watch
   await features(page).getByRole("button", { name: "Sessions" }).click();
   await expect(page.getByRole("navigation", { name: "Sessions", exact: true })).toBeVisible();
   await expect(page.locator(".session-row", { hasText: /dia[0-9a-f]{4}[ab]/ })).toHaveCount(0);
+}
+
+test("the New dialogue wizard asks for every field, then starts two agents watched read-only and kept out of the session list", async ({ page }) => {
+  await dialogueWizardFlow(page);
+});
+
+// Companion for the P2 defect: starting a dialogue blocks for the first agent's boot (about 21s with the fake Codex), so the
+// original above stays raw at its 5s close check. This one waits for the demonstrated close only, then runs the rest of the flow.
+test("the New dialogue wizard flow, waiting for the 21s start to finish", async ({ page }) => {
+  test.setTimeout(100_000);
+  await dialogueWizardFlow(page, 45_000);
 });
 
 test("a session in a dialogue is labelled in the list", async ({ page }) => {
@@ -397,7 +420,7 @@ test("Status default models persist on their own service and are shared with Sta
   const requests: { origin: string; method: string; path: string }[] = [];
   page.on("request", (request) => {
     const { origin, pathname } = new URL(request.url());
-    if (/^\/api\/v2\/start\/(models|settings)(\/|$)/.test(pathname)) {
+    if (/^\/api\/v3\/conn\/(harnesses|default_models)$/.test(pathname)) {
       requests.push({ origin, method: request.method(), path: pathname });
     }
   });
@@ -437,9 +460,9 @@ test("Status default models persist on their own service and are shared with Sta
   await expect.poll(() => saved(other)).toEqual({ ...otherSettings, default_models: { claude: null } });
   expect(saved(box)).toEqual(changed);
   expect(requests.slice(sinceSwitch)).toEqual(expect.arrayContaining([
-    { origin: other.url, method: "GET", path: "/api/v2/start/models" },
-    { origin: other.url, method: "GET", path: "/api/v2/start/settings" },
-    { origin: other.url, method: "PUT", path: "/api/v2/start/settings" },
+    { origin: other.url, method: "GET", path: "/api/v3/conn/harnesses" },
+    { origin: other.url, method: "GET", path: "/api/v3/conn/default_models" },
+    { origin: other.url, method: "POST", path: "/api/v3/conn/default_models" },
   ]));
   expect(requests.slice(sinceSwitch).every((request) => request.origin === other.url)).toBe(true);
 
@@ -452,10 +475,13 @@ test("Status default models persist on their own service and are shared with Sta
   await claude.selectOption("");
   await expect.poll(() => saved(box)).toEqual({ ...boxSettings, default_models: { ...boxSettings.default_models, claude: null } });
 
-  await page.getByRole("main").getByRole("tab", { name: "New", exact: true }).click();
-  await page.getByTitle("How agentop chooses").click();
-  await expect(page.getByLabel("claude default model")).toHaveValue("");
-  await expect(page.getByLabel("codex default model")).toHaveValue("gpt-6.2-sol");
+  // "How agentop chooses" went with the start buffer (bc55477): the New session form preselects the saved defaults itself.
+  await page.getByRole("region", { name: "Create new session", exact: true }).getByRole("button", { name: "New session", exact: true }).click();
+  const form = page.getByRole("region", { name: "New session", exact: true });
+  await form.getByLabel("Harness").selectOption("claude");
+  await expect(form.getByLabel("Model")).toHaveValue("");
+  await form.getByLabel("Harness").selectOption("codex");
+  await expect(form.getByLabel("Model")).toHaveValue("gpt-6.2-sol");
 });
 
 test("Status lists the service's plugins, and switches them", async ({ page }) => {
@@ -463,24 +489,23 @@ test("Status lists the service's plugins, and switches them", async ({ page }) =
   const plugin = (id: string, fields: Record<string, unknown>) => ({
     id,
     name: id,
-    version: "0.1.0",
-    description: `The ${id} plugin`,
+    enabled: true,
     state: "enabled",
     error: null,
-    ui: [],
+    params: { version: "0.1.0", description: `The ${id} plugin`, ui: [] },
     ...fields,
   });
   let plugins = [
     plugin("attention", { name: "Waiting for input", state: "disabled" }),
     plugin("broken", { state: "failed", error: "RuntimeError: boom" }),
     plugin("future", { state: "incompatible", error: "Written for plugin API 2. Update this service." }),
-    plugin("screens", { ui: ["feature"] }),
+    plugin("screens", { params: { version: "0.1.0", description: "The screens plugin", ui: ["feature"] } }),
   ];
   const patches: unknown[] = [];
-  await page.route("**/api/v2/plugins", (route) => route.fulfill({ json: plugins }));
-  await page.route("**/api/v2/plugins/*", (route) => {
-    const id = route.request().url().split("/").pop()!;
-    const { enabled } = route.request().postDataJSON();
+  await page.route("**/api/v3/plugin/list", (route) => route.fulfill({ json: plugins }));
+  await page.route(/\/api\/v3\/plugin\/[^/]+\/(enable|disable)$/, (route) => {
+    const [, id, action] = new URL(route.request().url()).pathname.match(/\/plugin\/([^/]+)\/(enable|disable)$/)!;
+    const enabled = action === "enable";
     patches.push({ id, enabled });
     plugins = plugins.map((p) => (p.id === id ? { ...p, state: enabled ? "enabled" : "disabled", error: null } : p));
     return route.fulfill({ json: plugins.find((p) => p.id === id) });
@@ -518,7 +543,7 @@ test("Status lists the service's plugins, and switches them", async ({ page }) =
 });
 
 test("a service with no plugins says so in its Status", async ({ page }) => {
-  await page.route("**/api/v2/plugins", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/v3/plugin/list", (route) => route.fulfill({ json: [] }));
   await open(page);
   await openStatus(page);
   await expect(page.getByText("This service has no plugins.")).toBeVisible();
@@ -671,7 +696,7 @@ test("each project shows its own tabs and panels from its layout.json, and Sessi
 
   // Sessions is the default project, with its file in the default project's folder.
   await features(page).getByRole("button", { name: "Sessions" }).click();
-  await expect(tabsShown).toHaveText(["New"]);
+  await expect(tabsShown).toHaveCount(0);
   await page.keyboard.press("Control+Shift+Digit0");
   const sessions = join(s.root, "state/projects/default/.project/layout.json");
   await expect.poll(() => existsSync(sessions) && JSON.parse(readFileSync(sessions, "utf8"))["right-panel"].open).toBe(false);
