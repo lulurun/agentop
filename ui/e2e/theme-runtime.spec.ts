@@ -818,3 +818,58 @@ test("E9 a failed post-activation mark is repaired using the confirmed identity"
   await expect.poll(() => token(page, "radius-md")).toBe("0px");
   await expect(review(page)).toHaveCount(0);
 });
+
+test("E7 app theme commit retains the current tmux scrollback position and history", async ({ page }) => {
+  const sent = frames(page);
+  await open(page);
+  await startSessionFromForm(page, { cwd: join(service.root, "project"), name: "theme-history" });
+  await page.getByRole("button", { name: "Type in the terminal" }).click();
+  const session = service.tmux("list-sessions", "-F", "#{session_name}").split("\n").find((name) => name.startsWith("theme-history"))!;
+  const target = `=${session}:`;
+  const history = join(service.root, "theme-history.txt");
+  writeFileSync(history, Array.from({ length: 90 }, (_, index) => `history-line-${String(index).padStart(2, "0")}\n`).join(""));
+  service.tmux("load-buffer", history);
+  service.tmux("paste-buffer", "-t", target);
+  const terminal = page.getByTestId("terminal");
+  await expect(terminal.locator(".xterm-rows")).toContainText("got: history-line-89");
+  const capture = () => service.tmux("capture-pane", "-p", "-S", "-150", "-t", target);
+  expect(capture()).toContain("got: history-line-00");
+
+  await terminal.hover();
+  await page.mouse.wheel(0, -700);
+  const copyMode = () => service.tmux("display-message", "-p", "-t", target, "#{pane_in_mode}").trim();
+  await expect.poll(copyMode).toBe("1");
+  service.tmux("send-keys", "-t", target, "-X", "page-up");
+  const copyPosition = () => Number(service.tmux("display-message", "-p", "-t", target, "#{scroll_position}").trim());
+  await expect.poll(copyPosition).toBeGreaterThan(0);
+  const displayedHistory = async () => (await terminal.locator(".xterm-rows").textContent())?.match(/history-line-\d\d/g);
+  await expect.poll(displayedHistory).not.toContain("history-line-89");
+  const beforeHistory = await displayedHistory();
+  const beforePosition = copyPosition();
+  expect(beforeHistory?.length).toBeGreaterThan(0);
+  const before = sent.counts();
+
+  await install(page, palette);
+  await confirm(page);
+  expect(await displayedHistory()).toEqual(beforeHistory);
+  expect(copyMode()).toBe("1");
+  expect(copyPosition()).toBe(beforePosition);
+  expect(capture()).toContain("got: history-line-00");
+  expect(sent.counts()).toEqual(before);
+});
+
+test("E9 touch-emulated Revert is usable while Settings is open", async ({ browser }) => {
+  const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+  try {
+    const phone = await context.newPage();
+    await open(phone);
+    await phone.getByRole("button", { name: "Settings", exact: true }).tap();
+    await install(phone, expressive);
+    await review(phone).getByRole("button", { name: "Revert" }).tap();
+    await active(phone, "default");
+    await expect(phone.locator("dialog.dialog")).toBeVisible();
+    await expect(review(phone)).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+});
