@@ -270,7 +270,7 @@ function SessionPane({ session, focused, visible, client, onClose }: SessionPane
       <SessionBanner session={session} />
       {showTerminal ? (
         <TerminalView
-          key={`${activeId}/${session.id}/${settings.theme}/${settings.renderer}/${settings.fontSize}`}
+          key={`${activeId}/${session.id}/${settings.renderer}/${settings.fontSize}`}
           client={client}
           sessionId={session.id}
           focusRequest={focusRequest}

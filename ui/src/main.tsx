@@ -1,4 +1,5 @@
-import { applyTheme, loadSettings } from "./settings";
+import { loadSettings } from "./settings";
+import { themeRuntime } from "./theme/runtime";
 import "@fontsource/ibm-plex-sans/400.css";
 import "@fontsource/ibm-plex-sans/500.css";
 import "@fontsource/ibm-plex-sans/600.css";
@@ -9,7 +10,7 @@ import { App } from "./components/App";
 import { agentop } from "./store";
 import "./styles.css";
 
-applyTheme(loadSettings().theme);
+themeRuntime.start(loadSettings().theme);
 
 // A UI build replaces every chunk, so a page loaded before it can't load the ones it
 // loads lazily, such as the viewer's. Reload to get the new build; not in a loop.

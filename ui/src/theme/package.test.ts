@@ -82,6 +82,7 @@ describe("TH5 stylesheet and C9 contrast", () => {
 
   it("checks inherited and composited pairs in both schemes and lists exemptions", () => {
     const report = contrastReport();
+    expect(report).toMatchSnapshot();
     expect(report.failures).toEqual([]);
     expect(report.exceptions).toContain("dark term-fg / search-active: 1.00");
     expect(report.exceptions).toContain("light quiet 70% over term-bg / term-bg: 2.98");

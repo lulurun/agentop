@@ -15,7 +15,8 @@ import {
   type Connection,
 } from "./connections";
 import { platform } from "./platform";
-import { applyTheme, loadSettings, saveSettings, type Settings } from "./settings";
+import { loadSettings, saveSettings, type Settings } from "./settings";
+import { themeRuntime } from "./theme/runtime";
 import * as tabs from "./tabs";
 import type { Area, Layout, OpenMode, Tab, TabContent } from "./tabs";
 import { UI_PLUGINS } from "./plugins/registry";
@@ -1358,6 +1359,7 @@ export const useApp = create<AppState>((set, get) => {
     });
     window.addEventListener("storage", (event) => {
       if (event.key === null || event.key === "agentop.connections") void syncCredentials();
+      themeRuntime.handleStorage(event.key);
     });
   }
 
@@ -1465,8 +1467,9 @@ export const useApp = create<AppState>((set, get) => {
 
     updateSettings(changes) {
       const settings = { ...get().settings, ...changes };
-      saveSettings(settings);
-      applyTheme(settings.theme);
+      const persisted = saveSettings(settings);
+      themeRuntime.changeAppearance(settings.theme);
+      if (!persisted && changes.theme !== undefined) themeRuntime.revert("Default restored. The Appearance preference could not be saved.");
       set({ settings });
     },
 

@@ -121,6 +121,15 @@ export class Recorder {
       const y = Math.max(0, box.y - 16);
       clip = { x, y, width: Math.min(size.width - x, box.width + 32), height: Math.min(size.height - y, box.height + 32) };
     }
+    if (process.env.BASELINE_THEME_FIXTURE) {
+      const widths = await page.evaluate(() => {
+        const root = document.documentElement;
+        return { viewport: root.clientWidth, document: root.scrollWidth, body: document.body.scrollWidth };
+      });
+      if (widths.document > widths.viewport || widths.body > widths.viewport) {
+        throw new Error(`${name} has horizontal page overflow: ${JSON.stringify(widths)}`);
+      }
+    }
     await page.screenshot({ path: join(this.dir, `${name}.png`), animations: "disabled", caret: "hide", clip });
     writeFileSync(join(this.dir, `${name}.json`), JSON.stringify(await page.evaluate(styles, PROPS)));
     this.entries.push({ name, note: options.note, options: options.options });

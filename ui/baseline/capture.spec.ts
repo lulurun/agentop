@@ -3,10 +3,14 @@ import { expect, test, type Browser, type Locator, type Page, type Route } from 
 import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Service } from "../e2e/service";
+import { expressive, outlined } from "../e2e/theme-fixtures";
 import { describeSelect, Recorder } from "./snap";
 
 const OUT = process.env.BASELINE_OUT;
 if (!OUT) throw new Error("set BASELINE_OUT to the directory to write");
+const fixtureName = process.env.BASELINE_THEME_FIXTURE;
+const fixture = fixtureName === "expressive" ? expressive : fixtureName === "outlined" ? outlined : undefined;
+if (fixtureName && !fixture) throw new Error("Unknown baseline theme fixture.");
 
 const VIEWPORTS = [
   { width: 1360, height: 820 },
@@ -166,7 +170,15 @@ async function setup(browser: Browser, s: Service) {
     await expect(page.getByRole("navigation", { name: "Sessions", exact: true })).toContainText(name, { timeout: 30_000 });
   }
   await expect(page.getByRole("navigation", { name: "Sessions", exact: true })).toContainText("Failed", { timeout: 30_000 });
-  const state = await context.storageState();
+  if (fixture) {
+    const result = await page.evaluate(async (theme) => {
+      const result = await window.__themeFixture.install(new TextEncoder().encode(JSON.stringify(theme)));
+      if (result === "pending") await window.__themeFixture.confirm();
+      return result;
+    }, fixture);
+    expect(result).toBe("pending");
+  }
+  const state = await context.storageState({ indexedDB: !!fixture });
   await context.close();
   return state;
 }
@@ -456,9 +468,10 @@ async function scenes(page: Page, s: Service, rec: Recorder, wide: boolean) {
 for (const [v, viewport] of VIEWPORTS.entries()) {
   for (const [c, scheme] of SCHEMES.entries()) {
     const name = `${scheme}-${viewport.width}x${viewport.height}`;
+    if (fixture && viewport.width !== 390) continue;
     test(name, async ({ browser }) => {
       // A fixed port and name: both show on screen.
-      const s = new Service("box", 19300 + v * 2 + c);
+      const s = new Service("box", 19300 + v * 2 + c + (fixtureName === "expressive" ? 10 : fixtureName === "outlined" ? 20 : 0));
       seed(s);
       // tmux's status line holds the host's name and today's date.
       s.tmux("set-option", "-g", "status", "off");
@@ -473,6 +486,7 @@ for (const [v, viewport] of VIEWPORTS.entries()) {
         await prepare(page);
         await page.goto(s.signedInUrl);
         await connected(page);
+        if (fixture) await expect(page.locator("html")).toHaveAttribute("data-hook-selection", fixture.shared.hooks["selection-style"]);
         await scenes(page, s, rec, viewport.width >= 900);
         await context.close();
 
@@ -482,6 +496,7 @@ for (const [v, viewport] of VIEWPORTS.entries()) {
         await prepare(phone);
         await phone.goto(s.signedInUrl);
         await connected(phone);
+        if (fixture) await expect(phone.locator("html")).toHaveAttribute("data-hook-selection", fixture.shared.hooks["selection-style"]);
         const media = await phone.evaluate(() => ({ hoverNone: matchMedia("(hover: none)").matches, coarse: matchMedia("(pointer: coarse)").matches }));
         expect(media).toEqual({ hoverNone: true, coarse: true });
         await openSession(phone, "alpha");

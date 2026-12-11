@@ -181,7 +181,7 @@ function LiveTerminal({ session }: { session: string }) {
   const client = useActiveClient();
   return (
     <TerminalView
-      key={`${activeId}/${session}/${settings.theme}/${settings.renderer}/${settings.fontSize}`}
+      key={`${activeId}/${session}/${settings.renderer}/${settings.fontSize}`}
       client={client}
       sessionId={session}
       focusRequest={0}

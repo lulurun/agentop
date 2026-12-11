@@ -104,7 +104,7 @@ function ratio(fg: RGB, bg: RGB): number {
 }
 
 function describe(paint: Paint): string {
-  return typeof paint === "string" ? paint : `${describe(paint[0])} ${paint[2] * 100}% over ${describe(paint[1])}`;
+  return typeof paint === "string" ? paint : `${describe(paint[0])} ${Math.round(paint[2] * 100)}% over ${describe(paint[1])}`;
 }
 
 export function contrastReport(theme?: Overrides) {

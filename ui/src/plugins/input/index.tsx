@@ -1,3 +1,4 @@
+import { watchComposer } from "../../theme/apply";
 import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from "react";
 import type { Session } from "../../api/client";
 import { InputBarShell } from "../../components/InputBarShell";
@@ -176,12 +177,14 @@ function InputBar({ session, plugin, terminal }: { session: Session; plugin: Plu
     if (phase.name === "ask" && !touch) primary.current?.focus({ preventScroll: true });
   }, [phase, touch]);
 
-  useEffect(() => {
+  const measure = () => {
     const element = box.current;
     if (!element) return;
     element.style.height = "auto";
     element.style.height = `${Math.min(element.scrollHeight, MAX_HEIGHT)}px`;
-  }, [text, active]);
+  };
+  useEffect(measure, [text, active]);
+  useEffect(() => watchComposer(measure), []);
 
   if (!usable) return null;
   if (!active) {

@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vitest/config";
+import { defaultTheme, defaultThemeFingerprint } from "./src/theme/default.ts";
 
 // In the page itself rather than a service header, so the desktop app gets the
 // same policy. Build-only: the dev server needs inline scripts. connect-src is
@@ -40,7 +41,17 @@ export default defineConfig({
   define: { __UI_VERSION__: JSON.stringify(uiVersion()) },
   // Relative, so the same build works at /app, behind a proxy path, or in Tauri.
   base: "./",
-  plugins: [react(), contentSecurityPolicy()],
+  plugins: [
+    react(),
+    contentSecurityPolicy(),
+    {
+      name: "theme-default-fingerprint",
+      transformIndexHtml: (html) => html
+        .replace("__AGENTOP_THEME_BASE__", defaultThemeFingerprint())
+        .replace("__AGENTOP_THEME_DARK__", defaultTheme.dark.ink)
+        .replace("__AGENTOP_THEME_LIGHT__", defaultTheme.light.ink),
+    },
+  ],
   // No inlining: small font subsets would become data: URLs, which the CSP refuses.
   build: { outDir: "../webdist", emptyOutDir: true, assetsInlineLimit: 0 },
   test: { environment: "jsdom", include: ["src/**/*.test.ts"] },

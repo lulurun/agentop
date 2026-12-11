@@ -11,6 +11,7 @@ export function writeThemeStyle(theme?: ThemeCache, image?: string) {
     if (value === undefined) doc.removeAttribute(attr);
     else doc.setAttribute(attr, value);
   }
+  doc.toggleAttribute("data-theme-image", !!image);
   let style = document.getElementById("agentop-theme");
   if (!theme) {
     style?.remove();

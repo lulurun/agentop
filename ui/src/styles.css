@@ -884,6 +884,8 @@ body[data-resizing] iframe { pointer-events: none; }
   color: var(--text);
 }
 .dialog::backdrop { background: var(--backdrop); }
+:root[data-theme-image] .dialog::backdrop,
+:root[data-theme-image] .scrim { background-image: var(--theme-backdrop-image); background-size: cover; background-position: center; }
 .dialog h2 { margin: 0 0 14px; font-size: 16px; font-weight: var(--weight-strong); }
 .field { display: grid; gap: 4px; margin-bottom: 12px; color: var(--quiet); }
 .field input, .field textarea { color: var(--text); }

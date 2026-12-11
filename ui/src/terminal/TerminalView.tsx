@@ -13,6 +13,9 @@ import { layoutAction } from "../hotkeys";
 import { SearchBar, usePaneSearch } from "../search/PaneSearch";
 import { platform } from "../platform";
 import { loadSettings } from "../settings";
+import { currentTheme, watchTerminal } from "../theme/apply";
+import { defaultTheme } from "../theme/default";
+import { themeRuntime } from "../theme/runtime";
 import { terminalClipboard } from "./clipboard";
 import { isMouseReport, isWheelReport } from "./mouse";
 import { touchScroll } from "./touchScroll";
@@ -60,11 +63,12 @@ function searchOptions() {
   };
 }
 
-let measuredFont: { family: string; ratio: number } | undefined;
+const measuredFonts = new Map<string, number>();
 
 /** A cell's width per pixel of font size, measured once per active font. */
 function cellWidthRatio(family = terminalTokens()("code")): number {
-  if (measuredFont?.family === family) return measuredFont.ratio;
+  const cached = measuredFonts.get(family);
+  if (cached !== undefined) return cached;
   let ratio = 0.6;
   try {
     const context = document.createElement("canvas").getContext("2d");
@@ -75,7 +79,7 @@ function cellWidthRatio(family = terminalTokens()("code")): number {
   } catch {
     // No canvas: use the usual ratio of a monospace font.
   }
-  measuredFont = { family, ratio };
+  measuredFonts.set(family, ratio);
   return ratio;
 }
 
@@ -150,6 +154,8 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
   const reattach = useRef<() => void>(() => {});
   const [status, setStatus] = useState<Status>("connecting");
   const paneSearch = usePaneSearch(!locked, () => term.current?.focus());
+  const activeSearch = useRef("");
+  activeSearch.current = paneSearch.opened ? paneSearch.query : "";
   const [matches, setMatches] = useState({ resultIndex: 0, resultCount: 0 });
   const navigate = (previous: boolean) => {
     if (!paneSearch.query) return;
@@ -170,14 +176,16 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
     const token = terminalTokens();
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     const cursorBlinks = () => !readOnly && !reducedMotion.matches && document.documentElement.dataset.hookMotion !== "none";
+    let terminalTheme = themeFromTokens(token);
+    let decorationOptions = searchOptions();
     const terminal = new Terminal({
-      fontFamily: token("code"),
+      fontFamily: currentTheme() ? token("code") : defaultTheme.shared["code-stack"],
       fontSize: loadSettings().fontSize,
       lineHeight: 1.2,
       cursorBlink: cursorBlinks(),
       allowProposedApi: true, // unicode11 needs it
       scrollback: 2000, // history lives in tmux
-      theme: themeFromTokens(token),
+      theme: terminalTheme,
       // tmux has the mouse, so a plain drag copies in tmux. Shift-drag, or Option-drag on
       // a Mac, selects in the page instead, for Ctrl+Shift+C.
       macOptionClickForcesSelection: true,
@@ -211,7 +219,7 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
     terminal.loadAddon(new WebLinksAddon((_event, uri) => window.open(uri, "_blank", "noopener")));
     terminal.open(host.current!);
     loadRenderer(terminal);
-    fit.fit();
+    if (!readOnly) fit.fit();
     terminal.options.disableStdin = lockedRef.current;
     keyboardFor(terminal, typingRef.current);
     if (!lockedRef.current && typingRef.current && searchableRef.current) terminal.focus();
@@ -239,12 +247,19 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
         return ws.send(new TextEncoder().encode(data));
       };
     }
+    let held = false;
+    let lastSent: { cols: number; rows: number } | undefined;
+    function sendSize() {
+      const { cols, rows } = terminal;
+      if (held || readOnly || ws?.readyState !== WebSocket.OPEN ||
+          (lastSent?.cols === cols && lastSent.rows === rows)) return;
+      if (ws.send(JSON.stringify({ type: "resize", cols, rows }))) lastSent = { cols, rows };
+    }
+
     const inputs = [
       terminal.onData(send),
       terminal.onBinary((data) => send(Uint8Array.from(data, (c) => c.charCodeAt(0)))),
-      terminal.onResize(({ cols, rows }) => {
-        if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "resize", cols, rows }));
-      }),
+      terminal.onResize(sendSize),
     ];
 
     function scheduleRetry() {
@@ -272,7 +287,8 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
       socket.onopen = () => {
         retryDelay = RETRY_MS.first;
         terminal.reset(); // tmux repaints the whole screen on attach
-        if (!readOnly) socket.send(JSON.stringify({ type: "resize", cols: terminal.cols, rows: terminal.rows }));
+        lastSent = undefined;
+        if (ws === socket) sendSize();
         setStatus("live");
       };
       socket.onmessage = (message) => {
@@ -300,21 +316,67 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
       void attach();
     };
 
+    let remeasureWhenShown = false;
+    function fitBox() {
+      const box = host.current;
+      if (disposed || !box?.offsetWidth || !box.offsetHeight) return;
+      if (remeasureWhenShown) {
+        remeasureWhenShown = false;
+        const family = terminal.options.fontFamily;
+        // A DOM-based xterm metric probe can keep the old size until the host has a box.
+        terminal.options.fontFamily = `${family}, monospace`;
+        terminal.options.fontFamily = family;
+        terminal.clearTextureAtlas();
+      }
+      if (readOnly) fitWindow();
+      else fit.fit();
+    }
+
     let fitFrame = 0;
+    const unwatch = watchTerminal({
+      suspend() { held = true; },
+      update(geometryChanged) {
+        const token = terminalTokens();
+        const fontFamily = token("code");
+        if (geometryChanged) measuredFonts.delete(fontFamily);
+        if (terminal.options.fontFamily !== fontFamily) {
+          remeasureWhenShown = !host.current?.offsetWidth || !host.current.offsetHeight;
+          terminal.options.fontFamily = fontFamily;
+        }
+        const colors = themeFromTokens(token);
+        const options = searchOptions();
+        const colorsChanged = JSON.stringify(terminalTheme) !== JSON.stringify(colors);
+        const searchChanged = JSON.stringify(decorationOptions) !== JSON.stringify(options);
+        if (colorsChanged) {
+          terminalTheme = colors;
+          terminal.options.theme = colors;
+        }
+        if (geometryChanged || colorsChanged) terminal.clearTextureAtlas();
+        updateCursorMotion();
+        decorationOptions = options;
+        if ((colorsChanged || searchChanged) && activeSearch.current) {
+          searchAddon.clearDecorations();
+          searchAddon.findNext(activeSearch.current, { ...options, incremental: true });
+        }
+      },
+      fit: fitBox,
+      release() {
+        held = false;
+        sendSize();
+      },
+    });
     const observer = new ResizeObserver(() => {
       cancelAnimationFrame(fitFrame);
       fitFrame = requestAnimationFrame(() => {
-        if (disposed || !host.current?.offsetWidth) return;
-        if (windowSize) fitWindow();
-        else fit.fit();
+        if (!held) fitBox();
       });
     });
     observer.observe(host.current!);
     const stopTouchScroll = touchScroll(host.current!);
 
-    void document.fonts.ready.then(() => {
+    void Promise.all([document.fonts.ready, themeRuntime.fontsReady()]).then(() => {
       if (disposed) return;
-      fit.fit();
+      fitBox();
       void attach();
     });
 
@@ -325,6 +387,7 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
       clearTimeout(retryTimer);
       cancelAnimationFrame(fitFrame);
       observer.disconnect();
+      unwatch();
       motionObserver.disconnect();
       reducedMotion.removeEventListener("change", updateCursorMotion);
       stopTouchScroll();
