@@ -33,17 +33,19 @@ Each tool's module in `agentop/harnesses/` says where its root is and what to co
 A **sweep** walks the source roots and brings the archive up to date. It runs at start, every 5 minutes, and when a session exits, in a thread off the event loop.
 
 - **New file**: copied.
-- **Grown file**: the tools only append, so only the new bytes are appended, after checking that the archived bytes are still the start of the source (a sample at the start and just before the archived length).
-- **Rewritten or shrunk file**: the old copy is kept as `{name}.{timestamp}` and the file is copied afresh.
+- **Grown file**: the tools only append, so only the new bytes are appended, after checking that the archived bytes are still the start of the source (a sample at the start and just before the archived length). A file that was replaced by a new one, such as one renamed into place, has all its archived bytes checked.
+- **Rewritten or shrunk file**: the old copy is kept as `{name}.{timestamp}`, never over an earlier one, and the file is copied afresh. A file of the same size whose times or file number changed is compared whole, so a rewrite that restores the modification time is still seen. The one edit missed: written in place, keeping both sampled ends, with the file also grown since the last sweep.
 - **Removed from the source**: kept. This is the point of the archive.
 
-Per-file state (size, modification time) is kept in `~/.agentop/plugins/memory/state.json`, so an unchanged file costs one `stat`. The first sweep imports everything on disk. The plugin offers the archive to the core (`api.offer_transcript_archive`), so History and the File viewer find a transcript there when the tool has deleted its own. Status shows the archive (files, bytes, last sweep, errors) with Sweep now.
+Per-file state (size, modification and change times, file number) is kept in `~/.agentop/plugins/memory/state.json`, so an unchanged file costs one `stat`. The first sweep imports everything on disk. The plugin offers the archive to the core (`api.offer_transcript_archive`), so History and the File viewer find a transcript there when the tool has deleted its own. Status shows the archive (files, bytes, last sweep, errors) with Sweep now.
 
 ## 3 Messages
 
 `plugins/memory/messages.sqlite`, built from the archive: tool, project folder, session, turn, time, role, text, and the record's own ID. Only the user's prompts and the assistant's text; no tool calls, tool output, or thinking.
 
-After each sweep it reads each archived transcript from where it last stopped (a whole line at a time, so a line still being written waits), and stores each record once by its own ID (`UNIQUE (tool, record)`), so a rewritten file's old copy or a resumed session adds nothing. `turn` is the ID of the prompt that started it, so a prompt and the replies to it group together. Deleting the file rebuilds it.
+After each sweep it reads each archived transcript from where it last stopped (a whole line at a time, so a line still being written waits). It starts over, with a fresh context, when the archived file is not the one it read: another file number, shorter, or other bytes at the ends of what was read. A file with the same number, size and times is not opened. `turn` is the ID of the prompt that started it, so a prompt and the replies to it group together. Deleting the database rebuilds it.
+
+Each record is stored once, by its own ID (`UNIQUE (tool, record)`), so a rewritten file's old copy or a resumed session adds nothing. Its text is the latest one its own transcript gives it: old copies are read oldest first, then the file. An edited record's earlier wording is then only in the old copy, not in the table; a record the file no longer has stays, and is still found. Another session's copy of a record never changes it.
 
 | Tool | Prompts | Replies | Left out |
 |------|---------|---------|----------|
@@ -57,7 +59,7 @@ The extraction itself is each tool's `Harness.conversation_reader`, with the sha
 
 ## 4 Recall
 
-Full-text search over the messages: `messages_fts` is an FTS5 index with the `trigram` tokenizer, kept up to date by a trigger. Trigrams match any part of a word, ignoring case, so a partial name, a domain, or Japanese text (which has no spaces) is found without word splitting; a word under three characters is matched with `LIKE`. Every word must match; quotes keep a phrase. Results are best match first (bm25), each with its message ID, date, tool, project, session, a snippet, and, for a reply, the prompt it answered. A search over 13,000 messages takes about a millisecond.
+Full-text search over the messages: `messages_fts` is an FTS5 index with the `trigram` tokenizer, kept up to date by triggers. Trigrams match any part of a word, ignoring case, so a partial name, a domain, or Japanese text (which has no spaces) is found without word splitting; a word under three characters is matched with `LIKE`. Every word must match; quotes keep a phrase. Results are best match first (bm25), each with its message ID, date, tool, project, session, a snippet, and, for a reply, the prompt it answered. A search over 13,000 messages takes about a millisecond.
 
 - `agentop recall <words>` and `agentop recall --session <id> --around <#id>` ([0_08_cli.md 1.6](0_08_cli.md#16-recall)). It reads the database directly, so it works with the service down. It is the plugin's command, in `plugins/memory/cli.py`.
 - The `recall` skill (`src/agentop/skills/recall/`) tells a session how to search: distinctive words rather than "link" or "name", variants when nothing matches, read around a hit before answering, quote the detail exactly, and never guess.

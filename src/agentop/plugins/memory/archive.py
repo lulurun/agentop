@@ -1,9 +1,7 @@
 """Agentop's own copy of the agent tools' transcripts. See docs/0_12_03_memory.md.
 
-A sweep brings the archive up to date with the tools' files. The tools only
-append to a transcript, so a grown file costs only its new bytes. Nothing is
-ever deleted: a file the tool removes stays here, and a file the tool rewrote
-keeps its old copy beside the new one.
+A sweep brings the archive up to date with the tools' files. A grown file costs only its new
+bytes. Nothing is ever deleted: a removed file stays, and a rewritten one keeps its old copy.
 """
 
 from __future__ import annotations
@@ -41,13 +39,27 @@ def _read_at(path: Path, offset: int, size: int) -> bytes:
         return f.read(size)
 
 
-def _still_prefix(source: Path, copy: Path, length: int) -> bool:
-    """Whether the copy's bytes are still the start of the source, judged by a sample at each end."""
+def _still_prefix(source: Path, copy: Path, length: int, whole: bool) -> bool:
+    """Whether the copy's bytes are still the start of the source: all of them, or a sample at each end."""
+    if whole:
+        step = 1024 * 1024
+        return all(
+            _read_at(source, at, min(step, length - at)) == _read_at(copy, at, min(step, length - at))
+            for at in range(0, length, step)
+        )
     head = min(SAMPLE_BYTES, length)
     tail_at = max(0, length - SAMPLE_BYTES)
     return _read_at(source, 0, head) == _read_at(copy, 0, head) and _read_at(source, tail_at, length - tail_at) == _read_at(
         copy, tail_at, length - tail_at
     )
+
+
+def _old_name(copy: Path) -> Path:
+    """An unused `<name>.<timestamp>` for the copy being replaced."""
+    stamp = int(time.time())
+    while (old := copy.with_name(f"{copy.name}.{stamp}")).exists():
+        stamp += 1
+    return old
 
 
 def _append(source: Path, copy: Path, offset: int) -> int:
@@ -125,20 +137,25 @@ class Archive:
     def _bring(self, key: str, path: Path, files: dict) -> str:
         stat = path.stat()
         known = files.get(key)
-        if known and known["size"] == stat.st_size and known["mtime"] == stat.st_mtime:
+        # A write can put the size and the modification time back, but not the change time or the file's number.
+        seen = {"mtime": stat.st_mtime, "ino": stat.st_ino, "ctime": stat.st_ctime_ns}
+        if known and known["size"] == stat.st_size and all(known.get(k, v) == v for k, v in seen.items()):
+            known.update(seen)
             return "unchanged"
         copy = self.files_dir / key
         result = "copied"
         if copy.exists():
             have = copy.stat().st_size
-            if stat.st_size >= have and _still_prefix(path, copy, have):
+            # Tools append in place. A file that didn't grow, or is a new one, may differ anywhere.
+            whole = stat.st_size == have or bool(known) and known.get("ino", stat.st_ino) != stat.st_ino
+            if stat.st_size >= have and _still_prefix(path, copy, have, whole):
                 size = _append(path, copy, have) if stat.st_size > have else have
-                files[key] = {"size": size, "mtime": stat.st_mtime}
+                files[key] = {"size": size, **seen}
                 return "appended" if size > have else "unchanged"
             # Rewritten or shrunk: keep what was there, then take the new file.
-            os.replace(copy, copy.with_name(f"{copy.name}.{int(time.time())}"))
+            os.replace(copy, _old_name(copy))
             result = "replaced"
-        files[key] = {"size": _copy(path, copy), "mtime": stat.st_mtime}
+        files[key] = {"size": _copy(path, copy), **seen}
         return result
 
     def status(self) -> dict:

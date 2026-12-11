@@ -4,14 +4,15 @@ See docs/0_12_03_memory.md, section 3. What counts as a message is the
 tool's call (`Harness.conversation_reader`), the same as the File viewer's.
 
 The table is derived. Deleting messages.sqlite and indexing again rebuilds it
-from the archive. Each archived file is read from where the last run stopped,
-and each record is stored once, by its own ID, so a file read twice or a
-session resumed into a new file adds nothing.
+from the archive. Each record is stored once, by its own ID, with the latest
+text its file gives it.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
 import sqlite3
 import time
@@ -22,6 +23,11 @@ import zstandard
 
 from agentop.core import conversation
 from agentop.harnesses import get_agent
+
+from .archive import SAMPLE_BYTES
+
+# The old copy of a rewritten transcript, `name.jsonl.<timestamp>`.
+OLD_COPY = re.compile(r"(?P<name>.*\.jsonl(?:\.zst)?)\.(?P<stamp>\d+)")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS messages (
@@ -47,10 +53,20 @@ CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
 CREATE TRIGGER IF NOT EXISTS messages_fts_insert AFTER INSERT ON messages BEGIN
     INSERT INTO messages_fts (rowid, text) VALUES (new.id, new.text);
 END;
+CREATE TRIGGER IF NOT EXISTS messages_fts_update AFTER UPDATE OF text ON messages BEGIN
+    INSERT INTO messages_fts (messages_fts, rowid, text) VALUES ('delete', old.id, old.text);
+    INSERT INTO messages_fts (rowid, text) VALUES (new.id, new.text);
+END;
 CREATE TABLE IF NOT EXISTS files (
     path TEXT PRIMARY KEY,     -- relative to the archive
     offset INTEGER NOT NULL,   -- bytes read, up to the last whole line
     context TEXT NOT NULL      -- what a later line needs from earlier ones (session, turn, ...)
+);
+-- Which file was read, to tell a rewritten one from a grown one.
+CREATE TABLE IF NOT EXISTS read_files (
+    path TEXT PRIMARY KEY,
+    stat TEXT NOT NULL,        -- number, size and times when read
+    mark TEXT NOT NULL         -- a digest of both ends of the bytes read
 );
 """
 
@@ -66,6 +82,31 @@ def reader_for(relative: Path) -> tuple[conversation.Reader, dict] | None:
     if agent is None or not agent.searchable(Path(*parts[1:])):
         return None
     return agent.conversation_reader(relative)
+
+
+def original(path: str) -> str:
+    """The path of the transcript an archived file is, or was an old copy of."""
+    found = OLD_COPY.fullmatch(path)
+    return found["name"] if found else path
+
+
+def _age(path: str) -> tuple[str, bool, int]:
+    """Sorts each transcript's old copies, oldest first, before the file itself, so the latest text is read last."""
+    found = OLD_COPY.fullmatch(path)
+    return (found["name"], False, int(found["stamp"])) if found else (path, True, 0)
+
+
+def _stat_key(stat: os.stat_result) -> str:
+    return json.dumps([stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns])
+
+
+def _mark(f, length: int) -> str:
+    """A digest of the first and last bytes of the file's first `length` bytes."""
+    digest = hashlib.sha256()
+    for at in (0, max(0, length - SAMPLE_BYTES)):
+        f.seek(at)
+        digest.update(f.read(min(SAMPLE_BYTES, length)))
+    return digest.hexdigest()
 
 
 # ---------------------------------------------------------------- the table
@@ -93,6 +134,7 @@ class Messages:
     def _connect(self) -> sqlite3.Connection:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         db = sqlite3.connect(self.path, timeout=30)
+        db.create_function("original", 1, original, deterministic=True)
         _use_wal(db)
         had_index = db.execute(
             "SELECT 1 FROM sqlite_master WHERE name = 'messages_fts'"
@@ -113,11 +155,17 @@ class Messages:
             return {"at": started, "seconds": 0.0, **counts, "errors": errors}
         db = self._connect()
         try:
+            # A file read before read_files was kept has no row there, so it is read again from the start.
             known = {
-                row[0]: (row[1], row[2])
-                for row in db.execute("SELECT path, offset, context FROM files")
+                row[0]: row[1:]
+                for row in db.execute(
+                    "SELECT path, offset, context, stat, mark FROM files JOIN read_files USING (path)"
+                )
             }
-            for path in sorted(self.archive_dir.rglob("*")):
+            for path in sorted(
+                self.archive_dir.rglob("*"),
+                key=lambda p: _age(str(p.relative_to(self.archive_dir))),
+            ):
                 if stop():
                     break
                 relative = path.relative_to(self.archive_dir)
@@ -125,17 +173,12 @@ class Messages:
                 if how is None or not path.is_file():
                     continue
                 key = str(relative)
-                offset, context = known.get(key, (0, None))
                 try:
-                    size = path.stat().st_size
-                    if size == offset:
+                    last = known.get(key)
+                    if last and last[2] == _stat_key(path.stat()):
                         continue
                     reader, start = how
-                    if size < offset or context is None:
-                        offset, context = 0, json.dumps(start)
-                    added = self._read(
-                        db, key, path, reader, offset, json.loads(context)
-                    )
+                    added = self._read(db, key, path, reader, start, last)
                 except (OSError, ValueError, zstandard.ZstdError) as exc:
                     if len(errors) < 20:
                         errors.append(f"{key}: {exc}")
@@ -157,12 +200,23 @@ class Messages:
         key: str,
         path: Path,
         reader: conversation.Reader,
-        offset: int,
-        context: dict,
+        start: dict,
+        last: tuple[int, str, str, str] | None,
     ) -> int:
+        """Read on from `last` if the file only grew since, else from the beginning."""
         tool = key.split("/", 1)[0]
         rows = []
+        offset, context = 0, dict(start)
         with open(path, "rb") as f:
+            stat = os.fstat(f.fileno())
+            if last and not conversation.compressed(path):
+                read, saved, then, mark = last
+                if (
+                    json.loads(then)[0] == stat.st_ino
+                    and stat.st_size >= read
+                    and _mark(f, read) == mark
+                ):
+                    offset, context = read, json.loads(saved)
             if conversation.compressed(path):
                 # Written once, whole, so read whole. The offset just marks it read.
                 lines: Iterator[bytes] = iter(
@@ -171,7 +225,7 @@ class Messages:
                     .read()
                     .splitlines(keepends=True)
                 )
-                offset = path.stat().st_size
+                offset = stat.st_size
                 growing = False
             else:
                 f.seek(offset)
@@ -200,6 +254,7 @@ class Messages:
                         key,
                     )
                 )
+            mark = _mark(f, offset)
         with db:
             # The statement's own count: the index trigger's writes aren't in it.
             added = db.executemany(
@@ -207,9 +262,20 @@ class Messages:
                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 rows,
             ).rowcount
+            # Only the record's own transcript changes it: not another session's copy of it.
+            db.executemany(
+                "UPDATE messages SET session = ?3, project = ?4, turn = ?5, at = ?6, role = ?7, text = ?8, file = ?9"
+                " WHERE tool = ?1 AND record = ?2 AND original(file) = original(?9)"
+                " AND (session, project, turn, at, role, text, file) IS NOT (?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                rows,
+            )
             db.execute(
                 "INSERT OR REPLACE INTO files (path, offset, context) VALUES (?, ?, ?)",
                 (key, offset, json.dumps(context)),
+            )
+            db.execute(
+                "INSERT OR REPLACE INTO read_files (path, stat, mark) VALUES (?, ?, ?)",
+                (key, _stat_key(stat), mark),
             )
         return added
 

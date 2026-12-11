@@ -70,6 +70,50 @@ def test_the_plugin_searches_what_it_has_recorded(client, home):
     assert [m["text"] for m in messages] == ["the atama link"]
 
 
+def ask(client, path, **params):
+    return client.get(f"/api/v3/plugin/memory/{path}", params=params, headers=AUTH).json()
+
+
+def say(log, *records):
+    log.write_text(
+        "".join(
+            json.dumps({"type": "user", "uuid": uuid, "sessionId": "s1", "message": {"role": "user", "content": text}}) + "\n"
+            for uuid, text in records
+        )
+    )
+
+
+def start(tmp_path, monkeypatch, home):
+    root = tmp_path / "plugins"
+    shutil.copytree(DEFAULT_ROOT / "memory", root / "memory")
+    monkeypatch.setenv("AGENTOP_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("HOME", str(home))
+    # One message is too few to summarize, and no installed tool is there to be asked.
+    monkeypatch.setattr(harnesses, "AGENTS", [Writer()])
+    store = QuietStream()
+    host = PluginHost(store, roots=[root], data_dir=tmp_path / "flags")
+    return TestClient(create_app(Config(), Identity("service-token", "iid", "test"), store, host, clients=signed_in(TOKEN)))
+
+
+@pytest.mark.parametrize("swept", ["before_the_rewrite", "after_the_rewrite"])
+def test_the_plugin_follows_a_rewritten_transcript(tmp_path, monkeypatch, home, swept):
+    log = home / ".claude" / "projects" / "-proj" / "s1.jsonl"
+    say(log, ("u1", "nearby?"))
+    if swept == "after_the_rewrite":
+        say(log, ("u9", "the atama link, longer than the first"))
+    with start(tmp_path, monkeypatch, home) as client:
+        # This sweep returns once the archive and the table are up to date, whatever the start-up sweep did.
+        client.post("/api/v3/plugin/memory/sweep", headers=AUTH)
+        expected = ["the atama link, longer than the first"]
+        if swept == "before_the_rewrite":
+            assert [h["snippet"] for h in ask(client, "search", q="nearby")] == ["nearby?"]
+            say(log, ("u9", "the atama link, longer than the first"))
+            client.post("/api/v3/plugin/memory/sweep", headers=AUTH)
+            expected.append("nearby?")
+        assert [h["snippet"] for h in ask(client, "search", q="atama")] == ["the atama link, longer than the first"]
+        assert sorted(m["text"] for m in ask(client, "conversation", session="s1")) == sorted(expected)
+
+
 class Writer(ClaudeHarness):
     """Claude, answering every summary request the same way."""
 
