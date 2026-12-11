@@ -1,5 +1,6 @@
 import contextlib
 import json
+import socket
 import time
 
 import httpx
@@ -13,6 +14,7 @@ from agentop.core import records as registry
 from agentop.core import tmux
 from agentop.core.tmux import Session
 from agentop.service.v3.common.instance import Config, Identity
+from testsupport import live_service
 from testsupport.live_service import read_until, run_service
 
 
@@ -385,3 +387,56 @@ def test_flood_with_a_slow_client_stays_responsive_and_recovers(service):
         tmux.run("send-keys", "-t", shell, "C-c")
         tmux.run("send-keys", "-t", shell, "clear; echo flood-is-over", "Enter")
         read_until(ws, "flood-is-over", timeout=15)
+
+
+# run_service itself: its port is its own from the start, and nothing of it outlives the block.
+
+
+def _listening(port):
+    return [c for c in psutil.Process().net_connections("tcp") if c.status == psutil.CONN_LISTEN and c.laddr.port == port]
+
+
+def _assert_free(port):
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", port))
+
+
+def test_the_port_cannot_be_taken_while_the_service_starts(monkeypatch):
+    create_app = live_service.create_app
+
+    def while_starting(settings, **kwargs):
+        with socket.socket() as other, pytest.raises(OSError):
+            other.bind(("127.0.0.1", settings.port))
+        return create_app(settings, **kwargs)
+
+    monkeypatch.setattr(live_service, "create_app", while_starting)
+    with run_service() as live:
+        assert _listening(live.port)
+    assert not _listening(live.port)
+    assert live.http.is_closed
+
+
+@pytest.mark.parametrize("failing", ["create_app", "startup", "block"])
+def test_a_failure_releases_the_port(monkeypatch, failing):
+    ports = []
+    create_app = live_service.create_app
+
+    def noting(settings, **kwargs):
+        ports.append(settings.port)
+        if failing == "create_app":
+            raise RuntimeError("broke off")
+        return create_app(settings, **kwargs)
+
+    monkeypatch.setattr(live_service, "create_app", noting)
+    if failing == "startup":
+
+        async def broken(self):
+            raise RuntimeError("broke off")
+
+        monkeypatch.setattr(live_service.SessionStream, "startup", broken)
+    message = "did not start" if failing == "startup" else "broke off"
+    with pytest.raises((RuntimeError, AssertionError), match=message), run_service():
+        raise RuntimeError("broke off")
+    assert not _listening(ports[0])
+    if failing != "block":  # a served connection leaves the port in TIME_WAIT
+        _assert_free(ports[0])

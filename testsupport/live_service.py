@@ -70,22 +70,28 @@ class LiveService:
 
 @contextmanager
 def run_service(settings=None):
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    settings = settings or Config(port=port)
-    stream = SessionStream(tick_seconds=0.1)
-    app = create_app(settings, stream=stream)
-    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    while not server.started:
-        time.sleep(0.01)
-    try:
-        yield LiveService(port, stream)
-    finally:
-        server.should_exit = True
-        thread.join(10)
+    # Bound here and handed to uvicorn, so nothing else can take the port in between.
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        settings = settings or Config(port=port)
+        stream = SessionStream(tick_seconds=0.1)
+        app = create_app(settings, stream=stream)
+        server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+        thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+        thread.start()
+        live = None
+        try:
+            while not server.started:
+                assert thread.is_alive() and not server.should_exit, "the service did not start"
+                time.sleep(0.01)
+            live = LiveService(port, stream)
+            yield live
+        finally:
+            if live is not None:
+                live.http.close()
+            server.should_exit = True
+            thread.join(10)
 
 
 def read_until(ws, text, timeout=5.0):

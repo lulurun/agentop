@@ -7,12 +7,14 @@ nothing here touches the real install.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import signal
 import socket
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import httpx
@@ -20,6 +22,7 @@ import psutil
 import pytest
 
 from testsupport.fixtures import kill_tmux_server
+from testsupport.live_service import run_service
 
 
 def free_port() -> int:
@@ -28,9 +31,14 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
+class ServiceExited(AssertionError):
+    """The process ByHand was waiting for ended without serving."""
+
+
 class ByHand:
+    LAUNCHES = 3  # another port each time, and only when serve found its port taken
+
     def __init__(self, tmp_path: Path, **env: str):
-        self.port = free_port()
         self.home = tmp_path / "state"
         # Its own home too: serve installs skills under ~/.claude as it starts.
         (tmp_path / "home").mkdir(exist_ok=True)
@@ -38,21 +46,35 @@ class ByHand:
             **os.environ,
             "HOME": str(tmp_path / "home"),
             "AGENTOP_HOME": str(self.home),
-            "AGENTOP_TMUX_SOCKET": f"agentop-self-{os.getpid()}-{self.port}",
+            "AGENTOP_TMUX_SOCKET": f"agentop-self-{os.getpid()}-{tmp_path.name}",
             **env,
         }
+        self.stderr = tmp_path / "serve.stderr"
         self.http = None
         self.recovery = None
-        self.process = subprocess.Popen(
-            [sys.executable, "-m", "agentop.cli", "serve", "--port", str(self.port), "--name", "by-hand"],
-            env=self.env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        self.launch()
+
+    def launch(self):
+        self.port = free_port()
         self.base = f"http://127.0.0.1:{self.port}/api/v3"
+        with self.stderr.open("wb") as log:
+            self.process = subprocess.Popen(
+                [sys.executable, "-m", "agentop.cli", "serve", "--port", str(self.port), "--name", "by-hand"],
+                env=self.env,
+                stdout=subprocess.DEVNULL,
+                stderr=log,
+            )
 
     def start(self):
-        self.wait_up()
+        for launch in range(1, self.LAUNCHES + 1):
+            try:
+                self.wait_up()
+                break
+            except ServiceExited:
+                if launch == self.LAUNCHES or "address already in use" not in self.errors().lower():
+                    raise
+                self.launch()
+        # Our process holds the port, so the service.json in our home is the one it serves.
         token = (self.home / "service.json").read_text()
         import json
 
@@ -60,6 +82,10 @@ class ByHand:
             f"{self.base}/auth", json={"name": "test"}, headers={"Authorization": f"Bearer {json.loads(token)['token']}"}
         )
         self.http = httpx.Client(base_url=self.base, headers={"Authorization": f"Bearer {added.json()['token']}"}, timeout=10)
+        assert self.http.get("/conn/info").json()["pid"] == self.process.pid
+
+    def errors(self) -> str:
+        return self.stderr.read_text(errors="replace")[-4000:]
 
     def answers(self) -> bool:
         try:
@@ -67,13 +93,29 @@ class ByHand:
         except httpx.HTTPError:
             return False
 
+    def owns_port(self, pid: int) -> bool:
+        """Whether `pid` or a child of it is what listens on our port: health alone doesn't say who answered."""
+        try:
+            root = psutil.Process(pid)
+            return any(
+                c.status == psutil.CONN_LISTEN and c.laddr.port == self.port
+                for p in [root, *root.children(recursive=True)]
+                for c in p.net_connections("tcp")
+            )
+        except psutil.Error:
+            return False
+
     def wait_up(self, timeout: float = 20):
+        """Until our own service answers: serve, or the updater's shell and the serve it started."""
+        owner = self.recovery or self.process
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            if self.answers():
+            if owner.poll() is not None:
+                raise ServiceExited(f"the service exited with {owner.returncode}:\n{self.errors()}")
+            if self.answers() and self.owns_port(owner.pid):
                 return
             time.sleep(0.1)
-        raise AssertionError("the service did not come up")
+        raise AssertionError(f"the service did not come up:\n{self.errors()}")
 
     def wait_down(self, timeout: float = 10):
         deadline = time.monotonic() + timeout
@@ -239,3 +281,97 @@ def test_if_the_new_version_died_the_updater_starts_it_again(by_hand, tmp_path):
     s.recovery = None
     s.wait_down()
     assert (s.home / "logs" / "serve.log").exists()
+
+
+# ByHand itself: another program can take its port between picking it and serve binding it.
+
+
+def pick_ports(monkeypatch, *ports: int) -> list[int]:
+    """ByHand picks these ports first, then free ones; returns every port it picked."""
+    queue, picked, pick = list(ports), [], free_port
+
+    def next_port():
+        picked.append(queue.pop(0) if queue else pick())
+        return picked[-1]
+
+    monkeypatch.setattr(sys.modules[__name__], "free_port", next_port)
+    return picked
+
+
+@contextmanager
+def another_agentop():
+    with run_service() as other:
+        yield other.port
+
+
+@contextmanager
+def not_agentop():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        yield s.getsockname()[1]
+
+
+def running_services() -> list[psutil.Process]:
+    found = []
+    for child in psutil.Process().children():
+        with contextlib.suppress(psutil.NoSuchProcess):  # another test's, already gone
+            if "by-hand" in child.cmdline():
+                found.append(child)
+    return found
+
+
+@pytest.mark.parametrize("holder", [another_agentop, not_agentop])
+def test_a_taken_port_is_left_for_another(by_hand, monkeypatch, holder):
+    with holder() as taken:
+        picked = pick_ports(monkeypatch, taken)
+        s = by_hand()
+        assert picked == [taken, s.port] and s.port != taken
+        assert s.http.get("/conn/info").json()["pid"] == s.process.pid
+        s.close()
+    assert s.process.returncode is not None
+    assert running_services() == []
+
+
+def test_a_port_that_stays_taken_fails_with_the_reason(tmp_path, monkeypatch):
+    with another_agentop() as taken:
+        picked = pick_ports(monkeypatch, *[taken] * 10)
+        s = ByHand(tmp_path)
+        try:
+            with pytest.raises(AssertionError, match="address already in use"):
+                s.start()
+        finally:
+            s.close()
+        assert picked == [taken] * 3
+    assert s.http is None
+    assert running_services() == []
+
+
+def test_an_exit_for_another_reason_is_not_retried(tmp_path, monkeypatch):
+    (tmp_path / "state").mkdir()
+    (tmp_path / "state" / "config.toml").write_text('host = "0.0.0.0"\n')  # refused without TLS
+    picked = pick_ports(monkeypatch)
+    s = ByHand(tmp_path)
+    try:
+        with pytest.raises(AssertionError, match="Refusing to listen"):
+            s.start()
+    finally:
+        s.close()
+    assert len(picked) == 1 and s.process.returncode == 1
+    assert running_services() == []
+
+
+def test_a_start_that_breaks_off_leaves_no_process(tmp_path, monkeypatch):
+    def broken(self, pid):
+        raise RuntimeError("broke off")
+
+    monkeypatch.setattr(ByHand, "owns_port", broken, raising=False)
+    s = ByHand(tmp_path)
+    try:
+        with pytest.raises(RuntimeError, match="broke off"):
+            s.start()
+        assert s.process.poll() is None
+    finally:
+        s.close()
+    assert s.process.returncode is not None
+    assert running_services() == []
