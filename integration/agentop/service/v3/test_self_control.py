@@ -19,7 +19,6 @@ import httpx
 import psutil
 import pytest
 
-from testsupport import REPO_ROOT
 from testsupport.fixtures import kill_tmux_server
 
 
@@ -40,7 +39,6 @@ class ByHand:
             "HOME": str(tmp_path / "home"),
             "AGENTOP_HOME": str(self.home),
             "AGENTOP_TMUX_SOCKET": f"agentop-self-{os.getpid()}-{self.port}",
-            "PYTHONPATH": str(REPO_ROOT / "src"),
             **env,
         }
         self.http = None

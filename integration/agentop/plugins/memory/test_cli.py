@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 
@@ -89,7 +90,7 @@ def test_the_cli_notes_its_searches_and_a_miss(tmp_path):
 def test_the_memory_plugin_provides_recall(tmp_path):
     out = subprocess.run(
         [sys.executable, "-m", "agentop.cli", "--help"],
-        env={"AGENTOP_HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "PYTHONPATH": "src"},
+        env={"AGENTOP_HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "PYTHONPATH": os.environ["PYTHONPATH"]},
         capture_output=True,
         text=True,
         check=True,
@@ -99,7 +100,7 @@ def test_the_memory_plugin_provides_recall(tmp_path):
     (tmp_path / "state" / "plugins.json").write_text(json.dumps({"memory": {"enabled": False}}))
     result = subprocess.run(
         [sys.executable, "-m", "agentop.cli", "recall", "atama"],
-        env={"AGENTOP_HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "PYTHONPATH": "src"},
+        env={"AGENTOP_HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "PYTHONPATH": os.environ["PYTHONPATH"]},
         capture_output=True,
         text=True,
         check=False,

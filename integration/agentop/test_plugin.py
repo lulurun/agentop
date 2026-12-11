@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 
-from testsupport import REPO_ROOT
 from testsupport.plugin_cli import write_cli_plugin
 
 
@@ -49,7 +49,7 @@ def test_data_dir_is_set_before_plugin_registration(tmp_path):
     env = {
         "HOME": str(default.parent),
         "PATH": "/usr/bin:/bin",
-        "PYTHONPATH": str(REPO_ROOT / "src"),
+        "PYTHONPATH": os.environ["PYTHONPATH"],
         "AGENTOP_PLUGIN_DIRS": str(plugins),
     }
 

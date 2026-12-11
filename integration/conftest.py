@@ -1,3 +1,4 @@
+from testsupport.checkout import use_checkout_src
 from testsupport.fixtures import (
     fake_agents,
     harnesses_follow_agents,
@@ -17,3 +18,7 @@ __all__ = [
     "private_harness_catalogue",
     "tmux_server",
 ]
+
+
+def pytest_configure(config):
+    use_checkout_src(config)
