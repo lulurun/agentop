@@ -91,7 +91,8 @@ export function sweep() {
   }
   if (!existsSync(socketDir)) return;
   for (const name of readdirSync(socketDir)) {
-    if (name.startsWith(PREFIX) && !live.has(name)) wipe(join(tmpdir(), basename(name)), name);
+    // A root made since the first scan is live too: look again before wiping its socket.
+    if (name.startsWith(PREFIX) && !live.has(name) && !owner(join(tmpdir(), basename(name)))) wipe(join(tmpdir(), basename(name)), name);
   }
 }
 
