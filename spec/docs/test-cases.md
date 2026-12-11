@@ -111,4 +111,4 @@ It starts as `handoff-reply`, with session1's folder set up as in `clear-instruc
 
 An agent can't clear itself during its turn: the CLIs take `/clear` only when idle, and `/clear` starts no turn. So the command leaves a helper with tmux, which does both once the turn has ended.
 
-Not covered: a turn that doesn't end in time, and a prompt that arrives before the clear (`tests/agentop/core/test_session.py` has both).
+Not covered: a turn that doesn't end in time, and a prompt that arrives before the clear (`tests/unit/agentop/core/test_session.py` has both).

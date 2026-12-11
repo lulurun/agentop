@@ -46,7 +46,7 @@ ui = ["session-badge", "settings-section"]   # UI slots it fills
 cli = []                         # agentop commands it adds
 ```
 
-The built-in folder, `src/agentop/plugins/`, is always scanned first. `AGENTOP_PLUGIN_DIRS` adds more folders, separated by `:`; when two folders hold a plugin of the same name, the first one found wins, and the other is skipped with a warning in the log. The tests use it to install broken plugins (`tests/broken_plugins.py`). It is read from the service's environment, which only someone who can already run code as the user can set. No folder outside the install is scanned by default: loading code from a user directory such as `~/.agentop/plugins/` would let anything that can write there run inside the service ([design D8](0_00_design.md#15-decisions)).
+The built-in folder, `src/agentop/plugins/`, is always scanned first. `AGENTOP_PLUGIN_DIRS` adds more folders, separated by `:`; when two folders hold a plugin of the same name, the first one found wins, and the other is skipped with a warning in the log. The tests use it to install broken plugins (`tests/support/broken_plugins.py`). It is read from the service's environment, which only someone who can already run code as the user can set. No folder outside the install is scanned by default: loading code from a user directory such as `~/.agentop/plugins/` would let anything that can write there run inside the service ([design D8](0_00_design.md#15-decisions)).
 
 ### Loader
 

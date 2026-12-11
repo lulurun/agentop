@@ -1,5 +1,5 @@
-from testsupport.checkout import use_checkout_src
-from testsupport.fixtures import (
+from tests.support.checkout import use_checkout_src
+from tests.support.fixtures import (
     fake_agents,
     harnesses_follow_agents,
     listed,

@@ -3,7 +3,7 @@ name: client-send
 on:
   push:
     branches: [main, 'relay/p2-client-sdk']
-    paths: ['src/**', 'tests/**', 'integration/**', 'testsupport/**', 'ui/**', 'pyproject.toml', '.github/workflows/client-send.yml']
+    paths: ['src/**', 'tests/**', 'ui/**', 'pyproject.toml', '.github/workflows/client-send.yml']
   pull_request:
   workflow_dispatch:
 
@@ -31,11 +31,11 @@ jobs:
       - run: python -m pip install -e '.[dev]'
       - run: >
           python -m pytest -q -n 2
-          tests/agentop/test_plugin_packaging.py
-          integration/agentop/service/v3/test_service_live.py
-          tests/agentop/skills/test_install.py
-          integration/agentop/harnesses/test_catalogue_discovery.py
-          integration/agentop/harnesses/test_prepare.py
+          tests/unit/agentop/test_plugin_packaging.py
+          tests/integration/agentop/service/v3/test_service_live.py
+          tests/unit/agentop/skills/test_install.py
+          tests/integration/agentop/harnesses/test_catalogue_discovery.py
+          tests/integration/agentop/harnesses/test_prepare.py
   browser:
     runs-on: ubuntu-latest
     steps:
