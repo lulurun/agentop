@@ -170,7 +170,7 @@ export function ThemeSettings() {
         </button>
         <input ref={file} type="file" hidden accept=".json,application/json" aria-label="Theme file" onChange={(event) => pickFile(event.target.files)} />
       </div>
-      {pending && <p className="settings-note" role="status">A theme is waiting for confirmation. Import, removal and choosing another theme wait until it is confirmed or reverted; Default is always available.</p>}
+      {pending && <p className="theme-note" role="status">A theme is waiting for confirmation. Import, removal and choosing another theme wait until it is confirmed or reverted; Default is always available.</p>}
       {replace && (
         <PluginWarning
           message={`"${replace.name}" would replace the installed theme with the ID "${replace.id}". It is previewed first, and the installed one stays until you confirm.`}
@@ -218,7 +218,7 @@ export function ThemeSettings() {
           />
         );
       })()}
-      <p className="settings-note">
+      <p className="theme-note">
         Themes are kept in this browser for this address only: the same host, port and scheme. Another address, another browser, or the desktop app on a different port needs the theme imported again. A theme is a data file; it cannot run code or load anything from the network.
       </p>
     </div>

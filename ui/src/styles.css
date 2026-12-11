@@ -993,7 +993,7 @@ body[data-resizing] iframe { pointer-events: none; }
 .theme-settings { margin-bottom: 12px; }
 .theme-settings .settings-field { margin-bottom: 8px; }
 .theme-actions { display: flex; justify-content: flex-end; gap: 8px; margin-bottom: 8px; }
-.settings-note { margin: 0 0 8px; color: var(--quiet); font-size: calc(var(--font-size-base) - 2px); overflow-wrap: anywhere; }
+.theme-note { margin: 0 0 8px; color: var(--quiet); font-size: calc(var(--font-size-base) - 2px); overflow-wrap: anywhere; }
 .theme-message { margin: 0 0 8px; font-size: calc(var(--font-size-base) - 1px); overflow-wrap: anywhere; }
 .theme-message p { margin: 0 0 4px; }
 .theme-message[data-kind="error"] { color: var(--failed); }
