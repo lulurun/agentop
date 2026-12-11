@@ -1,4 +1,4 @@
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -84,8 +84,17 @@ with output.open("a", buffering=1) as log:
             log.write(json.dumps(base64.b64encode(frame + b"\\x1b[201~\\r").decode()) + "\\n")
 `;
 
-// Workers running at once each get their own block of ports.
-let nextPort = 19800 + Number(process.env.TEST_PARALLEL_INDEX ?? 0) * 500 + Math.floor(Math.random() * 400);
+// Each worker process starts at its own random point below the ephemeral range, and skips a port something already listens on,
+// so workers of one run and of concurrent runs (another Worker's, on this machine) do not meet on a port.
+let nextPort = 12000 + Math.floor(Math.random() * 18000);
+export function freePort(): number {
+  for (;;) {
+    const port = nextPort++;
+    if (nextPort > 32000) nextPort = 12000;
+    const probe = spawnSync(process.execPath, ["-e", `require("net").createServer().listen(${port},"127.0.0.1",()=>process.exit(0)).on("error",()=>process.exit(1))`]);
+    if (probe.status === 0) return port;
+  }
+}
 
 const live = new Set<Service>();
 // A failed or interrupted test may never reach its afterEach, so the worker cleans up as it goes.
@@ -103,7 +112,7 @@ export class Service {
 
   constructor(
     readonly name: string,
-    readonly port = nextPort++,
+    readonly port = freePort(),
   ) {
     live.add(this);
     const bin = join(this.root, "bin");

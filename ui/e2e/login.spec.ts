@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { Service } from "./service";
+import { freePort, Service } from "./service";
 
 const PYTHON = `${process.env.HOME}/.pyenv/versions/3.13.9/bin/python`;
 
@@ -13,7 +13,7 @@ let mails: string;
 /** A service with the Email code plugin on, sending to a fake mail server. */
 async function withEmailCode(enabled = true) {
   s = new Service("alpha");
-  const port = s.port + 10000; // clear of every worker's block of service ports
+  const port = freePort();
   mails = join(s.root, "mails.jsonl");
   smtp = s.track(spawn(PYTHON, [resolve("../tests/support/fake_smtp.py"), String(port), mails], { stdio: ["ignore", "pipe", "ignore"] }));
   await new Promise((ready) => smtp!.stdout!.once("data", ready));
