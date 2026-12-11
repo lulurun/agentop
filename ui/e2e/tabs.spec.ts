@@ -240,6 +240,8 @@ test("file buffers keep their scroll and mode, retain ten recent files, and rele
   await right.getByRole("button", { name: "Close search", exact: true }).click();
   await files.getByRole("button", { name: names[11], exact: true }).click();
   await expect(right.locator("[data-file-buffer]")).toHaveCount(10);
+  // An inactive tab's × takes a press only while the tab is hovered (it is hidden otherwise).
+  await right.getByRole("tab", { name: names[0], exact: true }).hover();
   await right.getByRole("button", { name: `Close ${names[0]}`, exact: true }).click();
   await expect(right.locator("[data-file-buffer]")).toHaveCount(9);
   await expect(text).toHaveCount(0);
