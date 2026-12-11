@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from "react";
 import type { Session } from "../../api/client";
+import { InputBarShell } from "../../components/InputBarShell";
 import type { PluginContext, TerminalInputControl, UiPlugin } from "../types";
 import { afterPrefix, contextLabel, KEYS, loadDraft, modeStore, saveDraft, type ContextUsage } from "./state";
 
@@ -310,147 +311,145 @@ function InputBar({ session, plugin, terminal }: { session: Session; plugin: Plu
   const held = phase.name !== "idle";
 
   return (
-    <div className="input-bar" data-mode="bar">
-      <form
-        className="composer"
-        data-prefix={prefix || undefined}
-        data-reception={held ? phase.name : undefined}
-        onKeyDown={(event) => {
-          // Esc from the box or a reception button: back to editing the prompt.
-          if (event.key === "Escape" && (phase.name === "checking" || phase.name === "ask")) {
-            event.preventDefault();
-            keepEditing();
-          }
-        }}
-        onSubmit={(event) => {
+    <InputBarShell
+      as="form"
+      data-prefix={prefix || undefined}
+      data-reception={held ? phase.name : undefined}
+      onKeyDown={(event) => {
+        // Esc from the box or a reception button: back to editing the prompt.
+        if (event.key === "Escape" && (phase.name === "checking" || phase.name === "ask")) {
           event.preventDefault();
-          void send();
-        }}
-      >
-        {error && (
-          <p className="input-error" role="alert">
-            {error}
-          </p>
-        )}
-        {!error && note && !held && (
-          <p className="input-note" role="status">
-            {note}
-          </p>
-        )}
-        {(phase.name === "checking" || phase.name === "clearing") && (
-          <div className="reception" data-phase={phase.name} role="status">
-            <span className="reception-pulse" aria-hidden="true" />
-            <span className="reception-status">
-              {phase.name === "checking" ? "Checking it against the current work…" : "Clearing the context, then sending…"}
-            </span>
-            {phase.name === "checking" && (
-              <button type="button" className="reception-link" onPointerDown={keepFocus} onClick={sendNow}>
-                Send now
-              </button>
-            )}
-          </div>
-        )}
-        {phase.name === "ask" && (
-          <div className="reception" data-phase="ask" role="alert">
-            <div className="reception-message">
-              <strong>This looks like new work</strong>
-              {phase.check.reason && <span>{phase.check.reason}</span>}
-            </div>
-            <div className="reception-actions">
-              <button ref={primary} type="button" className="reception-primary" onClick={() => answer(true)}>
-                <ClearIcon />
-                Clear context &amp; send
-              </button>
-              <button type="button" className="reception-secondary" onClick={() => answer(false)}>
-                Send as is
-              </button>
-              <button type="button" className="reception-link" onClick={keepEditing} title="Back to the prompt (Esc)">
-                Keep editing
-              </button>
-            </div>
-          </div>
-        )}
-        <textarea
-          ref={box}
-          rows={1}
-          value={text}
-          aria-label={`Prompt for ${session.display_name}`}
-          placeholder={prefix ? "Key for tmux, such as c for a new window" : `Message ${session.display_name}`}
-          readOnly={phase.name === "checking" || phase.name === "clearing"}
-          enterKeyHint={touch ? "enter" : "send"}
-          onChange={(event) => edit(event.target.value)}
-          onKeyDown={onKeyDown}
-        />
-        <div className="composer-tools">
-          <div className="input-key-list" role="group" aria-label="Keys">
-            <button
-              type="button"
-              className="input-prefix"
-              aria-label="tmux prefix, Control B"
-              title="tmux prefix (Ctrl-B): the next text or key goes to tmux, such as c for a new window"
-              aria-pressed={prefix}
-              onPointerDown={keepFocus}
-              onClick={() => setPrefix(!prefix)}
-            >
-              ^B
-            </button>
-            {KEYS.map(([key, label, name, bytes]) => (
-              <button
-                key={key}
-                type="button"
-                data-group-start={GROUP_STARTS.has(key) || undefined}
-                aria-label={name}
-                title={name}
-                disabled={busy}
-                onPointerDown={keepFocus}
-                onClick={() => press(key, bytes)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <ContextWarning usage={usage} />
-          {!touch && <span className="composer-hint">{prefix ? "Enter types it after ^B" : "Shift+Enter for a new line"}</span>}
-          {reception !== null && (
-            <button
-              type="button"
-              className="input-reception"
-              aria-pressed={reception}
-              aria-label="Reception"
-              title={
-                reception
-                  ? "Reception is on: a prompt that looks like new work offers to clear the context first. Click to turn it off"
-                  : "Reception is off. Turn it on to check each prompt against the current work and offer to clear the context first"
-              }
-              onPointerDown={keepFocus}
-              onClick={() => void toggleReception()}
-            >
-              <ReceptionIcon />
+          keepEditing();
+        }
+      }}
+      onSubmit={(event) => {
+        event.preventDefault();
+        void send();
+      }}
+    >
+      {error && (
+        <p className="input-error" role="alert">
+          {error}
+        </p>
+      )}
+      {!error && note && !held && (
+        <p className="input-note" role="status">
+          {note}
+        </p>
+      )}
+      {(phase.name === "checking" || phase.name === "clearing") && (
+        <div className="reception" data-phase={phase.name} role="status">
+          <span className="reception-pulse" aria-hidden="true" />
+          <span className="reception-status">
+            {phase.name === "checking" ? "Checking it against the current work…" : "Clearing the context, then sending…"}
+          </span>
+          {phase.name === "checking" && (
+            <button type="button" className="reception-link" onPointerDown={keepFocus} onClick={sendNow}>
+              Send now
             </button>
           )}
+        </div>
+      )}
+      {phase.name === "ask" && (
+        <div className="reception" data-phase="ask" role="alert">
+          <div className="reception-message">
+            <strong>This looks like new work</strong>
+            {phase.check.reason && <span>{phase.check.reason}</span>}
+          </div>
+          <div className="reception-actions">
+            <button ref={primary} type="button" className="reception-primary" onClick={() => answer(true)}>
+              <ClearIcon />
+              Clear context &amp; send
+            </button>
+            <button type="button" className="reception-secondary" onClick={() => answer(false)}>
+              Send as is
+            </button>
+            <button type="button" className="reception-link" onClick={keepEditing} title="Back to the prompt (Esc)">
+              Keep editing
+            </button>
+          </div>
+        </div>
+      )}
+      <textarea
+        ref={box}
+        rows={1}
+        value={text}
+        aria-label={`Prompt for ${session.display_name}`}
+        placeholder={prefix ? "Key for tmux, such as c for a new window" : `Message ${session.display_name}`}
+        readOnly={phase.name === "checking" || phase.name === "clearing"}
+        enterKeyHint={touch ? "enter" : "send"}
+        onChange={(event) => edit(event.target.value)}
+        onKeyDown={onKeyDown}
+      />
+      <div className="composer-tools">
+        <div className="input-key-list" role="group" aria-label="Keys">
           <button
             type="button"
-            className="input-toggle"
-            aria-label="Type in the terminal"
-            title="Type in the terminal instead (Ctrl+Shift+M)"
-            onClick={() => modeStore.set("terminal")}
-          >
-            <KeyboardIcon />
-          </button>
-          <button
-            type="submit"
-            className="input-send"
-            data-empty={(empty && !prefix) || undefined}
-            aria-label={sendLabel}
-            title={touch ? sendLabel : `${sendLabel} (Enter)`}
-            disabled={busy || held}
+            className="input-prefix"
+            aria-label="tmux prefix, Control B"
+            title="tmux prefix (Ctrl-B): the next text or key goes to tmux, such as c for a new window"
+            aria-pressed={prefix}
             onPointerDown={keepFocus}
+            onClick={() => setPrefix(!prefix)}
           >
-            {empty && !prefix ? <EnterIcon /> : <SendIcon />}
+            ^B
           </button>
+          {KEYS.map(([key, label, name, bytes]) => (
+            <button
+              key={key}
+              type="button"
+              data-group-start={GROUP_STARTS.has(key) || undefined}
+              aria-label={name}
+              title={name}
+              disabled={busy}
+              onPointerDown={keepFocus}
+              onClick={() => press(key, bytes)}
+            >
+              {label}
+            </button>
+          ))}
         </div>
-      </form>
-    </div>
+        <ContextWarning usage={usage} />
+        {!touch && <span className="composer-hint">{prefix ? "Enter types it after ^B" : "Shift+Enter for a new line"}</span>}
+        {reception !== null && (
+          <button
+            type="button"
+            className="input-reception"
+            aria-pressed={reception}
+            aria-label="Reception"
+            title={
+              reception
+                ? "Reception is on: a prompt that looks like new work offers to clear the context first. Click to turn it off"
+                : "Reception is off. Turn it on to check each prompt against the current work and offer to clear the context first"
+            }
+            onPointerDown={keepFocus}
+            onClick={() => void toggleReception()}
+          >
+            <ReceptionIcon />
+          </button>
+        )}
+        <button
+          type="button"
+          className="input-toggle"
+          aria-label="Type in the terminal"
+          title="Type in the terminal instead (Ctrl+Shift+M)"
+          onClick={() => modeStore.set("terminal")}
+        >
+          <KeyboardIcon />
+        </button>
+        <button
+          type="submit"
+          className="input-send"
+          data-empty={(empty && !prefix) || undefined}
+          aria-label={sendLabel}
+          title={touch ? sendLabel : `${sendLabel} (Enter)`}
+          disabled={busy || held}
+          onPointerDown={keepFocus}
+        >
+          {empty && !prefix ? <EnterIcon /> : <SendIcon />}
+        </button>
+      </div>
+    </InputBarShell>
   );
 }
 

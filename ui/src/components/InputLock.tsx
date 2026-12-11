@@ -1,6 +1,7 @@
 import type { Session } from "../api/client";
 import type { useInputLock } from "../inputLock";
 import { modeStore } from "../plugins/input/state";
+import { InputBarShell } from "./InputBarShell";
 
 export function InputLock({ session, guard }: { session: Session; guard: ReturnType<typeof useInputLock> }) {
   const toggle = guard.unlockable && (
@@ -11,14 +12,12 @@ export function InputLock({ session, guard }: { session: Session; guard: ReturnT
   );
   if (!guard.locked) return <div className="input-lock-notice" role="status">Direct input is unlocked.{toggle}</div>;
   return (
-    <div className="input-bar" data-mode="bar" data-locked="true">
-      <div className="composer input-lock-composer">
-        <textarea rows={2} aria-label={`Prompt for ${session.display_name}`} disabled />
-        <div className="input-lock-overlay" role="status">
-          <span>Input is locked. {session.human_input_notice || "Please use the project's planning session for new requests."}</span>
-          {toggle}
-        </div>
+    <InputBarShell as="div" className="input-lock-composer" locked>
+      <textarea rows={2} aria-label={`Prompt for ${session.display_name}`} disabled />
+      <div className="input-lock-overlay" role="status">
+        <span>Input is locked. {session.human_input_notice || "Please use the project's planning session for new requests."}</span>
+        {toggle}
       </div>
-    </div>
+    </InputBarShell>
   );
 }
