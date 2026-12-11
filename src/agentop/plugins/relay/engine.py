@@ -432,24 +432,54 @@ def control(project, data, kind, reason=None):
     return {'run_state': data['run_state']}
 
 
-def overview(project, data, here=None, identity=None):
+_BRIEF_DROPS = ('brief', 'rounds', 'launch_identity', 'goal', 'acceptance', 'checked', 'selection')
+_ANSWERED_KEEPS = ('id', 'plan', 'action', 'owner_only', 'score', 'answer', 'answered_by', 'answered_at')
+
+
+def _brief_worker(worker):
+    """Summarize a finished Worker while retaining retry notes and the latest report."""
+    rounds = worker.get('rounds') or []
+    last = rounds[-1] if rounds else {}
+    return {**{k: v for k, v in worker.items() if k not in _BRIEF_DROPS}, 'rounds_count': len(rounds),
+            'last_summary': last.get('summary'), 'last_artifact': last.get('artifact')}
+
+
+def overview(project, data, here=None, identity=None, history=False):
+    """Summarize current work or include all Workers and decisions for history."""
     role = next((r for r, entry in data['roles'].items()
                  if here and here[:2] == (entry.get('session'), project.name)), None)
-    workers = list(data['workers'].values())
-    questions = [q for q in data['questions'].values() if not q.get('superseded')]
+    current = data.get('current_plan')
+    unfinished = {i for i, a in actions(plan(data)).items() if a.get('status') != 'done'}
+    all_workers = list(data['workers'].values())
+    all_questions = list(data['questions'].values())
+    if history:
+        workers, questions = all_workers, all_questions
+    else:
+        active_questions = [q for q in all_questions if not q.get('superseded')]
+        open_questions = {q['id'] for q in active_questions if not q.get('answer')}
+        workers = [w if w['status'] == 'open' else _brief_worker(w) for w in all_workers
+                   if w['status'] == 'open' or (current and w.get('plan') == current and w.get('action') in unfinished)
+                   or w.get('question') in open_questions]
+        questions = [q if not q.get('answer') else {k: q.get(k) for k in _ANSWERED_KEEPS}
+                     for q in active_questions if not q.get('answer') or (current and q.get('plan') == current)]
     result = {'project': project.name, 'folder': str(project.dir), 'current_role': role,
               'roles': {r: {**project.settings[r], **data['roles'].get(r, {}), 'effective_model': project.settings[r].get('model') or 'Configured default'} for r in relay.ROLE_NAMES},
               'run_state': data['run_state'], 'settings': settings(project), 'plan': plan(data), 'queued_plan': data.get('queued_plan'),
               'open_workers': len(open_workers(data, 'fox')), 'open_consultations': len(open_workers(data, 'paxton')), 'tasks': workers, 'decisions': questions,
               'waiting_reports': [w['id'] for w in open_workers(data) if w['rounds'][-1].get('reported_at')],
               'eligible': eligible(data), 'history_only': bool(data.get('legacy'))}
+    if not history:
+        result['history_omitted'] = {'tasks': len(all_workers) - len(workers), 'decisions': len(all_questions) - len(questions),
+                                     'see': 'status ID for one record in full; status --history for every plan'}
     if identity:
         found = actions(plan(data)).get(identity) or data['questions'].get(identity) or data['workers'].get(identity)
         if not found:
             raise relay.Conflict(f'No current action, question or Worker {identity}')
         result['record'] = found
-        result['workers'] = [w for w in workers if w.get('action') == identity or w.get('question') == identity or w['id'] == identity]
-    current = data.get('current_plan')
+        # Action IDs repeat across plans.
+        result['workers'] = [w for w in all_workers
+                             if (w.get('action') == identity and w.get('plan') == current)
+                             or w.get('question') == identity or w['id'] == identity]
     result['discussion'] = {
         'current': f'track/{current[1:]}/{DISCUSSION}' if current else None,
         'next_direction': f'track/{next_generation(project, data)}/{DISCUSSION}'}

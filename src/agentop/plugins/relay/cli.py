@@ -32,6 +32,7 @@ def register_cli(cli):
         create.add_argument(f'--{role}-model')
     status = command(commands, 'status')
     status.add_argument('identity', nargs='?')
+    status.add_argument('--history', action='store_true', help="include every plan's Workers and questions")
     command(commands, 'metrics')
     for role, names in {'paxton': ('new-plan', 'append', 'consult', 'answer', 'pause', 'resume', 'close'),
                         'fox': ('execute', 'push-back', 'signoff', 'give-up', 'confirm'), 'worker': ('report',)}.items():
@@ -111,7 +112,7 @@ def invoke(args):
     with relay.locked(project.name):
         data = engine.load(project.name)
         if args.relay_command == 'status':
-            return engine.overview(project, data, here, args.identity)
+            return engine.overview(project, data, here, args.identity, history=args.history)
         if args.relay_command == 'metrics':
             return metrics(project, data)
         if here:

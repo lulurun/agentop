@@ -301,11 +301,19 @@ def test_parallel_count_and_give_up_reexecution(local):
     p = pilot(local)
     a = execute(local, p)
     b = execute(local, p, 'M1A2')
-    report_worker(local, p, a['worker'])
+    reported = report_worker(local, p, a['worker'])['status']
+    assert reported['waiting_reports'] == [a['worker']]
+    assert reported['current_role'] is None
     relay_command(local, 'fox', 'signoff', 'M1A1', '--checked', 'Criteria verified')
     data = engine.load('pilot')
     assert len(engine.open_workers(data)) == 1 and not data.get('clear_requested')
-    relay_command(local, 'fox', 'give-up', 'M1A2', '--learned', 'Wrong approach')
+    status = relay_command(local, 'fox', 'give-up', 'M1A2', '--learned', 'Wrong approach')['status']
+    assert status['current_role'] == 'fox' and status['eligible'] == ['M1A2']
+    assert status['history_omitted']['tasks'] == 1
+    brief, = status['tasks']
+    assert brief['id'] == b['worker'] and brief['note'] == 'Wrong approach'
+    assert brief['last_summary'] is None and brief['rounds_count'] == 1
+    assert 'brief' not in brief and 'rounds' not in brief
     data = engine.load('pilot')
     assert len(engine.open_workers(data)) == 0 and data.get('clear_requested')
     retry = execute(local, p, 'M1A2')
@@ -856,7 +864,11 @@ def test_discussion_starts_in_track_one_and_names_the_next_direction(local):
     assert first.read_text().startswith('# Track 1 discussion')
     local.here.session = created['paxton_session']
     status = relay_command(local, 'status')
+    assert status['current_role'] == 'paxton' and status['plan'] is None
     assert status['discussion'] == {'current': None, 'next_direction': 'track/1/DISCUSSION.md'}
+    assert status['tasks'] == status['decisions'] == []
+    assert status['history_omitted']['tasks'] == status['history_omitted']['decisions'] == 0
+    assert 'No current action' in relay_command(local, 'status', 'M1A1', code=3).err
     first.write_text(first.read_text() + '\n- Owner wants X; options A or B.\n')
     source = local.root / 'plan.json'
     source.write_text(json.dumps(document(1)))
@@ -889,3 +901,79 @@ def test_new_direction_discussion_follows_historical_tracks_and_survives_render(
     assert discussion.read_text() == 'Owner chose option B after consultation.\n'
     assert engine.overview(project, data)['discussion'] == {
         'current': 'track/13/DISCUSSION.md', 'next_direction': 'track/14/DISCUSSION.md'}
+
+
+def test_status_shows_open_work_and_history_only_on_request(local):
+    p = pilot(local)
+    first = execute(local, p)['worker']
+    report_worker(local, p, first)
+    relay_command(local, 'fox', 'signoff', 'M1A1', '--checked', 'Evidence verified')
+    second = execute(local, p, 'M1A2')['worker']
+    status = relay_command(local, 'status')
+    assert [t['id'] for t in status['tasks']] == [second]
+    assert status['tasks'][0]['brief'] and status['history_omitted']['tasks'] == 1
+    whole = relay_command(local, 'status', '--history')
+    assert {t['id'] for t in whole['tasks']} == {first, second} and all('brief' in t for t in whole['tasks'])
+    assert 'history_omitted' not in whole
+    one = relay_command(local, 'status', 'M1A1')
+    assert [w['id'] for w in one['workers']] == [first] and one['workers'][0]['rounds']
+    report_worker(local, p, second)
+    relay_command(local, 'fox', 'signoff', 'M1A2', '--checked', 'Evidence verified')
+    local.here.session = p.paxton
+    source = local.root / 'next.json'
+    source.write_text(json.dumps(document(1)))
+    relay_command(local, 'paxton', 'new-plan', str(source), '--approval', 'Next direction approved')
+    delivery.tick('pilot')
+    third = execute(local, p)['worker']
+    status = relay_command(local, 'status', 'M1A1')
+    assert [w['id'] for w in status['workers']] == [third]
+    assert [t['id'] for t in status['tasks']] == [third] and status['history_omitted']['tasks'] == 2
+
+
+def test_status_keeps_open_decisions_and_expert_evidence_actionable(local):
+    p = pilot(local)
+    local.here.session = p.fox
+    first = relay_command(local, 'fox', 'confirm', '--question', 'Which option?', '--recommend', 'A',
+                          '--action', 'M1A1')
+    qid = first['id']
+    status = first['status']
+    assert status['current_role'] == 'fox' and status['eligible'] == ['M1A2']
+    assert status['decisions'][0]['question'] == 'Which option?'
+
+    local.here.session = p.paxton
+    first_expert = relay_command(local, 'paxton', 'consult', qid, '--recommend', 'A', '--tool', 'codex')['worker']
+    replaced = relay_command(local, 'paxton', 'consult', qid, '--recommend', 'B', '--tool', 'codex')
+    second_expert = replaced['worker']
+    status = replaced['status']
+    assert status['open_consultations'] == 1
+    old, active = status['tasks']
+    assert old['id'] == first_expert and 'brief' not in old and old['rounds_count'] == 1
+    assert active['id'] == second_expert and 'brief' in active
+    question = relay_command(local, 'status', qid)
+    assert question['record']['recommend'] == 'B'
+    assert [w['id'] for w in question['workers']] == [first_expert, second_expert]
+    assert all('rounds' in w for w in question['workers'])
+
+    answered = relay_command(local, 'paxton', 'answer', qid, 'Use B', '--by', 'owner')['status']
+    answer, = answered['decisions']
+    assert answer['answer'] == 'Use B' and answer['answered_by'] == 'owner'
+    assert 'answers' not in answer and 'question' not in answer
+    assert answered['tasks'] == [] and answered['history_omitted']['tasks'] == 2
+    assert answered['eligible'] == ['M1A1', 'M1A2']
+    worker = relay_command(local, 'status', first_expert)
+    assert worker['record']['brief'] and worker['workers'] == [worker['record']]
+
+    local.here.session = p.fox
+    pending = relay_command(local, 'fox', 'confirm', '--question', 'Still needed?', '--recommend', 'Yes')['id']
+    local.here.session = p.paxton
+    source = local.root / 'next.json'
+    source.write_text(json.dumps(document(1)))
+    relay_command(local, 'paxton', 'new-plan', str(source), '--approval', 'Next direction approved')
+    status = relay_command(local, 'status')
+    assert status['decisions'] == [] and status['history_omitted']['decisions'] == 2
+    assert status['discussion'] == {'current': 'track/2/DISCUSSION.md', 'next_direction': 'track/3/DISCUSSION.md'}
+    whole = relay_command(local, 'status', '--history')
+    recorded_answer, superseded = whole['decisions']
+    assert recorded_answer['answers'][0]['text'] == 'Use B'
+    assert superseded['id'] == pending and superseded['superseded']
+    assert relay_command(local, 'status', pending)['record'] == superseded
