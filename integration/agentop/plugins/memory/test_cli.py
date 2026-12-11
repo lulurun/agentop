@@ -6,10 +6,11 @@ import sys
 
 from agentop.plugins.memory import summaries as sm
 from agentop.plugins.memory.messages import Messages
-from testsupport.memory_messages import archive as archive
-from testsupport.memory_messages import table as table
+from testsupport.memory_messages import archive, table
 from testsupport.memory_summaries import NOW, answer, say
-from testsupport.memory_summaries import table as message_store  # noqa: F401 (pytest fixture)
+from testsupport.memory_summaries import table as message_store
+
+__all__ = ["archive", "message_store", "table"]
 
 
 def test_agentop_recall_searches_and_reads(table, tmp_path, monkeypatch, capsys):

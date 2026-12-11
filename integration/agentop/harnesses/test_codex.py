@@ -6,8 +6,9 @@ import sqlite3
 import psutil
 
 from agentop.harnesses.codex import CodexHarness
-from testsupport.codex import THREAD_A, log, title
-from testsupport.codex import home as home
+from testsupport.codex import THREAD_A, home, log, title
+
+__all__ = ["home"]
 
 
 def test_no_record_means_no_title(home):

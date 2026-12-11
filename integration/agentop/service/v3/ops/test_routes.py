@@ -9,7 +9,9 @@ from fastapi.testclient import TestClient
 from agentop.service.v3 import ops as v3_ops
 from agentop.service.v3 import self_update
 from testsupport.fixtures import signed_in
-from testsupport.manager import systemctl as systemctl
+from testsupport.manager import systemctl
+
+__all__ = ["systemctl"]
 
 
 @pytest.fixture

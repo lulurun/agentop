@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from agentop import skills
-from testsupport.host import bundle as bundle
+from testsupport.host import bundle
+
+__all__ = ["bundle"]
 
 
 def actions(results):

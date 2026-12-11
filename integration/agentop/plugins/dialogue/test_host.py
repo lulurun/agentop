@@ -2,8 +2,8 @@ import time
 
 import pytest
 
-from agentop.core import Projects  # noqa: E402
-from agentop.core.tmux import CapturePane  # noqa: E402
+from agentop.core import Projects
+from agentop.core.tmux import CapturePane
 
 pytest.importorskip("agentop.plugins.dialogue")
 

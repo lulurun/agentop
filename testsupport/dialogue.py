@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from agentop.core import Projects  # noqa: E402
+from agentop.core import Projects
 
 pytest.importorskip("agentop.plugins.dialogue")
 

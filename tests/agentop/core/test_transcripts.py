@@ -8,7 +8,9 @@ import pytest
 import zstandard
 
 from agentop.core import transcripts
-from testsupport.viewer import agent as agent
+from testsupport.viewer import agent
+
+__all__ = ["agent"]
 
 
 @pytest.fixture

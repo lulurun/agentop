@@ -13,9 +13,11 @@ from agentop.harnesses.claude import ClaudeHarness
 from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.plugins import DEFAULT_ROOT, PluginHost
 from testsupport.fixtures import signed_in
-from testsupport.memory import home as home
+from testsupport.memory import home
 from testsupport.memory_summaries import answer
 from testsupport.service import AUTH, TOKEN, QuietStream
+
+__all__ = ["home"]
 
 
 @pytest.fixture

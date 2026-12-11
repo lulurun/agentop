@@ -3,7 +3,9 @@ from types import SimpleNamespace
 import pytest
 
 from agentop.service.v3.common.instance import Config, Identity
-from testsupport.start import cwd as cwd
+from testsupport.start import cwd
+
+__all__ = ["cwd"]
 
 
 @pytest.mark.parametrize(

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from agentop.harnesses import catalogue
-from testsupport.host import Tool, program
-from testsupport.host import bare_path as bare_path
+from testsupport.host import Tool, bare_path, program
+
+__all__ = ["bare_path"]
 
 
 def test_locate_finds_programs_on_the_service_path_and_the_shell_path(bare_path):

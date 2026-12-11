@@ -3,8 +3,9 @@ from __future__ import annotations
 import pytest
 
 from agentop.plugins.memory import summaries as sm
-from testsupport.memory_summaries import NOW, OLD, answer, say
-from testsupport.memory_summaries import table as table
+from testsupport.memory_summaries import NOW, OLD, answer, say, table
+
+__all__ = ["table"]
 
 
 def test_a_quiet_session_is_due_and_a_busy_one_is_not(table):

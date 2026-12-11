@@ -13,8 +13,10 @@ from agentop.core import session as core_session
 from agentop.core.session import agent_running, quit_agent, stop_agent
 from agentop.core.tmux import PasteError, Session, StopPane
 from agentop.harnesses.base import Harness
-from testsupport.clear import raw_pane as raw_pane
+from testsupport.clear import raw_pane
 from testsupport.history import DAY, NOW
+
+__all__ = ["raw_pane"]
 
 
 class RawAgent(Harness):

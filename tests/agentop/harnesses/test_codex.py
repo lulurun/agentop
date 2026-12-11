@@ -13,8 +13,9 @@ import pytest
 from agentop.core.tmux import CapturePane
 from agentop.harnesses.claude import ClaudeHarness
 from agentop.harnesses.codex import CodexHarness
-from testsupport.codex import THREAD_A, THREAD_B, log, title
-from testsupport.codex import home as home
+from testsupport.codex import THREAD_A, THREAD_B, home, log, title
+
+__all__ = ["home"]
 
 THREAD_C = "01a20835-9fc9-7cc1-8f3d-9440bcd6fa01"
 

@@ -12,8 +12,9 @@ from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.plugins import DEFAULT_ROOT, PluginHost
 from testsupport.fixtures import signed_in
 from testsupport.service import AUTH, TOKEN, QuietStream
-from testsupport.viewer import PNG
-from testsupport.viewer import agent as agent
+from testsupport.viewer import PNG, agent
+
+__all__ = ["agent"]
 
 
 @pytest.fixture

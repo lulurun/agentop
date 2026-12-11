@@ -13,9 +13,10 @@ from agentop.core import (
 )
 from agentop.core.status import feed
 from agentop.core.tmux import Session
-from testsupport.core_sessions import local_feed as local_feed
-from testsupport.core_sessions import started
+from testsupport.core_sessions import local_feed, started
 from testsupport.screen import wait_for_screen
+
+__all__ = ["local_feed"]
 
 
 def test_a_started_session_is_listed_got_and_sent_to(fake_agents, tmp_path):

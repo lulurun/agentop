@@ -4,9 +4,9 @@ import pytest
 
 from agentop import harnesses
 from agentop.harnesses import catalogue
-from testsupport.host import Tool, program
-from testsupport.host import bare_path as bare_path
-from testsupport.host import bundle as bundle
+from testsupport.host import Tool, bare_path, bundle, program
+
+__all__ = ["bare_path", "bundle"]
 
 
 def test_prepare_installs_skills_only_for_installed_tools(bundle, bare_path, tmp_path, monkeypatch):

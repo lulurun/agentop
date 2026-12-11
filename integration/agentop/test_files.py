@@ -2,8 +2,9 @@
 import pytest
 
 from agentop import files
-from testsupport.git import git, make_repo
-from testsupport.git import project as project
+from testsupport.git import git, make_repo, project
+
+__all__ = ["project"]
 
 
 @pytest.fixture

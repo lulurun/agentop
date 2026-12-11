@@ -5,11 +5,11 @@ from datetime import datetime, timezone
 
 import zstandard
 
-from testsupport.memory_messages import CLAUDE, CODEX, claude, lines
-from testsupport.memory_messages import archive as archive
-from testsupport.memory_messages import table as table
+from testsupport.memory_messages import CLAUDE, CODEX, archive, claude, lines, table
 from testsupport.memory_summaries import OLD, say
-from testsupport.memory_summaries import table as message_store  # noqa: F401 (pytest fixture)
+from testsupport.memory_summaries import table as message_store
+
+__all__ = ["archive", "message_store", "table"]
 
 
 def rows(table, *columns):

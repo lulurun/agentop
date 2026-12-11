@@ -3,8 +3,9 @@ import os
 import pytest
 
 from agentop.plugins.changes import repos
-from testsupport.git import make_repo
-from testsupport.git import project as project
+from testsupport.git import make_repo, project
+
+__all__ = ["project"]
 
 
 def by_path(result):

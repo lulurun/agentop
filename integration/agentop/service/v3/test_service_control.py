@@ -5,7 +5,9 @@ import os
 import pytest
 
 from agentop.service.v3 import service_control
-from testsupport.manager import systemctl as systemctl
+from testsupport.manager import systemctl
+
+__all__ = ["systemctl"]
 
 
 def test_a_process_is_managed_only_if_it_is_the_units_main_process(systemctl):

@@ -7,7 +7,9 @@ from agentop.core import (
 )
 from agentop.core.status import feed
 from agentop.core.tmux import Session
-from testsupport.core_sessions import local_feed as local_feed
+from testsupport.core_sessions import local_feed
+
+__all__ = ["local_feed"]
 
 
 def test_a_question_on_screen_is_not_idle(local_feed):

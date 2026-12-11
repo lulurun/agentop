@@ -12,14 +12,14 @@ from agentop.core import Project, Projects
 from agentop.core import records as registry
 from testsupport.relay import (
     PAIR_ARGS,
+    local,
     pilot,
     relay_command,
     served_after_startup,
     snapshot,
 )
-from testsupport.relay import (
-    local as local,
-)
+
+__all__ = ["local"]
 
 instructions = import_module('agentop.plugins.relay.role_instructions')
 relay = import_module('agentop.plugins.relay.relay')

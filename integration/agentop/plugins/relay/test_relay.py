@@ -17,8 +17,9 @@ from agentop.core import records as registry
 from agentop.harnesses.usage import FIELDS
 from agentop.plugins.relay import delivery, engine, metrics, progress, relay
 from agentop.plugins.relay import role_instructions as instructions
-from testsupport.relay import PAIR_ARGS, document, pilot, relay_command, snapshot
-from testsupport.relay import local as local
+from testsupport.relay import PAIR_ARGS, document, local, pilot, relay_command, snapshot
+
+__all__ = ["local"]
 
 
 def execute(local, p, action='M1A1'):

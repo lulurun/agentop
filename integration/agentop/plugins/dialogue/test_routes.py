@@ -3,13 +3,13 @@ import time
 
 import httpx
 import pytest
-from websockets.sync.client import connect  # noqa: E402
+from websockets.sync.client import connect
 
 from agentop import paths
-from agentop.core import Projects  # noqa: E402
-from agentop.core.tmux import CapturePane, Session  # noqa: E402
+from agentop.core import Projects
+from agentop.core.tmux import CapturePane, Session
 from testsupport.dialogue import seed_dialogue
-from testsupport.live_service import run_service  # noqa: E402
+from testsupport.live_service import run_service
 
 pytest.importorskip("agentop.plugins.dialogue")
 

@@ -6,10 +6,11 @@ from agentop import ops
 from agentop.core import OpsError, Projects, Sent, StartFailed
 from agentop.core import records as registry
 from agentop.core.tmux import CapturePane, PasteError, Session
-from testsupport.clear import raw_pane as raw_pane
-from testsupport.clear import row
+from testsupport.clear import raw_pane, row
 from testsupport.screen import wait_for_screen
-from testsupport.start import cwd as cwd
+from testsupport.start import cwd
+
+__all__ = ["cwd", "raw_pane"]
 
 
 def test_the_helper_runs_under_tmux_and_only_the_last_call_counts(tmp_path, monkeypatch, raw_pane):

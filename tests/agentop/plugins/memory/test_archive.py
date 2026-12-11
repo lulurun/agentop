@@ -9,7 +9,9 @@ from agentop.harnesses.claude import ClaudeHarness
 from agentop.harnesses.codex import CodexHarness
 from agentop.plugins.memory import archive as archive_mod
 from agentop.plugins.memory.archive import Archive, Source
-from testsupport.memory import home as home
+from testsupport.memory import home
+
+__all__ = ["home"]
 
 
 @pytest.fixture
