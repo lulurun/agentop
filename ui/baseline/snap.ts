@@ -131,19 +131,24 @@ export class Recorder {
   }
 }
 
-/** A select's contract: what its native popup, which no screenshot can hold, offers. */
-export function describeSelect(select: Locator) {
-  return select.evaluate((el: HTMLSelectElement) => ({
-    label: el.getAttribute("aria-label") ?? el.labels?.[0]?.firstChild?.textContent ?? null,
-    value: el.value,
-    disabled: el.disabled,
-    required: el.required,
-    options: [...el.options].map((o) => ({
-      value: o.value,
-      text: o.text,
-      disabled: o.disabled,
-      selected: o.selected,
-      group: o.parentElement instanceof HTMLOptGroupElement ? o.parentElement.label : null,
-    })),
-  }));
+/** A Select's contract: what its list offers, read by opening it and closing it again. */
+export async function describeSelect(select: Locator) {
+  const page = select.page();
+  const label = await select.evaluate((el: HTMLElement) => el.getAttribute("aria-label") ?? document.getElementById(el.getAttribute("aria-labelledby") ?? "")?.textContent ?? null);
+  const state = await select.evaluate((el: HTMLButtonElement) => ({ value: el.dataset.value ?? "", disabled: el.disabled, required: el.getAttribute("aria-required") === "true" }));
+  let options: { value: string; text: string; disabled: boolean; selected: boolean; group: string | null }[] = [];
+  if (!state.disabled) {
+    await select.click();
+    options = await page.getByRole("listbox").evaluate((list) =>
+      [...list.querySelectorAll<HTMLElement>('[role="option"]')].map((o) => ({
+        value: o.dataset.value ?? "",
+        text: o.textContent ?? "",
+        disabled: o.getAttribute("aria-disabled") === "true",
+        selected: o.getAttribute("aria-selected") === "true",
+        group: o.closest('[role="group"]')?.querySelector(":scope > .select-group-label")?.textContent ?? null,
+      })),
+    );
+    await select.press("Escape");
+  }
+  return { label, ...state, options };
 }

@@ -98,8 +98,8 @@ async function sides(page: Page, left: boolean, right: boolean) {
 
 async function feature(page: Page, label: string) {
   await sides(page, false, false);
-  const compact = page.locator("select.features-compact");
-  if (await compact.isVisible()) await compact.selectOption({ label });
+  const compact = page.getByRole("combobox", { name: "Feature" });
+  if (await compact.isVisible()) await choose(page, compact, label);
   else {
     const button = page.getByRole("navigation", { name: "Features" }).getByRole("button", { name: label, exact: true });
     if ((await button.getAttribute("aria-current")) !== "page") await button.click();
@@ -114,27 +114,34 @@ async function openSession(page: Page, name: string) {
   await sides(page, false, false);
 }
 
-/** Closed, focused and disabled images of one select, and what its popup offers. */
+/** Open a Select and click the option with this visible name. */
+async function choose(page: Page, select: Locator, name: string) {
+  const trigger = select.and(page.getByRole("combobox"));
+  await trigger.click();
+  await page.getByRole("listbox").getByRole("option", { name, exact: true }).click();
+}
+
+/** Closed, focused and disabled images of one Select, what its list offers, and the open list. */
 async function selection(page: Page, rec: Recorder, name: string, select: Locator) {
-  await select.scrollIntoViewIfNeeded();
-  const options = await describeSelect(select);
-  await select.evaluate((el: HTMLElement) => el.blur());
-  await rec.snap(page, `sel-${name}-closed`, { clip: select, options });
-  // Chromium's own popup, which headless draws into the page image.
-  await select.click();
-  await rec.snap(page, `sel-${name}-open`, { keepMouse: true, note: "native popup; evidence for Chromium only" });
+  const trigger = select.and(page.getByRole("combobox"));
+  await trigger.scrollIntoViewIfNeeded();
+  const options = await describeSelect(trigger);
+  await trigger.evaluate((el: HTMLElement) => el.blur());
+  await rec.snap(page, `sel-${name}-closed`, { clip: trigger, options });
+  await trigger.click();
+  await rec.snap(page, `sel-${name}-open`, { keepMouse: true, note: "the Select's own list" });
   await page.keyboard.press("Escape");
   await page.keyboard.press("Shift");
-  await select.focus();
-  await rec.snap(page, `sel-${name}-focused`, { clip: select });
-  const was = await select.evaluate((el: HTMLSelectElement) => {
+  await trigger.focus();
+  await rec.snap(page, `sel-${name}-focused`, { clip: trigger });
+  const was = await trigger.evaluate((el: HTMLButtonElement) => {
     const before = el.disabled;
     el.blur();
     el.disabled = true;
     return before;
   });
-  await rec.snap(page, `sel-${name}-disabled`, { clip: select, note: was ? "disabled by the app" : "disabled attribute forced by the harness" });
-  await select.evaluate((el: HTMLSelectElement, before) => { el.disabled = before; }, was);
+  await rec.snap(page, `sel-${name}-disabled`, { clip: trigger, note: was ? "disabled by the app" : "disabled attribute forced by the harness" });
+  await trigger.evaluate((el: HTMLButtonElement, before) => { el.disabled = before; }, was);
 }
 
 async function setup(browser: Browser, s: Service) {
@@ -152,7 +159,7 @@ async function setup(browser: Browser, s: Service) {
     await expect(form.getByLabel("Working directory")).not.toHaveValue("");
     await form.getByLabel("Name").fill(name);
     await form.getByLabel("Working directory").fill(cwd);
-    await form.getByLabel("Harness").selectOption(tool);
+    await choose(page, form.getByLabel("Harness"), tool);
     await form.getByRole("button", { name: "Start session" }).click();
     await expect(page.getByRole("navigation", { name: "Sessions", exact: true })).toContainText(name, { timeout: 30_000 });
   }
@@ -313,14 +320,14 @@ async function scenes(page: Page, s: Service, rec: Recorder, wide: boolean) {
   await page.getByRole("menuitem", { name: "box status", exact: true }).click();
   const status = page.getByRole("region", { name: "Status", exact: true });
   await expect(status.getByRole("region", { name: "Signed in" })).toBeVisible();
-  await expect(status.getByRole("region", { name: "Default models" }).locator("select").first()).toBeVisible();
+  await expect(status.getByRole("region", { name: "Default models" }).getByRole("combobox").first()).toBeVisible();
   await expect(status.getByRole("region", { name: "Plugins" })).toBeVisible();
   await rec.snap(page, "status-top");
   await status.getByRole("region", { name: "Signed in" }).scrollIntoViewIfNeeded();
   await rec.snap(page, "status-clients");
   await status.getByRole("region", { name: "Plugins" }).locator(".plugin-entry").last().scrollIntoViewIfNeeded();
   await rec.snap(page, "status-plugins");
-  const models = status.getByRole("region", { name: "Default models" }).locator("select");
+  const models = status.getByRole("region", { name: "Default models" }).getByRole("combobox");
   for (let i = 0; i < (await models.count()); i++) await selection(page, rec, `default-model-${i}`, models.nth(i));
 
   // The tab strip with several tabs.
@@ -379,12 +386,12 @@ async function scenes(page: Page, s: Service, rec: Recorder, wide: boolean) {
   const settings = page.getByRole("dialog", { name: "Settings" });
   await expect(settings.locator("dl.settings-version > div")).toHaveCount(2);
   await rec.snap(page, "modal-settings");
-  await selection(page, rec, "settings-theme", settings.locator("select").nth(0));
-  await selection(page, rec, "settings-renderer", settings.locator("select").nth(1));
+  await selection(page, rec, "settings-theme", settings.getByRole("combobox").nth(0));
+  await selection(page, rec, "settings-renderer", settings.getByRole("combobox").nth(1));
   await settings.getByRole("button", { name: "Close" }).click();
 
   // The compact feature select, only below 600px.
-  const compact = page.locator("select.features-compact");
+  const compact = page.getByRole("combobox", { name: "Feature" });
   if (await compact.isVisible()) await selection(page, rec, "feature-compact", compact);
 
   // Memory.
@@ -411,9 +418,10 @@ async function scenes(page: Page, s: Service, rec: Recorder, wide: boolean) {
   const scenario = wizard.getByLabel("Scenario");
   await expect(scenario).toBeEnabled();
   await selection(page, rec, "dialogue-scenario", scenario);
-  await scenario.selectOption({ index: 1 });
+  await scenario.click();
+  await page.getByRole("listbox").getByRole("option").nth(1).click();
   await rec.snap(page, "dialogue-wizard");
-  const agents = wizard.locator(".dialogue-agents select");
+  const agents = wizard.locator(".dialogue-agents").getByRole("combobox");
   await selection(page, rec, "dialogue-agent-a", agents.nth(0));
   await selection(page, rec, "dialogue-agent-b", agents.nth(1));
 
