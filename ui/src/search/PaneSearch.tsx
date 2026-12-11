@@ -140,7 +140,7 @@ export function useTextMatches(scope: RefObject<HTMLDivElement | null>, query: s
     }
     if (supported) CSS.highlights.set(`${id}-active`, new Highlight(...(ranges[index] ? [ranges[index]] : [])));
     const sheet = document.createElement("style");
-    sheet.textContent = `::highlight(${id}) { background: #775c16; color: #fff; } ::highlight(${id}-active) { background: #ffe08a; color: #111; }`;
+    sheet.textContent = `::highlight(${id}) { background: var(--highlight-bg); color: var(--highlight-fg); } ::highlight(${id}-active) { background: var(--highlight-active-bg); color: var(--highlight-active-fg); }`;
     document.head.append(sheet);
     const range = ranges[index];
     if (range) {

@@ -22,34 +22,61 @@ type Status = "connecting" | "live" | "reconnecting" | "detached" | "ended";
 const RETRY_MS = { first: 500, max: 10_000 };
 const WS_NO_SESSION = 4404;
 
-function themeFromTokens(): ITheme {
+function terminalTokens() {
   const style = getComputedStyle(document.documentElement);
-  const token = (name: string) => style.getPropertyValue(name).trim();
+  return (name: string) => style.getPropertyValue(`--${name}`).trim();
+}
+
+const ansiColors = [
+  "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
+  "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite",
+] as const;
+
+function themeFromTokens(token: ReturnType<typeof terminalTokens>): ITheme {
+  const theme: ITheme = {
+    background: token("term-bg"),
+    foreground: token("term-fg"),
+    cursor: token("term-cursor"),
+    selectionBackground: token("term-selection"),
+  };
+  ansiColors.forEach((key, index) => {
+    const color = token(`ansi-${index}`);
+    if (color) theme[key] = color;
+  });
+  return theme;
+}
+
+function searchOptions() {
+  const token = terminalTokens();
   return {
-    background: token("--term-bg"),
-    foreground: token("--term-fg"),
-    cursor: token("--term-fg"),
-    selectionBackground: token("--term-selection"),
+    regex: false,
+    caseSensitive: false,
+    decorations: {
+      matchBackground: token("search-match"),
+      matchOverviewRuler: token("search-match-ruler"),
+      activeMatchBackground: token("search-active"),
+      activeMatchColorOverviewRuler: token("search-active-ruler"),
+    },
   };
 }
 
-let cellRatio: number | null = null;
+let measuredFont: { family: string; ratio: number } | undefined;
 
-/** A cell's width per pixel of font size, measured once. */
-function cellWidthRatio(): number {
-  if (cellRatio === null) {
-    try {
-      const context = document.createElement("canvas").getContext("2d");
-      if (context) {
-        context.font = "100px 'JetBrains Mono', ui-monospace, monospace";
-        cellRatio = context.measureText("M").width / 100 || 0.6;
-      }
-    } catch {
-      // No canvas: the usual ratio of a monospace font.
+/** A cell's width per pixel of font size, measured once per active font. */
+function cellWidthRatio(family = terminalTokens()("code")): number {
+  if (measuredFont?.family === family) return measuredFont.ratio;
+  let ratio = 0.6;
+  try {
+    const context = document.createElement("canvas").getContext("2d");
+    if (context && family) {
+      context.font = `100px ${family}`;
+      ratio = context.measureText("M").width / 100 || ratio;
     }
-    cellRatio ??= 0.6;
+  } catch {
+    // No canvas: use the usual ratio of a monospace font.
   }
-  return cellRatio;
+  measuredFont = { family, ratio };
+  return ratio;
 }
 
 /** The font size that shows a window of `cols` × `rows` whole in `host`, no larger than `max`. */
@@ -124,17 +151,13 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
   const [status, setStatus] = useState<Status>("connecting");
   const paneSearch = usePaneSearch(!locked, () => term.current?.focus());
   const [matches, setMatches] = useState({ resultIndex: 0, resultCount: 0 });
-  const searchOptions = { regex: false, caseSensitive: false, decorations: {
-    matchBackground: "#775c16", matchOverviewRuler: "#e5bb53",
-    activeMatchBackground: "#ffe08a", activeMatchColorOverviewRuler: "#ffe08a",
-  } };
   const navigate = (previous: boolean) => {
     if (!paneSearch.query) return;
-    if (previous) search.current?.findPrevious(paneSearch.query, searchOptions);
-    else search.current?.findNext(paneSearch.query, searchOptions);
+    if (previous) search.current?.findPrevious(paneSearch.query, searchOptions());
+    else search.current?.findNext(paneSearch.query, searchOptions());
   };
   useEffect(() => {
-    if (paneSearch.opened && paneSearch.query) search.current?.findNext(paneSearch.query, { ...searchOptions, incremental: true });
+    if (paneSearch.opened && paneSearch.query) search.current?.findNext(paneSearch.query, { ...searchOptions(), incremental: true });
     else { search.current?.clearDecorations(); setMatches({ resultIndex: 0, resultCount: 0 }); }
   }, [paneSearch.query, paneSearch.opened]);
 
@@ -144,18 +167,26 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
     let retryDelay = RETRY_MS.first;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
+    const token = terminalTokens();
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const cursorBlinks = () => !readOnly && !reducedMotion.matches && document.documentElement.dataset.hookMotion !== "none";
     const terminal = new Terminal({
-      fontFamily: "'JetBrains Mono', ui-monospace, monospace",
+      fontFamily: token("code"),
       fontSize: loadSettings().fontSize,
       lineHeight: 1.2,
-      cursorBlink: !readOnly,
+      cursorBlink: cursorBlinks(),
       allowProposedApi: true, // unicode11 needs it
       scrollback: 2000, // history lives in tmux
-      theme: themeFromTokens(),
+      theme: themeFromTokens(token),
       // tmux has the mouse, so a plain drag copies in tmux. Shift-drag, or Option-drag on
       // a Mac, selects in the page instead, for Ctrl+Shift+C.
       macOptionClickForcesSelection: true,
     });
+    // The WebGL cursor blinks inside xterm, where CSS cannot stop it.
+    const updateCursorMotion = () => { terminal.options.cursorBlink = cursorBlinks(); };
+    reducedMotion.addEventListener("change", updateCursorMotion);
+    const motionObserver = new MutationObserver(updateCursorMotion);
+    motionObserver.observe(document.documentElement, { attributeFilter: ["data-hook-motion"] });
     term.current = terminal;
     const releaseSelection = terminalGuard(client, sessionId, () => terminal.hasSelection() ? "Terminal selection owns input" : undefined);
     const fit = new FitAddon();
@@ -165,7 +196,7 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
     const fitWindow = () => {
       const box = host.current;
       if (!windowSize || !box?.offsetWidth) return;
-      const fontSize = fittingFontSize(box.clientWidth, box.clientHeight, windowSize.cols, windowSize.rows, loadSettings().fontSize);
+      const fontSize = fittingFontSize(box.clientWidth, box.clientHeight, windowSize.cols, windowSize.rows, loadSettings().fontSize, cellWidthRatio(terminal.options.fontFamily));
       if (terminal.options.fontSize !== fontSize) terminal.options.fontSize = fontSize;
       if (terminal.cols !== windowSize.cols || terminal.rows !== windowSize.rows) terminal.resize(windowSize.cols, windowSize.rows);
     };
@@ -294,6 +325,8 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
       clearTimeout(retryTimer);
       cancelAnimationFrame(fitFrame);
       observer.disconnect();
+      motionObserver.disconnect();
+      reducedMotion.removeEventListener("change", updateCursorMotion);
       stopTouchScroll();
       inputs.forEach((input) => input.dispose());
       ws?.close();
