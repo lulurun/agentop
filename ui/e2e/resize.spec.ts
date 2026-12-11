@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { twoAreas } from "./areas";
 import { Service } from "./service";
 
 const services: Service[] = [];
@@ -26,15 +27,6 @@ async function drag(page: Page, separator: Locator, dx: number) {
 function layoutFile(s: Service) {
   const path = join(s.root, "state", "projects", "default", ".project", "layout.json");
   return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : null;
-}
-
-/** Sessions with two areas: the start buffer on the left, Status on the right. */
-async function twoAreas(page: Page) {
-  await page.locator(".switcher-current").click();
-  await page.getByRole("menuitem", { name: /status$/ }).click();
-  await page.getByRole("tab", { name: "Status" }).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Move to the right area" }).click();
-  await expect(page.locator(".workbench[data-areas='2']")).toBeVisible();
 }
 
 test("the side panels and the two areas are resized by dragging their boundaries, and kept in the project's layout", async ({ page }) => {
@@ -91,7 +83,8 @@ test("the side panels and the two areas are resized by dragging their boundaries
 
   await expect.poll(() => layoutFile(s)?.["left-panel"].width, { timeout: 5000 }).toBe(320);
   expect(layoutFile(s)["right-panel"].width).toBe(392);
-  expect(layoutFile(s)["mid-panel"].split).toBeCloseTo(share, 2);
+  // The split is saved with the same debounce as the widths, after the last key press: wait for that save rather than read once.
+  await expect.poll(() => layoutFile(s)?.["mid-panel"]?.split).toBeCloseTo(share, 2);
 
   // All of it comes back from the file.
   await page.reload();
@@ -135,8 +128,8 @@ test("a feature without a project keeps its widths in the browser, apart from th
   await page.goto(s.signedInUrl);
   const sidebar = page.locator(".sidebar");
   await expect(sidebar).toBeVisible();
-  await page.getByRole("button", { name: "Projects" }).click();
-  // Projects with none picked belongs to no project.
+  // Dialogues with none picked belongs to no project, as Projects did before 7f7fcdf.
+  await page.getByRole("button", { name: "Dialogues", exact: true }).click();
   const leftEdge = page.getByRole("separator", { name: "Resize the left panel" });
   await drag(page, leftEdge, 60);
   expect(await width(sidebar)).toBe(316);
@@ -144,6 +137,6 @@ test("a feature without a project keeps its widths in the browser, apart from th
 
   await page.getByRole("button", { name: "Sessions" }).click();
   expect(await width(sidebar)).toBe(256);
-  await page.getByRole("button", { name: "Projects" }).click();
+  await page.getByRole("button", { name: "Dialogues", exact: true }).click();
   expect(await width(sidebar)).toBe(316);
 });
