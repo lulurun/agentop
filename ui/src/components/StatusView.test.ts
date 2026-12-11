@@ -103,10 +103,10 @@ it("opens client Settings with version information and makes no model setup requ
   const save = vi.spyOn(client, "saveStartSettings");
   await act(async () => root.render(createElement(SettingsDialog)));
   const dialog = container.querySelector("dialog")!;
-  for (const label of ["Appearance", "Terminal font size", "Terminal drawing", "This app", "box", "v1 (running), checkout after a restart"]) {
+  for (const label of ["Appearance", "Theme", "Terminal font size", "Terminal drawing", "This app", "box", "v1 (running), checkout after a restart"]) {
     expect(dialog.textContent).toContain(label);
   }
-  expect(dialog.querySelectorAll('[role="combobox"]')).toHaveLength(2);
+  expect(dialog.querySelectorAll('[role="combobox"]')).toHaveLength(3);
   expect(dialog.textContent).not.toContain("Default models");
   for (const call of [models, refresh, read, save]) expect(call).not.toHaveBeenCalled();
 });

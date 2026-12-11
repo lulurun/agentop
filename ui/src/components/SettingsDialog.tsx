@@ -5,6 +5,7 @@ import { activeConnection, useActiveClient, useApp } from "../store";
 import { connectionName } from "../connections";
 import { Dialog } from "./Dialog";
 import { SelectField } from "./Select";
+import { ThemeSettings } from "./ThemeSettings";
 
 export function SettingsDialog() {
   const settings = useApp((s) => s.settings);
@@ -36,6 +37,7 @@ export function SettingsDialog() {
         ]}
         onChange={(v) => update({ theme: v as Settings["theme"] })}
       />
+      <ThemeSettings />
       <label className="settings-field">
         Terminal font size
         <input

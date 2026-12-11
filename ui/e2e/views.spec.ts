@@ -435,7 +435,7 @@ test("Status default models persist on their own service and are shared with Sta
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await expect(dialog.getByText("This app", { exact: true })).toBeVisible();
   await expect(dialog.locator(".settings-version dt")).toHaveText(["This app", "box"]);
-  await expect(dialog.getByRole("combobox")).toHaveCount(2);
+  await expect(dialog.getByRole("combobox")).toHaveCount(3);
   await expect(dialog.getByRole("region", { name: "Default models" })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Close", exact: true }).click();
   expect(requests).toEqual([]);

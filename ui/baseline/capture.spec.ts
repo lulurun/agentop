@@ -401,7 +401,8 @@ async function scenes(page: Page, s: Service, rec: Recorder, wide: boolean) {
   await expect(settings.locator("dl.settings-version > div")).toHaveCount(2);
   await rec.snap(page, "modal-settings");
   await selection(page, rec, "settings-theme", settings.getByRole("combobox").nth(0));
-  await selection(page, rec, "settings-renderer", settings.getByRole("combobox").nth(1));
+  await selection(page, rec, "settings-theme-picker", settings.getByRole("combobox").nth(1));
+  await selection(page, rec, "settings-renderer", settings.getByRole("combobox").nth(2));
   await settings.getByRole("button", { name: "Close" }).click();
 
   // The compact feature select, only below 600px.
