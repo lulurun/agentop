@@ -32,7 +32,7 @@ export function ToolBadge({ tool }: { tool: string }) {
 const SessionRow = memo(function SessionRow({ session, selected }: { session: Session; selected: boolean }) {
   const select = useApp((s) => s.select);
   const summary = sessionSummary(session) ?? basename(session.cwd);
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; trigger: HTMLElement } | null>(null);
   return (
     <>
     <button
@@ -48,7 +48,7 @@ const SessionRow = memo(function SessionRow({ session, selected }: { session: Se
       }}
       onContextMenu={(event) => {
         event.preventDefault();
-        setMenu({ x: event.clientX, y: event.clientY });
+        setMenu({ x: event.clientX, y: event.clientY, trigger: event.currentTarget });
       }}
     >
       <StatusMark status={session.status} />
@@ -64,6 +64,7 @@ const SessionRow = memo(function SessionRow({ session, selected }: { session: Se
       <Menu
         x={menu.x}
         y={menu.y}
+        trigger={menu.trigger}
         onClose={() => setMenu(null)}
         items={[
           ["Open", () => select(session.id, "replace")],

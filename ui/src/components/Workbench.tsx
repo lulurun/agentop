@@ -6,6 +6,7 @@ import { activeConnection, layoutOf, layoutReady, ownerOf, sessionTitle, splitOf
 import { DEFAULT_SPLIT, MAX_SPLIT, MIN_SPLIT, splitAt } from "../sizes";
 import { Splitter } from "./Splitter";
 import { shownAreas, type Area, type Group, type Tab } from "../tabs";
+import { focusMenu, menuKeyDown, useDismiss, useFocusReturn } from "../popup";
 import type { FeatureId } from "../features";
 import { connectionName } from "../connections";
 import { PastSessionView } from "./HistoryView";
@@ -45,24 +46,28 @@ function useTabLabel(tab: Tab): { label: string; title: string; status?: string 
   return { label: diff ? `${baseName(file.path)} (${kind})` : baseName(file.path), title: `${diff ? "Changes to " : ""}${file.path} (${where})` };
 }
 
-/** Right-click menu for a tab. */
-export function Menu({ x, y, items, onClose }: { x: number; y: number; items: [string, () => void][]; onClose(): void }) {
+/** Right-click menu for a tab or a session row, which is its `trigger`. */
+export function Menu({ x, y, trigger, items, onClose }: { x: number; y: number; trigger: HTMLElement; items: [string, () => void][]; onClose(): void }) {
   const ref = useRef<HTMLDivElement>(null);
+  useDismiss(true, onClose, { inside: ref, capture: true });
+  useFocusReturn(true, ref, () => trigger);
+  // Only on opening: the owner draws again as its session changes, which mustn't move the focus.
   useEffect(() => {
-    ref.current?.querySelector("button")?.focus();
-    const away = (event: Event) => {
-      if (!ref.current?.contains(event.target as Node)) onClose();
-    };
-    const key = (event: KeyboardEvent) => event.key === "Escape" && onClose();
-    window.addEventListener("pointerdown", away, true);
-    window.addEventListener("keydown", key, true);
-    return () => {
-      window.removeEventListener("pointerdown", away, true);
-      window.removeEventListener("keydown", key, true);
-    };
-  }, [onClose]);
+    if (ref.current) focusMenu(ref.current);
+  }, []);
   return (
-    <div ref={ref} className="menu" role="menu" style={{ left: x, top: y }}>
+    <div
+      ref={ref}
+      className="menu"
+      role="menu"
+      style={{ left: x, top: y }}
+      onKeyDown={(event) =>
+        menuKeyDown(event, () => {
+          trigger.focus();
+          onClose();
+        })
+      }
+    >
       {items.map(([label, run]) => (
         <button
           key={label}
@@ -85,7 +90,7 @@ function TabButton({ feature, tab, area, active }: { feature: FeatureId; tab: Ta
   const activateTab = useApp((s) => s.activateTab);
   const closeTab = useApp((s) => s.closeTab);
   const moveTab = useApp((s) => s.moveTab);
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; trigger: HTMLElement } | null>(null);
 
   return (
     <div className="tab" role="presentation" data-active={active || undefined} data-kind={tab.content.kind} data-pinned={tab.pinned || undefined}>
@@ -103,7 +108,7 @@ function TabButton({ feature, tab, area, active }: { feature: FeatureId; tab: Ta
         onContextMenu={(event) => {
           event.preventDefault();
           // A fixed tab can't be closed or moved, so it has no menu.
-          if (!tab.fixed) setMenu({ x: event.clientX, y: event.clientY });
+          if (!tab.fixed) setMenu({ x: event.clientX, y: event.clientY, trigger: event.currentTarget });
         }}
       >
         {label}
@@ -117,6 +122,7 @@ function TabButton({ feature, tab, area, active }: { feature: FeatureId; tab: Ta
         <Menu
           x={menu.x}
           y={menu.y}
+          trigger={menu.trigger}
           onClose={() => setMenu(null)}
           items={[
             ...(tab.pinned ? [] : ([["Close", () => closeTab(feature, area, tab.id)]] as [string, () => void][])),

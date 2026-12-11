@@ -3,6 +3,7 @@ import { fetchHealth, ServiceClient, type VersionInfo } from "../api/client";
 import { ownBuild } from "../build";
 import { appIsOutdated, connectionName, isEncrypted, isLoopback } from "../connections";
 import { platform, type AppUpdate } from "../platform";
+import { focusMenu, menuKeyDown, useDismiss, useFocusReturn } from "../popup";
 import { activeConnection, useApp } from "../store";
 
 type Reach = "checking" | "reachable" | "unreachable";
@@ -39,12 +40,13 @@ export function ServiceSwitcher() {
     };
   }, [open, connections]);
 
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  useDismiss(open, () => setOpen(false));
+  useFocusReturn(open, menu, () => trigger.current);
   useEffect(() => {
-    if (!open) return;
-    const onKey = (event: KeyboardEvent) => event.key === "Escape" && setOpen(false);
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, setOpen]);
+    if (open && menu.current) focusMenu(menu.current);
+  }, [open]);
 
   const name = connectionName(
     active,
@@ -54,6 +56,7 @@ export function ServiceSwitcher() {
   return (
     <div className="switcher">
       <button
+        ref={trigger}
         type="button"
         className="switcher-current"
         aria-haspopup="menu"
@@ -68,7 +71,18 @@ export function ServiceSwitcher() {
       {open && (
         <>
           <div className="switcher-dismiss" onClick={() => setOpen(false)} />
-          <div className="switcher-menu" role="menu" aria-label="Services">
+          <div
+            ref={menu}
+            className="switcher-menu"
+            role="menu"
+            aria-label="Services"
+            onKeyDown={(event) =>
+              menuKeyDown(event, () => {
+                trigger.current?.focus();
+                setOpen(false);
+              })
+            }
+          >
             {connections.map((connection) => {
               const rowName = connection.id === activeId ? name : connectionName(connection);
               return (
