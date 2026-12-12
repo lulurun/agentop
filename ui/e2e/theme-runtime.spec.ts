@@ -931,10 +931,20 @@ for (const [width, height, zoom, scheme] of [[1360, 820, "1", "dark"], [390, 844
       document.documentElement.style.zoom = value;
       document.documentElement.style.setProperty("--font-size-base", value === "1" ? "13px" : "15px");
     }, zoom);
+    if (width < 900) {
+      for (const side of ["left", "right"]) {
+        const toggle = page.getByRole("button", { name: `Toggle ${side} panel`, exact: true });
+        if (await toggle.getAttribute("aria-pressed") === "true") await toggle.click();
+      }
+    }
     const terminal = page.getByTestId("terminal").first();
     const tab = page.locator(".workbench:not([hidden]) .tab[data-active]").first();
     const label = tab.getByRole("tab");
     const close = tab.locator(".tab-close");
+    await expect.poll(() => tab.evaluate((node) => {
+      const bounds = node.getBoundingClientRect();
+      return node.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2));
+    })).toBe(true);
     const prompt = page.getByLabel(`Prompt for ${name}`);
     await expect(prompt).toBeEnabled();
     await prompt.fill("unsent draft");
@@ -973,7 +983,8 @@ for (const [width, height, zoom, scheme] of [[1360, 820, "1", "dark"], [390, 844
         font: getComputedStyle(label).font, background: getComputedStyle(active).backgroundColor,
       };
     });
-    await info.attach("accent-off", { body: await tab.screenshot(), contentType: "image/png" });
+    const accentOff = await tab.screenshot();
+    await info.attach("accent-off", { body: accentOff, contentType: "image/png" });
     const before = await geometry();
     const counts = sent.counts();
     const terminalNode = await terminal.elementHandle();
@@ -987,7 +998,9 @@ for (const [width, height, zoom, scheme] of [[1360, 820, "1", "dark"], [390, 844
     expect(await terminal.evaluate((node, prior) => node === prior, terminalNode)).toBe(true);
     await expect(terminal.locator(".xterm-rows")).toContainText("fake agent ready");
     await expect(terminal).toHaveCSS("background-image", "none");
-    await info.attach("accent-on", { body: await tab.screenshot(), contentType: "image/png" });
+    const accentOn = await tab.screenshot();
+    expect(accentOn.equals(accentOff)).toBe(false);
+    await info.attach("accent-on", { body: accentOn, contentType: "image/png" });
     await info.attach("geometry", {
       body: JSON.stringify({ width, height, zoom, scheme, before, after: await geometry(), counts }, null, 2),
       contentType: "application/json",

@@ -146,7 +146,13 @@ test("schema 2 file import paints scheme-specific glow and a single isolated bus
       halo.currentTime = at;
       return { at, opacity: Number(getComputedStyle(node, "::after").opacity), dot: getComputedStyle(node).backgroundColor };
     }, time));
-    if ([0, 2400, 4800].includes(time)) await shot(`pulse-${time}ms`, composer);
+    if ([0, 2400, 4800].includes(time)) {
+      const box = (await dot.boundingBox())!;
+      await info.attach(`pulse-${time}ms`, {
+        body: await page.screenshot({ clip: { x: box.x - 4, y: box.y - 4, width: box.width + 8, height: box.height + 8 } }),
+        contentType: "image/png",
+      });
+    }
   }
   expect(frames.map(({ opacity }) => opacity)).toEqual([.25, .425, .6, .425, .25]);
   expect(new Set(frames.map(({ dot }) => dot)).size).toBe(1);
