@@ -3,8 +3,8 @@ import { advanceEpoch, epoch, installResetChord, keys, pendingMatches, resetEven
 import { assignAssetAliases, prepareAssets, type ThemeAssets } from "./assets";
 import { commitTheme, currentTheme, initializeThemeLayout, type PreparedTheme } from "./apply";
 import { contrastReport } from "./contrast";
-import { defaultTheme, defaultThemeFingerprint } from "./default";
-import { contractVersion, readCache, themeKey, type ThemeCache } from "./grammar";
+import { defaultTheme } from "./default";
+import { contractVersion, readCache, themeCacheBase, themeKey, type ThemeCache } from "./grammar";
 import { parseTheme, type ThemePackage } from "./package";
 import { showReview, showThemeNotice } from "./recoveryView";
 import { ThemeStorage, type ThemeLocation, type ThemeRecord } from "./storage";
@@ -22,7 +22,7 @@ type Review = {
   confirming: boolean;
 };
 
-const base = defaultThemeFingerprint();
+const base = themeCacheBase();
 
 function validated(bytes: Uint8Array<ArrayBuffer>): ThemePackage {
   const theme = parseTheme(bytes);
@@ -253,7 +253,7 @@ export class ThemeRuntime {
         const serialized = JSON.stringify(cache);
         if (localStorage.getItem(keys.cache) !== serialized) localStorage.setItem(keys.cache, serialized);
         if (!canRestore()) return;
-        this.commit({ cache, assets });
+        this.commit({ cache, assets, effects: theme.effects });
         this.assetNotice(assets);
       } catch (error) {
         if (epoch() !== expectedEpoch) return;
@@ -330,7 +330,7 @@ export class ThemeRuntime {
           this.cancelReview(review);
           return false;
         }
-        this.commit({ cache, assets: prepared });
+        this.commit({ cache, assets: prepared, effects: theme.effects });
         review.ready = true;
         review.view.ready();
         this.assetNotice(prepared);

@@ -1,11 +1,12 @@
 import { resolvedScheme } from "./activation";
 import { defaultTheme } from "./default";
 import type { ThemeAssets } from "./assets";
+import type { ThemeEffects } from "./effects";
 import type { ThemeCache } from "./grammar";
 import type { Settings } from "../settings";
 import { writeAppearance, writeThemeColor, writeThemeStyle } from "./stylesheet";
 
-export type PreparedTheme = { cache: ThemeCache; assets: ThemeAssets };
+export type PreparedTheme = { cache: ThemeCache; assets: ThemeAssets; effects?: ThemeEffects };
 export type TerminalParticipant = {
   suspend(): () => void;
   update(geometryChanged: boolean): void;
@@ -48,7 +49,7 @@ function setStyle(theme: PreparedTheme | undefined, appearance: Settings["theme"
     for (const { face } of theme.assets.faces) document.fonts.add(face);
   }
   writeAppearance(appearance);
-  writeThemeStyle(theme && { ...theme.cache, fonts: [...new Set(theme.assets.faces.map(({ role }) => role))] }, theme?.assets.image);
+  writeThemeStyle(theme && { ...theme.cache, fonts: [...new Set(theme.assets.faces.map(({ role }) => role))] }, theme?.assets.image, theme?.effects);
 }
 
 export function commitTheme(theme: PreparedTheme | undefined, appearance: Settings["theme"], prefersLight: boolean) {

@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vitest/config";
-import { defaultTheme, defaultThemeFingerprint } from "./src/theme/default.ts";
+import { defaultTheme } from "./src/theme/default.ts";
+import { contractVersion, themeCacheBase } from "./src/theme/grammar.ts";
 
 // In the page itself rather than a service header, so the desktop app gets the
 // same policy. Build-only: the dev server needs inline scripts. connect-src is
@@ -47,7 +48,8 @@ export default defineConfig({
     {
       name: "theme-default-fingerprint",
       transformIndexHtml: (html) => html
-        .replace("__AGENTOP_THEME_BASE__", defaultThemeFingerprint())
+        .replace("__AGENTOP_THEME_BASE__", themeCacheBase())
+        .replace("__AGENTOP_THEME_CONTRACT__", String(contractVersion))
         .replace("__AGENTOP_THEME_DARK__", defaultTheme.dark.ink)
         .replace("__AGENTOP_THEME_LIGHT__", defaultTheme.light.ink),
     },

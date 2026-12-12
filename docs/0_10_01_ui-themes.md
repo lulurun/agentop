@@ -22,12 +22,13 @@ One UTF-8 JSON file, at most **6 MiB**. The viewer checks the file size before i
 | Field | Rule |
 |---|---|
 | `format` | required, exactly `"agentop-theme"` |
-| `schema` | required, the integer `1`. Anything else is refused as made for a newer agentop |
+| `schema` | required, integer `1` for a standard theme or `2` for a theme that requires effects |
 | `id` | required, 1 to 64 characters of lowercase letters, digits and `-`, starting with a letter or digit. `default` is reserved |
 | `name` | required, 1 to 64 characters, no control characters. It is shown as plain text |
 | `shared` | optional, values for both schemes, and the only place for `hooks` |
 | `dark`, `light` | optional, values for one scheme only |
 | `fonts`, `images` | optional, embedded assets (see [Fonts and the image](#fonts-and-the-image)) |
+| `effects` | required for schema 2. Schema 1 ignores the field and reports a warning |
 
 Rules that apply everywhere in the file:
 
@@ -159,6 +160,36 @@ Hooks pick one of a few built-in looks. They are written only in `shared.hooks`;
 
 The layout itself (header and tab bar heights, panel limits, breakpoints, touch minimums, focus-ring presence, status mark shapes, terminal line height and the user's terminal font size) is not themeable.
 
+## Effects (schema 2)
+
+Use schema 2 to add a focus halo to the shared Select buttons, a color accent on selected tabs, or a brief halo on the composer dot while it checks or clears. A schema-1 viewer rejects the entire package with a newer-agentop notice. Distribute a schema-1 edition under a different ID if you support those viewers. Import uses the same local JSON picker as schema 1.
+
+```json theme-valid
+{
+  "format": "agentop-theme",
+  "schema": 2,
+  "id": "aurora-inspired-effects",
+  "name": "Aurora Inspired Effects",
+  "shared": { "hooks": { "tab-style": "underline" } },
+  "dark": { "quiet": "#a7b4c2" },
+  "effects": {
+    "pulse": "gentle",
+    "dark": { "glow": "bright", "tabAccent": ["#7aa2ff", "#c084fc"] },
+    "light": { "glow": "soft", "tabAccent": ["#4f46e5", "#9333ea"] }
+  }
+}
+```
+
+| Field | Values and paint |
+|---|---|
+| `effects.pulse` | Optional `"gentle"`. The composer busy dot has a static core with one 4.8-second halo cycle. Its phase text and border stay visible. |
+| `effects.dark.glow`, `effects.light.glow` | Optional `"soft"` or `"bright"`. The inset halo uses the effective `focus` color at up to 16% or 24% coverage. The outline and caret stay visible. The viewer checks label and caret contrast across the full coverage range, including hover and expanded states. |
+| `effects.dark.tabAccent`, `effects.light.tabAccent` | Optional pair of opaque `#rrggbb` colors, interpolated in sRGB. Equal colors give a solid accent. Set `shared.hooks.tab-style` to `"underline"`. The decorative stripe paints in a lane separate from text and the solid selection indicator. A browser without content-box clipping paints the accent in the tab's existing right border. |
+
+The object must contain at least one effect. Omitting a scheme's effect turns it off in that scheme. Effects accept only the fields and values in the table. Unknown keys, duplicate keys, extra stops and alpha colors in that object cause a refusal. Reduced motion or `motion: "none"` leaves the busy dot static. Forced colors uses system focus and selection and disables the decorative effects.
+
+On reload, the viewer can show cached solid colors while it checks the installed file. Effects appear only after that check succeeds. If you open an older viewer at the same origin with a schema-2 theme selected, it can restore Default and keep the installed file for export. After upgrading again, you can reselect the installed schema-2 edition.
+
 ## Fonts and the image
 
 ```json theme-shape
@@ -269,13 +300,13 @@ Hooks are shared by both schemes, so they are refused inside `dark` or `light`.
 ```json theme-invalid
 {
   "format": "agentop-theme",
-  "schema": 2,
+  "schema": 3,
   "id": "from-the-future",
   "name": "From the future"
 }
 ```
 
-A `schema` other than `1` is refused as made for a newer agentop.
+A viewer accepts the schema versions it implements. Schema `3` is refused as made for a newer agentop.
 
 ```json theme-invalid
 {

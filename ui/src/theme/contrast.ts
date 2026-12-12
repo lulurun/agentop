@@ -1,4 +1,5 @@
 import { defaultTheme } from "./default";
+import { glowAlpha, type ThemeEffects } from "./effects";
 import type { Overrides, Scheme, Tokens } from "./grammar";
 
 type Paint = string | readonly [fg: Paint, bg: Paint, coverage: number];
@@ -103,11 +104,40 @@ function ratio(fg: RGB, bg: RGB): number {
   return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
 }
 
+function haloContrast(ink: RGB, background: RGB, halo: RGB, coverage: number): number {
+  const blended = mix(halo, background, coverage);
+  // Each displayed channel lies in its endpoint range, even when luminance has an interior extremum.
+  const low = luminance(background.map((value, i) => Math.min(value, blended[i])) as unknown as RGB);
+  const high = luminance(background.map((value, i) => Math.max(value, blended[i])) as unknown as RGB);
+  const fg = luminance(ink);
+  return fg > high ? (fg + .05) / (high + .05) : fg < low ? (low + .05) / (fg + .05) : 1;
+}
+
+function checkEffects(effects: ThemeEffects, scheme: Scheme, tokens: Tokens, failures: string[]) {
+  const glow = effects[scheme]?.glow;
+  if (glow) {
+    const halo = resolve("focus", tokens);
+    for (const background of ["ink", "surface", "line"]) {
+      for (const [ink, floor] of [["text", 4.5], ["quiet", 3]] as const) {
+        const actual = haloContrast(resolve(ink, tokens), resolve(background, tokens), halo, glowAlpha[glow]);
+        if (actual + 1e-12 < floor) {
+          failures.push(`${scheme} ${ink} / ${background} with ${glow} focus glow: ${actual.toFixed(2)} < ${floor.toFixed(2)}`);
+        }
+      }
+    }
+  }
+  // The pulse varies only an isolated halo. Its opaque dot stays on the composer's solid base.
+  if (effects.pulse) {
+    const actual = ratio(resolve("action", tokens), resolve("term-bg", tokens));
+    if (actual + 1e-12 < 3) failures.push(`${scheme} busy dot / term-bg: ${actual.toFixed(2)} < 3.00`);
+  }
+}
+
 function describe(paint: Paint): string {
   return typeof paint === "string" ? paint : `${describe(paint[0])} ${Math.round(paint[2] * 100)}% over ${describe(paint[1])}`;
 }
 
-export function contrastReport(theme?: Overrides) {
+export function contrastReport(theme?: Overrides & { effects?: ThemeEffects }) {
   const failures: string[] = [];
   const exceptions: string[] = [];
   const ansi: string[] = [];
@@ -134,6 +164,7 @@ export function contrastReport(theme?: Overrides) {
         exceptions.push(`${label}: ${actual.toFixed(2)}`);
       }
     }
+    if (theme?.effects) checkEffects(theme.effects, scheme, effective, failures);
   }
   return { failures, exceptions, ansi, exempt: contrastExemptions };
 }

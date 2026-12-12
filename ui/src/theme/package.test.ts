@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { contrastReport, standardAnsi } from "./contrast";
-import { defaultThemeFingerprint } from "./default";
-import { readCache } from "./grammar";
+import { contractVersion, readCache, themeCacheBase } from "./grammar";
 import { maxPackageBytes, parseTheme, readThemeFile } from "./package";
 import { writeThemeStyle } from "./stylesheet";
 
@@ -39,7 +38,7 @@ describe("E15 theme package validation", () => {
     ["ID trailing newline", { id: "allowed\n" }],
     ["ID too long", { id: "a".repeat(65) }],
     ["name control code", { name: "x\u0000y" }],
-    ["future schema", { schema: 2 }],
+    ["future schema", { schema: 3 }],
     ["duplicate face", { fonts: { ui: [{ weight: 400, data: "d09GMg==" }, { weight: 400, data: "d09GMg==" }] } }],
     ["font lacks regular face", { fonts: { code: [{ weight: 700, data: "d09GMg==" }] } }],
     ["font magic", { fonts: { code: [{ weight: 400, data: "AAAAAAAA" }] } }],
@@ -64,9 +63,9 @@ describe("E15 theme package validation", () => {
 
 describe("TH5 stylesheet and C9 contrast", () => {
   it("generates an override-only stylesheet scoped to the chosen scheme", () => {
-    const base = defaultThemeFingerprint();
+    const base = themeCacheBase();
     const cache = {
-      v: 1, id: "test-theme", rev: "1234567890abcdef", inst: 8, base, contract: 1,
+      v: 1, id: "test-theme", rev: "1234567890abcdef", inst: 8, base, contract: contractVersion,
       shared: { "radius-md": "1px" }, dark: { "radius-sm": "2px" }, light: { "radius-lg": "3px" }, hooks: {}, fonts: [],
     };
     const key = "test-theme@1234567890abcdef.8";

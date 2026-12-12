@@ -1,10 +1,10 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "vite";
 import { keys } from "../src/theme/activation";
-import { expressive, fixtureRuntime, fontTheme, outlined, palette } from "./theme-fixtures";
+import { effectBase, effectTheme, expressive, fixtureRuntime, fontTheme, outlined, palette } from "./theme-fixtures";
 import { Service } from "./service";
 import { startSessionFromForm } from "./start";
 import { optionsOf, pick } from "./select";
@@ -77,6 +77,183 @@ const revert = async (page: Page) => {
   await review(page).getByRole("button", { name: "Revert" }).click();
   await expect(review(page)).toHaveCount(0);
 };
+
+test("schema 2 file import paints scheme-specific glow and a single isolated busy halo", async ({ page }, info) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.addInitScript(() => {
+    window.__themeFixtureSent = 0;
+    document.addEventListener("securitypolicyviolation", () => window.__themeFixtureSent!++);
+  });
+  await page.route(/\/sessions\/[^/]+\/reception$/, (route) => route.fulfill({ json: { enabled: true } }));
+  let check: Route | undefined;
+  await page.route("**/plugin/input/sessions/*/check", (route) => { check = route; });
+  await open(page);
+  await startSessionFromForm(page, { cwd: join(service.root, "project"), name: "pulse-buffer" });
+  await openSettings(page);
+  const appearance = settings(page).getByRole("combobox", { name: "Appearance" });
+  const focus = async () => {
+    await appearance.press("Tab");
+    await page.keyboard.press("Shift+Tab");
+    await expect(appearance).toBeFocused();
+    await expect(appearance).toHaveCSS("outline-width", "2px");
+  };
+  const shot = async (name: string, target: Locator) =>
+    info.attach(name, { body: await target.screenshot(), contentType: "image/png" });
+  await importAndConfirm(page, effectBase);
+  await focus();
+  await expect(appearance).toHaveCSS("box-shadow", "none");
+  await shot("focus-off", appearance);
+  await importAndConfirm(page, effectTheme);
+  await focus();
+  await expect(appearance).toHaveCSS("box-shadow", /inset/);
+  await shot("focus-on-dark", appearance);
+  await appearance.press("ArrowDown");
+  await expect(appearance).toHaveAttribute("aria-expanded", "true");
+  await expect(appearance).toHaveCSS("box-shadow", /inset/);
+  await page.keyboard.press("Escape");
+  const dark = await appearance.evaluate((item) => getComputedStyle(item).boxShadow);
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect.poll(() => appearance.evaluate((item) => getComputedStyle(item).boxShadow)).not.toBe(dark);
+  await expect(appearance).toHaveCSS("box-shadow", /inset/);
+  await shot("focus-on-light", appearance);
+  await page.keyboard.press("Escape");
+
+  const prompt = page.getByLabel("Prompt for pulse-buffer");
+  const beginCheck = async () => {
+    check = undefined;
+    await prompt.fill("show the checking state");
+    await prompt.press("Enter");
+    await expect(page.getByText("Checking it against the current work…")).toBeVisible();
+    await expect.poll(() => !!check).toBe(true);
+  };
+  await beginCheck();
+  const dot = page.locator(".reception-pulse");
+  const composer = page.locator(".composer");
+  const animation = () => dot.evaluate((node) => ({
+    core: getComputedStyle(node).animationName,
+    transform: getComputedStyle(node).transform,
+    halo: getComputedStyle(node, "::after").animationName,
+    iteration: getComputedStyle(node, "::after").animationIterationCount,
+    duration: getComputedStyle(node, "::after").animationDuration,
+  }));
+  expect(await animation()).toEqual({ core: "none", transform: "none", halo: "theme-busy-halo", iteration: "1", duration: "4.8s" });
+  expect(await composer.evaluate((node) => getComputedStyle(node, "::before").content)).toBe("none");
+  const frames = [];
+  for (const time of [0, 1200, 2400, 3600, 4800]) {
+    frames.push(await dot.evaluate((node, at) => {
+      const halo = document.getAnimations().find((item) => (item as CSSAnimation).animationName === "theme-busy-halo")!;
+      halo.pause();
+      halo.currentTime = at;
+      return { at, opacity: Number(getComputedStyle(node, "::after").opacity), dot: getComputedStyle(node).backgroundColor };
+    }, time));
+    if ([0, 2400, 4800].includes(time)) await shot(`pulse-${time}ms`, composer);
+  }
+  expect(frames.map(({ opacity }) => opacity)).toEqual([.25, .425, .6, .425, .25]);
+  expect(new Set(frames.map(({ dot }) => dot)).size).toBe(1);
+  await info.attach("pulse-frames", { body: JSON.stringify(frames), contentType: "application/json" });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect.poll(animation).toMatchObject({ core: "none", halo: "none" });
+  await page.emulateMedia({ reducedMotion: "no-preference", forcedColors: "active" });
+  await expect.poll(animation).toMatchObject({ core: "none", halo: "none" });
+  await expect(dot).toHaveCSS("border-top-style", "solid");
+  await expect(page.locator(".tab[data-active]").first()).toHaveCSS("background-image", "none");
+  await check!.fulfill({ json: { id: "p1", verdict: "clear", reason: "Test" } });
+  await expect(page.getByText("This looks like new work")).toBeVisible();
+  await expect(dot).toHaveCount(0);
+  await page.emulateMedia({ forcedColors: "none" });
+  let clearing: Route | undefined;
+  await page.route("**/plugin/input/sessions/*/prompt", (route) => { clearing = route; });
+  await page.getByRole("button", { name: "Clear context & send" }).click();
+  await expect(page.getByText("Clearing the context, then sending…")).toBeVisible();
+  await expect.poll(animation).toMatchObject({ core: "none", halo: "theme-busy-halo", iteration: "1" });
+  await expect.poll(() => !!clearing).toBe(true);
+  await clearing!.fulfill({ status: 500, json: { detail: "Fixture held the clearing phase." } });
+  await expect(dot).toHaveCount(0);
+  await page.unroute("**/plugin/input/sessions/*/prompt");
+  await page.emulateMedia({ forcedColors: "active" });
+  await openSettings(page);
+  await focus();
+  await expect(appearance).toHaveCSS("box-shadow", "none");
+  await appearance.press("ArrowDown");
+  await expect(page.locator('[role="option"][data-active]')).toHaveCSS("forced-color-adjust", "none");
+  await page.keyboard.press("Escape");
+  await page.emulateMedia({ forcedColors: "none" });
+  await importAndConfirm(page, {
+    ...effectTheme, id: "e2e-effects-static",
+    shared: { hooks: { "tab-style": "underline", motion: "none" } },
+  });
+  await page.keyboard.press("Escape");
+  await beginCheck();
+  await expect.poll(animation).toMatchObject({ core: "none", halo: "none" });
+  await check!.fulfill({ json: { id: "p2", verdict: "clear", reason: "Test" } });
+  expect(await page.evaluate(() => window.__themeFixtureSent)).toBe(0);
+});
+
+test("schema 2 restores after boot, exports exact bytes, and clears effects on revert, removal and fallback", async ({ page, context }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await open(page);
+  await openSettings(page);
+  await importAndConfirm(page, effectTheme);
+  const html = page.locator("html");
+  const accent = () => token(page, "theme-tab-accent");
+  const original = (await state(page, keys.id))!;
+  const cache = JSON.parse((await state(page, keys.cache))!);
+  expect(cache.contract).toBe(2);
+  expect(Object.keys(cache)).toEqual(["id", "rev", "inst", "v", "base", "contract", "fonts", "shared", "dark", "light", "hooks"]);
+  await expect(html).toHaveAttribute("data-theme-busy-pulse", "");
+
+  const second = await context.newPage();
+  await second.emulateMedia({ colorScheme: "dark" });
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => { release = resolve; });
+  await second.route("**/assets/index-*.js", async (route) => { await hold; await route.continue(); });
+  await second.goto(service.url, { waitUntil: "commit" });
+  try {
+    await expect.poll(() => token(second, "quiet")).toBe("#a7b4c2");
+    await expect(second.locator("html[data-theme-effects]")).toHaveCount(0);
+    expect(await token(second, "theme-tab-accent")).toBe("");
+  } finally {
+    release();
+  }
+  await expect(second.locator("html")).toHaveAttribute("data-theme-busy-pulse", "");
+  await expect.poll(accent).toContain("#7aa2ff");
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect.poll(accent).toContain("#4f46e5");
+  await pick(settings(page).getByRole("combobox", { name: "Appearance" }), "dark");
+  await expect.poll(accent).toContain("#7aa2ff");
+
+  const replacement = { ...effectTheme, effects: { dark: { glow: "soft" } } };
+  await importFile(page, replacement);
+  await page.getByRole("button", { name: "Apply and review" }).click();
+  await expect(review(page)).toBeVisible();
+  await expect.poll(accent).toBe("");
+  await revert(page);
+  await expect(page.locator("html[data-theme-effects]")).toHaveCount(0);
+  await expect(second.locator("html[data-theme-effects]")).toHaveCount(0);
+  await expect.poll(() => state(page, keys.cache)).toBeNull();
+  const download = page.waitForEvent("download");
+  await settings(page).getByRole("button", { name: "Export" }).click();
+  expect(readFileSync((await (await download).path())!, "utf8")).toBe(JSON.stringify(effectTheme));
+  await pick(picker(page), original);
+  await review(page).getByRole("button", { name: "Confirm" }).click();
+  await expect(html).toHaveAttribute("data-theme-busy-pulse", "");
+  await settings(page).getByRole("button", { name: "Remove" }).click();
+  await settings(page).getByRole("alert").getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(page.locator("html[data-theme-effects]")).toHaveCount(0);
+  await expect.poll(() => state(page, keys.cache)).toBeNull();
+  await second.close();
+  await page.evaluate((raw) => {
+    localStorage.setItem("agentop.themeId", "missing@0123456789abcdef.42");
+    localStorage.setItem("agentop.themeCache", JSON.stringify({
+      ...raw, id: "missing", rev: "0123456789abcdef", inst: 42, effects: { pulse: "gentle" },
+    }));
+  }, cache);
+  await page.reload();
+  await expect(page.getByText(/selected theme is missing/)).toBeVisible();
+  await expect(page.locator("html[data-theme-effects]")).toHaveCount(0);
+  expect(await accent()).toBe("");
+  await expect.poll(() => state(page, keys.id)).toBe("default");
+});
 
 function frames(page: Page) {
   const sockets: string[] = [];
@@ -162,7 +339,7 @@ test("B a theme is data: every rejection is specific, writes nothing and leaves 
   const cases: [string, unknown, RegExp][] = [
     ["malformed JSON", "{ not json", /not valid JSON/],
     ["not UTF-8", Buffer.from([0x7b, 0xff, 0xfe, 0x7d]), /UTF-8/],
-    ["future schema", { ...header, schema: 2, id: "x", name: "X" }, /newer agentop/],
+    ["future schema", { ...header, schema: 3, id: "x", name: "X" }, /newer agentop/],
     ["wrong format", { format: "other", schema: 1, id: "x", name: "X" }, /Unrecognized theme format/],
     ["reserved id", { ...header, id: "default", name: "Mine" }, /Invalid theme ID/],
     ["path traversal id", { ...header, id: "../../evil", name: "Evil" }, /Invalid theme ID/],

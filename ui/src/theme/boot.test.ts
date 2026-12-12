@@ -1,15 +1,14 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
-import { defaultThemeFingerprint } from "./default";
-import { readCache } from "./grammar";
+import { contractVersion, readCache, themeCacheBase } from "./grammar";
 
 const { readFileSync } = await vi.importActual<{ readFileSync(path: URL, encoding: "utf8"): string }>("node:fs");
 const { runInNewContext } = await vi.importActual<{ runInNewContext(code: string, context: object): unknown }>("node:vm");
 const script = readFileSync(new URL("../../public/theme-boot.js", import.meta.url), "utf8");
-const base = defaultThemeFingerprint();
+const base = themeCacheBase();
 const key = "boot-fixture@abcdef0123456789.4";
 const cache = {
-  v: 1, id: "boot-fixture", rev: "abcdef0123456789", inst: 4, base, contract: 1,
+  v: 1, id: "boot-fixture", rev: "abcdef0123456789", inst: 4, base, contract: contractVersion,
   shared: { "radius-sm": "0px" }, dark: {}, light: {}, hooks: {}, fonts: [],
 };
 
@@ -53,7 +52,10 @@ describe("E10 classic boot and runtime cache parity", () => {
     ["out-of-bounds radius", JSON.stringify({ ...cache, shared: { "radius-sm": "16.01px" } }), false],
     ["fingerprint mismatch", JSON.stringify({ ...cache, base: "aaaaaaaaaaaaaaaa" }), false],
     ["identity mismatch", JSON.stringify({ ...cache, inst: 5 }), false],
-    ["schema mismatch", JSON.stringify({ ...cache, contract: 2 }), false],
+    ["stale renderer contract", JSON.stringify({ ...cache, contract: 1 }), false],
+    ["future renderer contract", JSON.stringify({ ...cache, contract: 3 }), false],
+    ["effects are never allowed in the cache", JSON.stringify({ ...cache, effects: { pulse: "gentle" } }), false],
+    ["effect CSS variables are not cache tokens", JSON.stringify({ ...cache, dark: { "theme-select-glow": "none" } }), false],
     ["oversize", JSON.stringify(cache) + " ".repeat(16384), false],
     ["corrupted", "{", false],
   ] as const)("%s", (_label, raw, accepted) => {

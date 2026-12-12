@@ -1635,6 +1635,62 @@ button.progress-result-name:hover { text-decoration: underline; }
   box-shadow: inset 0 2px 0 var(--action), inset 0 -2px 0 var(--action);
 }
 
+@media (forced-colors: none) {
+  :root[data-theme-effects] .select-trigger:focus-visible:not(:disabled) {
+    box-shadow: var(--theme-select-glow, none);
+  }
+
+  @supports (overflow-clip-margin: content-box) {
+    :root[data-theme-effects][data-hook-tab="underline"] .tab[data-active]:not(:has(.tab-close:focus-visible)) {
+      background-image: var(--theme-tab-accent, none);
+      background-size: 76% 3px;
+      background-position: center bottom 2px;
+      background-repeat: no-repeat;
+    }
+    /* Clip glyph ink to the content box, including imported fonts with extreme metrics. */
+    :root[data-theme-effects][data-hook-tab="underline"] .tab[data-active] .tab-label {
+      padding-block: var(--theme-tab-lane, 0px);
+      overflow: var(--theme-tab-label-overflow, hidden);
+      overflow-clip-margin: content-box;
+    }
+    :root[data-theme-effects][data-hook-tab="underline"] .tab[data-active] .tab-close {
+      overflow: var(--theme-tab-close-overflow, visible);
+    }
+  }
+  @supports not (overflow-clip-margin: content-box) {
+    :root[data-theme-effects][data-hook-tab="underline"] .tab[data-active] {
+      border-image: var(--theme-tab-edge, none) 1;
+    }
+  }
+}
+
+:root[data-theme-busy-pulse] .reception-pulse { position: relative; animation: none; }
+:root[data-theme-busy-pulse] .composer:is([data-reception="checking"], [data-reception="clearing"])::before { content: none; }
+
+@media (forced-colors: none) and (prefers-reduced-motion: no-preference) {
+  :root[data-theme-busy-pulse]:not([data-hook-motion="none"]) .reception-pulse::after {
+    content: "";
+    position: absolute;
+    inset: -3px;
+    border-radius: 50%;
+    background: radial-gradient(circle closest-side, transparent 54%, var(--action) 68%, transparent);
+    pointer-events: none;
+    opacity: .25;
+    animation: theme-busy-halo 4.8s ease-in-out 1;
+  }
+}
+@keyframes theme-busy-halo { 50% { opacity: .6; } }
+
+@media (forced-colors: active) {
+  :root[data-theme-effects][data-hook-tab="underline"] .tab[data-active] {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+  :root[data-theme-effects] .tab-label:focus-visible { outline-color: ButtonText; }
+  :root[data-theme-effects] .reception-pulse { animation: none; border: 1px solid CanvasText; }
+  :root[data-theme-effects] .composer:is([data-reception="checking"], [data-reception="clearing"])::before { content: none; }
+}
+
 :root[data-hook-divider="gap"] :is(.sidebar, .details) { border-color: var(--ink); }
 :root[data-hook-divider="gap"] .splitter-areas { background-color: var(--ink); }
 :root[data-hook-divider="none"] :is(.sidebar, .details) { border-color: transparent; }

@@ -1,9 +1,22 @@
+import { glowAlpha, type SchemeEffects, type ThemeEffects } from "./effects";
 import { fontAlias, hooks, type ThemeCache } from "./grammar";
 
 const root = ":root:root:root";
 export const schemeQuery = "(prefers-color-scheme: light)";
 
-export function writeThemeStyle(theme?: ThemeCache, image?: string) {
+function effectDeclarations(effects?: SchemeEffects) {
+  let result = "";
+  if (effects?.glow) result += `--theme-select-glow:inset 0 0 8px color-mix(in srgb,var(--focus) ${glowAlpha[effects.glow] * 100}%,transparent);`;
+  if (effects?.tabAccent) {
+    const [start, end] = effects.tabAccent;
+    result += `--theme-tab-accent:linear-gradient(90deg in srgb,${start},${end});`;
+    result += `--theme-tab-edge:linear-gradient(180deg in srgb,${start},${end});`;
+    result += "--theme-tab-lane:5px;--theme-tab-label-overflow:clip;--theme-tab-close-overflow:hidden;";
+  }
+  return result;
+}
+
+export function writeThemeStyle(theme?: ThemeCache, image?: string, effects?: ThemeEffects) {
   const doc = document.documentElement;
   for (const [name, { attribute }] of Object.entries(hooks)) {
     const attr = `data-hook-${attribute}`;
@@ -12,6 +25,8 @@ export function writeThemeStyle(theme?: ThemeCache, image?: string) {
     else doc.setAttribute(attr, value);
   }
   doc.toggleAttribute("data-theme-image", !!image);
+  doc.toggleAttribute("data-theme-effects", !!effects);
+  doc.toggleAttribute("data-theme-busy-pulse", effects?.pulse === "gentle");
   let style = document.getElementById("agentop-theme");
   if (!theme) {
     style?.remove();
@@ -23,8 +38,8 @@ export function writeThemeStyle(theme?: ThemeCache, image?: string) {
   let shared = declarations(theme.shared);
   for (const role of theme.fonts) shared += `--${role}:"${fontAlias(theme, role)}",var(--${role}-stack);`;
   if (image) shared += `--theme-backdrop-image:url("${image}");`;
-  const dark = declarations(theme.dark);
-  const light = declarations(theme.light);
+  const dark = declarations(theme.dark) + effectDeclarations(effects?.dark);
+  const light = declarations(theme.light) + effectDeclarations(effects?.light);
   const rules = [
     rule(root, shared),
     dark && `@media not all and ${schemeQuery}{${rule(root + ':not([data-theme="light"])', dark)}}`,

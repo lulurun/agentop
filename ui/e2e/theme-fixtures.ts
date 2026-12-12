@@ -28,6 +28,21 @@ export const outlined = {
   },
 };
 
+export const effectBase = {
+  format: "agentop-theme", schema: 1, id: "e2e-effect-base", name: "E2E accents",
+  shared: { hooks: { "tab-style": "underline" } },
+  dark: { quiet: "#a7b4c2" },
+};
+
+export const effectTheme = {
+  ...effectBase, schema: 2, id: "e2e-effects",
+  effects: {
+    pulse: "gentle",
+    dark: { glow: "bright", tabAccent: ["#7aa2ff", "#c084fc"] },
+    light: { glow: "soft", tabAccent: ["#4f46e5", "#9333ea"] },
+  },
+};
+
 export function fontTheme() {
   const font = (file: string) => readFileSync(new URL(`../node_modules/@fontsource/${file}`, import.meta.url)).toString("base64");
   return {

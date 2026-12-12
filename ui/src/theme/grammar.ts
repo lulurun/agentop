@@ -1,4 +1,9 @@
-export const contractVersion = 1;
+import { defaultThemeFingerprint, fnv1a64 } from "./default";
+
+export const contractVersion = 2;
+export function themeCacheBase(): string {
+  return fnv1a64(new TextEncoder().encode(`${defaultThemeFingerprint()}:${contractVersion}`));
+}
 export const maxCacheBytes = 16 * 1024;
 export const idPattern = /^[a-z0-9][a-z0-9-]{0,63}$(?![\s\S])/;
 export const revisionPattern = /^[0-9a-f]{16}$(?![\s\S])/;
@@ -30,7 +35,7 @@ export type Hooks = Partial<Record<Hook, string>>;
 export type Tokens = Record<string, string>;
 export type Overrides = { shared: Tokens; dark: Tokens; light: Tokens; hooks: Hooks };
 export type Identity = { id: string; rev: string; inst: number };
-export type ThemeCache = Identity & Overrides & { v: 1; base: string; contract: 1; fonts: FontRole[] };
+export type ThemeCache = Identity & Overrides & { v: 1; base: string; contract: typeof contractVersion; fonts: FontRole[] };
 
 export function object(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected an object.");
@@ -39,6 +44,12 @@ export function object(value: unknown): Record<string, unknown> {
 
 export function validId(id: unknown): id is string {
   return typeof id === "string" && id !== "default" && idPattern.test(id);
+}
+
+export function opaqueColor(input: unknown): string | undefined {
+  if (typeof input !== "string") return;
+  const color = input.toLowerCase();
+  if (opaque.test(color)) return color;
 }
 
 export function identity(value: Record<string, unknown>): Identity {
@@ -78,7 +89,7 @@ const lengths: Readonly<Record<string, readonly [number, number]>> = {
 function token(name: string, input: unknown): string | undefined | null {
   const value = typeof input === "string" ? input : "";
   const color = value.toLowerCase();
-  if (colorTokens.has(name) || /^ansi-(?:[0-9]|1[0-5])$(?![\s\S])/.test(name)) return opaque.test(color) ? color : undefined;
+  if (colorTokens.has(name) || /^ansi-(?:[0-9]|1[0-5])$(?![\s\S])/.test(name)) return opaqueColor(value);
   if (alphaTokens.has(name)) return alpha.test(color) ? color : undefined;
   if (shadowTokens.has(name)) return shadow(value);
   if (radiusTokens.has(name)) return within(value, 0, 16) ? value : undefined;

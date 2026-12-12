@@ -3,10 +3,11 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "vite";
-import { defaultThemeFingerprint, fnv1a64 } from "../src/theme/default";
+import { fnv1a64 } from "../src/theme/default";
+import { contractVersion, themeCacheBase } from "../src/theme/grammar";
 import { standardAnsi } from "../src/theme/contrast";
 import { keys, type PendingTheme } from "../src/theme/activation";
-import { expressive, fixtureRuntime, fontTheme, outlined, palette } from "./theme-fixtures";
+import { effectBase, effectTheme, expressive, fixtureRuntime, fontTheme, outlined, palette } from "./theme-fixtures";
 import { Service } from "./service";
 import { startSessionFromForm } from "./start";
 import { pick } from "./select";
@@ -422,7 +423,7 @@ for (const step of ["preview", "promotion", "cache", "identity", "pending-remove
     await install(page, replacement, true);
     const pending: PendingTheme = JSON.parse((await state(page, keys.pending))!);
     const raw = {
-      v: 1, ...pending, base: defaultThemeFingerprint(), contract: 1, shared: { "radius-md": "8px" },
+      v: 1, ...pending, base: themeCacheBase(), contract: contractVersion, shared: { "radius-md": "8px" },
       light: {}, dark: {}, fonts: [], hooks: {},
     };
     const { deadline: _deadline, ...cache } = raw;
@@ -515,7 +516,7 @@ test("E10 before the module, the classic script paints cached tokens under CSP a
   await page.reload({ waitUntil: "commit" });
   try {
     await expect.poll(() => token(page, "radius-md")).toBe("4px");
-    await expect(page.locator('meta[name="agentop-theme-base"]')).toHaveAttribute("content", defaultThemeFingerprint());
+    await expect(page.locator('meta[name="agentop-theme-base"]')).toHaveAttribute("content", themeCacheBase());
     expect(await page.evaluate(() => !!window.__themeFixture)).toBe(false);
     await page.emulateMedia({ colorScheme: "light" });
     await expect.poll(() => token(page, "radius-md")).toBe("12px");
@@ -548,7 +549,7 @@ test("E10 evicted, corrupt and stale caches revalidate the exact package; invali
     }, damage);
     await page.reload();
     await expect.poll(() => token(page, "radius-md")).toBe("12px");
-    await expect.poll(async () => JSON.parse((await state(page, keys.cache)) ?? "{}").base).toBe(defaultThemeFingerprint());
+    await expect.poll(async () => JSON.parse((await state(page, keys.cache)) ?? "{}").base).toBe(themeCacheBase());
   }
   const invalid = JSON.stringify({ ...palette, schema: 42 });
   await page.evaluate(async ([data, rev]) => {
@@ -582,6 +583,36 @@ test("E10 unreadable theme persistence falls back with a dismissible notice", as
   await expect.poll(() => token(page, "radius-md")).toBe("6px");
   await page.getByRole("button", { name: "Dismiss" }).click();
   await expect(page.getByText(/Theme settings (could not be reset|unavailable)/)).toHaveCount(0);
+});
+
+test("reset during a delayed schema 2 restore cannot bring any effects back", async ({ page }) => {
+  await open(page);
+  await install(page, { ...effectTheme, fonts: fontTheme().fonts });
+  await confirm(page);
+  await expect.poll(() => state(page, keys.pending)).toBeNull();
+  await page.addInitScript(() => {
+    const load = FontFace.prototype.load;
+    const barrier = new Promise<void>((resolve) => { window.__themeFixtureRelease = resolve; });
+    FontFace.prototype.load = async function () {
+      if (this.family.startsWith("agentop-theme-")) {
+        window.__themeFixtureSent = 1;
+        await barrier;
+      }
+      return load.call(this);
+    };
+  });
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => window.__themeFixtureSent)).toBe(1);
+  await expect(page.locator("html[data-theme-effects]")).toHaveCount(0);
+  await page.keyboard.press("Control+Alt+Shift+0");
+  await active(page, "default");
+  await page.evaluate(async () => {
+    window.__themeFixtureRelease!();
+    await window.__themeFixture.fontsReady();
+  });
+  await expect(page.locator("html[data-theme-effects], html[data-theme-busy-pulse], #agentop-theme")).toHaveCount(0);
+  expect(await state(page, keys.cache)).toBeNull();
+  expect(await installed(page)).toEqual([expect.objectContaining({ id: effectTheme.id, confirmed: true })]);
 });
 
 for (const delay of ["ready", "timeout"] as const) {
@@ -802,7 +833,7 @@ test("E10 static Default paints when the classic boot script is blocked", async 
   await open(page);
   await install(page, expressive);
   await confirm(page);
-  await page.route("**/theme-boot.js", (route) => route.abort());
+  await page.route(/\/theme-boot\.js\?v=\d+$/, (route) => route.abort());
   let release!: () => void;
   const hold = new Promise<void>((resolve) => { release = resolve; });
   await page.route("**/assets/index-*.js", async (route) => {
@@ -844,7 +875,8 @@ test("E9 a failed post-activation mark is repaired using the confirmed identity"
   await expect(review(page)).toHaveCount(0);
 });
 
-test("E7 app theme commit retains the current tmux scrollback position and history", async ({ page }) => {
+for (const [theme, suffix] of [[palette, ""], [effectTheme, " with effects"]] as const) {
+test(`E7 app theme commit retains the current tmux scrollback position and history${suffix}`, async ({ page }) => {
   const sent = frames(page);
   await open(page);
   await startSessionFromForm(page, { cwd: join(service.root, "project"), name: "theme-history" });
@@ -874,7 +906,7 @@ test("E7 app theme commit retains the current tmux scrollback position and histo
   expect(beforeHistory?.length).toBeGreaterThan(0);
   const before = sent.counts();
 
-  await install(page, palette);
+  await install(page, theme);
   await confirm(page);
   expect(await displayedHistory()).toEqual(beforeHistory);
   expect(copyMode()).toBe("1");
@@ -882,6 +914,108 @@ test("E7 app theme commit retains the current tmux scrollback position and histo
   expect(capture()).toContain("got: history-line-00");
   expect(sent.counts()).toEqual(before);
 });
+}
+
+for (const [width, height, zoom, scheme] of [[1360, 820, "1", "dark"], [390, 844, "1.25", "light"]] as const) {
+  test(`effect-only change preserves geometry, input and the live terminal at ${width}px`, async ({ page }, info) => {
+    const sent = frames(page);
+    const name = "effects-descenders-and-longs";
+    await page.emulateMedia({ colorScheme: scheme });
+    await open(page);
+    await install(page, effectBase);
+    await confirm(page);
+    await startSessionFromForm(page, { cwd: join(service.root, "project"), name });
+    await expect.poll(() => sent.sockets.length).toBe(1);
+    await page.setViewportSize({ width, height });
+    await page.evaluate((value) => {
+      document.documentElement.style.zoom = value;
+      document.documentElement.style.setProperty("--font-size-base", value === "1" ? "13px" : "15px");
+    }, zoom);
+    const terminal = page.getByTestId("terminal").first();
+    const tab = page.locator(".workbench:not([hidden]) .tab[data-active]").first();
+    const label = tab.getByRole("tab");
+    const close = tab.locator(".tab-close");
+    const prompt = page.getByLabel(`Prompt for ${name}`);
+    await expect(prompt).toBeEnabled();
+    await prompt.fill("unsent draft");
+    await expect(tab).toHaveCSS("background-image", "none");
+    const outline = (element: typeof label) => element.evaluate((node) => {
+      const style = getComputedStyle(node);
+      return [style.outlineWidth, style.outlineOffset, style.outlineStyle, style.outlineColor];
+    });
+    const strip = page.locator(".tab-bar").first();
+    const focusShot = async (name: string) =>
+      info.attach(name, { body: await strip.screenshot(), contentType: "image/png" });
+    await label.press("Tab");
+    await expect(close).toBeFocused();
+    const beforeCloseFocus = await outline(close);
+    await focusShot("close-focus-off");
+    await page.keyboard.press("Shift+Tab");
+    await expect(label).toBeFocused();
+    const beforeTabFocus = await outline(label);
+    await focusShot("tab-focus-off");
+    await prompt.focus();
+
+    const geometry = () => page.evaluate(() => {
+      const box = (item: Element | Range) => {
+        const { x, y, width, height } = item.getBoundingClientRect();
+        return [x, y, width, height];
+      };
+      const visible = document.querySelector(".workbench:not([hidden])")!;
+      const active = visible.querySelector(".tab[data-active]")!;
+      const label = active.querySelector(".tab-label")!;
+      const line = document.createRange();
+      line.selectNodeContents(label);
+      const xterm = window.__themeFixtureTerminal!.at(-1)!;
+      return {
+        strip: box(visible.querySelector(".tab-bar")!), tab: box(active), label: box(label), lineBox: box(line),
+        close: box(active.querySelector(".tab-close")!), terminal: box(xterm.element!), cols: xterm.cols, rows: xterm.rows,
+        font: getComputedStyle(label).font, background: getComputedStyle(active).backgroundColor,
+      };
+    });
+    await info.attach("accent-off", { body: await tab.screenshot(), contentType: "image/png" });
+    const before = await geometry();
+    const counts = sent.counts();
+    const terminalNode = await terminal.elementHandle();
+
+    await install(page, effectTheme);
+    await confirm(page);
+    await expect(tab).toHaveCSS("background-image", /linear-gradient/);
+    expect(await geometry()).toEqual(before);
+    expect(sent.counts()).toEqual(counts);
+    await expect(prompt).toHaveValue("unsent draft");
+    expect(await terminal.evaluate((node, prior) => node === prior, terminalNode)).toBe(true);
+    await expect(terminal.locator(".xterm-rows")).toContainText("fake agent ready");
+    await expect(terminal).toHaveCSS("background-image", "none");
+    await info.attach("accent-on", { body: await tab.screenshot(), contentType: "image/png" });
+    await info.attach("geometry", {
+      body: JSON.stringify({ width, height, zoom, scheme, before, after: await geometry(), counts }, null, 2),
+      contentType: "application/json",
+    });
+
+    await label.press("Tab");
+    await expect(close).toBeFocused();
+    await expect(close).toHaveCSS("outline-style", "solid");
+    expect(await outline(close)).toEqual(beforeCloseFocus);
+    await expect(tab).toHaveCSS("background-image", "none");
+    await focusShot("close-focus-on");
+    await page.keyboard.press("Shift+Tab");
+    await expect(label).toBeFocused();
+    await expect(label).toHaveCSS("outline-style", "solid");
+    expect(await outline(label)).toEqual(beforeTabFocus);
+    await expect(tab).toHaveCSS("background-image", /linear-gradient/);
+    await focusShot("tab-focus-on");
+
+    await page.keyboard.press("Control+Alt+Shift+0");
+    await expect(page.locator("html[data-theme-effects]")).toHaveCount(0);
+    await expect(tab).toHaveCSS("background-image", "none");
+    await expect(prompt).toHaveValue("unsent draft");
+    expect(sent.counts()).toEqual(counts);
+    await prompt.press("Enter");
+    await expect(terminal.locator(".xterm-rows")).toContainText("got: unsent draft");
+    expect(sent.counts().slice(0, 2)).toEqual(counts.slice(0, 2));
+  });
+}
 
 test("E9 touch-emulated Revert is usable while Settings is open", async ({ browser }) => {
   const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
