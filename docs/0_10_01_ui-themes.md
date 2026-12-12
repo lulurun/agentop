@@ -164,7 +164,7 @@ The layout itself (header and tab bar heights, panel limits, breakpoints, touch 
 
 Use schema 2 to add a focus halo to the shared Select buttons, a color accent on selected tabs, or a brief halo on the composer dot while it checks or clears. A schema-1 viewer rejects the entire package with a newer-agentop notice. Distribute a schema-1 edition under a different ID if you support those viewers. Import uses the same local JSON picker as schema 1.
 
-Schema 2 first appeared in viewer source commit `7004029`. Viewers built from `f77453c` support schema 1.
+For the Aurora effects preview, use a viewer built from the local `theme-effects` branch, which introduced schema 2 in `7004029`. The live viewer built from `f77453c` rejects schema 2 and accepts the separate schema-1 Aurora edition.
 
 ```json theme-valid
 {
