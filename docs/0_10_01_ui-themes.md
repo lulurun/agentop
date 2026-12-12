@@ -164,7 +164,7 @@ The layout itself (header and tab bar heights, panel limits, breakpoints, touch 
 
 Use schema 2 to add a focus halo to the shared Select buttons, a color accent on selected tabs, or a brief halo on the composer dot while it checks or clears. A schema-1 viewer rejects the entire package with a newer-agentop notice. Distribute a schema-1 edition under a different ID if you support those viewers. Import uses the same local JSON picker as schema 1.
 
-For the Aurora effects preview, use a viewer built from the local `theme-effects` branch, which introduced schema 2 in `7004029`. The live viewer built from `f77453c` rejects schema 2 and accepts the separate schema-1 Aurora edition.
+Schema 2 is supported by deployed viewers built from [agentop main](https://github.com/lulurun/agentop/tree/main) at [`7004029`](https://github.com/lulurun/agentop/commit/7004029) or a descendant. To try Aurora, download the [effects JSON](https://raw.githubusercontent.com/lulurun/agentop-theme-aurora/main/aurora-inspired-effects.json) and follow [Using themes](#using-themes). For an older viewer with theme import, use the [schema-1 JSON](https://raw.githubusercontent.com/lulurun/agentop-theme-aurora/main/aurora-inspired.json).
 
 ```json theme-valid
 {
@@ -337,7 +337,7 @@ Unknown names are not refused, only ignored. This file imports, and the import l
 
 ## Using themes
 
-In **Settings**, **Appearance** is the user's scheme (same as this device, light or dark). **Theme** lists Default and the installed themes.
+Download and save the raw JSON file. Open **Settings → Import theme…**, choose the saved file, then press **Confirm** within 15 seconds. Use **Appearance** to choose Light, Dark, or Same as this device. Use **Theme** to switch between Default and installed themes.
 
 | Action | What happens |
 |---|---|
