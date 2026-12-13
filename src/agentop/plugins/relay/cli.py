@@ -121,8 +121,6 @@ def invoke(args):
                     raise relay.Conflict('Only an assigned Worker may report')
             else:
                 relay.require_role(project, data, here, args.relay_command)
-        if data.get('legacy') and args.operation != 'new-plan':
-            raise relay.Conflict('Old plans are read-only history; publish a new plan')
         result = mutate(project, data, here, args)
         engine.save(project.name, data)
         engine.render(project, data)

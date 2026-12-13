@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import fcntl
 import json
+import logging
 from contextlib import contextmanager
 from dataclasses import asdict
+from pathlib import Path
 
 from agentop import harnesses, jsonfile, ops, paths
 from agentop.core import OpsError, Project, Projects
@@ -17,10 +19,16 @@ from agentop.plugin import read_flags
 from . import role_instructions
 from .names import OWNER
 
+LOG = logging.getLogger(__name__)
+STATE_SCHEMA = 2
 ROLE_NAMES = {"paxton": "Paxton", "fox": "Fox"}
 
 
 class Conflict(ValueError):
+    pass
+
+
+class UnsupportedState(Conflict):
     pass
 
 
@@ -52,32 +60,67 @@ def pair(tool: str, model: str | None) -> dict:
 
 @contextmanager
 def locked(project: str, *, wait: bool = True):
-    with (Projects.meta_dir(project) / "relay.lock").open("a") as lock:
+    meta = Projects.meta_dir(project)
+    path = meta / "relay.lock"
+    if not path.exists():
+        # Check before creating a lock file in an unsupported project.
+        try:
+            _read_state(meta / "relay.json")
+        except UnsupportedState:
+            raise
+        except (OSError, ValueError):
+            pass
+    with path.open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
         yield
 
 
-def state(project: str) -> dict:
-    try:
-        data = json.loads((Projects.meta_dir(project) / "relay.json").read_text())
-    except FileNotFoundError:
-        data = {"roles": {}, "approved_revision": None, "executing_revision": None}
-    except ValueError as exc:
-        raise OSError(f"Cannot read {project} Relay state: {exc}") from exc
-    if data.get("schema_version") == 2:
-        return data
-    for key in ("plans", "deliveries", "requests", "inbox", "decisions", "projected_tasks"):
-        data.setdefault(key, {})
-    data.setdefault("events", [])
-    data.setdefault("run_state", "running" if data["executing_revision"] else "idle")
-    if data.get("plan"):
-        data["plans"].setdefault(data["approved_revision"], data.pop("plan"))
-        data.setdefault("track_revision", data["approved_revision"])
+def fresh(roles=None):
+    return {'schema_version': STATE_SCHEMA, 'roles': roles or {}, 'plans': {}, 'current_plan': None,
+            'queued_plan': None, 'run_state': 'idle', 'workers': {}, 'questions': {},
+            'messages': {}, 'events': [], 'fox_usage': {}}
+
+
+def check_schema(data: dict) -> None:
+    if data.get('schema_version') != STATE_SCHEMA:
+        found = repr(data['schema_version']) if 'schema_version' in data else 'missing'
+        raise UnsupportedState(
+            f'Unsupported Relay state schema in .project/relay.json (found {found}, expected {STATE_SCHEMA}). '
+            'The file was left unchanged.'
+        )
+
+
+def _read_state(path: Path) -> dict:
+    data = json.loads(path.read_text())
+    check_schema(data)
     return data
 
 
+def load(project: str) -> dict:
+    try:
+        return _read_state(Projects.meta_dir(project) / 'relay.json')
+    except FileNotFoundError:
+        return fresh()
+
+
+def state(project: str) -> dict:
+    try:
+        return load(project)
+    except UnsupportedState:
+        raise
+    except ValueError as exc:
+        raise OSError(f"Cannot read {project} Relay state: {exc}") from exc
+
+
 def save(project: str, data: dict) -> None:
-    jsonfile.write_json_atomic(Projects.meta_dir(project) / "relay.json", data)
+    path = Projects.meta_dir(project) / 'relay.json'
+    check_schema(data)
+    try:
+        if _read_state(path) == data:
+            return
+    except FileNotFoundError:
+        pass
+    jsonfile.write_json_atomic(path, data)
 
 
 def selected(project: Project, role: str) -> dict:
@@ -165,11 +208,7 @@ def protect_input(project: str, session: str, policy: str) -> None:
 
 def sync_input_policies(project: str, data: dict) -> None:
     records = registry.load()["sessions"]
-    if data.get("schema_version") == 2:
-        targets = {w["session"]: "locked" for w in data["workers"].values() if w["status"] == "open"}
-    else:
-        targets = {item["target"]: "locked" for item in data.get("deliveries", {}).values()
-                   if item.get("kind") == "brief" and item.get("target") not in ROLE_NAMES}
+    targets = {w["session"]: "locked" for w in data["workers"].values() if w["status"] == "open"}
     if fox := data["roles"].get("fox", {}).get("session"):
         targets[fox] = "guarded"
     for session, policy in targets.items():
@@ -204,9 +243,6 @@ def create_project(name: str, selections: dict) -> dict:
     with locked(name):
         data = state(name)
         if not (Projects.meta_dir(name) / 'relay.json').exists():
-            data = {"schema_version": 2, "roles": {}, "plans": {}, "current_plan": None,
-                    "queued_plan": None, "run_state": "idle", "workers": {}, "questions": {},
-                    "messages": {}, "events": [], "fox_usage": {}}
             save(name, data)
         if data["run_state"] == "closed":
             raise Conflict(f"{name} is closed; use status to inspect its records")
@@ -216,8 +252,14 @@ def create_project(name: str, selections: dict) -> dict:
 
 def list_projects(*, closed: bool = False) -> list[Project]:
     """List this plugin's projects by open or closed state without waking sessions."""
-    return [p for p in Projects.list(owner=OWNER)
-            if (state(p.name)["run_state"] == "closed") == closed]
+    projects = []
+    for project in Projects.list(owner=OWNER):
+        try:
+            if (state(project.name)["run_state"] == "closed") == closed:
+                projects.append(project)
+        except UnsupportedState as exc:
+            LOG.warning("Cannot list Relay %s: %s", project.name, exc)
+    return projects
 
 
 def reopen_project(name: str) -> dict:

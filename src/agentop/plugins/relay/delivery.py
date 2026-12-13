@@ -51,8 +51,6 @@ def tick(name, *, timed=True):
         return
     with relay.locked(name, wait=False):
         data = engine.load(name)
-        if data.get('legacy'):
-            return
         relay.sync_input_policies(name, data)
         cfg = engine.settings(project)
         for q in list(data['questions'].values()) if timed and data['run_state'] not in ('closing', 'closed') else ():
@@ -227,6 +225,9 @@ def main():
                 return
         except BlockingIOError:
             pass
+        except relay.UnsupportedState as exc:
+            print(f'{name}: {exc}', file=sys.stderr)
+            return
         except (OpsError, OSError, ValueError) as exc:
             print(f'{name}: {exc}', file=sys.stderr)
         time.sleep(1)

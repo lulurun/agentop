@@ -1,4 +1,7 @@
+import asyncio
 import json
+import logging
+import sys
 import time
 from importlib import import_module
 from pathlib import Path
@@ -194,29 +197,71 @@ def test_old_commands_are_removed(local, command):
     relay_command(local, command, code=2)
 
 
-def test_old_history_is_read_only_and_new_generation_follows_it(local):
-    local.set_flags(relay=True)
-    project = Projects.create('pilot', owner='relay', settings={r:{'tool':'codex','model':None} for r in ('paxton','fox')})
-    folder = project.dir / 'track/1'
+def unsupported_project(version: bytes, *, archive: bool = True):
+    project = Projects.create('older', owner='relay', settings={
+        'paxton': relay.pair('codex', 'GPT-6.2-Sol'), 'fox': relay.pair('claude', 'Sonnet 5.5'),
+    })
+    meta = project.dir / '.project'
+    (meta / 'relay.json').write_bytes(
+        b'{\r\n' + version + b'"run_state":"closed","approved_revision":"P7R3","executing_revision":null,'
+        b'"plans":{},"roles":{"fox":{"session":"old-fox"}},'
+        b'"deliveries":{"worker":{"kind":"brief","target":"old-worker"}}}\r\n'
+    )
+    if archive:
+        (meta / 'relay-legacy.json').write_bytes(b'{"archived": true}\r\n')
+    folder = project.dir / 'track/7'
     folder.mkdir(parents=True)
-    (folder / 'DIRECTION.md').write_text('# P1\n\n## Direction\n\nOld direction\n')
-    (folder / 'PLAN.md').write_text('# Old plan\n')
-    old = {'roles':{},'approved_revision':'P1R1','executing_revision':None,'plans':{},'run_state':'idle'}
-    relay.save('pilot', old)
+    (folder / 'DIRECTION.md').write_bytes(b'# P7\r\n\r\n## Direction\r\n\r\nOld direction\r\n')
+    (folder / 'PLAN.md').write_bytes(b'# Old plan\r\n')
+    write_old_execution(folder / 'EXECUTION_M1.md', 7)
+    (project.dir / 'track/tasks.jsonl').write_bytes(b'{"event":"old event"}\r\n')
+    (meta / 'tasks.json').write_bytes(b'{"tasks":{}}\r\n')
+    (project.dir / 'results').mkdir()
+    (project.dir / 'results/P7_M1A1_Old.md').write_bytes(b'# Old result\r\n')
+    return project
+
+
+def write_old_execution(path, generation):
+    path.write_bytes(
+        f'## P{generation}_M1A1-1  session `retired-worker`  codex\r\n'
+        'Opened 2026-01-01 12:00 · rounds 1 · open\r\n\r\n'
+        'Input: Old execution\r\nArtifact: results/old.md\r\n\r\n'
+        'Output:\r\n- (no report yet)\r\n\r\nEvaluation:\r\n- (not decided yet)\r\n'.encode()
+    )
+
+
+@pytest.mark.parametrize(('version', 'found'), [(b'', 'missing'), (b'"schema_version":1,', '1'),
+                                               (b'"schema_version":3,', '3')])
+def test_unsupported_state_refuses_operations_without_writing(local, version, found):
+    local.set_flags(relay=True)
+    project = unsupported_project(version, archive=bool(version))
+    if found == '3':
+        (project.dir / '.project/relay.lock').touch()
     before = snapshot(project.dir)
-    old_view = progress.read('pilot')
-    assert old_view['generation'] == 1
-    # The read must preserve every existing byte.
-    assert all(snapshot(project.dir)[k] == v for k,v in before.items())
-    local.here.session = None
-    relay_command(local, 'paxton', 'append', 'M1', '--title', 'x', '--goal', 'y', '--accept', 'z', '--project', 'pilot', code=3)
     source = local.root / 'new.json'
     source.write_text(json.dumps(document(1)))
-    relay_command(local, 'paxton', 'new-plan', str(source), '--approval', 'Owner approved', '--project', 'pilot')
-    assert engine.load('pilot')['current_plan'] == 'P2'
-    assert json.loads((project.dir / '.project/relay-legacy.json').read_text()) == old
-    assert progress.read('pilot')['generation'] == 2
-    assert progress.read('pilot', 1)['direction'] == old_view['direction']
+    message = (f'Unsupported Relay state schema in .project/relay.json (found {found}, expected 2). '
+               'The file was left unchanged.')
+
+    for args in [('status',), ('status', '--history'), ('metrics',),
+                 ('paxton', 'new-plan', str(source), '--approval', 'Owner approved'),
+                 ('paxton', 'pause')]:
+        result = relay_command(local, *args, '--project', project.name, code=3)
+        assert message in result.err
+        assert snapshot(project.dir) == before
+    result = relay_command(local, 'create', project.name, *PAIR_ARGS, code=3)
+    assert message in result.err
+    assert snapshot(project.dir) == before
+
+    for operation in (delivery.tick, relay.reopen_project, progress.read):
+        with pytest.raises(relay.UnsupportedState) as exc:
+            operation(project.name)
+        assert str(exc.value) == message
+        assert snapshot(project.dir) == before
+    with pytest.raises(relay.UnsupportedState):
+        engine.save(project.name, engine.fresh())
+    assert snapshot(project.dir) == before
+    assert not local.launches and not local.prompts
 
 
 def test_progress_new_records_and_safe_results(local):
@@ -224,11 +269,33 @@ def test_progress_new_records_and_safe_results(local):
     w = execute(local, p)['worker']
     report_worker(local, p, w)
     relay_command(local, 'fox', 'signoff', 'M1A1', '--checked', 'Read and tested')
+    old_execution = p.folder / 'track/1/EXECUTION_M1.md'
+    write_old_execution(old_execution, 1)
+    old_bytes = old_execution.read_bytes()
     view = progress.read('pilot')
     assert view['generation'] == 1 and len(view['completed']) == 1
+    assert view['completed'][0]['id'] == w and view['active'] == []
+    assert view['notes'] == [] and view['legacy'] is False
+    assert old_execution.read_bytes() == old_bytes
     assert view['completed'][0]['checked'] == 'Read and tested'
     assert len(view['actions'][0]['results']) == 2
     assert 'Verify Relay' in view['direction'] and 'Check 1' in view['plan']
+
+    track = p.folder / 'track/2'
+    track.mkdir()
+    (track / 'DIRECTION.md').write_text('## Direction\n\nRetained direction\n')
+    (track / 'PLAN.md').write_text('## M1 Retained milestone [done]\n- M1A1 Retained action [done]\n')
+    write_old_execution(track / 'EXECUTION_M1.md', 2)
+    result = p.folder / 'results/P2_M1A1_Retained.md'
+    result.write_text('# Supporting evidence\n')
+    before = snapshot(p.folder)
+    view = progress.read('pilot', 2)
+    assert view['generation'] == 2 and view['current'] == 1
+    assert 'Retained direction' in view['direction'] and 'Retained action' in view['plan']
+    assert view['active'] == view['completed'] == view['notes'] == []
+    assert view['legacy'] is False and view['missing']['executions']
+    assert [row['name'] for row in view['actions'][0]['results']] == [result.name]
+    assert snapshot(p.folder) == before
 
 
 def test_fox_messages_held_while_clear_job_exists(local):
@@ -389,6 +456,8 @@ def test_metrics_deduplicate_primary_fox_usage_and_preserve_measured_zero(local,
 
 
 def test_http_history_reads_and_closed_project_rows_use_the_new_records(local):
+    older = unsupported_project(b'')
+    foreign = Projects.create('foreign', owner='project-relay')
     p = pilot(local, count=1)
     data = engine.load('pilot')
     data['run_state'] = 'closed'
@@ -399,21 +468,77 @@ def test_http_history_reads_and_closed_project_rows_use_the_new_records(local):
     app = FastAPI()
     app.include_router(api.routes, prefix='/relay')
     before = snapshot(p.folder)
+    older_before = snapshot(older.dir)
     with TestClient(app) as client:
         rows = client.get('/relay/projects/closed').json()
-        assert rows[0]['name'] == 'pilot' and rows[0]['folder'] == str(p.folder)
-        assert client.get('/relay/projects/pilot/status').json()['run_state'] == 'closed'
-        assert client.get('/relay/projects/pilot/progress').json()['generation'] == 1
+        assert [row['name'] for row in rows] == ['pilot'] and rows[0]['folder'] == str(p.folder)
+        listing = client.get('/relay/projects')
+        assert listing.status_code == 200 and listing.json() == []
+        status = client.get('/relay/projects/pilot/status')
+        assert status.status_code == 200 and status.json()['run_state'] == 'closed'
+        assert status.json()['history_only'] is False
+        view = client.get('/relay/projects/pilot/progress')
+        assert view.status_code == 200 and view.json()['generation'] == 1
         assert snapshot(p.folder) == before
         assert client.post('/relay/projects/pilot/reopen').status_code == 200
+        for method, endpoint in [(client.get, 'status'), (client.get, 'progress'), (client.post, 'reopen')]:
+            response = method(f'/relay/projects/{older.name}/{endpoint}')
+            assert response.status_code == 409
+            assert 'found missing, expected 2' in response.json()['detail']
+            for name in (foreign.name, 'absent'):
+                assert method(f'/relay/projects/{name}/{endpoint}').status_code == 404
     assert engine.load('pilot')['run_state'] == 'idle'
+    assert snapshot(older.dir) == older_before
 
 
-def test_new_plan_follows_legacy_generation_even_when_track_is_missing(local):
-    project = Projects.create('pilot', owner='relay', settings={r:{'tool':'codex','model':None} for r in ('paxton','fox')})
-    relay.save('pilot', {'roles':{}, 'plans':{}, 'approved_revision':'P7R3', 'executing_revision':None})
-    data = engine.load('pilot')
-    assert engine.new_plan(project, data, document(1), 'Owner approved')['plan'] == 'P8'
+def test_startup_and_delivery_skip_unsupported_state(local, monkeypatch, caplog):
+    older = unsupported_project(b'"schema_version":1,')
+    old_sessions = ('old-fox', 'old-worker')
+    for session in old_sessions:
+        registry.upsert_session(session, {'project': older.name, 'managed': True})
+    sessions_before = {name: row for name, row in registry.load()['sessions'].items() if name in old_sessions}
+    p = pilot(local)
+    before = snapshot(older.dir)
+    launches, prompts = list(local.launches), dict(local.prompts)
+    registry.upsert_session(p.fox, {'human_input': None})
+    (p.folder / '.project' / instructions.MANIFEST).unlink()
+    (p.folder / 'FOX_SKILL.md').unlink()
+
+    plugin = import_module('agentop.plugins.relay')
+    tasks = []
+    api = SimpleNamespace(id='relay', routes=APIRouter(), task=tasks.append, log=logging.getLogger('relay-startup'))
+    plugin.register(api)
+
+    assert [row.name for row in relay.list_projects()] == ['pilot']
+    assert 'Cannot initialize Relay older:' in caplog.text
+    assert 'Cannot list Relay older:' in caplog.text
+    assert (p.folder / 'FOX_SKILL.md').is_file()
+    assert registry.load()['sessions'][p.fox]['human_input'] == 'guarded'
+
+    class LoopTickDone(Exception):
+        pass
+
+    async def finish_tick(delay):
+        raise LoopTickDone
+
+    registry.upsert_session(p.fox, {'human_input': None})
+    with monkeypatch.context() as patch:
+        patch.setattr(asyncio, 'sleep', finish_tick)
+        with pytest.raises(LoopTickDone):
+            asyncio.run(tasks[0]())
+    assert 'Cannot reconcile Relay older:' in caplog.text
+    assert registry.load()['sessions'][p.fox]['human_input'] == 'guarded'
+
+    def fail_on_retry(delay):
+        pytest.fail('Unsupported Relay state must terminate detached delivery before a retry')
+
+    monkeypatch.setattr(sys, 'argv', ['delivery', older.name])
+    monkeypatch.setattr(delivery.time, 'sleep', fail_on_retry)
+    delivery.main()
+    sessions = registry.load()['sessions']
+    assert {name: sessions[name] for name in old_sessions} == sessions_before
+    assert local.launches == launches and local.prompts == prompts
+    assert snapshot(older.dir) == before
 
 
 def test_fox_continues_after_helper_skips_clear_without_checking_clear_effectiveness(local, monkeypatch):
@@ -695,7 +820,11 @@ def test_status_shows_open_work_and_history_only_on_request(local):
     local.here.session = p.paxton
     source = local.root / 'next.json'
     source.write_text(json.dumps(document(1)))
+    archive = p.folder / '.project/relay-legacy.json'
+    archived = b'{"old":true}\r\n'
+    archive.write_bytes(archived)
     relay_command(local, 'paxton', 'new-plan', str(source), '--approval', 'Next direction approved')
+    assert archive.read_bytes() == archived
     delivery.tick('pilot')
     third = execute(local, p)['worker']
     status = relay_command(local, 'status', 'M1A1')

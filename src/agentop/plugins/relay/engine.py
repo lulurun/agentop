@@ -4,51 +4,18 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import shutil
 import time
 import uuid
 from graphlib import CycleError, TopologicalSorter
 
-from agentop import harnesses, jsonfile
-from agentop.core import Projects
+from agentop import harnesses
 
 from . import chooser, metrics, relay, role_instructions
+from .relay import fresh as fresh, load as load, save as save
 from .role_instructions import DISCUSSION
 
 DEFAULTS = {'decision_timeout': 3600, 'decision_score': 70, 'push_backs': 5}
-
-
-def fresh(roles=None):
-    return {'schema_version': 2, 'roles': roles or {}, 'plans': {}, 'current_plan': None,
-            'queued_plan': None, 'run_state': 'idle', 'workers': {}, 'questions': {},
-            'messages': {}, 'events': [], 'fox_usage': {}}
-
-
-def load(name):
-    path = Projects.meta_dir(name) / 'relay.json'
-    if not path.exists():
-        return fresh()
-    data = json.loads(path.read_text())
-    if data.get('schema_version') == 2:
-        return data
-    revisions = [*data.get('plans', {}), data.get('approved_revision'), data.get('executing_revision')]
-    numbers = [int(found[1]) for revision in revisions if isinstance(revision, str)
-               and (found := re.fullmatch(r'P(\d+)R\d+', revision))]
-    return {**fresh(data.get('roles')), 'legacy': True, 'legacy_generation': max(numbers, default=0),
-            'run_state': 'closed' if data.get('run_state') == 'closed' else 'idle'}
-
-
-def save(name, data):
-    if data.get('legacy'):
-        raise relay.Conflict('Old plans are read-only history; publish a new plan')
-    path = Projects.meta_dir(name) / 'relay.json'
-    try:
-        if json.loads(path.read_text()) == data:
-            return
-    except FileNotFoundError:
-        pass
-    jsonfile.write_json_atomic(path, data)
 
 
 def event(data, kind, **fields):
@@ -129,7 +96,7 @@ def normalize(document):
 
 def next_generation(project, data):
     """The number the next plan takes; a track folder holding only its discussion is still that next one."""
-    generations = [int(k[1:]) for k in data['plans']] + [data.get('legacy_generation', 0)]
+    generations = [int(k[1:]) for k in data['plans']]
     track = project.dir / 'track'
     if track.is_dir():
         generations += [int(p.name) for p in track.iterdir()
@@ -146,12 +113,6 @@ def new_plan(project, data, document, approval):
         raise relay.Conflict('A plan change is already waiting for Workers to finish')
     previous = data['current_plan']
     pid = f'P{next_generation(project, data)}'
-    if data.pop('legacy', False):
-        source = Projects.meta_dir(project.name) / 'relay.json'
-        archive = source.with_name('relay-legacy.json')
-        if archive.exists():
-            raise relay.Conflict('Legacy archive already exists; inspect it before publishing')
-        shutil.copy2(source, archive)
     normalized.update(id=pid, approval=approval, created_at=time.time())
     data['plans'][pid] = normalized
     data['queued_plan'] = pid
@@ -467,7 +428,7 @@ def overview(project, data, here=None, identity=None, history=False):
               'run_state': data['run_state'], 'settings': settings(project), 'plan': plan(data), 'queued_plan': data.get('queued_plan'),
               'open_workers': len(open_workers(data, 'fox')), 'open_consultations': len(open_workers(data, 'paxton')), 'tasks': workers, 'decisions': questions,
               'waiting_reports': [w['id'] for w in open_workers(data) if w['rounds'][-1].get('reported_at')],
-              'eligible': eligible(data), 'history_only': bool(data.get('legacy'))}
+              'eligible': eligible(data), 'history_only': False}
     if not history:
         result['history_omitted'] = {'tasks': len(all_workers) - len(workers), 'decisions': len(all_questions) - len(questions),
                                      'see': 'status ID for one record in full; status --history for every plan'}
