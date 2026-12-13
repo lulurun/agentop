@@ -12,10 +12,13 @@ from graphlib import CycleError, TopologicalSorter
 from agentop import harnesses
 
 from . import chooser, metrics, relay, role_instructions
-from .relay import fresh as fresh, load as load, save as save
 from .role_instructions import DISCUSSION
 
 DEFAULTS = {'decision_timeout': 3600, 'decision_score': 70, 'push_backs': 5}
+
+fresh = relay.fresh
+load = relay.load
+save = relay.save
 
 
 def event(data, kind, **fields):
