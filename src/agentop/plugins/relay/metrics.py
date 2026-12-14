@@ -44,12 +44,12 @@ def capture_new(data, action):
                        'telemetry': status, 'sample': row}
 
 
-def new_report(project, data):
+def new_report(project, data, *, current_role=None):
     workers = list(data['workers'].values())
     rounds = [r for w in workers for r in w['rounds']]
     signed = [w for w in workers if w['coordinator'] == 'fox' and w['status'] == 'accepted']
     questions = list(data['questions'].values())
-    return {'project': project.name,
+    return {'project': project.name, 'current_role': current_role,
             'push_backs': {k: sum(r.get('feedback_kind') == k for r in rounds) for k in ('gap', 'better')},
             'push_backs_per_action': [{'plan': p['id'], 'action': a['id'], 'count': a['push_backs']}
                                      for p in data['plans'].values() for m in p['milestones'] for a in m['actions']],
@@ -88,6 +88,7 @@ def format_text(report):
     tokens = report['measured_usage']['tokens']
     shown = ', '.join(f'{k}: {v if v is not None else "unavailable"}' for k, v in tokens.items())
     return (f"Relay metrics for {report['project']}\n"
+            f"Current role: {report['current_role'] or 'null'}\n"
             f"Signoffs: {report['signoffs']}; first round: {report['first_round_signoffs']}; give-ups: {report['give_ups']}\n"
             f"Push-backs: {report['push_backs']}; limits reached: {report['limits_reached']}\n"
             f"Questions: {report['questions']}; answers: {report['answers']}\n"

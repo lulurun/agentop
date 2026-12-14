@@ -66,6 +66,10 @@ class NotReady(OpsError):
     """The session can't take what was to be typed now; nothing was typed. The message says why."""
 
 
+class PromptNotSubmitted(NotReady):
+    """Prompt submission was rejected before interacting with the input line."""
+
+
 class ProjectError(ValueError):
     """A project can't be made, changed or closed as asked. The message says why."""
 

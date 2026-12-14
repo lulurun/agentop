@@ -5,6 +5,7 @@ from __future__ import annotations
 import fcntl
 import json
 import logging
+import re
 from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
@@ -90,9 +91,34 @@ def check_schema(data: dict) -> None:
         )
 
 
+_REVISIONS = {
+    'questions': ('revision', 'recommendation_revision', 'answer_revision', 'score_revision'),
+    'workers': ('recommendation_revision',),
+    'messages': ('question_revision', 'recommendation_revision', 'answer_revision', 'cancellation_revision'),
+}
+_SUBMISSIONS = ('pending', 'prepared', 'attempted', 'not_submitted', 'submitted', 'acknowledged', 'uncertain')
+
+
+def check_optional_fields(data):
+    pin = data.get('next_direction_track')
+    if pin is not None and (not isinstance(pin, str) or not re.fullmatch(r'track/[1-9][0-9]*', pin)):
+        raise UnsupportedState('Invalid next_direction_track in Relay state. Inspect .project/relay.json')
+    for section, fields in _REVISIONS.items():
+        for record in data.get(section, {}).values():
+            for field in fields:
+                minimum = 0 if field == 'answer_revision' else 1
+                if field in record and (type(record[field]) is not int or record[field] < minimum):
+                    raise UnsupportedState(f'Invalid {field} on Relay record {record.get("id")}')
+    for message in data.get('messages', {}).values():
+        if ('submission' in message and message['submission'] not in _SUBMISSIONS
+                or 'disposition' in message and message['disposition'] not in ('active', 'superseded')):
+            raise UnsupportedState(f'Invalid delivery lifecycle on Relay effect {message.get("id")}')
+
+
 def _read_state(path: Path) -> dict:
     data = json.loads(path.read_text())
     check_schema(data)
+    check_optional_fields(data)
     return data
 
 
@@ -115,6 +141,7 @@ def state(project: str) -> dict:
 def save(project: str, data: dict) -> None:
     path = Projects.meta_dir(project) / 'relay.json'
     check_schema(data)
+    check_optional_fields(data)
     try:
         if _read_state(path) == data:
             return
@@ -175,7 +202,7 @@ def ensure_role(project: Project, data: dict, role: str, *, defer_prompt: bool =
     resume = record.get("agent_session_id") if record.get("tool") == tool else None
     resume = resume or previous.get("resume_from")
     can_resume = bool(resume and agent.get_resume_cmd(resume))
-    entry = {"session": session, "ready": False, "resume_from": resume,
+    entry = {"session": session, "generation": session, "ready": False, "resume_from": resume,
              "oriented": not defer_prompt and can_resume and previous.get("oriented", False)}
     data["roles"][role] = entry
     save(name, data)
@@ -240,9 +267,12 @@ def create_project(name: str, selections: dict) -> dict:
         project = Projects.create(name, owner=OWNER, fresh=True, settings=settings)
     if project.owner != OWNER or {r: project.settings.get(r) for r in ROLE_NAMES} != settings:
         raise Conflict(f"{name} is already in use with different project settings")
+    from .engine import pin_next_track
+
     with locked(name):
         data = state(name)
         if not (Projects.meta_dir(name) / 'relay.json').exists():
+            pin_next_track(project, data)
             save(name, data)
         if data["run_state"] == "closed":
             raise Conflict(f"{name} is closed; use status to inspect its records")
@@ -263,6 +293,8 @@ def list_projects(*, closed: bool = False) -> list[Project]:
 
 
 def reopen_project(name: str) -> dict:
+    from .engine import supersede_message
+
     project = Projects.find(name)
     if project is None or project.owner != OWNER:
         raise Conflict("No such Relay project")
@@ -272,9 +304,10 @@ def reopen_project(name: str) -> dict:
             raise Conflict(f'{name} is not closed')
         for role in ROLE_NAMES:
             pair(**project.settings[role])
-        for message in data.get('messages', {}).values():
-            if message['state'] != 'sent':
-                message['state'] = 'dropped'
+        for mid, message in data.get('messages', {}).items():
+            if message['state'] not in ('sent', 'dropped'):
+                message.setdefault('id', mid)
+                supersede_message(data, message, 'The project reopened')
         data['run_state'] = 'idle'
         save(name, data)
         paxton = ensure_role(project, data, 'paxton')

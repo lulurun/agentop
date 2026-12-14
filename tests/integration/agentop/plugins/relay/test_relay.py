@@ -15,6 +15,7 @@ from agentop import ops
 from agentop.core import (
     OpsError,
     Projects,
+    PromptNotSubmitted,
 )
 from agentop.core import records as registry
 from agentop.harnesses.usage import FIELDS
@@ -365,7 +366,8 @@ def test_ambiguous_delivery_uses_conversation_receipt_and_stale_reports_drop(loc
     local.signal(p.fox, 'Stop')
     mid = engine.queue(data, 'fox', 'A durable instruction')
     marker = f'[relay message {mid}]'
-    data['messages'][mid].update(state='sending', sending_at=time.time()-20)
+    data['messages'][mid].update(state='sending', sending_at=time.time()-20, session=p.fox,
+                                 conversation=local.conversations[p.fox])
     engine.save('pilot', data)
     local.messages[p.fox].append(marker + '\nA durable instruction')
     before = len(local.messages[p.fox])
@@ -705,14 +707,28 @@ def test_an_answer_before_the_limit_does_not_raise_it(local):
     assert action['allowance'] == 0
 
 
-def test_an_unsubmitted_message_is_sent_again_after_the_conversation_changed(local):
+def test_an_explicitly_rejected_message_can_send_after_the_conversation_changed(local, monkeypatch):
     p = pilot(local)
     data = engine.load('pilot')
     mid = engine.queue(data, 'paxton', 'A report')
-    data['messages'][mid].update(state='sending', sending_at=time.time() - 20, session=p.paxton, conversation='before-clear')
     engine.save('pilot', data)
     local.signal(p.paxton, 'Stop')
-    delivery.tick('pilot')
+    get = delivery.Sessions.get
+
+    def reject(sid):
+        session = get(sid)
+        if sid == p.paxton:
+            def rejected(*args, **kwargs):
+                raise PromptNotSubmitted('Input was rejected before submission')
+            session.send = rejected
+        return session
+
+    with monkeypatch.context() as patch:
+        patch.setattr(delivery.Sessions, 'get', reject)
+        delivery.tick('pilot')
+    assert engine.load('pilot')['messages'][mid]['submission'] == 'not_submitted'
+    local.confirm_clear(p.paxton)
+    local.signal(p.paxton, 'Stop')
     delivery.tick('pilot')
     assert engine.load('pilot')['messages'][mid]['state'] == 'sent'
     assert 'A report' in local.messages[p.paxton][-1]

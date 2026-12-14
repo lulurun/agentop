@@ -19,6 +19,7 @@ from agentop.core.models import (
     ClearResult,
     NotReady,
     ProjectNotFound,
+    PromptNotSubmitted,
     SessionInfo,
     SessionNotFound,
     SessionState,
@@ -112,11 +113,11 @@ class Session:
         `when_idle` refuses one unless its input line is empty and idle.
         """
         if not prompt.strip():
-            raise NotReady("The prompt is empty")
+            raise PromptNotSubmitted("The prompt is empty")
         if sender:
             prompt = f"[agentop send from {sender}]\n{prompt.strip()}"
         if when_idle and (problem := self.input_problem()):
-            raise NotReady(f"{self.display_name} can't take a prompt now: {problem}")
+            raise PromptNotSubmitted(f"{self.display_name} can't take a prompt now: {problem}")
         try:
             self.harness.deliver(self.tmux, prompt)
         except PasteError as exc:

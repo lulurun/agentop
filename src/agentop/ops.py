@@ -517,12 +517,14 @@ def clear_session(target: str, project: str | None = None) -> dict:
 
 
 def clear_after_turn(target: str, project: str | None = None, *, then: str | None = None,
-                     guard_file: str | None = None, guard_role: str | None = None) -> dict:
+                     guard_file: str | None = None, guard_role: str | None = None,
+                     guard_request: str | None = None, since: float | None = None) -> dict:
     """Clear a session once its running turn ends, then send it `then`. Returns at once, so a session can do it to itself. Raises OpsError."""
     if then is not None and not then.strip():
         raise OpsError("The prompt is empty")
     session = _core_agent(find_session(target, project=project), "cleared")
-    job = {"id": uuid.uuid4().hex, "since": time.time(), "then": then, "guard_file": guard_file, "guard_role": guard_role}
+    job = {"id": guard_request or uuid.uuid4().hex, "since": since if since is not None else time.time(),
+           "then": then, "guard_file": guard_file, "guard_role": guard_role, "guard_request": guard_request}
     # One per session: a later call replaces the job, and the earlier helper then stops.
     write_json_atomic(_after_turn_job(session.id), job)
     kept = (HOME_ENV, tmux.SOCKET_ENV, "TMUX", "TMUX_TMPDIR", "PATH")
@@ -583,6 +585,13 @@ def _clear_after_turn_now(session_id: str, job_id: str) -> None:
                 data = json.loads(Path(job["guard_file"]).read_text())
             except (OSError, ValueError):
                 return False
+            if request := job.get("guard_request"):
+                clear = data.get("clear_requested", {})
+                role = data.get("roles", {}).get(job["guard_role"], {})
+                if (clear.get("id") != request or clear.get("session") != session_id
+                        or role.get("session") != session_id
+                        or role.get("generation", session_id) != clear.get("generation")):
+                    return False
             return not any(w["status"] == "open" and (not job.get("guard_role") or w.get("coordinator") == job["guard_role"])
                            for w in data.get("workers", {}).values())
 

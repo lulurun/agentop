@@ -14,6 +14,8 @@ from . import delivery, engine, relay
 from . import metrics as usage
 from .names import OWNER
 
+READ_COMMANDS = ('status', 'metrics')
+
 
 def register_cli(cli):
     root = cli.command('relay', run, help='Coordinate plans and Workers')
@@ -21,7 +23,7 @@ def register_cli(cli):
 
     def command(parent, name):
         parser = parent.add_parser(name)
-        parser.add_argument('--project')
+        parser.add_argument('--project', help='Relay project name (status and metrics can read another project)')
         parser.add_argument('--json', action='store_true')
         return parser
 
@@ -34,7 +36,7 @@ def register_cli(cli):
     status.add_argument('identity', nargs='?')
     status.add_argument('--history', action='store_true', help="include every plan's Workers and questions")
     command(commands, 'metrics')
-    for role, names in {'paxton': ('new-plan', 'append', 'consult', 'answer', 'pause', 'resume', 'close'),
+    for role, names in {'paxton': ('new-plan', 'append', 'consult', 'answer', 'withdraw', 'pause', 'resume', 'close'),
                         'fox': ('execute', 'push-back', 'signoff', 'give-up', 'confirm'), 'worker': ('report',)}.items():
         sub = commands.add_parser(role).add_subparsers(dest='operation', required=True)
         for name in names:
@@ -42,6 +44,7 @@ def register_cli(cli):
             if name == 'new-plan':
                 p.add_argument('file')
                 p.add_argument('--approval', required=True)
+                p.add_argument('--expected-track', metavar='track/N', help='Require the track shown by status')
             elif name == 'append':
                 p.add_argument('milestone')
                 for field in ('title', 'goal'):
@@ -55,7 +58,9 @@ def register_cli(cli):
                 p.add_argument('question')
                 p.add_argument('answer')
                 p.add_argument('--by', choices=('owner', 'paxton'), required=True)
-            elif name == 'close':
+            elif name in ('close', 'withdraw'):
+                if name == 'withdraw':
+                    p.add_argument('question')
                 p.add_argument('--reason', required=True)
             elif name in ('execute', 'push-back', 'signoff', 'give-up'):
                 p.add_argument('action')
@@ -76,6 +81,8 @@ def register_cli(cli):
                 p.add_argument('--summary', required=True)
                 p.add_argument('--blocked', action='store_true')
                 p.add_argument('--likely', type=int)
+            if name in ('confirm', 'consult'):
+                p.add_argument('--supersedes', metavar='Q', help='Cancel Q and replace it with the new/current question')
             if name in ('execute', 'consult'):
                 p.add_argument('--tier', choices=TIERS, default='standard')
                 p.add_argument('--tool')
@@ -91,7 +98,7 @@ def project_of(args):
     name = args.project or (here[1] if here else None)
     if not name:
         raise ValueError('Give --project NAME or run from a managed Relay session')
-    if here and here[1] != name:
+    if here and here[1] != name and args.relay_command not in READ_COMMANDS:
         raise relay.Conflict(f'This session belongs to {here[1]}')
     project = Projects.find(name)
     if project is None or project.owner != OWNER:
@@ -100,8 +107,7 @@ def project_of(args):
 
 
 def project_status(project):
-    with relay.locked(project.name):
-        return engine.overview(project, engine.load(project.name), ops.current_session())
+    return engine.overview(project, engine.load(project.name), ops.current_session())
 
 
 def invoke(args):
@@ -109,12 +115,13 @@ def invoke(args):
         return relay.create_project(args.name, {r: {'tool': getattr(args, f'{r}_tool'), 'model': getattr(args, f'{r}_model')}
                                                for r in relay.ROLE_NAMES})
     project, here = project_of(args)
+    if args.relay_command == 'status':
+        return engine.overview(project, engine.load(project.name), here, args.identity, history=args.history)
+    if args.relay_command == 'metrics':
+        data = engine.load(project.name)
+        return usage.new_report(project, data, current_role=engine.current_role(project, data, here))
     with relay.locked(project.name):
         data = engine.load(project.name)
-        if args.relay_command == 'status':
-            return engine.overview(project, data, here, args.identity, history=args.history)
-        if args.relay_command == 'metrics':
-            return metrics(project, data)
         if here:
             if args.relay_command == 'worker':
                 if not any(w['session'] == here[0] and w['status'] == 'open' for w in data['workers'].values()):
@@ -137,13 +144,15 @@ def mutate(project, data, here, a):
     kind = a.operation
     if kind == 'new-plan':
         document = json.loads(read(a.file) if a.file == '-' else Path(a.file).read_text())
-        return engine.new_plan(project, data, document, read(a.approval))
+        return engine.new_plan(project, data, document, read(a.approval), expected_track=a.expected_track)
     if kind == 'append':
         return engine.append(project, data, a.milestone, read(a.title), read(a.goal), [read(c) for c in a.accept])
     if kind == 'consult':
-        return engine.consult(project, data, a.question, read(a.recommend), engine.choose(a.tool, a.model, a.tier), a.owner_only)
+        return engine.consult(project, data, a.question, read(a.recommend), engine.choose(a.tool, a.model, a.tier), a.owner_only, supersedes=a.supersedes)
     if kind == 'answer':
         return engine.answer(project, data, a.question, read(a.answer), a.by)
+    if kind == 'withdraw':
+        return engine.withdraw(data, a.question, read(a.reason))
     if kind in ('pause', 'resume', 'close'):
         return engine.control(project, data, kind, read(a.reason) if kind == 'close' else None)
     if kind == 'execute':
@@ -153,17 +162,13 @@ def mutate(project, data, here, a):
     if kind in ('signoff', 'give-up'):
         return engine.finish(project, data, a.action, read(a.checked if kind == 'signoff' else a.learned), kind == 'signoff')
     if kind == 'confirm':
-        return engine.confirm(project, data, read(a.question), read(a.recommend), a.action, a.owner_only)
+        return engine.confirm(project, data, read(a.question), read(a.recommend), a.action, a.owner_only, supersedes=a.supersedes)
     if kind == 'report':
         if not here and len(engine.open_workers(data)) != 1:
             raise relay.Conflict('Report from the assigned Worker session when several Workers are open')
         session = here[0] if here else engine.open_workers(data)[0]['session']
         return engine.report(project, data, session, read(a.summary), a.blocked, a.likely)
     raise ValueError(f'Unknown operation {kind}')
-
-
-def metrics(project, data):
-    return usage.new_report(project, data)
 
 
 def run(args):

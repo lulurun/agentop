@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 import time
 
 from agentop import ops
-from agentop.core import OpsError, Projects, SessionNotFound, Sessions
+from agentop.core import (
+    OpsError,
+    Projects,
+    PromptNotSubmitted,
+    SessionNotFound,
+    Sessions,
+    read_conversation,
+)
 from agentop.core.status import hooks
 
 from . import engine, relay
@@ -23,26 +31,236 @@ def kick(project):
 
 
 def stale(data, m):
-    if m.get('continuation_since'):
-        sid = data['roles'].get('fox', {}).get('session')
-        if sid and hooks.prompted_since(sid, m['continuation_since']):
-            return True
-    w = data['workers'].get(m.get('worker'))
-    if w:
-        if m['target'] == w['session']:
-            return w['status'] != 'open' or m.get('round') != len(w['rounds']) or bool(w['rounds'][-1].get('reported_at'))
-        return m.get('round') != len(w['rounds']) or (w['status'] != 'open' and w['coordinator'] == 'fox')
-    q = data['questions'].get(m.get('question'))
-    if q and (q.get('superseded') or (m.get('question_open') and q.get('answer'))
-              or (m.get('answer_at') and m['answer_at'] != q.get('answered_at'))):
+    if m.get('disposition') == 'superseded':
         return True
-    return bool(m.get('plan') and m['plan'] != data['current_plan'])
+    w = data['workers'].get(m.get('worker'))
+    if m.get('worker') and not w:
+        return True
+    if w:
+        if (m.get('round') != len(w['rounds']) or m['target'] not in (w['session'], w['coordinator'])
+                or ('plan' in m and m['plan'] != w['plan'])):
+            return True
+        if m['target'] == w['session'] and (w['status'] != 'open' or w['rounds'][-1].get('reported_at')):
+            return True
+        if m['target'] != w['session'] and w['status'] != 'open' and w['coordinator'] == 'fox':
+            return True
+    q = data['questions'].get(m.get('question'))
+    if m.get('question') and not q:
+        return True
+    if q and (engine.cancelled(q) or q.get('plan') != data['current_plan']
+              or (m.get('question_open') and q.get('answer'))
+              or ('question_revision' in m and m['question_revision'] != engine.question_revision(q))
+              or ('recommendation_revision' in m and m['recommendation_revision'] != engine.recommendation_revision(q))
+              or ('answer_revision' in m and m['answer_revision'] != engine.answer_revision(q))
+              or ('answer_at' in m and m['answer_at'] != q.get('answered_at'))):
+        return True
+    if m.get('cancelled_question'):
+        old = data['questions'].get(m['cancelled_question'])
+        if not old or not engine.cancelled(old) or m['cancellation_revision'] != engine.question_revision(old):
+            return True
+    return 'plan' in m and m['plan'] != data['current_plan']
 
 
 def clear_pending(data):
     clear = data.get('clear_requested', {})
     session = clear.get('session')
-    return bool(session and time.time() < clear.get('scheduled', 0) + CLEAR_TIMEOUT and ops._after_turn_job(session).exists())
+    if not session or time.time() >= clear.get('scheduled', 0) + CLEAR_TIMEOUT:
+        return False
+    path = ops._after_turn_job(session)
+    if not clear.get('job_id'):
+        return path.exists()
+    try:
+        return json.loads(path.read_text()).get('id') == clear['job_id']
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def continuation_outcome(data, clear, outcome):
+    engine.event(data, f'continuation.{outcome}', clear_job=clear.get('job_id') or clear.get('id'),
+                 session=clear.get('session'), generation=clear.get('generation'))
+
+
+def continuation_is_current(data, clear):
+    fox = data['roles'].get('fox', {})
+    return (clear.get('session') == fox.get('session')
+            and clear.get('generation', clear.get('session')) == fox.get('generation', fox.get('session')))
+
+
+def complete_clear(data, clear):
+    sid = clear.get('session')
+    if engine.open_workers(data, 'fox'):
+        continuation_outcome(data, clear, 'replaced')
+    elif not continuation_is_current(data, clear):
+        continuation_outcome(data, clear, 'replaced')
+        engine.queue(data, 'fox', CONTINUE, plan=data['current_plan'])
+    elif sid and hooks.prompted_since(sid, clear['at']):
+        continuation_outcome(data, clear, 'satisfied')
+    else:
+        engine.queue(data, 'fox', CONTINUE, continuation_since=clear['at'],
+                     continuation=clear.copy(), plan=data['current_plan'])
+    data.pop('clear_requested', None)
+
+
+def handle_clear(project, data):
+    clear = data.get('clear_requested')
+    if not clear:
+        return
+    name = project.name
+    sid = clear.get('session')
+    if not clear.get('scheduled') and sid and continuation_is_current(data, clear) and not engine.open_workers(data, 'fox'):
+        # Keep the same request durable while the helper starts, including across a crash.
+        clear['scheduled'] = time.time()
+        clear['job_id'] = clear.get('id')
+        engine.save(name, data)
+        try:
+            job = ops.clear_after_turn(sid, project=name, since=clear['at'],
+                                       guard_file=str(Projects.meta_dir(name) / 'relay.json'), guard_role='fox',
+                                       guard_request=clear.get('id'))
+            clear['job_id'] = (job or {}).get('job_id', clear['job_id'])
+            engine.event(data, 'fox.clear-requested', clear_job=clear['job_id'])
+        except (OpsError, OSError):
+            complete_clear(data, clear)
+    elif not continuation_is_current(data, clear) or not clear_pending(data):
+        if sid and clear.get('job_id'):
+            try:
+                outcome = json.loads(ops.after_turn_result_path(sid).read_text())
+                if outcome['id'] == clear['job_id']:
+                    counts = data.setdefault('clear_counts', {'done': 0, 'skipped': 0})
+                    counts['done' if outcome['cleared'] else 'skipped'] += 1
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+        complete_clear(data, clear)
+    engine.save(name, data)
+
+
+def marked_prompt(m):
+    return f'[relay message {m["id"]}]'
+
+
+def receipt(name, m, cache):
+    sid, conversation = m.get('session'), m.get('conversation')
+    if not sid or not conversation:
+        return None, False
+    tool, pid, started = (m.get(key) for key in ('tool', 'session_pid', 'session_started'))
+    key = (sid, conversation, tool, pid, started)
+    if key not in cache:
+        try:
+            session = Sessions.get(sid)
+        except (OpsError, OSError):
+            session = None
+        same = bool(session and session.project == name and session.conversation_id == conversation
+                    and (pid is None or pid == session.pid)
+                    and (started is None or started == session.started_at)
+                    and (tool is None or tool == session.tool))
+        messages = session.messages() if same else read_conversation(tool, conversation)
+        cache[key] = messages, same
+    messages, same = cache[key]
+    for msg in messages or ():
+        if (msg.role != 'user' or msg.session not in (None, conversation)
+                or msg.text.partition('\n')[0] != marked_prompt(m)):
+            continue
+        if m.get('payload_sha256') and hashlib.sha256(msg.text.encode()).hexdigest() != m['payload_sha256']:
+            continue
+        return {'kind': 'transcript', 'id': msg.record, 'session': sid, 'conversation': conversation}, same
+    return None, same
+
+
+def acknowledge(data, m, evidence):
+    m.update(state='sent', submission='acknowledged', receipt=evidence)
+    m.setdefault('sent_at', time.time())
+    engine.event(data, 'message.acknowledged', effect=m['id'], receipt=evidence)
+    role = data['roles'].get(m['target'])
+    if role and role.get('session') == evidence['session']:
+        role['oriented'] = True
+
+
+def reconcile(name, data, m, cache):
+    if m['state'] not in ('sending', 'uncertain') and m.get('submission') != 'submitted':
+        return
+    if m.get('submission') == 'prepared':
+        m.update(state='dropped' if stale(data, m) else 'queued', submission='not_submitted')
+        return
+    try:
+        evidence, same = receipt(name, m, cache)
+    except (OpsError, OSError, ValueError):
+        evidence, same = None, False
+    if evidence:
+        if m['state'] != 'sent':
+            engine.event(data, 'message.submitted', effect=m['id'], session=m.get('session'),
+                         conversation=m.get('conversation'), source='transcript')
+        acknowledge(data, m, evidence)
+    elif m['state'] == 'sending' and (not same or time.time() >= m['sending_at'] + 15):
+        m.update(state='uncertain', submission='uncertain')
+        engine.event(data, 'message.uncertain', effect=m['id'], session=m.get('session'), conversation=m.get('conversation'))
+
+
+def dispatch(project, data, m):
+    if m['state'] == 'dropped' or (m['state'] == 'sent' and 'submission' not in m):
+        return
+    if stale(data, m):
+        if m['state'] == 'queued' and m.get('continuation'):
+            continuation_outcome(data, m['continuation'], 'replaced')
+        engine.supersede_message(data, m, 'The delivery scope expired')
+        return
+    if m['state'] != 'queued':
+        return
+    name, target = project.name, m['target']
+    if target == 'fox' and data.get('clear_requested'):
+        return
+    if m.get('continuation_since') is not None:
+        if time.time() < m['created_at'] + 2:
+            return
+        clear = m.get('continuation', {'session': data['roles'].get('fox', {}).get('session')})
+        if not continuation_is_current(data, clear):
+            continuation_outcome(data, clear, 'replaced')
+            engine.supersede_message(data, m, 'Fox generation changed')
+            engine.queue(data, 'fox', CONTINUE, plan=data['current_plan'])
+            return
+        if clear.get('session') and hooks.prompted_since(clear['session'], m['continuation_since']):
+            continuation_outcome(data, clear, 'satisfied')
+            engine.supersede_message(data, m, 'Fox received a later prompt')
+            return
+    entry = relay.ensure_role(project, data, target, defer_prompt=True) if target in relay.ROLE_NAMES else None
+    sid = entry['session'] if entry else target
+    if m.get('continuation') and not continuation_is_current(data, m['continuation']):
+        continuation_outcome(data, m['continuation'], 'replaced')
+        engine.supersede_message(data, m, 'Fox generation changed')
+        engine.queue(data, 'fox', CONTINUE, plan=data['current_plan'])
+        return
+    session = Sessions.get(sid)
+    if session.project != name:
+        raise relay.Conflict('The recipient session belongs to another project')
+    worker = data['workers'].get(m.get('worker'))
+    if (worker and sid == worker['session'] and (identity := worker.get('launch_identity'))
+            and (session.pid, session.started_at, session.tool) != (identity['pid'], identity['started_at'], worker['tool'])):
+        raise relay.Conflict('The recipient Worker identity changed')
+    status = hooks.read_status(sid)
+    if status and (status.state == 'working' or time.time() < status.at + session.harness.turn_end_settle):
+        return
+    if session.input_problem() or stale(data, m):
+        return
+    text = m['text']
+    if entry and not entry.get('oriented'):
+        text = relay.orientation(project, target) + '\n\n' + text
+    payload = f'{marked_prompt(m)}\n{text}'
+    m.update(state='sending', submission='prepared', sending_at=time.time(), session=sid,
+             conversation=session.conversation_id, tool=session.tool, session_pid=session.pid,
+             session_started=session.started_at, payload_sha256=hashlib.sha256(payload.encode()).hexdigest())
+    engine.save(name, data)
+    m['submission'] = 'attempted'
+    engine.save(name, data)
+    try:
+        session.send(payload, when_idle=True)
+    except PromptNotSubmitted as exc:
+        m.update(state='queued', submission='not_submitted', error=str(exc))
+        engine.event(data, 'message.rejected', effect=m['id'], reason=str(exc))
+        return
+    m.update(state='sent', submission='submitted', sent_at=time.time())
+    engine.event(data, 'message.submitted', effect=m['id'], session=sid, conversation=m['conversation'])
+    if entry:
+        entry['oriented'] = True
+    if m.get('continuation'):
+        continuation_outcome(data, m['continuation'], 'submitted')
 
 
 def tick(name, *, timed=True):
@@ -54,10 +272,14 @@ def tick(name, *, timed=True):
         relay.sync_input_policies(name, data)
         cfg = engine.settings(project)
         for q in list(data['questions'].values()) if timed and data['run_state'] not in ('closing', 'closed') else ():
-            if (not q.get('answer') and not q.get('superseded') and not q['owner_only']
+            if (not q.get('answer') and not engine.cancelled(q) and q.get('plan') == data['current_plan']
+                    and not q['owner_only'] and engine.current_score(q)
                     and q['score'] is not None and q['score'] > cfg['decision_score']
                     and time.time() >= q['created_at'] + cfg['decision_timeout']):
                 engine.answer(project, data, q['id'], q['recommend'], 'paxton', timeout=True)
+        receipt_cache = {}
+        for m in data['messages'].values():
+            reconcile(name, data, m, receipt_cache)
         engine.save(name, data)
         for w in data['workers'].values():
             if w['status'] == 'open' and w.get('launch') == 'starting':
@@ -82,6 +304,8 @@ def tick(name, *, timed=True):
                     w.update(launch='uncertain', error=str(exc))
                     engine.queue(data, w['coordinator'], f'{w["id"]} startup is uncertain: {exc}. Inspect it, then give up if needed.')
                 engine.save(name, data)
+            if w['status'] != 'open' and w.get('launch') == 'queued':
+                w['stopped'] = True
             if w['status'] != 'open' and not w.get('stopped'):
                 try:
                     identity = w.get('launch_identity')
@@ -98,34 +322,7 @@ def tick(name, *, timed=True):
                 except (OpsError, OSError) as exc:
                     w['stop_error'] = str(exc)
                 engine.save(name, data)
-        clear = data.get('clear_requested')
-        if clear and not clear.get('scheduled'):
-            if clear['session'] and not engine.open_workers(data, 'fox'):
-                # Messages must stay held from before the helper is launched until its job is removed.
-                try:
-                    job = ops.clear_after_turn(clear['session'], project=name, then=CONTINUE,
-                                               guard_file=str(Projects.meta_dir(name) / 'relay.json'), guard_role='fox')
-                    clear['scheduled'] = time.time()
-                    clear['job_id'] = (job or {}).get('job_id')
-                    engine.event(data, 'fox.clear-requested')
-                except (OpsError, OSError):
-                    engine.queue(data, 'fox', CONTINUE, continuation_since=clear['at'])
-                    data.pop('clear_requested')
-            else:
-                data.pop('clear_requested', None)
-            engine.save(name, data)
-        elif clear and not clear_pending(data):
-            try:
-                outcome = json.loads(ops.after_turn_result_path(clear['session']).read_text())
-                if outcome['id'] == clear.get('job_id'):
-                    counts = data.setdefault('clear_counts', {'done': 0, 'skipped': 0})
-                    counts['done' if outcome['cleared'] else 'skipped'] += 1
-            except (OSError, ValueError, KeyError):
-                pass
-            if not engine.open_workers(data, 'fox'):
-                engine.queue(data, 'fox', CONTINUE, continuation_since=clear['at'])
-            data.pop('clear_requested', None)
-            engine.save(name, data)
+        handle_clear(project, data)
         if data['run_state'] == 'closed':
             for entry in data['roles'].values():
                 if not entry.get('stopped'):
@@ -139,57 +336,12 @@ def tick(name, *, timed=True):
             engine.save(name, data)
             return
         for m in list(data['messages'].values()):
-            if m['state'] in ('sent', 'dropped'):
-                continue
-            if stale(data, m):
-                m['state'] = 'dropped'
-                engine.save(name, data)
-                continue
-            if m.get('continuation_since') and time.time() < m['created_at'] + 2:
-                continue
-            target = m['target']
-            if target == 'fox' and data.get('clear_requested'):
-                continue
+            before = m.copy()
             try:
-                if target in relay.ROLE_NAMES:
-                    entry = relay.ensure_role(project, data, target, defer_prompt=True)
-                    sid = entry['session']
-                else:
-                    sid = target
-                    entry = None
-                session = Sessions.get(sid)
-                marker = f'[relay message {m["id"]}]'
-                if m['state'] == 'sending':
-                    if m.get('session') and m['session'] != sid:
-                        m['state'] = 'dropped'
-                        engine.queue(data, target, 'The role session was recovered. Read your skill and current status and pursue the durable work.')
-                        engine.save(name, data)
-                        continue
-                    messages = session.messages() or []
-                    if any(msg.role == 'user' and marker in msg.text for msg in messages):
-                        m['state'] = 'sent'
-                        engine.save(name, data)
-                    # Not in the current conversation: never submitted, or cleared away since. Both need it again.
-                    elif time.time() - m['sending_at'] > 15:
-                        m['state'] = 'queued'
-                    continue
-                status = hooks.read_status(sid)
-                if status and (status.state == 'working' or time.time() < status.at + session.harness.turn_end_settle):
-                    continue
-                if session.input_problem():
-                    continue
-                text = m['text']
-                if entry and not entry.get('oriented'):
-                    text = relay.orientation(project, target) + '\n\n' + text
-                m.update(state='sending', sending_at=time.time(), session=sid, conversation=session.conversation_id)
-                engine.save(name, data)
-                session.send(f'{marker}\n{text}', when_idle=True)
-                m.update(state='sent', sent_at=time.time())
-                if entry:
-                    entry['oriented'] = True
-                engine.save(name, data)
+                dispatch(project, data, m)
             except (OpsError, OSError, relay.Conflict) as exc:
                 m['error'] = str(exc)
+            if m != before:
                 engine.save(name, data)
         for w in engine.open_workers(data) if timed else ():
             if w['launch'] != 'started' or w['rounds'][-1].get('reported_at'):
@@ -218,7 +370,7 @@ def main():
         try:
             tick(name, timed=False)
             data = engine.load(name)
-            pending = any(m['state'] not in ('sent', 'dropped') for m in data['messages'].values())
+            pending = any(m['state'] in ('queued', 'sending') for m in data['messages'].values())
             effects = data.get('clear_requested') or any(w.get('launch') in ('queued', 'starting')
                 or (w['status'] != 'open' and not w.get('stopped')) for w in data['workers'].values())
             if not pending and not effects:

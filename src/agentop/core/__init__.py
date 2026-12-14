@@ -12,6 +12,7 @@ _EXPORTS = {
     "agentop.core.project": ("Project",),
     "agentop.core.models": (
         "ClearResult", "NotReady", "OpsError", "PROMPT_MAX_CHARS", "ProjectError", "ProjectInfo", "ProjectNotFound",
+        "PromptNotSubmitted",
         "ProjectState", "Sent", "SessionInfo", "SessionNotFound", "SessionState", "StartFailed", "StartResult",
         "StateInfo", "StopResult", "UNSAFE_CONTROL",
     ),
@@ -19,6 +20,7 @@ _EXPORTS = {
     "agentop.core.events": ("Event",),
     "agentop.core.tracker": ("SessionTracker",),
     "agentop.core.conversation": ("Message",),
+    "agentop.core.transcripts": ("read_conversation",),
 }
 _API = frozenset(name for names in _EXPORTS.values() for name in names)
 

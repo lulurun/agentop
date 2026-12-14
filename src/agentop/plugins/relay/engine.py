@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 import time
 import uuid
@@ -29,9 +30,18 @@ def event(data, kind, **fields):
 
 def queue(data, target, text, **scope):
     mid = uuid.uuid4().hex
-    data['messages'][mid] = {'id': mid, 'target': target, 'text': text, 'state': 'queued',
-                            'created_at': time.time(), **scope}
+    data['messages'][mid] = {'id': mid, 'effect_id': mid, 'target': target, 'text': text, 'state': 'queued',
+                            'created_at': time.time(), 'submission': 'pending', 'disposition': 'active', **scope}
     return mid
+
+
+def supersede_message(data, message, reason):
+    if message.get('disposition') == 'superseded':
+        return
+    if message['state'] == 'queued':
+        message['state'] = 'dropped'
+    message.update(disposition='superseded', superseded_at=time.time(), superseded_reason=reason)
+    event(data, 'message.superseded', effect=message['id'], reason=reason)
 
 
 def open_workers(data, coordinator=None):
@@ -97,17 +107,33 @@ def normalize(document):
     return {'direction': direction, 'milestones': milestones}
 
 
-def next_generation(project, data):
-    """The number the next plan takes; a track folder holding only its discussion is still that next one."""
-    generations = [int(k[1:]) for k in data['plans']]
-    track = project.dir / 'track'
-    if track.is_dir():
-        generations += [int(p.name) for p in track.iterdir()
-                        if p.name.isdigit() and p.is_dir() and any(f.name != DISCUSSION for f in p.iterdir())]
-    return max(generations, default=0) + 1
+TRACK_MARKERS = frozenset({'PLAN.md', 'DIRECTION.md', 'EXECUTIONS.md', 'DECISIONS.md', 'CLOSED.md'})
 
 
-def new_plan(project, data, document, approval):
+def track_reference(project, data):
+    numbers = [int(k[1:]) for k in data['plans']]
+    if pin := data.get('next_direction_track'):
+        return pin
+    root = project.dir / 'track'
+    if root.is_dir():
+        numbers.extend(int(p.name) for p in root.iterdir() if re.fullmatch(r'[1-9][0-9]*', p.name)
+                       and p.is_dir() and any((p / name).exists() for name in TRACK_MARKERS))
+    return f'track/{max(numbers, default=0) + 1}'
+
+
+def ambiguous_track(project, track):
+    path = project.dir / track
+    return (path.is_symlink() or path.parent.is_symlink()
+            or (path.exists() and (not path.is_dir() or any(f.name != DISCUSSION for f in path.iterdir()))))
+
+
+def pin_next_track(project, data):
+    track = track_reference(project, data)
+    if not ambiguous_track(project, track):
+        data['next_direction_track'] = track
+
+
+def new_plan(project, data, document, approval, *, expected_track=None):
     normalized = normalize(document)
     approval = relay.text(approval, 'owner approval')
     if data['run_state'] in ('closing', 'closed'):
@@ -115,14 +141,26 @@ def new_plan(project, data, document, approval):
     if data.get('queued_plan'):
         raise relay.Conflict('A plan change is already waiting for Workers to finish')
     previous = data['current_plan']
-    pid = f'P{next_generation(project, data)}'
+    track = track_reference(project, data)
+    if expected_track is not None and expected_track != track:
+        raise relay.Conflict(f'Expected {expected_track}, but the next direction is {track}. Review status before approving')
+    pid = f'P{track.split("/")[-1]}'
+    path = project.dir / track
+    if (pid in data['plans'] or path.is_symlink() or path.parent.is_symlink()
+            or (path.exists() and not path.is_dir())
+            or any((path / name).exists() or (path / name).is_symlink() for name in TRACK_MARKERS)):
+        raise relay.Conflict(f'{track} conflicts with a registered or historical track. Inspect the folder and Relay records')
+    if not data.get('next_direction_track') and expected_track is None and ambiguous_track(project, track):
+        raise relay.Conflict(f'{track} has unregistered attachments. Inspect it and use --expected-track {track} if it is the draft')
     normalized.update(id=pid, approval=approval, created_at=time.time())
     data['plans'][pid] = normalized
     data['queued_plan'] = pid
-    event(data, 'paxton.new-plan', plan=pid, approval=approval)
+    data.pop('next_direction_track', None)
+    pin_next_track(project, data)
+    event(data, 'paxton.new-plan', plan=pid, approval=approval, track=track)
     settle(project, data)
     if previous and not open_workers(data, 'fox') and data['roles'].get('fox', {}).get('session'):
-        data['clear_requested'] = {'at': time.time(), 'session': data['roles']['fox']['session']}
+        request_clear(data)
     return {'plan': pid}
 
 
@@ -133,9 +171,10 @@ def settle(project, data):
         data['run_state'] = 'closed'
         data.pop('clear_requested', None)
         end_consults(data, 'The project closed')
-        for message in data['messages'].values():
-            if message['state'] != 'sent':
-                message['state'] = 'dropped'
+        for mid, message in data['messages'].items():
+            if message['state'] not in ('sent', 'dropped'):
+                message.setdefault('id', mid)
+                supersede_message(data, message, 'The project closed')
         event(data, 'closed')
         return
     if data.get('queued_plan'):
@@ -144,9 +183,8 @@ def settle(project, data):
         paused = data['run_state'] == 'paused'
         data.update(current_plan=pid, run_state='paused' if paused else 'running')
         for q in data['questions'].values():
-            if not q.get('answer'):
-                q['superseded'] = True
-        end_consults(data, f'{pid} replaced the plan', lambda w: data['questions'].get(w['question'], {}).get('superseded'))
+            if q.get('plan') != pid and not cancelled(q):
+                cancel_question(data, q, f'{pid} replaced the plan', historical=True)
         queue(data, 'fox', f'Paxton approved {pid}. Read FOX_SKILL.md completely, run agentop relay status --json, and execute eligible actions.', plan=pid)
         event(data, 'plan.start', plan=pid)
     current = plan(data)
@@ -182,7 +220,7 @@ def eligible(data):
         return []
     refs = actions(current)
     held = {q.get('action') for q in data['questions'].values()
-            if q.get('plan') == current['id'] and not q.get('answer') and not q.get('superseded')}
+            if q.get('plan') == current['id'] and not q.get('answer') and not cancelled(q)}
     return [aid for aid, a in refs.items() if a['status'] == 'pending' and aid not in held
             and all(refs[d]['status'] == 'done' for d in a['depends_on'])]
 
@@ -226,7 +264,13 @@ def hire(project, data, coordinator, brief, selection, *, action=None, question=
               f'Write the result to {artifact}. Preserve previous rounds. For code, name the commit in the report.\n'
               'Then run agentop relay worker report --summary TEXT' + (' --likely 0-100' if not action else '') +
               '. Use --blocked if you cannot proceed. Wait for feedback after reporting; do not stop yourself.')
-    queue(data, worker['session'], prompt, worker=wid, round=1)
+    scope = {'worker': wid, 'round': 1, 'plan': pid} if coordinator == 'fox' else {'worker': wid, 'round': 1}
+    if question:
+        q = data['questions'][question]
+        worker['recommendation_revision'] = recommendation_revision(q)
+        scope.update(question=question, plan=pid, question_revision=question_revision(q),
+                     recommendation_revision=recommendation_revision(q))
+    queue(data, worker['session'], prompt, **scope)
     event(data, f'{coordinator}.hire', worker=wid, action=action, plan=pid)
     return {'worker': wid, 'session': worker['session'], 'artifact': artifact}
 
@@ -237,36 +281,156 @@ def execute(project, data, action, brief, selection):
     return hire(project, data, 'fox', brief, selection, action=action)
 
 
-def confirm(project, data, question, recommend, action=None, owner_only=False):
+def question_revision(q):
+    return q.get('revision', 1)
+
+
+def recommendation_revision(q):
+    return q.get('recommendation_revision', 1)
+
+
+def current_score(q):
+    return q.get('score_revision', 1) == recommendation_revision(q)
+
+
+def answer_revision(q):
+    return q.get('answer_revision', len(q.get('answers', [])))
+
+
+def cancelled(q):
+    return q.get('cancelled_at') is not None or bool(q.get('superseded'))
+
+
+def question_for(data, qid):
+    q = data['questions'].get(qid)
+    if not q or cancelled(q) or q.get('plan') != data['current_plan']:
+        raise relay.Conflict(f'No current question {qid}')
+    return q
+
+
+def cancel_question(data, q, reason, *, replacement=None, historical=False):
+    qid = q['id']
+    if q.get('score') is not None:
+        q['cancelled_score'] = {'score': q['score'], 'recommendation_revision': q.get('score_revision', 1)}
+    q.update(cancelled_at=time.time(), cancellation_reason=reason, score=None,
+             revision=question_revision(q) + 1)
+    if not historical or not q.get('answer'):
+        q['superseded'] = True
+    if replacement:
+        q['replaced_by'] = replacement
+    end_consults(data, reason, lambda w: w['question'] == qid)
+    revoke_allowance(data, q)
+    for message in list(data['messages'].values()):
+        if message.get('question') != qid or message.get('correction_for'):
+            continue
+        supersede_message(data, message, reason)
+        if message['state'] in ('sent', 'sending', 'uncertain') and message.get('submission') != 'prepared':
+            target = message['target']
+            if target in relay.ROLE_NAMES:
+                queue(data, target,
+                      f'{qid} ({q["plan"]}, {q.get("action") or "plan decision"}) was cancelled: {reason}. '
+                      f'Disregard Relay message {message["id"]} and review the current decision.',
+                      correction_for=message['id'], cancelled_question=qid, cancellation_revision=q['revision'])
+            else:
+                # The coordinator owns corrections for its Workers, including ones already stopped.
+                worker = data['workers'].get(message.get('worker'))
+                if worker:
+                    queue(data, worker['coordinator'],
+                          f'{qid} ({q["plan"]}, {q.get("action") or "plan decision"}) was cancelled: {reason}. '
+                          f'Review {worker["id"]} and disregard instructions from Relay message {message["id"]}.',
+                          correction_for=message['id'], cancelled_question=qid, cancellation_revision=q['revision'])
+    event(data, 'question.cancelled', question=qid, plan=q['plan'], revision=q['revision'],
+          reason=reason, replaced_by=replacement)
+
+
+def revoke_allowance(data, q):
+    action = actions(data['plans'].get(q['plan'])).get(q.get('action'))
+    if not action:
+        return
+    grants = action.get('allowance_grants')
+    if grants is not None:
+        grant = grants.get(q['id'])
+        if grant:
+            grant['revoked_at'] = q['cancelled_at']
+        elif q.get('answer') and action.get('legacy_allowance_floor'):
+            action['legacy_allowance_revoked'] = action['legacy_allowance_floor']
+            action['legacy_allowance_floor'] = 0
+        action['allowance'] = max([action.get('legacy_allowance_floor', 0),
+                                   *(g['limit'] for g in grants.values() if 'revoked_at' not in g)])
+    elif q.get('answer') and action.get('allowance'):
+        # Legacy grants lack provenance; preserve the old value in history and require a new decision.
+        action['legacy_allowance_revoked'] = action['allowance']
+        action['allowance'] = 0
+
+
+def withdraw(data, qid, reason):
+    if data['run_state'] == 'closed':
+        raise relay.Conflict('The project is closed')
+    q = question_for(data, qid)
+    cancel_question(data, q, relay.text(reason, 'reason'))
+    return q
+
+
+def confirm(project, data, question, recommend, action=None, owner_only=False, *, supersedes=None):
     if not plan(data) or data['run_state'] in ('closed', 'closing'):
         raise relay.Conflict('No active plan for a question')
+    old = question_for(data, supersedes) if supersedes else None
+    if old:
+        if action is None:
+            action = old.get('action')
+        if action != old.get('action'):
+            raise relay.Conflict('A replacement must apply to the same action')
+        owner_only = owner_only or old['owner_only']
     if action and action not in actions(plan(data)):
         raise relay.Conflict(f'No action {action}')
     qid = f'Q{len(data["questions"]) + 1}'
     q = {'id': qid, 'plan': data['current_plan'], 'action': action,
          'question': relay.text(question, 'question'), 'recommend': relay.text(recommend, 'recommendation'),
-         'owner_only': owner_only, 'created_at': time.time(), 'score': None, 'answer': None, 'answers': []}
+         'owner_only': owner_only, 'created_at': time.time(), 'score': None, 'answer': None, 'answers': [],
+         'revision': 1, 'recommendation_revision': 1, 'answer_revision': 0}
+    if old:
+        q['supersedes'] = supersedes
+        cancel_question(data, old, f'Replaced by {qid}', replacement=qid)
     data['questions'][qid] = q
-    queue(data, 'paxton', f'Fox asks {qid}: {question}\nRecommendation: {recommend}\nAsk the owner right away with a recommendation, then run paxton consult {qid} to check it.', question=qid, question_open=True)
-    event(data, 'fox.confirm', question=qid, action=action, plan=data['current_plan'])
+    queue(data, 'paxton', f'Fox asks {qid}: {question}\nRecommendation: {recommend}\nAsk the owner right away with a recommendation, then run paxton consult {qid} to check it.',
+          plan=q['plan'], question=qid, question_open=True, question_revision=q['revision'])
+    event(data, 'fox.confirm', question=qid, action=action, plan=q['plan'], supersedes=supersedes)
     return q
 
 
-def question_for(data, qid):
-    q = data['questions'].get(qid)
-    if not q or q.get('superseded'):
-        raise relay.Conflict(f'No current question {qid}')
-    return q
-
-
-def consult(project, data, qid, recommend, selection, owner_only=False):
+def consult(project, data, qid, recommend, selection, owner_only=False, *, supersedes=None):
+    if data['run_state'] in ('closing', 'closed'):
+        raise relay.Conflict('The project is closing or closed')
+    recommend = relay.text(recommend, 'recommendation')
+    if supersedes:
+        old = question_for(data, supersedes)
+        if qid:
+            q = question_for(data, qid)
+            if (qid == supersedes or q.get('action') != old.get('action')
+                    or q.get('answer') or q.get('supersedes')):
+                raise relay.Conflict('Choose an unanswered replacement for the same action, or omit Q to create one')
+            owner_only = owner_only or old['owner_only']
+            q['supersedes'] = supersedes
+            cancel_question(data, old, f'Replaced by {qid}', replacement=qid)
+        else:
+            q = confirm(project, data, old['question'], recommend, old.get('action'), owner_only, supersedes=supersedes)
+            qid = q['id']
     if qid:
         q = question_for(data, qid)
-        recommend = relay.text(recommend, 'recommendation')
+        if q.get('answer'):
+            raise relay.Conflict('Use --supersedes to replace an answered question')
         end_consults(data, 'A new consult replaced this one', lambda w: w['question'] == qid)
-        q.update(recommend=recommend, score=None,
+        q.setdefault('recommendations', []).append({
+            'revision': recommendation_revision(q), 'text': q['recommend'], 'score': q['score'],
+        })
+        q.update(recommend=recommend, score=None, recommendation_revision=recommendation_revision(q) + 1,
                  owner_only=q['owner_only'] or owner_only)
-    return hire(project, data, 'paxton', f'Check this recommendation independently: {recommend}', selection, question=qid)
+        event(data, 'paxton.recommendation', question=qid, plan=q['plan'],
+              revision=q['recommendation_revision'], recommend=recommend)
+    hired = hire(project, data, 'paxton', f'Check this recommendation independently: {recommend}', selection, question=qid)
+    if supersedes:
+        hired['question'] = qid
+    return hired
 
 
 def answer(project, data, qid, text, by, *, timeout=False):
@@ -275,7 +439,7 @@ def answer(project, data, qid, text, by, *, timeout=False):
         raise relay.Conflict('The project is closing or closed')
     if by != 'owner':
         cfg = settings(project)
-        if q['owner_only'] or q['score'] is None or q['score'] <= cfg['decision_score']:
+        if q['owner_only'] or q['score'] is None or q['score'] <= cfg['decision_score'] or not current_score(q):
             raise relay.Conflict('This recommendation must wait for the owner or a passing expert score')
         if time.time() < q['created_at'] + cfg['decision_timeout']:
             raise relay.Conflict('The owner still has time to answer')
@@ -283,16 +447,29 @@ def answer(project, data, qid, text, by, *, timeout=False):
             raise relay.Conflict('Only the checked recommendation may go ahead without the owner')
         if q.get('answered_by') == 'owner':
             raise relay.Conflict('The owner answer wins')
-    q.update(answer=relay.text(text, 'answer'), answered_by='timeout' if timeout else by, answered_at=time.time())
-    q['answers'].append({'text': text, 'by': q['answered_by'], 'at': q['answered_at']})
+    revision = answer_revision(q) + 1
+    q.update(answer=relay.text(text, 'answer'), answered_by='timeout' if timeout else by,
+             answered_at=time.time(), answer_revision=revision)
+    q['answers'].append({'text': text, 'by': q['answered_by'], 'at': q['answered_at'], 'revision': revision,
+                         'recommendation_revision': recommendation_revision(q)})
+    for message in data['messages'].values():
+        if message.get('question') == qid and (message.get('question_open') or 'answer_at' in message):
+            supersede_message(data, message, f'{qid} answer revision {revision}')
     end_consults(data, f'{qid} was answered', lambda w: w['question'] == qid)
     if q.get('action'):
         a = actions(data['plans'].get(q['plan'])).get(q['action'])
         limit = settings(project)['push_backs']
         if a and a['push_backs'] >= max(limit, a['allowance']):
+            a.setdefault('legacy_allowance_floor', a['allowance'] if 'allowance_grants' not in a else 0)
             a['allowance'] = a['push_backs'] + limit
-    queue(data, 'fox', f'{qid} answered by {q["answered_by"]}: {text}\nRun status and correct course, including any running Worker affected.', question=qid, answer_at=q['answered_at'])
-    event(data, 'paxton.answer', question=qid, by=q['answered_by'])
+            a.setdefault('allowance_grants', {})[qid] = {'limit': a['allowance'], 'answer_revision': revision}
+        elif a and qid in a.get('allowance_grants', {}):
+            a['allowance_grants'][qid]['answer_revision'] = revision
+    correction = f' This replaces answer revision {revision - 1}.' if revision > 1 else ''
+    queue(data, 'fox', f'{qid} answered by {q["answered_by"]}: {text}.{correction} Run status and correct course, including any running Worker affected.',
+          plan=q['plan'], question=qid, question_revision=question_revision(q), answer_revision=revision,
+          answer_at=q['answered_at'])
+    event(data, 'paxton.answer', question=qid, by=q['answered_by'], plan=q['plan'], revision=revision)
     return q
 
 
@@ -300,6 +477,9 @@ def report(project, data, session, summary, blocked=False, likely=None):
     worker = next((w for w in open_workers(data) if w['session'] == session), None)
     if worker is None:
         raise relay.Conflict('Only an assigned open Worker may report')
+    q = question_for(data, worker['question']) if worker.get('question') else None
+    if q and (q.get('answer') or worker.get('recommendation_revision', 1) != recommendation_revision(q)):
+        raise relay.Conflict('This recommendation is no longer current')
     current = worker['rounds'][-1]
     if current.get('reported_at'):
         raise relay.Conflict('This round already has a report; wait for feedback')
@@ -316,13 +496,15 @@ def report(project, data, session, summary, blocked=False, likely=None):
         if not target.exists():
             shutil.copyfile(source, target)
         current.update(artifact=str(target.relative_to(project.dir.resolve())), sha256=hashlib.sha256(target.read_bytes()).hexdigest())
-    queue(data, worker['coordinator'], f'{worker["id"]} reported for {worker.get("action") or worker.get("question") or "consultation"}. Run agentop relay status {worker.get("action") or worker.get("question") or worker["id"]} --json and judge the evidence.', worker=worker['id'], round=len(worker['rounds']))
+    queue(data, worker['coordinator'], f'{worker["id"]} reported for {worker.get("action") or worker.get("question") or "consultation"}. Run agentop relay status {worker.get("action") or worker.get("question") or worker["id"]} --json and judge the evidence.', worker=worker['id'], round=len(worker['rounds']),
+          **({'question': q['id'], 'plan': q['plan'], 'question_revision': question_revision(q),
+              'recommendation_revision': recommendation_revision(q)} if q else {}))
     event(data, 'worker.report', worker=worker['id'], round=len(worker['rounds']), likely=likely)
     if worker['coordinator'] == 'paxton':
         worker.update(status='failed' if blocked else 'accepted', closed_at=time.time(),
                       **({'note': summary} if blocked else {'checked': 'Expert recommendation received'}))
-        if worker.get('question'):
-            question_for(data, worker['question'])['score'] = None if blocked else likely
+        if q:
+            q.update(score=None if blocked else likely, score_revision=recommendation_revision(q))
         settle(project, data)
     return {'worker': worker['id'], 'round': len(worker['rounds'])}
 
@@ -352,9 +534,16 @@ def push_back(project, data, action, text, kind):
     if a['push_backs'] == max(limit, a['allowance']):
         event(data, 'fox.push-back-limit', action=action)
     w['rounds'].append({'round': len(w['rounds']) + 1, 'sent_at': time.time()})
-    queue(data, w['session'], f'Fox pushes back ({kind}): {text}\nImprove the same assignment, update {w["artifact"]}, and report again.', worker=w['id'], round=len(w['rounds']))
+    queue(data, w['session'], f'Fox pushes back ({kind}): {text}\nImprove the same assignment, update {w["artifact"]}, and report again.', worker=w['id'], round=len(w['rounds']), plan=w['plan'])
     event(data, 'fox.push-back', action=action, worker=w['id'], feedback_kind=kind)
     return {'worker': w['id'], 'round': len(w['rounds'])}
+
+
+def request_clear(data):
+    fox = data['roles'].get('fox', {})
+    sid = fox.get('session')
+    data['clear_requested'] = {'id': uuid.uuid4().hex, 'at': time.time(), 'session': sid,
+                               'generation': fox.get('generation', sid)}
 
 
 def finish(project, data, action, text, signoff):
@@ -369,7 +558,7 @@ def finish(project, data, action, text, signoff):
     event(data, 'fox.signoff' if signoff else 'fox.give-up', action=action, worker=w['id'], evidence=text)
     settle(project, data)
     if not open_workers(data, 'fox') and data['run_state'] != 'closed':
-        data['clear_requested'] = {'at': time.time(), 'session': data['roles'].get('fox', {}).get('session')}
+        request_clear(data)
     return {'action': action, 'open_workers': len(open_workers(data, 'fox')),
             'next': 'End your turn now; the after-turn helper will continue from durable records.' if data.get('clear_requested') else 'Judge reports and execute eligible actions.'}
 
@@ -408,10 +597,13 @@ def _brief_worker(worker):
             'last_summary': last.get('summary'), 'last_artifact': last.get('artifact')}
 
 
-def overview(project, data, here=None, identity=None, history=False):
-    """Summarize current work or include all Workers and decisions for history."""
-    role = next((r for r, entry in data['roles'].items()
+def current_role(project, data, here):
+    return next((r for r, entry in data['roles'].items()
                  if here and here[:2] == (entry.get('session'), project.name)), None)
+
+
+def overview(project, data, here=None, identity=None, history=False):
+    role = current_role(project, data, here)
     current = data.get('current_plan')
     unfinished = {i for i, a in actions(plan(data)).items() if a.get('status') != 'done'}
     all_workers = list(data['workers'].values())
@@ -419,7 +611,7 @@ def overview(project, data, here=None, identity=None, history=False):
     if history:
         workers, questions = all_workers, all_questions
     else:
-        active_questions = [q for q in all_questions if not q.get('superseded')]
+        active_questions = [q for q in all_questions if not cancelled(q)]
         open_questions = {q['id'] for q in active_questions if not q.get('answer')}
         workers = [w if w['status'] == 'open' else _brief_worker(w) for w in all_workers
                    if w['status'] == 'open' or (current and w.get('plan') == current and w.get('action') in unfinished)
@@ -428,6 +620,8 @@ def overview(project, data, here=None, identity=None, history=False):
                      for q in active_questions if not q.get('answer') or (current and q.get('plan') == current)]
     result = {'project': project.name, 'folder': str(project.dir), 'current_role': role,
               'roles': {r: {**project.settings[r], **data['roles'].get(r, {}), 'effective_model': project.settings[r].get('model') or 'Configured default'} for r in relay.ROLE_NAMES},
+              'decision_clock': {'runs_during_pause': True, 'runs_during_plan_drain': True,
+                                 'owner_only_exempt': True, 'infers_owner_availability': False},
               'run_state': data['run_state'], 'settings': settings(project), 'plan': plan(data), 'queued_plan': data.get('queued_plan'),
               'open_workers': len(open_workers(data, 'fox')), 'open_consultations': len(open_workers(data, 'paxton')), 'tasks': workers, 'decisions': questions,
               'waiting_reports': [w['id'] for w in open_workers(data) if w['rounds'][-1].get('reported_at')],
@@ -436,17 +630,20 @@ def overview(project, data, here=None, identity=None, history=False):
         result['history_omitted'] = {'tasks': len(all_workers) - len(workers), 'decisions': len(all_questions) - len(questions),
                                      'see': 'status ID for one record in full; status --history for every plan'}
     if identity:
-        found = actions(plan(data)).get(identity) or data['questions'].get(identity) or data['workers'].get(identity)
+        found = actions(plan(data)).get(identity) or data['questions'].get(identity) or data['workers'].get(identity) or data['messages'].get(identity)
         if not found:
-            raise relay.Conflict(f'No current action, question or Worker {identity}')
+            raise relay.Conflict(f'No current action, question, Worker or delivery effect {identity}')
         result['record'] = found
         # Action IDs repeat across plans.
         result['workers'] = [w for w in all_workers
                              if (w.get('action') == identity and w.get('plan') == current)
                              or w.get('question') == identity or w['id'] == identity]
+    track = track_reference(project, data)
+    result['next_direction_track'] = track
+    result['next_direction_track_pinned'] = bool(data.get('next_direction_track'))
     result['discussion'] = {
         'current': f'track/{current[1:]}/{DISCUSSION}' if current else None,
-        'next_direction': f'track/{next_generation(project, data)}/{DISCUSSION}'}
+        'next_direction': f'{track}/{DISCUSSION}'}
     result['next'] = ('End this turn; the helper will continue Fox.' if data.get('clear_requested') else
                       f'Review {result["waiting_reports"]}; execute eligible actions {result["eligible"]}; pursue unresolved questions.')
     return result
