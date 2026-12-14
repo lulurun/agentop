@@ -1,31 +1,52 @@
-"""Linux supervision for one fresh Codex exec turn per reserved Relay round."""
+"""Linux supervision for one protected, headless provider turn per Relay Worker round."""
 
-import hashlib
 import json
 import os
 import re
-import secrets
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
 
 import psutil
 
-from agentop import harnesses, paths
-from agentop.core import Projects
+from agentop import paths
+from agentop.core import OpsError, Projects
 
-from . import budget, meter, relay, telemetry
+from . import broker, budget, confine, engine, grants, inside, meter, relay, telemetry
 
-ENV = 'AGENTOP_RELAY_CONTROLLED_ROUND'
 POLL_SECONDS = 0.10
+# Time for a provider to end its turn after the Worker is closed, before it is stopped.
+CLOSE_SECONDS = 15
+CLAUDE_TOOLS = 'Bash,Read,Edit,Write,Glob,Grep'
 
 
 def stream_path(rid):
     folder = paths.state_dir() / 'relay-usage' / rid
     return folder / 'provider.jsonl'
+
+
+def worker_home(project, wid):
+    """The attempt's private HOME, which keeps its conversation for later rounds."""
+    return paths.state_dir() / 'protected' / project / wid / 'home'
+
+
+def provider_root(tool, home):
+    return home / '.codex' if tool == 'codex' else home / '.claude' / 'projects'
+
+
+def create_home(project, wid):
+    home = worker_home(project, wid)
+    # Only a new home is filled: an existing one is Worker-writable and may hold links.
+    if not home.exists():
+        home.mkdir(mode=0o700, parents=True)
+        (home / '.codex').mkdir(mode=0o700)
+        (home / '.claude').mkdir(mode=0o700)
+    return home
 
 
 def launch(project, rid):
@@ -74,20 +95,37 @@ def group_alive(identity):
     return False
 
 
+def closed(w):
+    """Whether a Worker must no longer be running: given up, or closed for longer than a turn needs to end."""
+    return w['status'] == 'failed' or w['status'] != 'open' and time.time() - w.get('closed_at', 0) >= CLOSE_SECONDS
+
+
 def consume(data, r):
     if r['state'] == 'rejected' or not r.get('identity'):
         return
-    tool = 'codex'
-    scope = telemetry.account_scope(tool, harnesses.get_agent(tool).transcripts_root())
     path = stream_path(r['id'])
     if not path.exists():
         return
     worker = data['workers'][r['worker']]
+    tool = worker['tool']
+    root = provider_root(tool, worker_home(r['project'], worker['id']))
+    scope = telemetry.account_scope(tool, root)
     sid = r['id']
     epoch = meter.anchor(data, sid, tool, 'worker' if worker['coordinator'] == 'fox' else 'consult',
                          r['plan'], at=r['started_at'], action=r['action'], attempt=r['worker'])
-    epoch.update(controlled=True, round=r['round'])
+    epoch.update(controlled=True, round=r['round'], profile=str(root))
     latest = r.get('last_usage_at')
+
+    def bind(thread):
+        if not isinstance(thread, str) or not telemetry.THREAD.fullmatch(thread) or (
+                r.get('thread') and thread != r['thread']):
+            r['stream_unknown'] = True
+            return
+        r.update(thread=thread, account_scope=scope)
+        if thread not in epoch['threads']:
+            epoch['threads'].append(thread)
+        epoch.setdefault('thread_scopes', {}).setdefault(thread, scope)
+
     with path.open('rb') as file:
         file.seek(r.get('stream_offset', 0))
         while (line := file.readline()).endswith(b'\n'):
@@ -102,22 +140,21 @@ def consume(data, r):
                 continue
             kind = item.get('type')
             if kind == 'thread.started':
-                thread = item.get('thread_id')
-                if not isinstance(thread, str) or not telemetry.THREAD.fullmatch(thread) or (
-                        r.get('thread') and thread != r['thread']):
-                    r['stream_unknown'] = True
-                    continue
-                r.update(thread=thread, account_scope=scope)
-                if thread not in epoch['threads']:
-                    epoch['threads'].append(thread)
-                epoch.setdefault('thread_scopes', {}).setdefault(thread, scope)
+                bind(item.get('thread_id'))
+            elif tool == 'claude' and kind == 'system' and item.get('subtype') == 'init':
+                bind(item.get('session_id'))
+            elif tool == 'claude' and kind == 'result':
+                # Claude's usage is read from its transcript, which names each request.
+                r['native_complete'] = not item.get('is_error')
+                latest = time.time()
             elif kind == 'turn.completed' and r.get('thread'):
                 values = meter.tokens(tool, item.get('usage') or {})
-                assigned = {'plan': r['plan'], 'action': r['action'], 'attempt': r['worker'],
-                            'round': r['round'], 'role': epoch['role'], 'session': worker['session']}
-                meter.record(data, tool=tool, scope=scope, thread=r['thread'], request=f'exec:{sid}',
-                             at=time.time(), turn=None, effect=r.get('effect'), values=values, source='native',
-                             covers_turn=True, assignment=assigned)
+                if not r.get('resumed'):
+                    assigned = {'plan': r['plan'], 'action': r['action'], 'attempt': r['worker'],
+                                'round': r['round'], 'role': epoch['role'], 'session': worker['session']}
+                    meter.record(data, tool=tool, scope=scope, thread=r['thread'], request=f'exec:{sid}',
+                                 at=time.time(), turn=None, effect=r.get('effect'), values=values, source='native',
+                                 covers_turn=True, assignment=assigned)
                 r['native_complete'] = values['noncached'] is not None
                 latest = time.time()
             elif kind == 'turn.failed':
@@ -127,7 +164,8 @@ def consume(data, r):
 
 
 def reconcile(project, data):
-    for r in list(data.get('budget_reservations', {}).values()):
+    grants.expire(data)
+    for r in list(budget.rounds(data).values()):
         if r['state'] == 'rejected':
             continue
         consume(data, r)
@@ -155,9 +193,9 @@ def reconcile(project, data):
             if newest > r.get('last_rollout_at', 0):
                 r.update(last_rollout_at=newest, last_usage_at=min(newest, now))
         reason, crossing = budget.violation(data, r, now)
-        if r.get('stream_unknown'):
+        if r.get('stream_unknown') and r['amounts']:
             reason, crossing = 'unknown provider stream coverage', None
-        if w['status'] == 'failed' and 'provider_exit' not in r:
+        if closed(w) and 'provider_exit' not in r:
             reason, crossing = 'Worker closed', None
         if reason and (r.get('identity') or r['state'] == 'reserved'):
             budget.stop_request(data, r, reason, crossing)
@@ -176,13 +214,16 @@ def reconcile(project, data):
                 if not group_gone:
                     r['termination_unknown'] = True
                 w['launch'] = 'budget-stopped' if 'stop' in r else 'controlled-exited'
-                if not w['rounds'][-1].get('reported_at'):
+                if w['status'] == 'open' and not w['rounds'][-1].get('reported_at'):
                     w['error'] = r.get('stop', {}).get('reason', 'Controlled Worker exited without a report')
+                    engine.queue(data, w['coordinator'], f'{w["id"]} exited without a report: {w["error"]}. '
+                                 'Inspect its record and give it up before dispatching again.',
+                                 worker=w['id'], round=len(w['rounds']))
                 w['stopped'] = group_gone
 
 
 def apply_stops(data):
-    for r in data.get('budget_reservations', {}).values():
+    for r in budget.rounds(data).values():
         if r['state'] == 'running' and r.get('stop') and r.get('identity'):
             signal_supervisor(r, stop=True)
 
@@ -190,7 +231,7 @@ def apply_stops(data):
 def dispatch(project, data, message):
     worker = data['workers'][message['worker']]
     rid = worker['rounds'][-1].get('reservation')
-    r = data.get('budget_reservations', {}).get(rid)
+    r = budget.rounds(data).get(rid)
     if r is None or r['state'] != 'reserved' or r.get('stop'):
         return
     r.update(state='launching', launching_at=time.time(), effect=message['id'])
@@ -204,12 +245,125 @@ def dispatch(project, data, message):
         message.update(state='dropped', submission='not_submitted', error=str(exc))
 
 
-def argv(worker):
-    command = ['codex', 'exec', '--json', '--skip-git-repo-check', '--ignore-user-config',
-               '--ignore-rules', '--sandbox', 'workspace-write', '-c', 'features.multi_agent=false']
+def argv(worker, policy, thread=None):
+    """The headless provider command. No bypass flag: the provider's own safeguards stay on inside the sandbox."""
+    tool = worker['tool']
+    url = f'http://127.0.0.1:{confine.PORT}'
+    if tool == 'codex':
+        provider = (f'{{name="relay", base_url="{url}/v1", env_key="RELAY_PROVIDER_TOKEN", wire_api="responses", '
+                    'supports_websockets=false}')
+        command = ['exec', '--json', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules',
+                   '--sandbox', 'workspace-write', '-c', 'features.multi_agent=false', '-c', 'approval_policy="never"',
+                   '-c', 'model_provider="relay"', '-c', f'model_providers.relay={provider}']
+        # Codex keeps .git read-only by default; the outer sandbox already guards its hooks and config.
+        for root in (*policy.roots[1:], *policy.git_dirs):
+            command.extend(('--add-dir', str(root)))
+        if worker['model']:
+            command.extend(('--model', worker['model']))
+        return [*command, *(('resume', thread) if thread else ()), '-']
+    command = ['-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'dontAsk',
+               '--allowedTools', CLAUDE_TOOLS, '--setting-sources', 'user', '--strict-mcp-config']
+    for root in policy.roots[1:]:
+        command.extend(('--add-dir', str(root)))
     if worker['model']:
         command.extend(('--model', worker['model']))
-    return [*command, '-']
+    if thread:
+        command.extend(('--resume', thread))
+    return command
+
+
+def environment(tool):
+    if tool == 'codex':
+        return {'CODEX_HOME': f'{confine.HOME_INSIDE}/.codex', 'RELAY_PROVIDER_TOKEN': broker.PLACEHOLDER}
+    kind = broker.credential(tool)[0]
+    return {'CLAUDE_CONFIG_DIR': f'{confine.HOME_INSIDE}/.claude', 'DISABLE_AUTOUPDATER': '1',
+            'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC': '1',
+            'ANTHROPIC_BASE_URL': f'http://127.0.0.1:{confine.PORT}',
+            'CLAUDE_CODE_OAUTH_TOKEN' if kind == 'oauth' else 'ANTHROPIC_API_KEY': broker.PLACEHOLDER}
+
+
+def previous_thread(data, worker, rid):
+    """The conversation to resume. A budgeted round starts fresh, so its usage stays attributable."""
+    if rid in data.get('budget_reservations', {}):
+        return None
+    for past in reversed(worker['rounds'][:-1]):
+        record = budget.rounds(data).get(past.get('reservation'), {})
+        if record.get('thread'):
+            return record['thread']
+    return None
+
+
+def current(data, rid):
+    r = budget.rounds(data)[rid]
+    w = data['workers'][r['worker']]
+    if r['state'] != 'running' or w['status'] != 'open' or w['rounds'][-1].get('reservation') != rid:
+        raise relay.Conflict('This Worker round is no longer current')
+    return r, w
+
+
+def answer(project, rid, policy, request):
+    """One request from inside the sandbox. The socket identifies the attempt; nothing in the request can."""
+    operation = request.get('operation')
+    claimed = None
+    with relay.locked(project.name):
+        data = relay.load(project.name)
+        _, w = current(data, rid)
+        if operation == 'report':
+            likely = request.get('likely')
+            result = engine.report(project, data, w['session'], request.get('summary'),
+                                   bool(request.get('blocked')), likely)
+        elif operation == 'request-effect':
+            made = grants.request(data, project, w, request, policy.roots)
+            result = {'grant': made['id'], 'state': made['state'],
+                      'next': 'Report it. The owner must approve before worker effect can run it.'}
+        elif operation == 'effect':
+            try:
+                claimed = grants.claim(data, project, w, request.get('grant'), policy.roots)
+            except grants.Denied:
+                relay.save(project.name, data)
+                raise
+        else:
+            raise relay.Conflict('A protected Worker may only report, request an effect and run a granted one')
+        relay.save(project.name, data)
+        if operation == 'report':
+            engine.render(project, data)
+    if claimed:
+        result = grants.execute(claimed)
+        with relay.locked(project.name):
+            data = relay.load(project.name)
+            data['grants'][claimed['id']]['result'] = {k: v for k, v in result.items() if k != 'output'}
+            meter.event(data, 'grant.executed', grant=claimed['id'], execution=claimed['execution_id'],
+                        exit=result['exit'], output_sha256=result['output_sha256'])
+            relay.save(project.name, data)
+    if operation == 'report':
+        from . import delivery
+
+        try:
+            delivery.kick(project.name)
+        except (OpsError, OSError):
+            pass  # The report is recorded; the service loop delivers it.
+    return result
+
+
+def record(project, kind, **fields):
+    with relay.locked(project):
+        data = relay.load(project)
+        meter.event(data, kind, **fields)
+        relay.save(project, data)
+
+
+def reject(project, rid, reason):
+    with relay.locked(project.name):
+        data = relay.load(project.name)
+        r = budget.rounds(data)[rid]
+        w = data['workers'][r['worker']]
+        budget.settle(data, r, complete=False, rejected=True)
+        r['launch_error'] = reason
+        w.update(launch='denied', error=reason, stopped=True)
+        meter.event(data, 'worker.launch-denied', worker=w['id'], tool=w['tool'], reason=reason)
+        engine.queue(data, w['coordinator'], f'{w["id"]} was not started: {reason} Give it up, then dispatch again '
+                     'once the cause is fixed.', worker=w['id'], round=len(w['rounds']))
+        relay.save(project.name, data)
 
 
 def run(project, rid):
@@ -220,10 +374,9 @@ def run(project, rid):
         os.killpg(os.getpgrp(), signal.SIGKILL)
 
     signal.signal(signal.SIGTERM, kill_group)
-    credential = secrets.token_hex(32)
     with relay.locked(project.name):
         data = relay.load(project.name)
-        r = budget.reservations(data).get(rid)
+        r = budget.rounds(data).get(rid)
         if not r or r['state'] != 'launching' or r.get('identity'):
             return
         if r.get('stop'):
@@ -239,71 +392,110 @@ def run(project, rid):
             budget.settle(data, r, complete=False, rejected=True)
             relay.save(project.name, data)
             return
+        thread = previous_thread(data, worker, rid)
         r.update(state='running', started_at=time.time(), identity=protected_identity(os.getpid()),
-                 credential=hashlib.sha256(credential.encode()).hexdigest())
+                 resumed=bool(thread))
+        if thread:
+            r['thread'] = None
         relay.save(project.name, data)
         prompt = f'[relay message {message["id"]}]\n{message["text"]}'
+    tool = worker['tool']
+    served = policy = run_folder = None
     try:
-        env = {**os.environ, ENV: f'{project.name}:{rid}:{credential}'}
-        env.pop('TMUX', None)
-        marker = stream_path(rid)
-        marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        with os.fdopen(fd, 'wb') as output:
-            try:
-                process = subprocess.Popen(argv(worker), cwd=project.dir, env=env, stdin=subprocess.PIPE,
-                                           stdout=output, stderr=subprocess.DEVNULL)
-            except OSError as exc:
-                with relay.locked(project.name):
-                    data = relay.load(project.name)
-                    r = budget.reservations(data)[rid]
-                    r['launch_error'] = str(exc)
-                    budget.settle(data, r, complete=False, rejected=True)
-                    relay.save(project.name, data)
-                return
-        # A large prompt must not block the telemetry and stop loop on a full pipe.
-        def submit():
-            try:
-                process.stdin.write(prompt.encode())
-                process.stdin.close()
-            except (BrokenPipeError, OSError):
-                pass
-
-        threading.Thread(target=submit, daemon=True).start()
-        while True:
-            code = process.poll()
-            with relay.locked(project.name):
-                data = relay.load(project.name)
-                r = budget.reservations(data)[rid]
-                m = data['messages'][r['effect']]
-                if m['state'] == 'sending':
-                    m.update(state='sent', submission='submitted', sent_at=time.time())
-                if code is not None:
-                    r['provider_exit'] = code
-                consume(data, r)
-                # The service scans rollouts and scope coverage. This watcher also
-                # scans its own during a service outage and stops on stale usage.
-                refresh_turn(data, r)
-                reason, crossing = budget.violation(data, r, time.time())
-                if r.get('stream_unknown') or r.get('descendant_stale'):
-                    reason, crossing = 'unknown provider or descendant stream coverage', None
-                if reason:
-                    budget.stop_request(data, r, reason, crossing)
-                relay.save(project.name, data)
-                if r.get('stop') or code is not None:
-                    break
-            time.sleep(POLL_SECONDS)
+        try:
+            capability = confine.probe(tool)
+            policy = confine.prepare(project, data)
+            binary, mount = confine.provider_binary(tool, policy.roots)
+            broker.upstream(tool)
+            home = create_home(project.name, worker['id'])
+            run_folder = Path(tempfile.mkdtemp(prefix='agentop-relay-'))
+            shim = run_folder / 'agentop'
+            shim.write_text(f'#!/bin/sh\nexec {confine.PYTHON} -IS {confine.RUN_INSIDE}/agent.py cli "$@"\n')
+            shim.chmod(0o755)
+            served = broker.Broker(run_folder, tool,
+                                   lambda request: answer(project, rid, policy, request),
+                                   lambda kind, detail: record(project.name, 'worker.denied', worker=worker['id'],
+                                                               denied=kind, detail=detail))
+            inner = [confine.PYTHON, '-IS', f'{confine.RUN_INSIDE}/agent.py', 'launch', str(confine.PORT), '--',
+                     str(binary), *argv(worker, policy, thread)]
+            command = confine.command(
+                capability, policy, argv=inner, cwd=project.dir, env=environment(tool), home=home,
+                mounts=[(mount, str(mount)), (inside.__file__, f'{confine.RUN_INSIDE}/agent.py'),
+                        (shim, f'{confine.RUN_INSIDE}/bin/agentop'), (run_folder / 'sock', inside.SOCKETS),
+                        (run_folder / 'replies', inside.REPLIES)],
+                writable_mounts=[(run_folder / 'requests', inside.REQUESTS)])
+            marker = stream_path(rid)
+            marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            with os.fdopen(fd, 'wb') as output, marker.with_suffix('.err').open('wb') as errors:
+                process = subprocess.Popen(command, cwd=project.dir, stdin=subprocess.PIPE, stdout=output,
+                                           stderr=errors)
+        except (OSError, ValueError) as exc:
+            reject(project, rid, str(exc))
+            return
+        record(project.name, 'worker.policy-probed', worker=worker['id'], tool=tool, round=len(worker['rounds']),
+               platform=capability['platform'], version=capability['version'], provider=str(binary),
+               writable=[str(p) for p in policy.roots], resumed=bool(thread))
+        watch(project, rid, process, prompt)
     finally:
+        if policy:
+            for path in confine.repair(policy):
+                record(project.name, 'worker.denied', worker=worker['id'], denied='planted-file', detail=path)
+        if served:
+            served.close()
+        if run_folder:
+            shutil.rmtree(run_folder, ignore_errors=True)
         # Only this group was created by Relay for this turn. Its leader is still
         # alive here, so the ID cannot have been recycled to an unrelated group.
+        # bwrap dies with the group, and its PID namespace takes every descendant with it.
         kill_group()
+
+
+def watch(project, rid, process, prompt):
+    # A large prompt must not block the telemetry and stop loop on a full pipe.
+    def submit():
+        try:
+            process.stdin.write(prompt.encode())
+            process.stdin.close()
+        except (BrokenPipeError, OSError):
+            pass
+
+    threading.Thread(target=submit, daemon=True).start()
+    while True:
+        code = process.poll()
+        with relay.locked(project.name):
+            data = relay.load(project.name)
+            r = budget.rounds(data)[rid]
+            m = data['messages'][r['effect']]
+            w = data['workers'][r['worker']]
+            if m['state'] == 'sending':
+                m.update(state='sent', submission='submitted', sent_at=time.time())
+            if code is not None:
+                r['provider_exit'] = code
+            consume(data, r)
+            # The service scans rollouts and scope coverage. This watcher also
+            # scans its own during a service outage and stops on stale usage.
+            refresh_turn(data, r)
+            reason, crossing = budget.violation(data, r, time.time())
+            if r['amounts'] and (r.get('stream_unknown') or r.get('descendant_stale')):
+                reason, crossing = 'unknown provider or descendant stream coverage', None
+            if closed(w):
+                reason, crossing = 'Worker closed', None
+            if reason:
+                budget.stop_request(data, r, reason, crossing)
+            relay.save(project.name, data)
+            if r.get('stop') or code is not None:
+                return
+        time.sleep(POLL_SECONDS)
 
 
 def refresh_turn(data, r):
     thread = r.get('thread')
     if thread is None:
         return
-    telemetry.collect_provider(data, 'codex', {thread})
+    worker = data['workers'][r['worker']]
+    tool = worker['tool']
+    telemetry.collect_provider(data, tool, {thread}, provider_root(tool, worker_home(r['project'], worker['id'])))
     rows = [v for v in meter.effective_rows(data) if v['assignment'] and v['assignment']['session'] == r['id']
             and v['tokens']['noncached'] is not None]
     latest = max((v['at'] or 0 for v in rows), default=0)
@@ -317,23 +509,8 @@ def refresh_turn(data, r):
     observed = {sample['thread'] for sample in meter.effective_rows(data)
                 if sample['thread'] in children and sample['account_scope'] == scope
                 and sample['tokens']['noncached'] is not None}
-    r['descendant_stale'] = any(now - (ledger['threads'][meter.identity('codex', scope, child)].get('born')
+    r['descendant_stale'] = any(now - (ledger['threads'][meter.identity(tool, scope, child)].get('born')
                                       or r['started_at']) >= r['stale_seconds'] for child in children - observed)
-
-
-def reporter(data, project, value):
-    try:
-        name, rid, credential = value.split(':')
-    except ValueError:
-        raise relay.Conflict('Invalid controlled Worker report identity') from None
-    r = data.get('budget_reservations', {}).get(rid, {})
-    digest = hashlib.sha256(credential.encode()).hexdigest()
-    if name != project or r.get('state') != 'running' or not secrets.compare_digest(r.get('credential', ''), digest):
-        raise relay.Conflict('This controlled Worker report identity is stale or invalid')
-    w = data['workers'][r['worker']]
-    if w['rounds'][-1].get('reservation') != rid:
-        raise relay.Conflict('This controlled Worker round has been replaced')
-    return w['session']
 
 
 def main():

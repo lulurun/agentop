@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import json
-import os
 import sys
+import time
 from pathlib import Path
 
 from agentop import ops
 from agentop.core import OpsError, ProjectError, Projects
 from agentop.harnesses.base import TIERS
 
-from . import budget, controlled, delivery, engine, meter, relay
+from . import budget, confine, delivery, engine, grants, meter, relay
 from . import metrics as usage
 from .names import OWNER
 
@@ -37,6 +37,19 @@ def register_cli(cli):
     status.add_argument('identity', nargs='?')
     status.add_argument('--history', action='store_true', help="include every plan's Workers, questions and closure facts")
     command(commands, 'metrics')
+    owner = commands.add_parser('owner', help='Owner-only decisions, confirmed at a terminal').add_subparsers(
+        dest='operation', required=True)
+    command(owner, 'grants')
+    for name in ('approve', 'deny'):
+        p = command(owner, name)
+        p.add_argument('grant')
+        if name == 'approve':
+            p.add_argument('--expires', type=int, default=grants.DEFAULT_SECONDS, help='Seconds the grant stays usable')
+    for name in ('attach', 'detach'):
+        p = command(owner, name)
+        p.add_argument('path')
+        if name == 'attach':
+            p.add_argument('--read-only', action='store_true', help='Workers may read and run it, never change it')
     for role, names in {'paxton': ('new-plan', 'append', 'edit', 'consult', 'answer', 'withdraw', 'budget', 'pause', 'resume', 'close'),
                         'fox': ('execute', 'push-back', 'signoff', 'accept-worker', 'give-up', 'confirm', 'close'), 'worker': ('report',)}.items():
         sub = commands.add_parser(role).add_subparsers(dest='operation', required=True)
@@ -128,12 +141,7 @@ def read(value):
 
 def project_of(args):
     here = ops.current_session()
-    if args.relay_command == 'worker' and (credential := os.environ.get(controlled.ENV)) and not here:
-        name = credential.partition(':')[0]
-        if args.project and args.project != name:
-            raise relay.Conflict('Controlled Worker belongs to another project')
-    else:
-        name = args.project or (here[1] if here else None)
+    name = args.project or (here[1] if here else None)
     if not name:
         raise ValueError('Give --project NAME or run from a managed Relay session')
     if here and here[1] != name and args.relay_command not in READ_COMMANDS:
@@ -153,6 +161,8 @@ def invoke(args):
         return relay.create_project(args.name, {r: {'tool': getattr(args, f'{r}_tool'), 'model': getattr(args, f'{r}_model')}
                                                for r in relay.ROLE_NAMES})
     project, here = project_of(args)
+    if args.relay_command == 'owner':
+        return owner_command(project, here, args)
     if args.relay_command == 'status':
         return engine.overview(project, engine.load(project.name), here, args.identity, history=args.history)
     if args.relay_command == 'metrics':
@@ -170,11 +180,16 @@ def invoke(args):
             relay.collect_usage(project, data)
         try:
             result = mutate(project, data, here, args)
-        except budget.AdmissionDenied as exc:
+        except (budget.AdmissionDenied, confine.LaunchDenied) as exc:
             # Discard partial changes from a rejected compound command.
             audit = engine.load(project.name)
-            meter.event(audit, 'budget.exhausted', plan=exc.plan, action=exc.action, reason=str(exc))
+            if isinstance(exc, confine.LaunchDenied):
+                meter.event(audit, 'worker.launch-denied', tool=exc.tool, reason=exc.reason)
+            else:
+                meter.event(audit, 'budget.exhausted', plan=exc.plan, action=exc.action, reason=str(exc))
             engine.save(project.name, audit)
+            if isinstance(exc, confine.LaunchDenied):
+                raise relay.Conflict(str(exc)) from None
             raise
         engine.save(project.name, data)
         engine.render(project, data)
@@ -184,6 +199,57 @@ def invoke(args):
     except (OpsError, OSError) as exc:
         result['delivery_pending'] = str(exc)
         result['next'] = 'The command is recorded. The service loop will retry pending delivery; do not repeat the mutation.'
+    return result
+
+
+def confirm_owner(here, summary, expected):
+    """The owner types the confirmation at a terminal: agent shells and sandboxed Workers have neither."""
+    if here:
+        raise relay.Conflict('Only the owner can do this, from a terminal outside every agentop session')
+    if not sys.stdin.isatty():
+        raise relay.Conflict('This needs the owner at an interactive terminal')
+    print(f'{summary}\nType {expected} to confirm: ', end='', file=sys.stderr, flush=True)
+    if sys.stdin.readline().strip() != expected:
+        raise relay.Conflict('Not confirmed; nothing changed')
+
+
+def owner_command(project, here, a):
+    data = engine.load(project.name)
+    if a.operation == 'grants':
+        return {'grants': list(data.get('grants', {}).values()), 'work_areas': data.get('work_areas', [])}
+    if a.operation in ('approve', 'deny'):
+        grant = grants.get(data, a.grant)
+        confirm_owner(here, json.dumps(grant, indent=2), grant['digest'][:8])
+        shown = grant['digest']
+    else:
+        path = str(Path(a.path).resolve())
+        if a.operation == 'attach':
+            confine.check_root(path, writable=not a.read_only)
+        confirm_owner(here, f'{a.operation} {path} for every Worker of {project.name}', Path(path).name or path)
+    with relay.locked(project.name):
+        data = engine.load(project.name)
+        if a.operation == 'approve':
+            if grants.get(data, a.grant)['digest'] != shown:
+                raise relay.Conflict('The request changed while you were reading it')
+            result = grants.issue(data, a.grant, a.expires)
+        elif a.operation == 'deny':
+            result = grants.refuse(data, a.grant)
+        else:
+            areas = [area for area in data.get('work_areas', []) if area['path'] != path]
+            if a.operation == 'attach':
+                areas.append({'path': path, 'mode': 'ro' if a.read_only else 'rw', 'at': time.time()})
+            data['work_areas'] = areas
+            confine.writable_roots(project, data)
+            meter.event(data, f'work-area.{a.operation}ed', path=path, mode='ro' if getattr(a, 'read_only', False) else 'rw')
+            result = {'work_areas': areas}
+        if a.operation in ('approve', 'deny'):
+            engine.queue(data, 'fox', f'The owner {"approved" if a.operation == "approve" else "denied"} {a.grant}. '
+                         'Run status, then tell the requesting Worker through push-back.', plan=data['current_plan'])
+        engine.save(project.name, data)
+    try:
+        delivery.kick(project.name)
+    except (OpsError, OSError):
+        pass
     return result
 
 
@@ -231,13 +297,10 @@ def mutate(project, data, here, a):
         return engine.confirm(project, data, read(a.question), read(a.recommend), a.action, a.owner_only,
                               supersedes=a.supersedes, close_as=a.close_as)
     if kind == 'report':
-        if not here and (credential := os.environ.get(controlled.ENV)):
-            session = controlled.reporter(data, project.name, credential)
-            return engine.report(project, data, session, read(a.summary), a.blocked, a.likely)
         if not here and len(engine.open_workers(data)) != 1:
             raise relay.Conflict('Report from the assigned Worker session when several Workers are open')
-        if not here and engine.open_workers(data)[0].get('controlled') and not engine.open_workers(data)[0].get('stopped'):
-            raise relay.Conflict('Report from the controlled Worker round')
+        if not here and engine.open_workers(data)[0].get('controlled'):
+            raise relay.Conflict('A protected Worker reports from inside its own round')
         session = here[0] if here else engine.open_workers(data)[0]['session']
         return engine.report(project, data, session, read(a.summary), a.blocked, a.likely)
     raise ValueError(f'Unknown operation {kind}')

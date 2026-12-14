@@ -5,14 +5,13 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import shutil
 import time
 import uuid
 from graphlib import CycleError, TopologicalSorter
 
 from agentop import harnesses
 
-from . import budget, chooser, meter, metrics, relay, role_instructions
+from . import budget, chooser, confine, meter, metrics, relay, role_instructions
 from .role_instructions import DISCUSSION
 
 DEFAULTS = {'decision_timeout': 3600, 'decision_score': 70, 'push_backs': 5}
@@ -354,14 +353,18 @@ def choose(tool=None, model=None, tier='standard'):
 def hire(project, data, coordinator, brief, selection, *, action=None, question=None):
     wid = f'W{len(data["workers"]) + 1}'
     pid = data['current_plan']
+    capability = confine.admit(project, selection['tool'])
     prefix = f'{pid}_{action}' if action else f'consult_{question or wid}'
     artifact = f'results/{prefix}_{wid}.md'
     worker = {'id': wid, 'plan': pid, 'action': action, 'question': question, 'coordinator': coordinator,
               'session': harnesses.get_agent(selection['tool']).new_session_name(wid),
               'tool': selection['tool'], 'model': selection['model'], 'selection': selection['why'],
-              'brief': relay.text(brief, 'brief'), 'artifact': artifact, 'status': 'open',
+              'brief': relay.text(brief, 'brief'), 'artifact': artifact, 'status': 'open', 'project': project.name,
               'opened_at': time.time(), 'rounds': [{'round': 1, 'sent_at': time.time()}], 'launch': 'queued'}
     rid = budget.reserve(data, worker, 1)
+    if capability:
+        rid = rid or budget.supervise(data, worker, 1)
+        worker['protection'] = {k: capability[k] for k in ('version', 'platform', 'tool')}
     if rid:
         worker.update(controlled=True, launch='controlled-queued')
         worker['rounds'][0]['reservation'] = rid
@@ -624,10 +627,14 @@ def report(project, data, session, summary, blocked=False, likely=None):
     current.update(summary=relay.text(summary, 'summary'), blocked=blocked, likely=likely, reported_at=time.time())
     if source.is_file():
         target = source.with_name(f'{source.stem}_round{len(worker["rounds"])}{source.suffix}')
+        # results/ is Worker-writable: a planted link must not redirect this write.
+        if target.is_symlink():
+            raise relay.Conflict('This round snapshot path is a link. Inspect and remove it')
         if target.exists() and target.read_bytes() != source.read_bytes():
             raise relay.Conflict('This round snapshot already exists with different content')
         if not target.exists():
-            shutil.copyfile(source, target)
+            with target.open('xb') as copy:
+                copy.write(source.read_bytes())
         current.update(artifact=str(target.relative_to(project.dir.resolve())), sha256=hashlib.sha256(target.read_bytes()).hexdigest())
     queue(data, worker['coordinator'], f'{worker["id"]} reported for {worker.get("action") or worker.get("question") or "consultation"}. Run agentop relay status {worker.get("action") or worker.get("question") or worker["id"]} --json and judge the evidence.', worker=worker['id'], round=len(worker['rounds']),
           **({'question': q['id'], 'plan': q['plan'], 'question_revision': question_revision(q),
@@ -662,12 +669,18 @@ def push_back(project, data, action, text, kind):
     if a['push_backs'] >= max(limit, a['allowance']):
         raise relay.Conflict(f'{action} reached {limit} push-backs. Ask Paxton with fox confirm --action {action} whether continuing is worth it')
     text = relay.text(text, kind)
-    previous = data.get('budget_reservations', {}).get(r.get('reservation'))
-    if previous and previous['state'] != 'settled':
+    previous = budget.rounds(data).get(r.get('reservation'))
+    if previous and (previous['state'] != 'settled' if previous['amounts'] else
+                     previous['state'] in ('reserved', 'launching', 'running') or previous.get('termination_unknown')):
         raise relay.Conflict('Wait for the prior controlled round to settle. Give up if its usage is interrupted.')
     rid = budget.reserve(data, w, len(w['rounds']) + 1)
     if rid and not w.get('controlled'):
         raise relay.Conflict('Give up this interactive Worker and dispatch a controlled attempt')
+    if not w.get('protection') and confine.admit(project, w['tool']):
+        raise relay.Conflict(f'{w["id"]} predates Worker protection. Give it up and dispatch a protected Worker')
+    if w.get('protection'):
+        confine.probe(w['tool'])
+        rid = rid or budget.supervise(data, w, len(w['rounds']) + 1)
     r.update(feedback=text, feedback_kind=kind)
     a['push_backs'] += 1
     if a['push_backs'] == max(limit, a['allowance']):
@@ -677,7 +690,8 @@ def push_back(project, data, action, text, kind):
         w['rounds'][-1]['reservation'] = rid
         w.update(launch='controlled-queued', stopped=False)
     feedback = f'Fox pushes back ({kind}): {text}\nImprove the same assignment, update {w["artifact"]}, and report again.'
-    if rid:
+    # A budgeted round is a fresh conversation, so it needs the assignment again.
+    if rid in data.get('budget_reservations', {}):
         feedback += (f'\nOriginal goal: {w["goal"]}\nCriteria: {json.dumps(w["acceptance"])}'
                      f'\nOriginal brief:\n{w["brief"]}\nPrevious report: {r["summary"]}')
     queue(data, w['session'], feedback, worker=w['id'], round=len(w['rounds']), plan=w['plan'])
@@ -852,7 +866,10 @@ def overview(project, data, here=None, identity=None, history=False):
               'run_state': data['run_state'], 'settings': settings(project), 'plan': plan(data), 'queued_plan': data.get('queued_plan'),
               'open_workers': len(open_workers(data, 'fox')), 'open_consultations': len(open_workers(data, 'paxton')), 'tasks': workers, 'decisions': questions,
               'waiting_reports': [w['id'] for w in open_workers(data) if w['rounds'][-1].get('reported_at')],
-              'eligible': eligible(data), 'history_only': False}
+              'eligible': eligible(data), 'history_only': False,
+              'grants': [g for g in data.get('grants', {}).values()
+                         if history or g['state'] in ('requested', 'issued')],
+              'work_areas': data.get('work_areas', [])}
     if queued := data.get('queued_plan'):
         result['queued'] = data['plans'][queued]
     result['blocked_by_skipped'] = {
@@ -865,7 +882,7 @@ def overview(project, data, here=None, identity=None, history=False):
         result['history_omitted'] = {'tasks': len(all_workers) - len(workers), 'decisions': len(all_questions) - len(questions),
                                      'see': 'status ID for one record in full; status --history for every plan'}
     if identity:
-        found = actions(plan(data)).get(identity) or data['questions'].get(identity) or data['workers'].get(identity) or data['messages'].get(identity)
+        found = actions(plan(data)).get(identity) or data['questions'].get(identity) or data['workers'].get(identity) or data['messages'].get(identity) or data.get('grants', {}).get(identity)
         if not found:
             raise relay.Conflict(f'No current action, question, Worker or delivery effect {identity}')
         result['record'] = found

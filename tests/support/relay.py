@@ -23,13 +23,14 @@ from agentop.core.status.feed import SessionStatus
 from agentop.core.tmux import Session
 from agentop.harnesses.base import Harness, QuotaWindow
 from agentop.plugin import DEFAULT_ROOT
-from agentop.plugins.relay import delivery, engine
+from agentop.plugins.relay import confine, delivery, engine
 from agentop.service.v3.common import plugins as plugin_mod
 from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.stream import SessionStream
 from tests.support.fixtures import catalogue_from_path, signed_in
 
 Launch = namedtuple("Launch", "tool role model name resumed")
+ADMIT = confine.admit
 
 
 @pytest.fixture
@@ -41,6 +42,9 @@ def local(tmp_path, monkeypatch, capsys):
     bin_dir.mkdir()
     monkeypatch.setenv("PATH", str(bin_dir))
     monkeypatch.setenv("SHELL", "/bin/sh")
+    # These fakes stand for tmux Workers recorded without protection, to drive Relay's records and delivery.
+    # The product has no such launch: tests of the protected path restore ADMIT.
+    monkeypatch.setattr(confine, "admit", lambda project, tool: None)
     here = SimpleNamespace(session=None, fail_prompt=False, drop_brief=False, drop_wake=False, transcript=False, clear_mode='confirm')
     live, launches, prompts, wakes, stops = {}, [], {}, [], []
     drafts, status, messages, cleared = {}, {}, {}, {}

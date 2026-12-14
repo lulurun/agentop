@@ -167,12 +167,12 @@ def reserve(data, w, round_number):
         amounts[key] = policy['reserve']
         freshness.append(policy['stale_seconds'])
     if not amounts:
-        if w.get('controlled'):
+        if any(r.get('reservation') in data.get('budget_reservations', {}) for r in w.get('rounds', [])):
             raise AdmissionDenied(pid, aid, 'The enforcing budget was revoked. Give up and dispatch a new attempt.')
         return None
     rid = uuid.uuid4().hex
     reservations(data)[rid] = {
-        'id': rid, 'plan': pid, 'action': aid, 'worker': w['id'], 'round': round_number,
+        'id': rid, 'project': w.get('project'), 'plan': pid, 'action': aid, 'worker': w['id'], 'round': round_number,
         'created_at': time.time(), 'state': 'reserved', 'amounts': amounts, 'stale_seconds': min(freshness),
     }
     meter.event(data, 'budget.reserved', reservation=rid, worker=w['id'], plan=pid, action=aid,
@@ -180,7 +180,25 @@ def reserve(data, w, round_number):
     return rid
 
 
+def rounds(data):
+    """Every supervised Worker round: budgeted reservations and unbudgeted rounds."""
+    return {**data.get('supervised', {}), **data.get('budget_reservations', {})}
+
+
+def supervise(data, w, round_number):
+    """Record an unbudgeted protected round; it holds no capacity."""
+    rid = uuid.uuid4().hex
+    data.setdefault('supervised', {})[rid] = {
+        'id': rid, 'project': w.get('project'), 'plan': w['plan'], 'action': w.get('action'), 'worker': w['id'],
+        'round': round_number,
+        'created_at': time.time(), 'state': 'reserved', 'amounts': {}, 'stale_seconds': 60,
+    }
+    return rid
+
+
 def violation(data, r, now):
+    if not r['amounts']:
+        return None, None
     pid, aid = r['plan'], r['action']
     current = {k: p for k, p in scopes(data, pid, aid) if p['mode'] == CONTROL}
     enforced = {k: p for k, p in scopes(data, pid, aid) if p['mode'] != OBSERVE}
@@ -219,7 +237,9 @@ def stop_request(data, r, reason, crossing):
     if crossing:
         stop.update(crossing, overshoot_lower_bound=max(0, crossing['observed'] - crossing['limit']))
     r['stop'] = stop
-    meter.event(data, 'budget.exhausted', reservation=r['id'], worker=r['worker'], reason=reason, crossing=crossing)
+    if r['amounts']:
+        meter.event(data, 'budget.exhausted', reservation=r['id'], worker=r['worker'], reason=reason,
+                    crossing=crossing)
     meter.event(data, 'worker.stop-requested', reservation=r['id'], worker=r['worker'], **stop)
 
 
@@ -231,8 +251,9 @@ def settle(data, r, *, complete, rejected=False, stopped=False):
     spent, unknown = round_spend(data, r)
     if stopped:
         stop_observed(data, r)
-    meter.event(data, 'budget.settled', reservation=r['id'], state=r['state'], measured=spent,
-                unknown=unknown, remaining=outstanding_for(r, spent))
+    if r['amounts']:
+        meter.event(data, 'budget.settled', reservation=r['id'], state=r['state'], measured=spent,
+                    unknown=unknown, remaining=outstanding_for(r, spent))
 
 
 def stop_observed(data, r):

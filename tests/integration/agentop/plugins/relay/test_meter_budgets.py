@@ -13,8 +13,8 @@ import pytest
 
 from agentop import harnesses
 from agentop.core import Projects
-from agentop.plugins.relay import delivery, engine, relay
-from tests.support.relay import local, pilot, relay_command
+from agentop.plugins.relay import confine, delivery, engine, relay
+from tests.support.relay import ADMIT, local, pilot, relay_command
 
 __all__ = ['local']
 
@@ -175,23 +175,24 @@ def test_usage_reconciles_roles_children_epochs_and_rounds(local, monkeypatch):
 
 def fake_provider(local):
     path = local.root / 'bin' / 'codex'
-    path.write_text(f'#!{sys.executable}\n' + '''
+    root = local.root / 'fixture-codex'
+    (root / 'auth.json').write_text(json.dumps({'OPENAI_API_KEY': 'fixture-key'}))
+    path.write_text('#!/usr/bin/python3\n' + '''
 import datetime, json, os, subprocess, sys, time
 from pathlib import Path
 from uuid import uuid4
 
 root = Path(os.environ["CODEX_HOME"])
-flag = root / "worker-processes.json"
 prompt = sys.stdin.read()
-mode = os.environ.get("RELAY_FIXTURE_BEHAVIOR")
+mode = "hold" if "Revocation fixture" in prompt or "stale fixture" in prompt else "complete" if "original fixture" in prompt else None
 thread = f"controlled-hold-{uuid4().hex}" if mode == "hold" else "controlled-thread"
 if mode == "complete":
     thread = uuid4().hex
 print(json.dumps({"type": "thread.started", "thread_id": thread}), flush=True)
 if mode == "complete":
-    summary = "follow-up" if "Fox pushes back" in prompt and "original fixture" in prompt else "initial"
-    result = subprocess.run([sys.executable, "-m", "agentop.cli", "relay", "worker", "report",
-                             "--summary", summary, "--blocked"], capture_output=True, text=True)
+    summary = "follow-up" if "Fox pushes back" in prompt else "initial"
+    result = subprocess.run(["agentop", "relay", "worker", "report", "--summary", summary, "--blocked"],
+                            capture_output=True, text=True)
     if result.returncode:
         print(json.dumps({"type": "turn.failed", "error": result.stderr}), flush=True)
         sys.exit(8)
@@ -199,8 +200,8 @@ if mode == "complete":
         "input_tokens": 4, "cached_input_tokens": 1, "output_tokens": 1}}), flush=True)
     sys.exit(0)
 # Keep a real subprocess alive during the running turn.
-child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
-flag.write_text(json.dumps([os.getpid(), child.pid]))
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "relay-fixture-child"],
+                         start_new_session=True)
 if mode == "hold":
     time.sleep(30)
 time.sleep(0.35)
@@ -221,11 +222,9 @@ time.sleep(30)
     path.chmod(0o755)
 
 
-def running(pid):
-    try:
-        return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
-    except psutil.NoSuchProcess:
-        return False
+def fixture_processes():
+    return [p for p in psutil.process_iter(['cmdline', 'status'])
+            if 'relay-fixture-child' in (p.info['cmdline'] or []) and p.info['status'] != psutil.STATUS_ZOMBIE]
 
 
 def poll(project, predicate, *, timeout=10):
@@ -247,6 +246,7 @@ def test_budget_admission_survives_concurrency_and_crash(local, monkeypatch, cap
     root, claude = set_homes(monkeypatch, local)
     root.mkdir()
     fake_provider(local)
+    monkeypatch.setattr(confine, 'admit', ADMIT)
     # The detached supervisor must import this checkout from the project cwd.
     checkout = Path(relay.__file__).parents[4]
     monkeypatch.setenv('PYTHONPATH', str(checkout / 'src'))
@@ -301,8 +301,8 @@ def test_budget_admission_survives_concurrency_and_crash(local, monkeypatch, cap
         with capsys.disabled():
             print(f"request_to_stop={stop['latency_seconds']:.6f}s overshoot_lower_bound={stop['overshoot_lower_bound']}")
         assert stop['coverage_after_stop'] == 'unseen_possible'
-        provider, child = json.loads((root / 'worker-processes.json').read_text())
-        assert not running(provider) and not running(child)
+        # The child left the supervisor's process group; the PID namespace still takes it down.
+        assert not fixture_processes()
         assert unrelated.poll() is None
     finally:
         unrelated.terminate()
@@ -351,7 +351,6 @@ def test_budget_admission_survives_concurrency_and_crash(local, monkeypatch, cap
 
     local.here.session = p.fox
     relay_command(local, 'fox', 'give-up', loser, '--learned', 'Verified provider spawn rejection')
-    monkeypatch.setenv('RELAY_FIXTURE_BEHAVIOR', 'hold')
     launched = relay_command(local, 'fox', 'execute', loser, '--brief', 'Revocation fixture', '--tool', 'codex')
     live_rid = engine.load('pilot')['workers'][launched['worker']]['rounds'][0]['reservation']
     poll('pilot', lambda s: s['budget_reservations'][live_rid].get('thread', '').startswith('controlled-hold-'))
@@ -408,7 +407,7 @@ def test_controlled_round_completion_releases_reserve_and_authenticates_report(l
     fake_provider(local)
     checkout = Path(relay.__file__).parents[4]
     monkeypatch.setenv('PYTHONPATH', str(checkout / 'src'))
-    monkeypatch.setenv('RELAY_FIXTURE_BEHAVIOR', 'complete')
+    monkeypatch.setattr(confine, 'admit', ADMIT)
     p = pilot(local)
     relay_command(local, 'paxton', 'budget', '--plan', 'P1', '--action', 'M1A1', '--limit', '30', '--reserve', '10')
     local.here.session = p.fox

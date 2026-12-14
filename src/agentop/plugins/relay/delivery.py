@@ -18,7 +18,7 @@ from agentop.core import (
 )
 from agentop.core.status import hooks
 
-from . import controlled, engine, relay, telemetry
+from . import confine, controlled, engine, relay, telemetry
 
 CONTINUE = 'Read FOX_SKILL.md completely, read PROJECT_GUIDE.md, run agentop relay status --json, read the current track DISCUSSION.md, and pursue the next eligible action. Do not wait for acknowledgement of clearing.'
 
@@ -305,6 +305,13 @@ def tick(name, *, timed=True):
                 except OpsError as exc:
                     w.update(launch='uncertain', error=str(exc))
                     engine.queue(data, w['coordinator'], f'{w["id"]} launch was interrupted. Inspect its session and give up if it cannot continue.')
+                engine.save(name, data)
+            if w['status'] == 'open' and w.get('launch') == 'queued' and confine.admit(project, w['tool']):
+                # Recorded before protection existed: starting it here would be unprotected.
+                reason = f'{w["id"]} predates Worker protection and was not started. Give it up and dispatch again.'
+                w.update(launch='denied', error=reason, stopped=True)
+                engine.event(data, 'worker.launch-denied', worker=w['id'], tool=w['tool'], reason=reason)
+                engine.queue(data, w['coordinator'], reason)
                 engine.save(name, data)
             if w['status'] == 'open' and w.get('launch') == 'queued':
                 w['launch'] = 'starting'

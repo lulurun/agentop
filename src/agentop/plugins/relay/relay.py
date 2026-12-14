@@ -112,9 +112,13 @@ def check_optional_fields(data):
     for plan in data.get('plans', {}).values():
         if 'revision' in plan and (type(plan['revision']) is not int or plan['revision'] < 1):
             raise UnsupportedState(f'Invalid revision on Relay plan {plan.get("id")}')
-    for section in ('usage_v1', 'budget_revisions', 'budget_reservations'):
+    for section in ('usage_v1', 'budget_revisions', 'budget_reservations', 'supervised', 'grants'):
         if section in data and not isinstance(data[section], dict):
             raise UnsupportedState(f'Invalid {section} in Relay state')
+    areas = data.get('work_areas', [])
+    if not isinstance(areas, list) or any(not isinstance(a, dict) or a.get('mode') not in ('rw', 'ro')
+                                          or not isinstance(a.get('path'), str) for a in areas):
+        raise UnsupportedState('Invalid work_areas in Relay state')
     for key in ('epochs', 'threads', 'streams', 'rows', 'coverage'):
         if not isinstance(data.get('usage_v1', {}).get(key, {}), dict):
             raise UnsupportedState(f'Invalid usage_v1.{key} in Relay state')

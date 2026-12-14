@@ -4,6 +4,7 @@ import json
 import re
 import time
 from functools import lru_cache
+from pathlib import Path
 
 from zstandard import ZstdError
 
@@ -106,38 +107,45 @@ def collect(project, data, sessions, live):
         return
     refresh_bindings(project, data, sessions, live)
     ledger = meter.state(data)
-    primary = {'codex': set(), 'claude': set()}
+    primary = {}
     for e in ledger['epochs'].values():
         tool, sid = e['tool'], e['session']
         if e.get('controlled') and not e['threads']:
             continue
-        if tool not in primary or not e['threads']:
-            ledger['coverage'][sid] = {'status': 'unsupported_tool' if tool not in primary else 'missing_conversation',
+        supported = tool in ('codex', 'claude')
+        if not supported or not e['threads']:
+            ledger['coverage'][sid] = {'status': 'unsupported_tool' if not supported else 'missing_conversation',
                                        'role': e['role'], 'session': sid}
             continue
         ledger['coverage'].pop(sid, None)
-        agent = harnesses.get_agent(tool)
-        scope = account_scope(tool, agent.transcripts_root())
+        profile = e.get('profile')
+        scope = account_scope(tool, Path(profile) if profile else harnesses.get_agent(tool).transcripts_root())
         bindings = e.setdefault('thread_scopes', {})
         for thread in e['threads']:
             if bindings.setdefault(thread, scope) == scope:
-                primary[tool].add(thread)
+                primary.setdefault((tool, profile), set()).add(thread)
             else:
                 ledger['coverage'][sid] = {'status': 'local_profile_changed', 'role': e['role'], 'session': sid}
-    for tool, roots in primary.items():
-        if roots:
-            collect_provider(data, tool, roots)
+    for (tool, profile), roots in primary.items():
+        collect_provider(data, tool, roots, Path(profile) if profile else None)
     meter.reconcile(data)
 
 
-def collect_provider(data, tool, roots):
+def private_files(agent, thread, root):
+    """Files in a Worker's own provider folder, never following one of its links out of it."""
+    base = root.resolve()
+    return [p for p in agent.transcript_files(thread, root)[1] if p.is_file() and p.resolve().is_relative_to(base)]
+
+
+def collect_provider(data, tool, roots, private=None):
     ledger = meter.state(data)
     agent = harnesses.get_agent(tool)
-    root = agent.transcripts_root()
+    root = private or agent.transcripts_root()
     scope = account_scope(tool, root)
     sources = {}
     for thread in sorted(roots):
-        paths = session_files.transcript_files(tool, thread)[1]
+        paths = (private_files(agent, thread, private) if private
+                 else session_files.transcript_files(tool, thread)[1])
         main = [p for p in paths if not agent.side_conversation(p)]
         sources[thread] = (main[0] if len(main) == 1 else None, {})
         if tool == 'claude':
@@ -146,7 +154,10 @@ def collect_provider(data, tool, roots):
                     child = f'{thread}/{p.stem}'
                     sources[child] = (p, {'parent': thread, 'born': None})
     if tool == 'codex':
-        sources.update(codex_children(root, set(roots)))
+        found = codex_children(root, set(roots))
+        if private:
+            found = {k: v for k, v in found.items() if v[0] is None or v[0].resolve().is_relative_to(root.resolve())}
+        sources.update(found)
     for thread, (path, meta) in sources.items():
         key = meter.identity(tool, scope, thread)
         existing = ledger['threads'].setdefault(key, {})
