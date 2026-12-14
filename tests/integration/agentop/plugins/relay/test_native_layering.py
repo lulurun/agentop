@@ -91,6 +91,21 @@ def test_shipped_templates_carry_none_of_the_removed_restrictions(local):
         assert "owner's" in texts[role] and 'Relay adds no sandbox' in texts[role]
 
 
+ROLE_GATE_PHRASES = (
+    "commands are refused from any other agent session", 'role commands refuse', 'refuse other managed sessions',
+    'only fox may', 'only paxton may', 'workers do not read each other',
+)
+
+
+def test_relay_docs_describe_no_removed_role_gate():
+    docs = SRC.parents[1] / 'docs'
+    for name in ('0_13_01_relay.md', '0_08_cli.md', '0_06_security.md'):
+        flat = ' '.join((docs / name).read_text().split()).lower()
+        for phrase in ROLE_GATE_PHRASES:
+            assert phrase not in flat, (name, phrase)
+    assert "not gated by the caller's role" in ' '.join((docs / '0_13_01_relay.md').read_text().split())
+
+
 @pytest.mark.parametrize('caller', ['paxton', 'fox', 'worker', 'external'])
 def test_cli_commands_run_from_any_session_of_the_project(local, caller):
     """No command checks which role the caller has; only state decides."""
