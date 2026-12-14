@@ -140,7 +140,8 @@ def test_codex_quota_comes_from_its_newest_rollout(tmp_path):
              {"type": "event_msg", "payload": {"type": "token_count", "rate_limits": {"limit_id": "premium", "primary": None}}}]
     (day / "rollout-x.jsonl").write_text("\n".join(json.dumps(line) for line in lines))
     windows = CodexHarness(home=tmp_path).quota()
-    assert [(w.name, w.used_percent) for w in windows] == [("5h", 40.0), ("weekly", 0.0)]
+    # The weekly window reset after that record, so its use now is unknown rather than zero.
+    assert [(w.name, w.used_percent) for w in windows] == [("5h", 40.0)]
     assert ClaudeHarness(home=tmp_path).quota() is None
 
 

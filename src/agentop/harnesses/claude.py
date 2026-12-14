@@ -4,12 +4,15 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import socket
 import time
 import uuid
 from collections.abc import Iterator
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 import psutil
 
@@ -22,12 +25,14 @@ from agentop.core.conversation import (
     texts,
 )
 from agentop.core.tmux import CapturePane, Session
-from agentop.harnesses import usage
+from agentop.harnesses import quota_probe, usage
 from agentop.harnesses.base import (
     CliRunner,
     Harness,
     Model,
     ModelList,
+    QuotaReading,
+    QuotaWindow,
     files_under,
     infer_tier,
     tail_records,
@@ -97,6 +102,44 @@ _CURSOR_ON_PLACEHOLDER = re.compile(r"\x1b\[7m.\x1b\[0;2m")
 # Under NO_COLOR the placeholder isn't dim at all, with a drawn cursor or the terminal's own.
 _UNCOLOURED_PLACEHOLDER = re.compile(r'^(❯\xa0)(?:\x1b\[7mT\x1b\[0m|T)ry "[^\n]*"[ \t]*$', re.MULTILINE)
 _COLOUR = re.compile(r"\x1b\[(?:\d+;)*(?:[349][0-7]|[34]8)[;m]")
+
+
+# `claude -p /usage`: "Current week (all models): 57% used · day 4 of 7 · resets Dec 17, 7pm (Asia/Tokyo)".
+_USAGE_LINE = re.compile(r"^Current (session|week)(?: \(([^)]*)\))?: (\d+(?:\.\d+)?)% used(.*)$", re.MULTILINE)
+_RESETS = re.compile(r"resets (.+?) \(([\w/+-]+)\)")
+
+
+def _reset_time(text: str, zone: str, now: float) -> Optional[float]:
+    """When "Dec 17, 7pm" or "1:40pm" in `zone` is, or None when it can't be read."""
+    try:
+        today = datetime.fromtimestamp(now, ZoneInfo(zone))
+    except (KeyError, ValueError):
+        return None
+    text = text.replace(" at ", ", ")
+    dated = "," in text
+    day = text if dated else f"{today:%b} {today.day}, {text}"
+    for shape in ("%Y %b %d, %I:%M%p", "%Y %b %d, %I%p"):
+        try:
+            at = datetime.strptime(f"{today.year} {day}", shape).replace(tzinfo=today.tzinfo)
+        except ValueError:
+            continue
+        if dated and at.timestamp() < now - 180 * 86400:
+            at = at.replace(year=at.year + 1)
+        elif not dated and at.timestamp() < now:
+            at += timedelta(days=1)
+        return at.timestamp()
+    return None
+
+
+def _usage_windows(text: str, now: float) -> tuple[QuotaWindow, ...]:
+    windows = []
+    for kind, scope, used, rest in _USAGE_LINE.findall(text):
+        model = "" if scope in ("", "all models") else scope.removesuffix(" only")
+        resets = _RESETS.search(rest)
+        name = f"{'5h' if kind == 'session' else 'weekly'} {model}".strip()
+        windows.append(QuotaWindow(name, float(used), _reset_time(*resets.groups(), now) if resets else None,
+                                   (model,) if model else ()))
+    return tuple(windows)
 
 
 def _sum_usage(records) -> Optional[dict]:
@@ -324,6 +367,31 @@ class ClaudeHarness(Harness):
 
     # The cheapest model is plenty for summaries.
     ask_model = "haiku"
+
+    def quota_reading(self) -> QuotaReading:
+        """From the local `/usage` command in print mode, with the stored sign-in."""
+        # Without these the command reports the stored sign-in, which is what Relay's Workers use.
+        drop = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL")
+        try:
+            executable = self.executable or shutil.which("claude")
+            if not executable:
+                raise quota_probe.Unavailable("claude is not on PATH")
+            status = quota_probe.json_output([executable, "auth", "status"], drop)
+            if not status.get("loggedIn"):
+                raise quota_probe.Unavailable("not signed in")
+            answer = quota_probe.json_output(
+                [executable, "-p", "/usage", "--output-format", "json", "--no-session-persistence",
+                 "--safe-mode", "--strict-mcp-config", "--tools", ""], drop)
+            if answer.get("local_command") != "usage" or answer.get("num_turns") != 0:
+                raise quota_probe.Unavailable("did not answer /usage as a local command")
+            now = time.time()
+            windows = _usage_windows(str(answer.get("result") or ""), now)
+            if not windows:
+                raise quota_probe.Unavailable("/usage reports no subscription limit")
+        except quota_probe.Unavailable as e:
+            return QuotaReading(reason=f"claude /usage: {e}")
+        return QuotaReading(windows, now, "claude -p /usage", quota_probe.account_id(status.get("orgId")),
+                            current_signin=True)
 
     def ask_cmd(self, system: str, model: Optional[str] = None) -> list[str]:
         return [

@@ -227,7 +227,7 @@ A prompt sent to a busy session is queued by the tool itself. Delivery only when
 
 ### 4.7 Models and tidying
 
-The models agentop offers are each installed tool's own list, asked without a prompt and kept in the harness catalogue, `~/.agentop/harness_catalogue.json`. The owner can set a default model per tool on a connection's Status tab, and Relay's recommend picks a tool and model for a tier by quota. On a timer, a `default` session idle for `idle_hours` (24) is closed; projects are untouched. Sessions no longer starts a session from a prompt: the probe and its start buffer were removed. The detail is in [0_04_sessions.md](0_04_sessions.md).
+The models agentop offers are each installed tool's own list, asked without a prompt and kept in the harness catalogue, `~/.agentop/harness_catalogue.json`. The owner can set a default model per tool on a connection's Status tab, and Relay's recommend picks a tool and model for a tier from measured quota and, where that is unknown, observed history. On a timer, a `default` session idle for `idle_hours` (24) is closed; projects are untouched. Sessions no longer starts a session from a prompt: the probe and its start buffer were removed. The detail is in [0_04_sessions.md](0_04_sessions.md).
 
 ## 5 Terminal
 

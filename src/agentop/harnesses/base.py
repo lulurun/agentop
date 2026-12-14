@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Optional
@@ -16,6 +17,7 @@ from agentop.harnesses.models import (  # noqa: F401
     TIERS,
     Model,
     ModelList,
+    QuotaReading,
     QuotaWindow,
     SavedSession,
 )
@@ -137,6 +139,13 @@ class Harness(core.Harness):
     def quota(self) -> Optional[list[QuotaWindow]]:
         """The tool's usage limits as its own records last saw them, or None when it keeps none."""
         return None
+
+    def quota_reading(self) -> QuotaReading:
+        """The limits now, with their provenance, or why they are unknown. May run the tool, without a model turn."""
+        windows = self.quota()
+        if not windows:
+            return QuotaReading(reason=f"{self.name} reports no quota")
+        return QuotaReading(tuple(windows), time.time(), f"{self.name} quota record", current_signin=True)
 
     # ------------------------------------------------------------------ one-shot prompts
     # For agentop's own use of a model, such as the Memory plugin's session

@@ -20,6 +20,7 @@ from . import (
     engine,
     grants,
     meter,
+    quota,
     relay,
     scripts,
     worktrees,
@@ -224,6 +225,8 @@ def invoke(args):
         return script_command(project, here, args)
     if args.operation == 'execute':
         prepare_execute(project, args)
+    if args.operation in ('execute', 'consult'):
+        args.evidence = quota.gather(project, args.tool)
     with relay.locked(project.name):
         data = engine.load(project.name)
         if here:
@@ -405,7 +408,7 @@ def mutate(project, data, here, a):
                            after=[] if a.clear_after else a.after, plan_id=a.plan,
                            actor_session=here[0] if here else None)
     if kind == 'consult':
-        return engine.consult(project, data, a.question, read(a.recommend), engine.choose(a.tool, a.model, a.tier), a.owner_only, supersedes=a.supersedes)
+        return engine.consult(project, data, a.question, read(a.recommend), engine.choose(data, a.tool, a.model, a.tier, a.evidence), a.owner_only, supersedes=a.supersedes)
     if kind == 'answer':
         return engine.answer(project, data, a.question, read(a.answer), a.by)
     if kind == 'withdraw':
@@ -418,7 +421,7 @@ def mutate(project, data, here, a):
     if kind in ('pause', 'resume', 'close'):
         return engine.control(project, data, kind, read(a.reason) if kind == 'close' else None)
     if kind == 'execute':
-        return engine.execute(project, data, a.action, a.brief, engine.choose(a.tool, a.model, a.tier),
+        return engine.execute(project, data, a.action, a.brief, engine.choose(data, a.tool, a.model, a.tier, a.evidence),
                               a.launch, a.resolved)
     if kind == 'push-back':
         text = a.gap or a.better

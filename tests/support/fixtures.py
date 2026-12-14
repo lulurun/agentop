@@ -81,6 +81,16 @@ def no_real_model(monkeypatch):
         raise RuntimeError("tests never call a real model")
 
     monkeypatch.setattr(Harness, "ask", refuse)
+    # Nor runs a tool's quota command, which would use the machine's own sign-in.
+    try:
+        from agentop.harnesses import quota_probe
+    except ImportError:
+        return
+
+    def unreachable(*args, **kwargs):
+        raise quota_probe.Unavailable("tests never read a real quota")
+
+    monkeypatch.setattr(quota_probe, "_start", unreachable)
 
 
 @pytest.fixture(autouse=True)

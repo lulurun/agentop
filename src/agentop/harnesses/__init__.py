@@ -49,7 +49,8 @@ def quotas(names: Iterable[str]) -> dict[str, Optional[list[dict]]]:
             windows = agent.quota() if agent else None
         except Exception:
             windows = None
-        found[name] = [vars(w) for w in windows] if windows else None
+        found[name] = [{"name": w.name, "used_percent": w.used_percent, "resets_at": w.resets_at}
+                       for w in windows] if windows else None
     return found
 
 

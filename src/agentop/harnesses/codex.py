@@ -5,10 +5,12 @@ import json
 import logging
 import os
 import re
+import shutil
 import sqlite3
 import time
 import tomllib
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Optional
 
@@ -17,12 +19,13 @@ import psutil
 from agentop.core import StartResult, tmux
 from agentop.core.conversation import TRANSCRIPT, Message, Reader, epoch, json_lines, texts
 from agentop.core.tmux import CapturePane
-from agentop.harnesses import usage
+from agentop.harnesses import quota_probe, usage
 from agentop.harnesses.base import (
     Harness,
     CliRunner,
     Model,
     ModelList,
+    QuotaReading,
     QuotaWindow,
     files_under,
     infer_tier,
@@ -106,8 +109,11 @@ _TAIL_BYTES = 256 * 1024
 _ROLLOUTS_READ = 12
 
 
-def _latest_rate_limits(sessions: Path) -> Optional[dict]:
-    """The newest `rate_limits` with a usage window, from the latest rollouts. A rollout records other limits too (`premium`), with none."""
+def _latest_rate_limits(sessions: Path) -> Optional[tuple[dict, Optional[float], Path]]:
+    """The newest `rate_limits` with a usage window, when it was recorded and in which rollout.
+
+    A rollout records other limits too (`premium`), with none.
+    """
     try:
         days = sorted((d for d in sessions.glob("*/*/*") if d.is_dir()), reverse=True)[:3]
         files = sorted((f for d in days for f in d.glob("rollout-*.jsonl")), key=lambda f: f.stat().st_mtime, reverse=True)
@@ -124,12 +130,58 @@ def _latest_rate_limits(sessions: Path) -> Optional[dict]:
             if '"rate_limits"' not in line:
                 continue
             try:
-                limits = (json.loads(line).get("payload") or {}).get("rate_limits") or {}
-            except ValueError:
+                record = json.loads(line)
+                limits = (record.get("payload") or {}).get("rate_limits") or {}
+            except (ValueError, AttributeError):
                 continue
             if isinstance(limits, dict) and (limits.get("primary") or limits.get("secondary")):
-                return limits
+                return limits, epoch(record.get("timestamp")), path
     return None
+
+
+def _rollout_account(path: Path) -> Optional[str]:
+    try:
+        with path.open("rb") as fh:
+            meta = json.loads(fh.readline(1024 * 1024)).get("payload") or {}
+        return quota_probe.account_id(meta.get("creator_account_id"))
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _window(window, used_key: str, minutes_key: str, resets_key: str, limit: str = "", models: tuple = ()):
+    if not isinstance(window, dict) or not isinstance(window.get(used_key), (int, float)):
+        return None
+    minutes = window.get(minutes_key) or 0
+    name = "5h" if minutes == 300 else "weekly" if minutes == 10080 else f"{minutes}m"
+    return QuotaWindow(f"{limit} {name}".strip(), float(window[used_key]), window.get(resets_key), models)
+
+
+def _live_reading(account: dict, limits: dict) -> QuotaReading:
+    """From app-server's account/read and account/rateLimits/read replies."""
+    if "error" in limits or "error" in account:
+        error = limits.get("error") or account.get("error")
+        message = error.get("message") if isinstance(error, dict) else error
+        raise quota_probe.Unavailable(f"quota read refused: {quota_probe.clean(message)}")
+    result = limits.get("result") or {}
+    by_id = result.get("rateLimitsByLimitId") or {"codex": result.get("rateLimits") or {}}
+    windows, blocked = [], result.get("ordinaryUsageAllowed") is False
+    for limit_id, snapshot in by_id.items():
+        if not isinstance(snapshot, dict):
+            continue
+        slug = snapshot.get("normalModelSlug")
+        if limit_id != "codex" and not slug:
+            continue  # A limit whose models aren't named says nothing about a model choice.
+        for key in ("primary", "secondary"):
+            found = _window(snapshot.get(key), "usedPercent", "windowDurationMins", "resetsAt",
+                            "" if limit_id == "codex" else str(limit_id), (slug,) if slug else ())
+            if found:
+                windows.append(found)
+        if limit_id == "codex":
+            blocked = blocked or bool(snapshot.get("rateLimitReachedType") or snapshot.get("spendControlReached"))
+    if not windows and not blocked:
+        raise quota_probe.Unavailable("the account reports no usage window")
+    return QuotaReading(tuple(windows), time.time(), "codex app-server account/rateLimits/read",
+                        quota_probe.account_id(result.get("accountId")), current_signin=True, blocked=blocked)
 
 
 class CodexHarness(Harness):
@@ -496,23 +548,37 @@ class CodexHarness(Harness):
             return None
         return model if isinstance(model, str) and model else None
 
+    def _recorded_reading(self) -> QuotaReading:
+        found = _latest_rate_limits(self.dir / "sessions")
+        if found is None:
+            return QuotaReading(reason="no rollout records a usage window")
+        limits, observed_at, path = found
+        windows = tuple(filter(None, (_window(limits.get(key), "used_percent", "window_minutes", "resets_at")
+                                      for key in ("primary", "secondary"))))
+        return QuotaReading(windows, observed_at, "codex rollout rate_limits", _rollout_account(path),
+                            blocked=bool(limits.get("rate_limit_reached_type") or limits.get("spend_control_reached")),
+                            reason=None if windows else "no rollout records a usage window")
+
     def quota(self) -> Optional[list[QuotaWindow]]:
-        """From the newest rollout that recorded Codex's limits; a window past its reset counts as unused."""
-        limits = _latest_rate_limits(self.dir / "sessions")
-        if limits is None:
-            return None
+        """From the newest rollout that recorded Codex's limits; a window past its reset is unknown, so left out."""
         now = time.time()
-        windows = []
-        for key in ("primary", "secondary"):
-            window = limits.get(key)
-            if not isinstance(window, dict) or not isinstance(window.get("used_percent"), (int, float)):
-                continue
-            minutes = window.get("window_minutes") or 0
-            resets = window.get("resets_at")
-            name = "5h" if minutes == 300 else "weekly" if minutes == 10080 else f"{minutes}m"
-            used = 0.0 if isinstance(resets, (int, float)) and resets < now else float(window["used_percent"])
-            windows.append(QuotaWindow(name, used, resets))
+        windows = [w for w in self._recorded_reading().windows
+                   if not (isinstance(w.resets_at, (int, float)) and w.resets_at <= now)]
         return windows or None
+
+    def quota_reading(self) -> QuotaReading:
+        """app-server's live read; the newest rollout when that fails."""
+        try:
+            executable = self.executable or shutil.which("codex")
+            if not executable:
+                raise quota_probe.Unavailable("codex is not on PATH")
+            account, limits = quota_probe.rpc([executable, "app-server"], ["account/read", "account/rateLimits/read"])
+            return _live_reading(account, limits)
+        except quota_probe.Unavailable as e:
+            recorded = self._recorded_reading()
+            why = f"app-server {e}"
+            return replace(recorded, reason=why if not recorded.windows else recorded.reason,
+                           source=f"{recorded.source} ({why})" if recorded.windows else None)
 
     # ------------------------------------------------------------------ one-shot prompts
 

@@ -18,6 +18,7 @@ from . import (
     confine,
     meter,
     metrics,
+    quota,
     relay,
     role_instructions,
     worktrees,
@@ -394,11 +395,30 @@ def worker_for(data, action):
     return found[0]
 
 
-def choose(tool=None, model=None, tier='standard'):
+def choose(data, tool=None, model=None, tier='standard', evidence=None):
+    """`evidence` is quota.gather's, read before the state lock; without a named tool it decides availability."""
     installed = [h.name for h in harnesses.installed()]
     if not installed:
         raise relay.Conflict('No agent CLI installed')
-    selection = chooser.choose(tier, installed, harnesses.quotas(installed), named_tool=tool, named_model=model)
+    evidence = evidence or {}
+    now = time.time()
+    unavailable = {n: v['unavailable'] for n, v in evidence.items() if 'unavailable' in v}
+    try:
+        selection = chooser.choose(
+            tier, installed, {n: v.get('reading') for n, v in evidence.items()}, named_tool=tool, named_model=model,
+            unavailable=unavailable, accounts={n: v.get('account') for n, v in evidence.items()},
+            history=quota.history(data, installed, now), now=now)
+    except chooser.NoProvider as exc:
+        # Keep the launch gate's own error, which is audited.
+        for found in evidence.values():
+            if found.get('denied'):
+                raise found['denied'] from None
+        raise relay.Conflict(str(exc)) from None
+    if selection['basis']['mode'] == 'auto':
+        selection['basis']['history_seconds'] = quota.HISTORY_SECONDS
+        for name in harnesses.names():
+            if name not in installed:
+                selection['basis']['providers'][name] = {'state': 'unavailable', 'reason': 'not installed'}
     relay.pair(selection['tool'], selection['model'])
     return selection
 
@@ -491,7 +511,18 @@ def hire(project, data, coordinator, brief, selection, *, action=None, question=
                      recommendation_revision=recommendation_revision(q))
     queue(data, worker['session'], prompt, **scope)
     event(data, f'{coordinator}.hire', worker=wid, action=action, plan=pid)
+    record_basis(data, worker, selection.get('basis'))
     return {'worker': wid, 'session': worker['session'], 'artifact': worker['artifact']}
+
+
+def record_basis(data, worker, basis):
+    """Keep why this Worker's provider was taken, and what each provider's quota surface showed."""
+    if not basis:
+        return
+    worker['selection_basis'] = basis
+    for tool, found in basis['providers'].items():
+        event(data, 'provider.quota-observed', worker=worker['id'], tool=tool,
+              **{k: v for k, v in found.items() if k != 'history'})
 
 
 def execute(project, data, action, brief, selection, launch=None, resolved=None):

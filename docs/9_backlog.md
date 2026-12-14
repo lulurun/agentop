@@ -108,7 +108,7 @@ From [0_10_ui.md](0_10_ui.md) and [0_12_03_memory.md 6](0_12_03_memory.md#6-the-
 - A merged session list across services, and a window per service (client-only; a non-goal in [design 2.2](0_00_design.md#22-non-goals) for now).
 - An offline app shell for the web app, so it survives its service stopping.
 - Colour in the File viewer's diff view.
-- **Default models** ([0_04_sessions.md](0_04_sessions.md#3-default-models)): apply them when a start names no model; a way to read Claude's quota without typing `/usage` into a pane.
+- **Default models** ([0_04_sessions.md](0_04_sessions.md#3-default-models)): apply them when a start names no model; show Claude's and Antigravity's quota in the app (Relay reads it at a hire; `quotas()` shows only Codex's record).
 - **Antigravity status from its hooks** ([0_12_05_attention.md](0_12_05_attention.md)). Its status comes from the screen for now, so done is 4 to 6 seconds late and an approval prompt looks like done. Its docs (read 2026-12-07, agy 1.5.25, nothing tested) list hooks, which could write the same events file through `cli_hook.py`:
   - Map `SessionStart` to idle, `PreInvocation` and `PostToolUse` to working, and `Stop` to done only with `fullyIdle: true`, since a background command may still run. Leave out `PreToolUse`: its reply decides whether the tool runs. No event covers approval prompts, so the screen stays for those and as the fallback.
   - There is no flag for hooks: they go in `~/.gemini/config/hooks.json`, a project's `.agents/hooks.json` or an agy plugin, so they also run in sessions agentop didn't start. Pass the events file in an environment variable, and do nothing without it. Writing to the user's agy config needs the owner's OK.
