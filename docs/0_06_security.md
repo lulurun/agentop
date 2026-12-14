@@ -21,7 +21,7 @@ Because any origin must be able to connect, the origin doesn't decide access; th
 - **There is no `Origin` or `Host` allowlist.** An allowlist would require configuring every service for every place the UI might be loaded from, which defeats "connect if reachable". Cookies are what those checks protect, and there are none.
 - **The web app sets a strict CSP**: `script-src 'self'` with no inline script. It stores client tokens in `localStorage`, so this is the main defence for them. A stolen one is good for at most `client_ttl` unless the thief keeps renewing it, and can be revoked on its own; the service token is never stored. `connect-src` has to stay open to user-chosen hosts.
 
-Relay Workers are the exception to skip-permissions: they run in an OS sandbox with brokered credentials, and pushes, deploys and outside writes need the owner's one-use grant ([0_13_01_relay.md section 7.3](0_13_01_relay.md#73-worker-protection)). Paxton, Fox and your own sessions are not sandboxed.
+Relay's Workers, Paxton and Fox are managed sessions like any other: they run with the same launch command and the owner's CLI configuration and sign-in, and Relay adds no sandbox or approval layer of its own ([0_13_01_relay.md section 7.3](0_13_01_relay.md#73-native-sessions)).
 
 ## 2 How each client signs in
 
