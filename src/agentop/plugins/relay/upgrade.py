@@ -12,7 +12,7 @@ from pathlib import Path
 
 from agentop import ops
 
-from . import archive, artifacts, engine, relay, role_instructions
+from . import archive, artifacts, engine, hostos, relay, role_instructions
 
 SCOPE = 'legacy-records'
 ROOT = (*archive.ROOT, 'legacy')
@@ -31,27 +31,9 @@ REQUIRED = {
 ENTRY = {'path', 'purpose', 'sha256', 'size', 'mtime_ns', 'ctime_ns', 'mode', 'device', 'inode', 'uid', 'gid'}
 
 
-def _holders(path: Path) -> list[int]:
-    """Processes holding a lock on or an open descriptor for `path`."""
-    pids = set()
-    try:
-        inode = str(path.stat().st_ino)
-        for line in Path('/proc/locks').read_text().splitlines():
-            fields = line.split()
-            if len(fields) > 5 and fields[5].rsplit(':', 1)[-1] == inode:
-                pids.add(int(fields[4]))
-    except (OSError, ValueError):
-        pass
-    target = str(path)
-    for pid in filter(str.isdigit, os.listdir('/proc')):
-        try:
-            for fd in os.listdir(f'/proc/{pid}/fd'):
-                if os.readlink(f'/proc/{pid}/fd/{fd}') == target:
-                    pids.add(int(pid))
-                    break
-        except OSError:
-            continue
-    return sorted(pids)
+def _holders(path: Path) -> list[int] | None:
+    """Processes holding a lock on or an open descriptor for `path`; None when the host cannot tell."""
+    return hostos.open_holders(path)
 
 
 def inventory(project, data) -> dict:
@@ -73,7 +55,10 @@ def inventory(project, data) -> dict:
         except FileNotFoundError:
             continue
         reason = None
-        if holders := _holders(project.dir / source):
+        holders = _holders(project.dir / source)
+        if holders is None:
+            reason = 'open-file check unavailable on this host'
+        elif holders:
             reason = f'held by live process {", ".join(map(str, holders))}'
         elif archive.referenced(project, path, refs):
             reason = 'referenced by Relay records'

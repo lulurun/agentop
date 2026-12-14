@@ -1,4 +1,4 @@
-"""Linux supervision for one protected, headless provider turn per Relay Worker round."""
+"""Supervision for one protected, headless provider turn per Relay Worker round."""
 
 import json
 import os
@@ -24,6 +24,7 @@ from . import (
     engine,
     gitops,
     grants,
+    hostos,
     inside,
     meter,
     native,
@@ -126,7 +127,7 @@ def launch(project, rid):
 
 
 def protected_identity(pid):
-    boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+    boot = hostos.boot_id()
     return {'pid': pid, 'started': psutil.Process(pid).create_time(), 'boot': boot}
 
 
@@ -136,24 +137,19 @@ def signal_supervisor(r, *, stop=False):
         return 'unknown'
     pid = known['pid']
     try:
-        fd = os.pidfd_open(pid)
-    except ProcessLookupError:
+        with hostos.held(pid) as send:
+            if protected_identity(pid) != known or psutil.Process(pid).status() == psutil.STATUS_ZOMBIE:
+                return 'gone'
+            if stop:
+                send(signal.SIGTERM)
+            return 'running'
+    except (ProcessLookupError, psutil.NoSuchProcess, psutil.AccessDenied):
         return 'gone'
-    try:
-        if protected_identity(pid) != known or psutil.Process(pid).status() == psutil.STATUS_ZOMBIE:
-            return 'gone'
-        if stop:
-            signal.pidfd_send_signal(fd, signal.SIGTERM)
-        return 'running'
-    except (ProcessLookupError, psutil.NoSuchProcess):
-        return 'gone'
-    finally:
-        os.close(fd)
 
 
 def group_alive(identity):
     sid = identity['pid']
-    if Path('/proc/sys/kernel/random/boot_id').read_text().strip() != identity['boot']:
+    if hostos.boot_id() != identity['boot']:
         return False
     for process in psutil.process_iter(['pid', 'status']):
         try:

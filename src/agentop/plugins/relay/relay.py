@@ -22,7 +22,7 @@ from agentop.core.tmux import Session
 from agentop.harnesses import catalogue
 from agentop.plugin import read_flags
 
-from . import meter, proc, role_instructions, telemetry
+from . import hostos, meter, proc, role_instructions, telemetry
 from .names import OWNER
 
 LOG = logging.getLogger(__name__)
@@ -69,15 +69,11 @@ def pair(tool: str, model: str | None) -> dict:
 def lock_holder(path: Path) -> str:
     """Who holds an flock on `path`, as far as the kernel and the process table tell."""
     try:
-        inode = str(path.stat().st_ino)
-        for line in Path('/proc/locks').read_text().splitlines():
-            fields = line.split()
-            if fields[1] == 'FLOCK' and fields[5].rsplit(':', 1)[-1] == inode:
-                pid = int(fields[4])
-                if any(f.path == str(path) for f in psutil.Process(pid).open_files()):
-                    found = proc.describe(pid)
-                    age = f', running {int(time.time() - found["started"])}s' if found['started'] else ''
-                    return f'held by pid {pid}{age}: {found["command"]}'
+        for pid in hostos.flock_holders(path):
+            if any(f.path == str(path) for f in psutil.Process(pid).open_files()):
+                found = proc.describe(pid)
+                age = f', running {int(time.time() - found["started"])}s' if found['started'] else ''
+                return f'held by pid {pid}{age}: {found["command"]}'
     except (OSError, ValueError, IndexError, psutil.Error):
         pass
     return 'holder not identified'

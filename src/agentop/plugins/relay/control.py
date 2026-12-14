@@ -10,7 +10,7 @@ import psutil
 from agentop import ops
 from agentop.core import OpsError, SessionNotFound, Sessions
 
-from . import budget, controlled, meter, proc, relay
+from . import budget, controlled, hostos, meter, proc, relay
 
 TAIL_BYTES = 1024 * 1024
 ESCALATE_SECONDS = proc.GRACE_SECONDS + 5
@@ -65,18 +65,12 @@ def stop_process(identity):
         return 'identity-mismatch' if owner == 'reused' else 'unknown'
     if owner == 'ours':
         try:
-            fd = os.pidfd_open(identity['pid'])
-        except ProcessLookupError:
-            fd = None
-        if fd is not None:
-            try:
-                # Checked again with the descriptor held: it cannot come to name another process.
+            with hostos.held(identity['pid']) as send:
+                # Checked again just before signalling; on Linux the held descriptor cannot come to name another process.
                 if ownership(identity) == 'ours':
-                    signal.pidfd_send_signal(fd, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            finally:
-                os.close(fd)
+                    send(signal.SIGTERM)
+        except ProcessLookupError:
+            pass
     elif not controlled.group_alive(identity):
         return 'not-running'
     if _ended(identity, ESCALATE_SECONDS):

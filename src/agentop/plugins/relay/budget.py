@@ -1,13 +1,10 @@
 """Budget configuration and hierarchical admission under the Relay state lock."""
 
-import os
 import shutil
-import signal
-import sys
 import time
 import uuid
 
-from . import meter, relay
+from . import hostos, meter, relay
 
 MODES = ('observation-only', 'stop-after-observation', 'strict')
 OBSERVE = MODES[0]
@@ -81,18 +78,7 @@ SUPERVISED = ('codex', 'claude')
 
 def supports(tool):
     """Stop-after-observation: a supervised headless turn whose usage the supervisor reads while it runs."""
-    if (tool not in SUPERVISED or sys.platform != 'linux' or not hasattr(os, 'pidfd_open')
-            or not hasattr(signal, 'pidfd_send_signal') or not shutil.which(tool)):
-        return False
-    try:
-        fd = os.pidfd_open(os.getpid())
-        try:
-            signal.pidfd_send_signal(fd, 0)
-        finally:
-            os.close(fd)
-    except OSError:
-        return False
-    return True
+    return tool in SUPERVISED and hostos.supervision() and bool(shutil.which(tool))
 
 
 def coverage(data, pid, aid=None):
@@ -322,4 +308,4 @@ def report(data):
 def capabilities():
     return {'linux_codex_exec': CONTROL if supports('codex') else OBSERVE,
             'linux_claude_print': CONTROL if supports('claude') else OBSERVE,
-            'interactive': OBSERVE, 'strict': 'refused'}
+            'interactive': OBSERVE, 'strict': 'refused', 'host': hostos.system()}

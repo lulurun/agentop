@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import ctypes
 import hashlib
 import json
 import os
 import re
 from pathlib import Path
 
-from . import artifacts, budget, controlled, relay
+from . import artifacts, budget, controlled, hostos, relay
 
 ROOT = ('.project', 'relay-archive')
 FORMAT = 1
@@ -166,13 +165,10 @@ def _save_manifest(folder, document):
 
 
 def move(source, name, target, destination):
-    rename = getattr(ctypes.CDLL(None, use_errno=True), 'renameat2', None)
-    if rename is None:
-        raise relay.Conflict('Relay archive requires renameat2 with RENAME_NOREPLACE')
-    rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
-    if rename(source, os.fsencode(name), target, os.fsencode(destination), 1):
-        error = ctypes.get_errno()
-        raise OSError(error, os.strerror(error), destination)
+    try:
+        hostos.rename_noreplace(source, name, target, destination)
+    except NotImplementedError as exc:
+        raise relay.Conflict(f'Relay archive requires {exc}') from None
 
 
 def _match(folder, name, entry, *, strict=False, durable=False):
