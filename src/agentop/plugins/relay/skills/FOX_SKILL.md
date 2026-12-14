@@ -57,4 +57,6 @@ New Worker reports and round snapshots live under `results/<plan>/<worker>/`. Co
 
 `agentop relay gc` or `agentop relay gc --dry-run` prints a checksummed manifest to stdout. Save it to a file, review it, then use `agentop relay gc --apply FILE` to archive eligible scratch files. Resume an interrupted apply with the same manifest. Use `agentop relay gc --restore SHA256` with the manifest checksum to return files to their original paths. Active, referenced, changed and unsafe files are protected. This command has no purge.
 
-`agentop relay rebuild-index` builds a disposable SQLite index for the current JSON revision. Regular status can use a matching index. Status falls back to schema-2 JSON if the index is absent or stale. Rebuild at a quiet point if needed.
+`agentop relay rebuild-index` builds a disposable SQLite index for a complete schema-2 JSON snapshot. Regular status can use a matching index. Status falls back to schema-2 JSON if the index is absent or stale. Rebuild at a quiet point if needed.
+
+`agentop relay migrate-storage` previews the explicit schema-3 cutover and reports outstanding helpers or operations. Run `agentop relay migrate-storage --apply` only when the project is approved for cutover and the updated CLI and service are ready. It archives the original JSON, then switches to a compact current-state JSON and SQLite history. Older Relay binaries refuse schema 3. `agentop relay migrate-storage --rollback` restores complete schema-2 JSON, including records added after the cutover, and retains the archived generation.

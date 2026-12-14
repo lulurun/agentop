@@ -102,7 +102,7 @@ def read(project: str, wanted: int | None = None) -> dict:
         except ValueError:
             data = None
         if isinstance(data, dict):
-            relay.check_schema(data)
+            data = relay._read_state(path, data, view="progress")
         if not isinstance(data, dict) or not isinstance(data.get('plans'), dict):
             data = engine.fresh()
         current = None

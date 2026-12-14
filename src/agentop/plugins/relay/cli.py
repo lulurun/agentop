@@ -20,6 +20,7 @@ from . import (
     delivery,
     engine,
     grants,
+    journal,
     meter,
     quota,
     relay,
@@ -59,6 +60,10 @@ def register_cli(cli):
     archival.add_argument('--restore', metavar='SHA256', help='Restore from this archive; retry to resume')
     index = command(commands, 'rebuild-index')
     index.description = 'Build a disposable SQLite index from the authoritative Relay JSON revision'
+    migration = command(commands, 'migrate-storage').add_mutually_exclusive_group()
+    migration.add_argument('--dry-run', action='store_true', help='Inspect storage and report cutover blockers (default)')
+    migration.add_argument('--apply', action='store_true', help='Archive the original JSON and activate schema-3 storage')
+    migration.add_argument('--rollback', action='store_true', help='Restore complete schema-2 JSON with all new records')
     owner = commands.add_parser('owner', help='Owner-only decisions, confirmed at a terminal').add_subparsers(
         dest='operation', required=True)
     command(owner, 'grants')
@@ -219,6 +224,7 @@ def status_of(project, here, identity=None, history=False):
         cached = storage.current(project, here)
         if cached is not None:
             return cached
+        return engine.overview(project, engine.load(project.name, view='current'), here)
     return engine.overview(project, engine.load(project.name), here, identity, history=history)
 
 
@@ -233,6 +239,8 @@ def invoke(args):
         return status_of(project, here, args.identity, args.history)
     if args.relay_command == 'rebuild-index':
         return storage.rebuild(project)
+    if args.relay_command == 'migrate-storage':
+        return journal.migrate(project, apply=args.apply, rollback=args.rollback, here=here)
     if args.relay_command == 'gc':
         if args.apply is None and args.restore is None:
             return archive.dry_run(project, engine.load(project.name))

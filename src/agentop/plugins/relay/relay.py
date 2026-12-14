@@ -5,9 +5,11 @@ from __future__ import annotations
 import fcntl
 import json
 import logging
+import os
 import re
 import time
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import asdict
 from pathlib import Path
 
@@ -27,6 +29,7 @@ LOG = logging.getLogger(__name__)
 STATE_SCHEMA = 2
 ROLE_NAMES = {"paxton": "Paxton", "fox": "Fox"}
 LOCK_WAIT_SECONDS = 60
+_HELD_LOCK = ContextVar('relay_held_lock', default=None)
 
 
 class Conflict(ValueError):
@@ -111,7 +114,11 @@ def locked(project: str, *, wait: bool = True, bounded: bool = True):
             pass
     with path.open("a") as lock:
         _flock(lock, path, wait, bounded)
-        yield
+        token = _HELD_LOCK.set((project, os.getpid()))
+        try:
+            yield
+        finally:
+            _HELD_LOCK.reset(token)
 
 
 def fresh(roles=None):
@@ -121,6 +128,8 @@ def fresh(roles=None):
 
 
 def check_schema(data: dict) -> None:
+    if not isinstance(data, dict):
+        raise UnsupportedState('Relay state in .project/relay.json must be a JSON object')
     if data.get('schema_version') != STATE_SCHEMA:
         found = repr(data['schema_version']) if 'schema_version' in data else 'missing'
         raise UnsupportedState(
@@ -178,17 +187,26 @@ def check_optional_fields(data):
             raise UnsupportedState(f'Invalid delivery lifecycle on Relay effect {message.get("id")}')
 
 
-def _read_state(path: Path) -> dict:
-    data = json.loads(path.read_text())
+def _read_state(path: Path, data=None, *, view=None, recover=False) -> dict:
+    from . import journal
+
+    if data is None:
+        data = json.loads(path.read_text())
+    if isinstance(data, dict) and data.get('schema_version') == journal.SCHEMA and 'storage_generation' in data:
+        data = journal.read(path, data, view, recover=recover)
     check_schema(data)
     check_optional_fields(data)
     return data
 
 
-def load(project: str) -> dict:
+def load(project: str, *, view=None) -> dict:
+    from . import journal
+
+    path = Projects.meta_dir(project) / 'relay.json'
     try:
-        return _read_state(Projects.meta_dir(project) / 'relay.json')
+        return _read_state(path, view=view, recover=_HELD_LOCK.get() == (project, os.getpid()))
     except FileNotFoundError:
+        journal.require_no_missing_pointer(path)
         return fresh()
 
 
@@ -202,14 +220,30 @@ def state(project: str) -> dict:
 
 
 def save(project: str, data: dict) -> None:
+    from . import journal
+
     path = Projects.meta_dir(project) / 'relay.json'
     check_schema(data)
     check_optional_fields(data)
     try:
-        if _read_state(path) == data:
-            return
+        previous = json.loads(path.read_text())
+        if not isinstance(previous, dict):
+            check_schema(previous)
     except FileNotFoundError:
-        pass
+        journal.require_no_missing_pointer(path)
+        previous = None
+    if isinstance(previous, dict) and previous.get('schema_version') == journal.SCHEMA and 'storage_generation' in previous:
+        if _HELD_LOCK.get() != (project, os.getpid()):
+            raise Conflict('Relay schema-3 writes require the project lock')
+        journal.save(path, previous, data)
+        return
+    if isinstance(data, journal.State):
+        raise Conflict('Relay storage changed during this operation. Reload and retry.')
+    if previous is not None:
+        check_schema(previous)
+        check_optional_fields(previous)
+        if previous == data:
+            return
     jsonfile.write_json_atomic(path, data)
 
 
