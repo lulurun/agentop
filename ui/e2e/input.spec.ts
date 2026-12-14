@@ -119,6 +119,25 @@ test("a human-locked terminal sends tmux only wheel scrolling: no middle-click p
   await expect.poll(pane).toContain("got: automated while locked");
 });
 
+test("a non-Relay guarded session can unlock and resets its unlock on refresh", async ({ page }) => {
+  await withInputBar(page);
+  const session = s.tmux("list-sessions", "-F", "#{session_name}").split("\n").find((name) => name.startsWith("phone"))!;
+  s.upsertRecord(session, { human_input: "guarded", human_input_notice: "Ask the planner." });
+  const prompt = page.getByRole("textbox", { name: "Prompt for phone" });
+  const unlock = page.getByRole("switch", { name: "Unlock input to phone" });
+  await expect(prompt).toBeDisabled({ timeout: 10_000 });
+  await expect(unlock).not.toBeChecked();
+  await unlock.click();
+  await expect(unlock).toBeChecked();
+  await prompt.fill("guarded session unlocked");
+  await prompt.press("Control+Enter");
+  await expect(screen(page)).toContainText("got: guarded session unlocked");
+
+  await page.reload();
+  await expect(prompt).toBeDisabled();
+  await expect(unlock).not.toBeChecked();
+});
+
 test("the keyboard button switches back to typing in the terminal, and is remembered", async ({ page }) => {
   await withInputBar(page);
   await page.getByRole("button", { name: "Type in the terminal" }).click();

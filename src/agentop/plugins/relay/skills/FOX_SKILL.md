@@ -14,7 +14,7 @@ Use the project settings shown by status. The defaults are decision_timeout 3600
 | Code Workers on one repository could collide, or the change should stay off the main checkout | Add `--worktree REPO [--base SHA]` to execute: the Worker's session starts in its own Git worktree and commits to the branch status shows. A clean worktree is removed after the Worker closes; a dirty one is kept |
 | The owner wants a Worker without subagents | Add `--no-subagents` to execute: its CLI starts with subagents turned off. A plan's `launch` defaults may already say so |
 | You want a check run with a durable record | `agentop relay fox run-script M1A2 [--cwd DIR] [--timeout N] [--env K=V] --cmd PROGRAM ARG...`; `--cmd` comes last and is run as given, without a shell. Its output, exit, timeout and file hashes are recorded |
-| You want to see what a Worker is doing | `agentop relay worker tail W1 [--follow]` reads its session's conversation and sends nothing; you can also open the session itself |
+| You want to see what a Worker is doing | `agentop relay worker tail W1 [--follow]` reads its conversation without sending input. Humans can watch Fox and Worker sessions in the web UI and send requests through Paxton |
 | A running Worker must stop now | `agentop relay fox stop-worker W1 --reason TEXT` stops exactly the session Relay started; then judge the partial work and give up or push back |
 | A report awaits review | `agentop relay status M1A2 --json`; read the result and check every criterion yourself |
 | A running Worker needs an instruction now | `agentop relay fox steer M1A2 --text TEXT [--worker W1] [--plan P1]`; it is typed into the current attempt's session when it is idle |

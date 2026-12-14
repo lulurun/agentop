@@ -35,38 +35,49 @@ afterEach(() => {
   modeStore.set("bar");
 });
 
-it("starts Fox locked, explicitly unlocks into the input bar, and can relock", () => {
-  const fox = session("fox-toggle", "guarded");
-  show(fox);
+it("starts a generic guarded session locked, explicitly unlocks into the input bar, and can relock", () => {
+  const guarded = session("guarded-toggle", "guarded");
+  show(guarded);
   expect(host.querySelector("textarea")?.disabled).toBe(true);
   expect(host.textContent).toContain("please talk to Paxton");
-  expect(inputLocked("host-a", fox)).toBe(true);
+  expect(inputLocked("host-a", guarded)).toBe(true);
   act(() => host.querySelector<HTMLButtonElement>('[role="switch"]')!.click());
-  expect(inputLocked("host-a", fox)).toBe(false);
+  expect(inputLocked("host-a", guarded)).toBe(false);
   expect(modeStore.snapshot()).toBe("bar");
   expect(host.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("true");
   act(() => host.querySelector<HTMLButtonElement>('[role="switch"]')!.click());
-  expect(inputLocked("host-a", fox)).toBe(true);
+  expect(inputLocked("host-a", guarded)).toBe(true);
   expect(host.querySelector("textarea")?.disabled).toBe(true);
 });
 
-it("keeps Workers locked without an unlock control and leaves ordinary sessions unlocked", () => {
-  const worker = session("worker", "locked");
-  show(worker);
+it.each(["Fox", "Worker"])("keeps %s locked without an unlock control", (role) => {
+  const locked = session(role, "locked");
+  show(locked);
   expect(host.querySelector("textarea")?.disabled).toBe(true);
   expect(host.querySelector('[role="switch"]')).toBeNull();
-  expect(inputLocked("host-a", worker)).toBe(true);
+  expect(inputLocked("host-a", locked)).toBe(true);
   expect(inputLocked("host-a", session("Paxton", "normal"))).toBe(false);
   expect(inputLocked("host-a", session("unrelated Fox", "normal"))).toBe(false);
 });
 
-it("scopes Fox's unlock to its connection and session creation identity", () => {
-  const fox = session("fox-scope", "guarded");
-  show(fox);
+it("honors reconciliation to locked even if the guarded switch was already open", () => {
+  const guarded = session("reconciled-fox", "guarded");
+  show(guarded);
   act(() => host.querySelector<HTMLButtonElement>('[role="switch"]')!.click());
-  expect(inputLocked("host-a", fox)).toBe(false);
-  expect(inputLocked("host-b", fox)).toBe(true);
-  expect(inputLocked("host-a", { ...fox, created_at: 2 })).toBe(true);
+  const locked = { ...guarded, human_input: "locked" } as const;
+  show(locked);
+  expect(inputLocked("host-a", locked)).toBe(true);
+  expect(host.querySelector("textarea")?.disabled).toBe(true);
+  expect(host.querySelector('[role="switch"]')).toBeNull();
+});
+
+it("scopes a guarded session's unlock to its connection and session creation identity", () => {
+  const guarded = session("guarded-scope", "guarded");
+  show(guarded);
+  act(() => host.querySelector<HTMLButtonElement>('[role="switch"]')!.click());
+  expect(inputLocked("host-a", guarded)).toBe(false);
+  expect(inputLocked("host-b", guarded)).toBe(true);
+  expect(inputLocked("host-a", { ...guarded, created_at: 2 })).toBe(true);
   act(() => useApp.setState({ activeId: "host-b" }));
   expect(host.querySelector("textarea")?.disabled).toBe(true);
 });

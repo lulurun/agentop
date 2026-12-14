@@ -11,11 +11,13 @@ import pytest
 from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
 
-from agentop import ops
+from agentop import harnesses, ops
 from agentop.core import (
     OpsError,
+    PastSession,
     Projects,
     PromptNotSubmitted,
+    Sessions,
 )
 from agentop.core import records as registry
 from agentop.harnesses.usage import FIELDS
@@ -507,9 +509,11 @@ def test_startup_and_delivery_skip_unsupported_state(local, monkeypatch, caplog)
         registry.upsert_session(session, {'project': older.name, 'managed': True})
     sessions_before = {name: row for name, row in registry.load()['sessions'].items() if name in old_sessions}
     p = pilot(local)
+    worker = execute(local, p)['session']
     before = snapshot(older.dir)
     launches, prompts = list(local.launches), dict(local.prompts)
-    registry.upsert_session(p.fox, {'human_input': None})
+    registry.upsert_session(p.fox, {'human_input': 'guarded'})
+    registry.upsert_session(worker, {'human_input': None})
     (p.folder / '.project' / instructions.MANIFEST).unlink()
     (p.folder / 'FOX_SKILL.md').unlink()
 
@@ -522,7 +526,9 @@ def test_startup_and_delivery_skip_unsupported_state(local, monkeypatch, caplog)
     assert 'Cannot initialize Relay older:' in caplog.text
     assert 'Cannot list Relay older:' in caplog.text
     assert (p.folder / 'FOX_SKILL.md').is_file()
-    assert registry.load()['sessions'][p.fox]['human_input'] == 'guarded'
+    records = registry.load()['sessions']
+    assert records[p.fox]['human_input'] == records[worker]['human_input'] == 'locked'
+    assert records[p.paxton].get('human_input') is None
 
     class LoopTickDone(Exception):
         pass
@@ -530,13 +536,16 @@ def test_startup_and_delivery_skip_unsupported_state(local, monkeypatch, caplog)
     async def finish_tick(delay):
         raise LoopTickDone
 
-    registry.upsert_session(p.fox, {'human_input': None})
+    registry.upsert_session(p.fox, {'human_input': 'guarded'})
+    registry.upsert_session(worker, {'human_input': None})
     with monkeypatch.context() as patch:
         patch.setattr(asyncio, 'sleep', finish_tick)
         with pytest.raises(LoopTickDone):
             asyncio.run(tasks[0]())
     assert 'Cannot reconcile Relay older:' in caplog.text
-    assert registry.load()['sessions'][p.fox]['human_input'] == 'guarded'
+    records = registry.load()['sessions']
+    assert records[p.fox]['human_input'] == records[worker]['human_input'] == 'locked'
+    assert records[p.paxton].get('human_input') is None
 
     def fail_on_retry(delay):
         pytest.fail('Unsupported Relay state must terminate detached delivery before a retry')
@@ -564,16 +573,98 @@ def test_fox_continues_after_helper_skips_clear_without_checking_clear_effective
     assert delivery.CONTINUE in local.messages[p.fox][-1]
 
 
-def test_reconcile_restores_existing_role_and_worker_input_guards(local):
+@pytest.mark.parametrize('record_retained', [True, False])
+def test_relay_input_locks_before_agent_launch_and_replacement(local, monkeypatch, record_retained):
+    harness = type(harnesses.get_agent('claude'))
+    original = harness._launch
+    at_launch = {}
+
+    def launch(self, role, params, name, resumed, cwd=None):
+        at_launch[name] = registry.load()['sessions'][name].get('human_input')
+        return original(self, role, params, name, resumed, cwd)
+
+    monkeypatch.setattr(harness, '_launch', launch)
     p = pilot(local)
-    w = execute(local, p)
-    registry.upsert_session(p.fox, {'human_input': None})
-    registry.upsert_session(w['session'], {'human_input': None})
-    relay.sync_input_policies('pilot', engine.load('pilot'))
-    saved = registry.load()['sessions']
-    assert saved[p.fox]['human_input'] == 'guarded'
-    assert saved[w['session']]['human_input'] == 'locked'
-    assert saved[p.paxton].get('human_input') is None
+    first = execute(local, p)
+    relay_command(local, 'fox', 'give-up', 'M1A1', '--learned', 'Try a fresh Worker')
+    second = execute(local, p)
+    assert first['session'] != second['session']
+
+    # The old Fox conversation contains a guarded record whose policy must not override the new lock.
+    fox_thread = local.conversations[p.fox]
+    registry.upsert_session('related-guard', {'project': 'pilot', 'managed': True, 'tool': 'claude',
+                                              'agent_session_id': fox_thread, 'human_input': 'guarded'})
+    local.live.pop(p.fox)
+    with relay.locked('pilot'):
+        data = engine.load('pilot')
+        if not record_retained:
+            data['roles']['fox']['resume_from'] = fox_thread
+            registry.remove_session(p.fox)
+        new_fox = relay.ensure_role(Projects.get('pilot'), data, 'fox')['session']
+    assert p.fox != new_fox and local.launches[-1].resumed == fox_thread
+    assert at_launch == {p.paxton: None, p.fox: 'locked', first['session']: 'locked',
+                         second['session']: 'locked', new_fox: 'locked'}
+    assert registry.load()['sessions']['related-guard']['human_input'] == 'guarded'
+    assert new_fox in local.prompts and second['session'] in local.prompts
+
+
+def test_relay_input_reconcile_locks_legacy_fox_and_preserves_other_records(local):
+    p = pilot(local)
+    worker = execute(local, p)['session']
+    notice = 'For new requests, please talk to Paxton.'
+    registry.upsert_session(p.fox, {'human_input': 'guarded', 'description': 'Keep this field'})
+    registry.upsert_session(worker, {'human_input': None})
+    for session in ('previous-fox', 'history-resume'):
+        registry.upsert_session(session, {'project': 'pilot', 'managed': True, 'tool': 'claude',
+                                          'human_input': 'guarded', 'human_input_notice': notice})
+    for name, project, managed, policy, message in [
+        ('unowned', 'pilot', False, 'guarded', notice),
+        ('lookalike-fox', 'pilot', True, 'guarded', 'Local guard'),
+        ('ordinary', 'pilot', True, 'normal', 'Local setting'),
+        ('custom', 'pilot', True, 'custom', 'Custom setting'),
+        ('non-relay', 'default', True, 'guarded', notice),
+    ]:
+        registry.upsert_session(name, {'project': project, 'managed': managed, 'display_name': 'Fox',
+                                       'human_input': policy, 'human_input_notice': message})
+
+    before = registry.load()['sessions']
+    data = engine.load('pilot')
+    relay.sync_input_policies('pilot', data)
+    expected = {**before}
+    for target in (p.fox, worker, 'previous-fox', 'history-resume'):
+        expected[target] = {**before[target], 'human_input': 'locked', 'human_input_notice': notice}
+    assert registry.load()['sessions'] == expected
+    original_inode = registry.path().stat().st_ino
+    relay.sync_input_policies('pilot', data)
+    assert registry.path().stat().st_ino == original_inode
+
+
+@pytest.mark.parametrize('role', ['fox', 'worker', 'paxton'])
+def test_cli_history_resume_inherits_relay_input_before_launch(local, monkeypatch, role):
+    p = pilot(local)
+    source = execute(local, p)['session'] if role == 'worker' else getattr(p, role)
+    record = registry.load()['sessions'][source]
+    if role == 'fox':
+        # The CLI can resume History without a running service to reconcile the old Fox first.
+        registry.upsert_session(source, {'human_input': 'guarded'})
+    local.live.pop(source)
+    prior = PastSession(source, 'pilot', record['tool'], local.conversations[source], str(p.folder),
+                        record['display_name'], '', None, record['created_at'], 1.0, None)
+    monkeypatch.setattr(Sessions, 'list_past', lambda: [prior])
+    harness = type(harnesses.get_agent(prior.tool))
+    original = harness._launch
+    expected = None if role == 'paxton' else 'locked'
+
+    def launch(self, role, params, name, resumed, cwd=None):
+        assert registry.load()['sessions'][name].get('human_input') == expected
+        assert resumed == prior.conversation_id
+        return original(self, role, params, name, resumed, cwd)
+
+    monkeypatch.setattr(harness, '_launch', launch)
+    local.here.session = None
+    result = local.run('past-session', 'resume', source, '--name', 'from-history', '--json')
+    assert registry.load()['sessions'][result['id']].get('human_input') == expected
+    assert local.launches[-1].resumed == prior.conversation_id
 
 
 def test_progress_documents_cannot_expose_project_metadata(local):

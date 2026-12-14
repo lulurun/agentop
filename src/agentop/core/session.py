@@ -286,7 +286,7 @@ def start(tool: str, work_dir: str, *, project: str = records.DEFAULT_PROJECT, n
               "readonly": True if readonly else None, "counted": False if not counted else None}
     if resume:
         # In the first record, so a resumed locked conversation is never seen unlocked.
-        record.update(records.input_policy(tool, resume, project))
+        record.update(records.input_policy(tool, resume, project, name=name))
     records.upsert_session(name, {"project": project, **record})
     params = dict(params or {})
     if model:

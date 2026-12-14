@@ -203,11 +203,15 @@ def mark_ended_and_prune(live_names: set[str], now: float | None = None) -> list
 _STRICTNESS = {"guarded": 1, "locked": 2}
 
 
-def input_policy(tool: str, agent_session_id: str, project: str) -> dict:
-    """The strictest human_input any record of this conversation in this project had, such as a Relay Worker's lock."""
-    found = [r for r in load()["sessions"].values()
+def input_policy(tool: str, agent_session_id: str, project: str, *, name: str = "") -> dict:
+    """The strictest human-input policy of the new session and its conversation in this project."""
+    records = load()["sessions"]
+    found = [r for r in records.values()
              if r.get("tool") == tool and r.get("agent_session_id") == agent_session_id
              and r["project"] == project and r.get("human_input") in _STRICTNESS]
+    target = records.get(name, {})
+    if target.get("project") == project and target.get("human_input") in _STRICTNESS:
+        found.insert(0, target)
     if not found:
         return {}
     strictest = max(found, key=lambda r: _STRICTNESS[r["human_input"]])

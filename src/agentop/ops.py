@@ -686,6 +686,8 @@ def resume_past_session(target: str, project: str | None = None, *, name: str | 
         while name.lower() in taken:
             suffix = f"-{n}"
             name, n = f"{base[: 32 - len(suffix)]}{suffix}", n + 1
+    if _project(past.project).owner == "relay":
+        importlib.import_module("agentop.plugins.relay.relay").reconcile_input_before_resume(past.project)
     session = past.resume(display_name=name, params=_launch_params(None, past.work_dir, past.project))
     return session_info(session)
 

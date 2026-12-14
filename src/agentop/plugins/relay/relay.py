@@ -28,6 +28,7 @@ from .names import OWNER
 LOG = logging.getLogger(__name__)
 STATE_SCHEMA = 2
 ROLE_NAMES = {"paxton": "Paxton", "fox": "Fox"}
+INPUT_NOTICE = "For new requests, please talk to Paxton."
 LOCK_WAIT_SECONDS = 60
 _HELD_LOCK = ContextVar('relay_held_lock', default=None)
 
@@ -267,11 +268,12 @@ def ensure_role(project: Project, data: dict, role: str, *, defer_prompt: bool =
         raise OpsError("Could not check tmux sessions. Retry once tmux is available")
     records = registry.load()["sessions"]
     record = records.get(old_session, {})
+    if (role == "fox" and record.get("project") == name and record.get("managed")
+            and record.get("human_input") != "locked"):
+        lock_input(name, old_session)
     if old_session in live:
         if previous.get("startup_error") or record.get("status") != "running" or not previous.get("ready"):
             raise Conflict(f"Inspect {old_session}; startup is uncertain. Close its tmux session before retrying")
-        if role == "fox":
-            protect_input(name, old_session, "guarded")
         return previous
 
     selection = selected(project, role)
@@ -293,7 +295,7 @@ def ensure_role(project: Project, data: dict, role: str, *, defer_prompt: bool =
 
     params = start_params(selection)
     if role == "fox":
-        protect_input(name, session, "guarded")
+        lock_input(name, session)
     try:
         if can_resume:
             ops.resume_session(tool, resume, str(project.dir), label, name=session, project=name, params=params)
@@ -313,22 +315,30 @@ def ensure_role(project: Project, data: dict, role: str, *, defer_prompt: bool =
     return entry
 
 
-def protect_input(project: str, session: str, policy: str) -> None:
+def lock_input(project: str, session: str) -> None:
     registry.upsert_session(session, {
-        "project": project, "human_input": policy,
-        "human_input_notice": "For new requests, please talk to Paxton.",
+        "project": project, "human_input": "locked", "human_input_notice": INPUT_NOTICE,
     })
 
 
 def sync_input_policies(project: str, data: dict) -> None:
-    records = registry.load()["sessions"]
-    targets = {w["session"]: "locked" for w in data["workers"].values() if w["status"] == "open"}
-    if fox := data["roles"].get("fox", {}).get("session"):
-        targets[fox] = "guarded"
-    for session, policy in targets.items():
-        record = records.get(session, {})
-        if record.get("project") == project and record.get("managed") and record.get("human_input") != policy:
-            protect_input(project, session, policy)
+    sessions = {w["session"] for w in data["workers"].values() if w["status"] == "open"}
+    sessions.add(data["roles"].get("fox", {}).get("session"))
+    for session, record in registry.load()["sessions"].items():
+        if record["project"] != project or not record.get("managed"):
+            continue
+        # Earlier Fox sessions and their History resumes carry Relay's original notice.
+        legacy_fox = record.get("human_input") == "guarded" and record.get("human_input_notice") == INPUT_NOTICE
+        if (session in sessions or legacy_fox) and record.get("human_input") != "locked":
+            lock_input(project, session)
+
+
+def reconcile_input_before_resume(project: str) -> None:
+    try:
+        with locked(project):
+            sync_input_policies(project, state(project))
+    except UnsupportedState:
+        pass
 
 
 def text(value, field: str) -> str:

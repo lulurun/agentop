@@ -318,11 +318,11 @@ def start_worker(project, data, w):
         params = relay.start_params(w)
         if w.get('no_subagents'):
             params['no_subagents'] = True
+        relay.lock_input(name, w['session'])
         started = ops.start(w['tool'], str(cwd), w['id'], params, name=w['session'], project=name)
         w['launch_identity'] = {'pid': started.pid, 'started_at': started.agent_started}
         if started.agent_session_id:
             w['conversation'] = started.agent_session_id
-        relay.protect_input(name, w['session'], 'locked')
         w['launch'] = 'started'
     except (OpsError, OSError) as exc:
         w.update(launch='uncertain', error=str(exc))
