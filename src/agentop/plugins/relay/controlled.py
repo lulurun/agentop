@@ -518,10 +518,6 @@ def run(project, rid):
 
     provider, stopping = [], []
 
-    def report_planted(found):
-        for path in found:
-            record(project.name, 'worker.denied', worker=worker['id'], denied='planted-file', detail=path)
-
     def shut_down(*_):
         if stopping:
             return
@@ -613,11 +609,8 @@ def run(project, rid):
                platform=capability['platform'], version=capability['version'], provider=str(binary),
                writable=[str(p) for p in policy.roots], resumed=bool(thread), worktree=tree and tree['id'],
                no_subagents=bool(worker.get('no_subagents')))
-        watch(project, rid, process, f'{prompt}\n\n{guidance(project.dir, policy.roots)}', stopping,
-              lambda: report_planted(confine.set_aside(policy)))
+        watch(project, rid, process, f'{prompt}\n\n{guidance(project.dir, policy.roots)}', stopping)
     finally:
-        if policy:
-            report_planted(confine.repair(policy))
         if served:
             served.close()
         if tree:
@@ -672,7 +665,7 @@ def report_git_locks(project, worker, policy):
             relay.save(project.name, data)
 
 
-def watch(project, rid, process, prompt, stopping, tidy):
+def watch(project, rid, process, prompt, stopping):
     with relay.locked(project.name, bounded=False):
         data = relay.load(project.name)
         r = budget.rounds(data)[rid]
@@ -707,7 +700,6 @@ def watch(project, rid, process, prompt, stopping, tidy):
     deadline = None
     while True:
         code = process.poll()
-        tidy()
         interrupt = False
         with relay.locked(project.name, bounded=False):
             data = relay.load(project.name)

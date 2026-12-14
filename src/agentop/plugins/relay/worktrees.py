@@ -32,6 +32,7 @@ def resolve(project, data, repo, base=None):
     git_dir = path / '.git'
     if git_dir.is_symlink() or not git_dir.is_dir():
         raise relay.Conflict(f'{path} is not the top of a Git repository with its own .git folder')
+    confine.check_common_dir(git_dir)
     # Checking out runs these programs on the host, outside any sandbox.
     keys = git(None, 'config', '--file', str(git_dir / 'config'), '--name-only', '--list').splitlines()
     programs = ('filter.', 'include.', 'includeif.', 'core.alternaterefscommand', 'gc.recentobjectshook')
@@ -96,6 +97,7 @@ def create(project_name, record):
     """Make the worktree, or adopt the one an interrupted launch left. Nothing existing is removed."""
     repo, path, branch = Path(record['repo']), Path(record['path']), record['branch']
     with guarded(project_name, record):
+        confine.check_common_dir(repo / '.git')
         if (path / '.git').is_file():
             admin = admin_dir(record)
             if (admin / 'locked').exists() or git(path, 'symbolic-ref', '--short', 'HEAD', check=False) != branch:
@@ -111,6 +113,7 @@ def create(project_name, record):
 
 
 def tip(record):
+    confine.check_common_dir(Path(record['repo']) / '.git')
     return git(record['repo'], 'rev-parse', '--verify', f'refs/heads/{record["branch"]}')
 
 
@@ -243,6 +246,7 @@ def inspect(record):
     path = Path(record['path'])
     if not os.path.lexists(path):
         return None
+    confine.check_common_dir(Path(record['repo']) / '.git')
     admin_dir(record)
     found = git(path, 'status', '--porcelain', '--untracked-files=all', '--ignored=matching', '--ignore-submodules=all')
     if found:
@@ -263,7 +267,7 @@ def cleanup(project, stopped):
                 if not reason:
                     with guarded(project.name, record):
                         reason = inspect(relay.load(project.name)['worktrees'][wid])
-            except (gitops.GitError, OSError) as exc:
+            except (gitops.GitError, OSError, ValueError) as exc:
                 reason = str(exc)
             state = 'retained' if reason else 'removed'
         with relay.locked(project.name, bounded=False):

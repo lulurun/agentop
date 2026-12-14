@@ -6,7 +6,6 @@ import shutil
 import stat
 import subprocess
 import sys
-import time
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -15,7 +14,7 @@ from agentop import paths
 
 from . import proc
 
-POLICY_VERSION = 1
+POLICY_VERSION = 2
 PYTHON = '/usr/bin/python3'
 HOME_INSIDE = '/home/worker'
 RUN_INSIDE = '/run/relay'
@@ -23,11 +22,8 @@ PORT = 8991
 PROVIDERS = ('codex', 'claude')
 # Relay records and guidance, and config which unsandboxed sessions in the folder would load and execute.
 PROTECTED_FILES = ('AGENTS.md', 'CLAUDE.md', 'PAXTON_SKILL.md', 'FOX_SKILL.md', 'PROJECT_GUIDE.md', 'WORKAROUNDS.md')
-# Coordinators follow it and write it, and agentop never creates it: one which appears during a turn is moved aside.
-WORKAROUNDS = 'WORKAROUNDS.md'
 PROTECTED_DIRS = ('track', '.claude', '.codex', '.agents')
 CONFIG_NAMES = ('.claude', '.codex', '.agents', '.mcp.json', '.envrc', '.vscode')
-# Unsandboxed sessions in the folder would follow these; one which appears during a turn is removed.
 OVERRIDE_FILES = ('AGENTS.override.md', 'CLAUDE.local.md')
 # Relay's Worker worktrees: each is writable only by the Worker it belongs to.
 TREES = 'relay-worktrees'
@@ -93,6 +89,8 @@ def within(path, root):
 def check_root(path, *, writable=True):
     """Refuse a work area which would expose the owner's home, agentop's state or credentials."""
     resolved = Path(path).resolve()
+    if resolved != Path(path):
+        raise ValueError(f'{path} no longer names the registered folder. Inspect it before launching.')
     home = Path.home().resolve()
     sensitive = [home / name for name in ('.ssh', '.codex', '.claude', '.gnupg', '.config', '.aws')]
     state = [paths.state_dir().resolve(), paths.logs_dir().resolve()]
@@ -153,8 +151,6 @@ class Policy:
     pinned: list = field(default_factory=list)
     readable: list = field(default_factory=list)
     git_dirs: list = field(default_factory=list)
-    absent: list = field(default_factory=list)
-    quarantine: list = field(default_factory=list)
 
 
 def _plain(path):
@@ -183,21 +179,16 @@ def prepare(project, data, *, readable=(), worktree=None):
     # TREES exists before any worktree does, so a turn already running cannot write into a later one.
     for name in (*PROTECTED_DIRS, 'results', TREES):
         _ensure_dir(own / name)
-    _plain(own / '.mcp.json')
-    if not (own / '.mcp.json').exists():
-        (own / '.mcp.json').write_text('{"mcpServers": {}}\n')
-    for name in (*PROTECTED_FILES, *PROTECTED_DIRS, '.mcp.json'):
+    try:
+        with (own / '.mcp.json').open('x') as config:
+            config.write('{"mcpServers": {}}\n')
+    except FileExistsError:
+        pass
+    for name in (*PROTECTED_FILES, *PROTECTED_DIRS, *OVERRIDE_FILES, '.mcp.json'):
         path = own / name
         _plain(path)
         if path.exists():
             policy.readonly.append(path)
-    for name in OVERRIDE_FILES:
-        path = own / name
-        _plain(path)
-        (policy.readonly if path.exists() else policy.absent).append(path)
-    # A worktree Worker cannot write the project folder, so there it can only be a coordinator's.
-    if not worktree and not (own / WORKAROUNDS).exists():
-        policy.quarantine.append(own / WORKAROUNDS)
     _plain(own / '.project')
     policy.hidden.append(own / '.project')
     for snapshot in (own / 'results').glob('*_round*'):
@@ -247,7 +238,7 @@ def _walk(root, own, policy, links):
                 if entry.is_symlink():
                     continue
                 mode = entry.stat(follow_symlinks=False).st_mode
-                if entry.name == '.git':
+                if policy.roots and entry.name == '.git':
                     _git(path, policy)
                     if stat.S_ISREG(mode):
                         continue
@@ -264,6 +255,58 @@ def _walk(root, own, policy, links):
                         links.setdefault(key, ([], info.st_nlink))[0].append(path)
 
 
+def check_common_dir(path):
+    if path.resolve() != path or not path.is_dir():
+        raise ValueError(f'{path} is a redirected Git directory. Inspect it before use.')
+    common = path / 'commondir'
+    if not os.path.lexists(common):
+        return
+    _plain(common)
+    fd = os.open(common, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as stream:
+        if not stat.S_ISREG(os.fstat(fd).st_mode) or stream.read(3) not in (b'.', b'.\n'):
+            raise ValueError(f'{common} redirects Git metadata. Inspect this repository before use.')
+
+
+def _prepare_git_dir(path):
+    # Walk from / without following links. Another turn may still be editing the tree.
+    flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_PATH
+    folder = os.open('/', flags)
+    try:
+        for part in path.parts[1:]:
+            child = os.open(part, flags, dir_fd=folder)
+            os.close(folder)
+            folder = child
+        # Git needs a writable .git for index.lock. Publish a complete self-reference
+        # without replacing an owner's file, then bind it read-only like config.
+        try:
+            os.stat('commondir', dir_fd=folder, follow_symlinks=False)
+        except FileNotFoundError:
+            fd = os.open('.', os.O_TMPFILE | os.O_WRONLY, 0o644, dir_fd=folder)
+            with os.fdopen(fd, 'wb') as tmp:
+                tmp.write(b'.\n')
+                tmp.flush()
+                try:
+                    os.link(f'/proc/self/fd/{fd}', 'commondir', dst_dir_fd=folder)
+                except FileExistsError:
+                    pass
+        check_common_dir(path)
+        # Git accepts a missing config. Make that name mountable too.
+        try:
+            config = os.open('config', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644, dir_fd=folder)
+        except FileExistsError:
+            pass
+        else:
+            os.close(config)
+        try:
+            os.mkdir('hooks', dir_fd=folder)
+        except FileExistsError:
+            if not stat.S_ISDIR(os.stat('hooks', dir_fd=folder, follow_symlinks=False).st_mode):
+                raise ValueError(f'{path}/hooks must be a directory')
+    finally:
+        os.close(folder)
+
+
 def _git(path, policy):
     if path.is_file():
         policy.readonly.append(path)
@@ -272,40 +315,13 @@ def _git(path, policy):
     if worktrees.is_dir() and any(worktrees.iterdir()):
         policy.readonly.append(path)
         return
+    _prepare_git_dir(path)
     policy.git_dirs.append(path)
-    _ensure_dir(path / 'hooks')
     for name in ('hooks', 'config', 'config.worktree', 'info', 'modules', 'commondir'):
         child = path / name
         _plain(child)
         if child.exists():
             policy.readonly.append(child)
-
-
-def set_aside(policy):
-    """Move what appeared at a quarantined path to the hidden .project/. Never deletes: its author may be a coordinator."""
-    moved = []
-    for path in policy.quarantine:
-        target = path.parent / '.project' / f'{path.name}.set-aside-{time.time_ns()}'
-        try:
-            # Moving a folder to another parent needs write permission on it.
-            if path.is_dir() and not path.is_symlink():
-                path.chmod(0o700)
-            path.rename(target)
-        except OSError:
-            continue  # Absent, or changed under us: the next call sees it again.
-        moved.append(f'{path} (moved to {target})')
-    return moved
-
-
-def repair(policy):
-    """Remove files a Worker added which host tools would obey: a git redirection, or instruction overrides."""
-    removed = set_aside(policy)
-    added = [folder / 'commondir' for folder in policy.git_dirs if folder / 'commondir' not in policy.readonly]
-    for path in (*added, *policy.absent):
-        if path.is_symlink() or path.is_file():
-            path.unlink()
-            removed.append(str(path))
-    return removed
 
 
 def command(capability, policy, *, argv, cwd, env, home=None, mounts=(), writable_mounts=()):
@@ -329,7 +345,7 @@ def command(capability, policy, *, argv, cwd, env, home=None, mounts=(), writabl
         cmd += ['--ro-bind', str(path), str(path)]
     for root in policy.roots:
         cmd += ['--bind', str(root), str(root)]
-    # A mount point cannot be renamed away, so protected paths stay where host tools look for them.
+    # File binds guard existing inodes only. A host editor can replace the name.
     for path in policy.pinned:
         cmd += ['--bind', str(path), str(path)]
     for path in policy.git_dirs:
@@ -365,15 +381,12 @@ def run_script(project, data, argv, *, cwd=None, timeout=300, env=None, worktree
     if not any(within(cwd, root) for root in policy.roots):
         raise ValueError(f'{cwd} is outside the work areas')
     cmd = command(capability, policy, argv=argv, cwd=cwd, env=env or {})
-    try:
-        if stdout is not None:
-            return proc.run(cmd, timeout=timeout, stdout=stdout, stderr=stderr)
-        code, out, err = proc.capture(cmd, timeout=timeout)
-        if code is None:
-            raise subprocess.TimeoutExpired(argv, timeout, out, err)
-        return subprocess.CompletedProcess(argv, code, out, err)
-    finally:
-        repair(policy)
+    if stdout is not None:
+        return proc.run(cmd, timeout=timeout, stdout=stdout, stderr=stderr)
+    code, out, err = proc.capture(cmd, timeout=timeout)
+    if code is None:
+        raise subprocess.TimeoutExpired(argv, timeout, out, err)
+    return subprocess.CompletedProcess(argv, code, out, err)
 
 
 def seatbelt_profile(policy, port=PORT):
