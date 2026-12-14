@@ -316,6 +316,9 @@ def ensure_role(project: Project, data: dict, role: str, *, defer_prompt: bool =
         save(name, data)
         raise
     entry.update(ready=True, oriented=not defer_prompt)
+    from .upgrade import mark_refreshed
+
+    mark_refreshed(data, role, 'new session')
     save(name, data)
     return entry
 

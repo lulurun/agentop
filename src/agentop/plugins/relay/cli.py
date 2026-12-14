@@ -26,6 +26,7 @@ from . import (
     relay,
     scripts,
     storage,
+    upgrade,
     worktrees,
 )
 from . import metrics as usage
@@ -64,6 +65,18 @@ def register_cli(cli):
     migration.add_argument('--dry-run', action='store_true', help='Inspect storage and report cutover blockers (default)')
     migration.add_argument('--apply', action='store_true', help='Archive the original JSON and activate schema-3 storage')
     migration.add_argument('--rollback', action='store_true', help='Restore complete schema-2 JSON with all new records')
+    upgraded = command(commands, 'upgrade')
+    upgraded.description = ('Refresh shipped role instructions in place and ask live roles to reread them. '
+                            'Dry-run by default; the project, its records and live sessions stay as they are')
+    upgraded.add_argument('--apply', action='store_true', help='Refresh instructions and record the upgrade; retry to resume')
+    upgraded.add_argument('--restart-roles', action='store_true',
+                          help='Owner at a terminal: restart live roles now, resuming their conversations')
+    legacy = command(commands, 'archive-legacy')
+    legacy.description = ('List retired pre-Relay files with purpose, size, mtime and SHA-256 (default); '
+                          'archive them reversibly, never deleting')
+    choice = legacy.add_mutually_exclusive_group()
+    choice.add_argument('--apply', action='store_true', help='Move the listed files into a checksummed archive; retry to resume')
+    choice.add_argument('--restore', metavar='SHA256', help='Move an archive back; refuses collisions and changed bytes')
     owner = commands.add_parser('owner', help='Owner-only decisions, confirmed at a terminal').add_subparsers(
         dest='operation', required=True)
     command(owner, 'grants')
@@ -241,6 +254,18 @@ def invoke(args):
         return storage.rebuild(project)
     if args.relay_command == 'migrate-storage':
         return journal.migrate(project, apply=args.apply, rollback=args.rollback, here=here)
+    if args.relay_command in ('upgrade', 'archive-legacy'):
+        upgrade.check_compatible(project)
+        upgrade.check_caller(project, engine.load(project.name), here)
+        if args.relay_command == 'archive-legacy':
+            return (upgrade.restore_legacy(project, args.restore) if args.restore
+                    else upgrade.archive_legacy(project, apply=args.apply))
+        if args.restart_roles:
+            if not args.apply:
+                raise ValueError('--restart-roles needs --apply')
+            confirm_owner(here, f'Restart the live Paxton and Fox sessions of {project.name}, '
+                          'resuming their conversations with the new instructions', project.name)
+        return upgrade.upgrade(project, apply=args.apply, restart=args.restart_roles)
     if args.relay_command == 'gc':
         if args.apply is None and args.restore is None:
             return archive.dry_run(project, engine.load(project.name))
@@ -270,6 +295,7 @@ def invoke(args):
                     raise relay.Conflict('Only an assigned Worker may report')
             else:
                 relay.require_role(project, data, here, args.relay_command)
+                upgrade.mark_refreshed(data, args.relay_command, 'next command')
         if args.operation in ('execute', 'steer', 'continue', 'consult', 'push-back', 'new-plan', 'signoff', 'accept-worker', 'give-up', 'close', 'budget'):
             relay.collect_usage(project, data)
         engine.review_questions(data)
