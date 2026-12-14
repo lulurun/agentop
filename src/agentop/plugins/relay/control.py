@@ -168,8 +168,8 @@ def render(line):
     return proc.printable(line)[:500]
 
 
-def read_lines(path, offset=None, *, raw=False):
-    """(complete lines, next offset). Only ever opened for reading."""
+def read_lines(path, offset=None, *, raw=False, window=False):
+    """(complete lines, next offset[, window start]). Only ever opened for reading."""
     with path.open('rb') as stream:
         size = stream.seek(0, 2)
         start = max(0, size - TAIL_BYTES) if offset is None else offset
@@ -181,26 +181,75 @@ def read_lines(path, offset=None, *, raw=False):
     lines = chunk[:end].decode(errors='replace').split('\n')[:-1]
     if offset is None and start:
         lines = lines[1:]
-    return [proc.printable(line) if raw else render(line) for line in lines], start + end
+    shown = [proc.printable(line) if raw else render(line) for line in lines]
+    return (shown, start + end, start) if window else (shown, start + end)
+
+
+LIVE = ('reserved', 'launching', 'running')
+
+
+def label(data, wid, number, r):
+    """What a view of round `number` is: its round, the Worker's state, and whether the stream is still live."""
+    worker = data['workers'][wid]
+    return {'worker': wid, 'round': number, 'current_round': len(worker['rounds']), 'state': r['state'],
+            'worker_status': worker['status'], 'source': 'live stream' if r['state'] in LIVE else 'recorded snapshot'}
+
+
+def header(view):
+    return (f'== {view["worker"]} round {view["round"]} of {view["current_round"]} '
+            f'[{view["source"]}; round {view["state"]}; Worker {view["worker_status"]}] ==')
 
 
 def tail(data, wid, count=40, *, raw=False):
     number, r, path = output_path(data, wid)
-    lines, offset = read_lines(path, raw=raw)
-    return {'worker': wid, 'round': number, 'state': r['state'], 'path': str(path), 'read_only': True,
-            'lines': lines[-count:] if count else lines}, offset
+    lines, offset, start = read_lines(path, raw=raw, window=True)
+    view = label(data, wid, number, r)
+    warnings = []
+    if number < view['current_round']:
+        warnings.append(f'round {view["current_round"]} has no provider output yet; '
+                        f'this is the output of earlier round {number}')
+    shown = lines[-count:] if count else lines
+    if start or len(shown) < len(lines):
+        warnings.append(f'truncated: only the last {len(shown)} lines of round {number} are shown')
+    return {**view, 'path': str(path), 'read_only': True, 'warnings': warnings, 'lines': shown}, offset
 
 
-def follow(project_name, wid, offset, emit, *, raw=False):
-    """Stream the round shown until it is over."""
-    number, _, path = output_path(relay.load(project_name), wid)
+def follow(project_name, wid, offset, emit, *, raw=False, number=None, warn=None):
+    """Stream a round until it is over, labelled. A newer round with output replaces it; loss is announced."""
+    warn = warn or (lambda text: emit(f'WARNING: {text}'))
+    shown, _, path = output_path(relay.load(project_name), wid)
+    if number is not None and number != shown:
+        offset = 0
+    number = shown
     while True:
         data = relay.load(project_name)
-        r = budget.rounds(data)[data['workers'][wid]['rounds'][number - 1]['reservation']]
-        live = r['state'] in ('reserved', 'launching', 'running')
-        lines, offset = read_lines(path, offset, raw=raw)
+        worker = data['workers'][wid]
+        r = budget.rounds(data)[worker['rounds'][number - 1]['reservation']]
+        try:
+            size = path.stat().st_size
+            if size < offset:
+                warn(f'round {number} output shrank or was replaced; continuing from its new end, '
+                     'earlier lines may be missing')
+                offset = size
+            lines, offset = read_lines(path, offset, raw=raw)
+        except OSError as exc:
+            warn(f'lost the output stream of round {number} ({exc.strerror or exc}); '
+                 f'nothing more can be shown. Round state: {r["state"]}')
+            return
         for line in lines:
             emit(line)
-        if not live and not lines:
+        try:
+            newest, newer, newer_path = output_path(data, wid)
+        except relay.Conflict:
+            newest = number
+        if newest != number:
+            emit(f'== round {number} is over ({r["state"]}) ==')
+            number, path, offset = newest, newer_path, 0
+            emit(header(label(data, wid, number, newer)))
+            continue
+        # A later round still starting may yet produce output: wait for it instead of ending on an old one.
+        later = [budget.rounds(data).get(x.get('reservation'), {}).get('state') for x in worker['rounds'][number:]]
+        if r['state'] not in LIVE and not lines and not any(state in LIVE for state in later):
+            emit(f'== round {number} is over ({r["state"]}); Worker {worker["status"]} ==')
             return
         time.sleep(0.5)

@@ -345,9 +345,13 @@ def tail_command(project, here, a):
     result, offset = control.tail(data, a.worker, a.lines, raw=a.raw)
     if not a.follow:
         return result
+    print(control.header(result))
+    for text in result['warnings']:
+        print(f'WARNING: {text}', file=sys.stderr, flush=True)
     for line in result['lines']:
         print(line)
-    control.follow(project.name, a.worker, offset, lambda line: print(line, flush=True), raw=a.raw)
+    control.follow(project.name, a.worker, offset, lambda line: print(line, flush=True), raw=a.raw,
+                   number=result['round'], warn=lambda text: print(f'WARNING: {text}', file=sys.stderr, flush=True))
     return None
 
 

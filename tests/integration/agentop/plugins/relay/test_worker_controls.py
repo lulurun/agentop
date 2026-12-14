@@ -668,3 +668,116 @@ def test_subagents_follow_the_no_subagents_policy(tool, tmp_path):
     else:
         assert '--tools' not in allowed
         assert alone[alone.index('--tools') + 1] == controlled.CLAUDE_TOOLS
+
+
+class Rounds:
+    """Synthetic Worker rounds and their provider output, for the tail view alone."""
+
+    def __init__(self, tmp_path, monkeypatch, states):
+        from agentop.plugins.relay import control, controlled, relay
+
+        self.folder = tmp_path
+        self.data = {'workers': {'W1': {'id': 'W1', 'status': 'open', 'rounds': []}}, 'supervised': {}}
+        for number, state in enumerate(states, 1):
+            rid = f'r{number}'
+            self.data['workers']['W1']['rounds'].append({'reservation': rid})
+            self.data['supervised'][rid] = {'id': rid, 'state': state}
+        monkeypatch.setattr(controlled, 'stream_path', lambda rid: tmp_path / rid / 'provider.jsonl')
+        monkeypatch.setattr(relay, 'load', lambda _name: json.loads(json.dumps(self.data)))
+        monkeypatch.setattr(control.time, 'sleep', lambda _s: self.step())
+        self.steps = []
+        self.control = control
+
+    def write(self, number, *texts, mode='a'):
+        path = self.folder / f'r{number}' / 'provider.jsonl'
+        path.parent.mkdir(exist_ok=True)
+        with path.open(mode) as stream:
+            for text in texts:
+                stream.write(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': text}})
+                             + '\n')
+        return path
+
+    def step(self):
+        if not self.steps:
+            pytest.fail('follow did not finish')
+        self.steps.pop(0)()
+
+    def follow(self, view, offset):
+        out = []
+        self.control.follow('pilot', 'W1', offset, out.append, number=view['round'])
+        return out
+
+
+def test_tail_labels_a_previous_round_and_follow_switches_to_the_current_one(tmp_path, monkeypatch):
+    env = Rounds(tmp_path, monkeypatch, ['settled', 'launching'])
+    env.write(1, 'old answer')
+    view, offset = env.control.tail(env.data, 'W1')
+    assert (view['round'], view['current_round'], view['source']) == (1, 2, 'recorded snapshot')
+    assert view['state'] == 'settled' and view['worker_status'] == 'open'
+    assert any('round 2 has no provider output yet' in w and 'earlier round 1' in w for w in view['warnings'])
+    assert env.control.header(view) == '== W1 round 1 of 2 [recorded snapshot; round settled; Worker open] =='
+
+    def start():
+        env.data['supervised']['r2']['state'] = 'running'
+        env.write(2, 'new work')
+
+    def finish():
+        env.data['supervised']['r2']['state'] = 'settled'
+
+    env.steps = [lambda: None, start, lambda: None, finish]
+    out = env.follow(view, offset)
+    assert out == ['== round 1 is over (settled) ==',
+                   '== W1 round 2 of 2 [live stream; round running; Worker open] ==',
+                   'item.completed agent_message: new work',
+                   '== round 2 is over (settled); Worker open ==']
+    assert not any('old answer' in line for line in out)
+
+
+def test_tail_and_follow_warn_when_output_is_truncated(tmp_path, monkeypatch):
+    env = Rounds(tmp_path, monkeypatch, ['running'])
+    path = env.write(1, *(f'line {i}' for i in range(50)))
+    view, offset = env.control.tail(env.data, 'W1', 5)
+    assert len(view['lines']) == 5 and view['source'] == 'live stream'
+    assert view['warnings'] == ['truncated: only the last 5 lines of round 1 are shown']
+    monkeypatch.setattr(env.control, 'TAIL_BYTES', 200)
+    window, _ = env.control.tail(env.data, 'W1', 0)
+    assert window['warnings'] == [f'truncated: only the last {len(window["lines"])} lines of round 1 are shown']
+
+    def replace():
+        env.write(1, 'after rotation', mode='w')
+
+    def finish():
+        env.data['supervised']['r1']['state'] = 'ambiguous'
+
+    warned = []
+    env.steps = [replace, finish, lambda: None]
+    out = []
+    env.control.follow('pilot', 'W1', offset, out.append, number=1, warn=warned.append)
+    assert len(warned) == 1 and warned[0].startswith('round 1 output shrank or was replaced')
+    assert out[-1] == '== round 1 is over (ambiguous); Worker open ==' and path.exists()
+
+
+def test_follow_reports_a_lost_stream_instead_of_waiting(tmp_path, monkeypatch):
+    env = Rounds(tmp_path, monkeypatch, ['running'])
+    path = env.write(1, 'working')
+    view, offset = env.control.tail(env.data, 'W1')
+    assert view['warnings'] == []
+    env.steps = [path.unlink]
+    out = env.follow(view, offset)
+    assert len(out) == 1 and out[0].startswith('WARNING: lost the output stream of round 1')
+    assert 'Round state: running' in out[0]
+
+
+def test_follow_cli_prints_label_and_warnings(tmp_path, monkeypatch, capsys):
+    from agentop.plugins.relay import cli
+
+    env = Rounds(tmp_path, monkeypatch, ['settled', 'reserved'])
+    env.write(1, 'old answer')
+    monkeypatch.setattr(engine, 'load', lambda _name: env.data)
+    env.steps = [lambda: env.data['supervised']['r2'].update(state='rejected')]
+    args = type('A', (), {'worker': 'W1', 'lines': 40, 'follow': True, 'raw': False})()
+    assert cli.tail_command(type('P', (), {'name': 'pilot'})(), None, args) is None
+    out, err = capsys.readouterr()
+    assert out.splitlines()[0] == '== W1 round 1 of 2 [recorded snapshot; round settled; Worker open] =='
+    assert 'WARNING: round 2 has no provider output yet; this is the output of earlier round 1' in err
+    assert out.splitlines()[-1] == '== round 1 is over (settled); Worker open =='
