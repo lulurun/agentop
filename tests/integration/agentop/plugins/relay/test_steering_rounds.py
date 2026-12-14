@@ -131,6 +131,52 @@ def test_interactive_replacement_waits_for_the_old_session_to_stop(local, monkey
     assert 'Arrived while pending' not in first
 
 
+def test_fresh_pushback_seals_the_reviewed_round_and_hands_it_to_an_interactive_replacement(local):
+    p = pilot(local)
+    local.here.session = p.fox
+    old = relay_command(local, 'fox', 'execute', 'M1A1', '--brief', 'Work')['worker']
+    delivery.tick('pilot')
+    interactive_report(local, p.folder, old)
+    local.here.session = p.fox
+    qid = relay_command(local, 'fox', 'confirm', '--action', 'M1A1', '--question', 'Which format?',
+                        '--recommend', 'JSON')['id']
+    local.here.session = p.paxton
+    relay_command(local, 'paxton', 'answer', qid, 'Use YAML', '--by', 'owner')
+    reviewed = engine.load('pilot')['workers'][old]['rounds'][0]
+    assert reviewed['artifact'] and reviewed['sha256']
+
+    # A reviewed result which changed after the report cannot be sealed, and the refusal changes nothing.
+    snapshot = p.folder / reviewed['artifact']
+    text = snapshot.read_text()
+    snapshot.write_text('tampered')
+    before = records()
+    local.here.session = p.fox
+    assert 'sealed' in relay_command(local, 'fox', 'push-back', 'M1A1', '--fresh', '--gap', 'Missing proof',
+                                     code=3).err
+    assert records() == before
+    snapshot.write_text(text)
+
+    new = relay_command(local, 'fox', 'push-back', 'M1A1', '--fresh', '--gap', 'Missing proof')['worker']
+    data = engine.load('pilot')
+    assert data['workers'][old]['status'] == 'replaced' and new != old
+    sealed = data['workers'][old]['rounds'][0]['sealed']
+    assert sealed['sha256'] == reviewed['sha256'] and sealed['feedback'] == 'Missing proof'
+    assert [(d['question'], d['answer']) for d in sealed['decisions']] == [(qid, 'Use YAML')]
+    local.here.session = data['workers'][old]['session']
+    relay_command(local, 'worker', 'report', '--summary', 'stale', code=3)
+
+    for _ in range(2):
+        delivery.tick('pilot')
+    data = engine.load('pilot')
+    worker = data['workers'][new]
+    assert worker['launch'] == 'started' and worker['session'] != data['workers'][old]['session']
+    first = local.messages[worker['session']][0]
+    for part in (f'fresh replacement for {old}', reviewed['artifact'], reviewed['sha256'], 'Missing proof', 'Use YAML'):
+        assert part in first, part
+    assert snapshot.read_text() == text
+    assert data['plans']['P1']['milestones'][0]['actions'][0]['push_backs'] == 1
+
+
 def checked(qid):
     """Make a question eligible for the timeout answer."""
     data = engine.load('pilot')
