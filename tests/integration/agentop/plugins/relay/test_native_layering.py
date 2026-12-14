@@ -1,0 +1,98 @@
+"""The session harness stands alone, and Relay's shipped guidance describes coordination without adding restrictions."""
+
+import ast
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from agentop.plugins.relay import engine, role_instructions
+from tests.support.relay import local, pilot, relay_command
+
+__all__ = ['local']
+
+SRC = Path(__file__).resolve().parents[5] / 'src' / 'agentop'
+HARNESS = ('core', 'harnesses', 'ops.py')
+# Phrases of the removed sandbox, approval layer and role bans, in any shipped template.
+REMOVED_PHRASES = (
+    'never write the code, document or fix yourself', 'Workers do all the work', 'Workers run in a sandbox',
+    'Every Worker runs protected', 'OS sandbox', 'unsandboxed', 'keeps the sandbox', 'relay owner approve', 'relay owner attach',
+    'owner detach PATH', 'Never run any owner command', 'never start an unprotected session', 'worker effect',
+    'Never kill a Worker by process name', 'no ambient variables or network', 'Load no role skill',
+    'do not coordinate', 'no other role skill', 'do not act as a coordinator', 'Fox cannot loosen',
+    'Never run code a Worker wrote', 'Coordinators never run Worker-written code', 'Never edit', 'Do not edit them',
+    'never the HTTP API', 'Do not switch Workers to evade', 'requested` grant', 'brokers provider access',
+    'headless', 'inbox',
+)
+
+
+def harness_files():
+    for part in HARNESS:
+        path = SRC / part
+        yield from [path] if path.is_file() else sorted(path.rglob('*.py'))
+
+
+def test_the_harness_imports_nothing_from_relay_or_any_plugin():
+    for path in harness_files():
+        for node in ast.walk(ast.parse(path.read_text())):
+            names = [node.module or ''] if isinstance(node, ast.ImportFrom) else (
+                [a.name for a in node.names] if isinstance(node, ast.Import) else [])
+            assert not any('plugins' in name.split('.') for name in names), (path, names)
+    probe = ('import sys, agentop.ops, agentop.core, agentop.harnesses; '
+             'print(sorted(m for m in sys.modules if m.startswith("agentop.plugin")))')
+    loaded = subprocess.run([sys.executable, '-c', probe],
+                            capture_output=True, text=True, check=True).stdout
+    assert loaded.strip() == '[]'
+
+
+def test_the_harness_offers_start_send_read_and_stop():
+    from agentop import ops
+    from agentop.core import Session, read_conversation
+    assert callable(ops.start) and callable(ops.stop_session) and callable(read_conversation)
+    assert callable(Session.send) and callable(Session.messages)
+
+
+def shipped_templates(folder):
+    texts = {name: (folder / name).read_text() for name in role_instructions.bundle()}
+    texts['RULES'] = role_instructions.RULES
+    for role in role_instructions.FILES:
+        texts[role] = role_instructions.body(role)
+    return texts
+
+
+def test_shipped_templates_carry_none_of_the_removed_restrictions(local):
+    p = pilot(local, count=1)
+    local.here.session = p.fox
+    relay_command(local, 'fox', 'execute', 'M1A1', '--brief', 'Do it')
+    from agentop.plugins.relay import delivery
+    delivery.tick('pilot')
+    session = engine.load('pilot')['workers']['W1']['session']
+    texts = {**shipped_templates(p.folder), 'worker brief': '\n'.join(local.messages[session])}
+    for name, text in texts.items():
+        flat = ' '.join(text.split())
+        for phrase in REMOVED_PHRASES:
+            assert phrase.lower() not in flat.lower(), (name, phrase)
+    assert 'Relay adds no restriction of its own' in ' '.join(texts['RULES'].split())
+    for role in role_instructions.FILES:
+        assert "owner's" in texts[role] and 'Relay adds no sandbox' in texts[role]
+
+
+@pytest.mark.parametrize('caller', ['paxton', 'fox', 'worker', 'external'])
+def test_cli_commands_run_from_any_session_of_the_project(local, caller):
+    """No command checks which role the caller has; only state decides."""
+    p = pilot(local, count=2)
+    local.here.session = p.fox
+    wid = relay_command(local, 'fox', 'execute', 'M1A1', '--brief', 'Do it', '--tool', 'codex')['worker']
+    from agentop.plugins.relay import delivery
+    delivery.tick('pilot')
+    session = engine.load('pilot')['workers'][wid]['session']
+    local.here.session = {'paxton': p.paxton, 'fox': p.fox, 'worker': session, 'external': None}[caller]
+    scope = ('--project', 'pilot') if caller == 'external' else ()
+    relay_command(local, 'worker', 'tail', wid, *scope)
+    relay_command(local, 'fox', 'steer', 'M1A1', '--text', 'Look again', *scope)
+    relay_command(local, 'fox', 'run-script', 'M1A1', *scope, '--cmd', '/bin/true')
+    relay_command(local, 'paxton', 'append', 'M1', '--title', 'More', '--goal', 'g', '--accept', 'a', *scope)
+    relay_command(local, 'fox', 'execute', 'M1A2', '--brief', 'Do it', '--tool', 'claude', *scope)
+    relay_command(local, 'fox', 'stop-worker', wid, '--reason', 'enough', *scope)
+    assert engine.load('pilot')['workers'][wid]['stopped']

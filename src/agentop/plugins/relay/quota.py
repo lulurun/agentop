@@ -2,32 +2,37 @@
 
 from __future__ import annotations
 
+import json
 from concurrent.futures import ThreadPoolExecutor
 
 from agentop import harnesses
 from agentop.harnesses import quota_probe
 from agentop.harnesses.models import QuotaReading
 
-from . import broker, chooser, confine, meter
+from . import chooser, meter
 
 HISTORY_SECONDS = 24 * 3600
 FAILED_LAUNCHES = ("denied", "uncertain")
 
 
 def _probe(project, agent) -> dict:
-    """{reading, account} for a tool Workers can run on, or {unavailable} with the reason."""
-    try:
-        capability = confine.admit(project, agent.name)
-        kind, *_, headers = broker.credential(agent.name) if capability else (None, {})
-    except (confine.LaunchDenied, broker.NoCredential) as e:
-        return {"unavailable": str(e), "denied": e if isinstance(e, confine.LaunchDenied) else None}
-    if kind == "key":
-        return {"reading": QuotaReading(reason="Workers sign in with an API key: no subscription quota applies")}
+    """{reading} for an installed tool, with why its quota is unknown when it is."""
     try:
         reading = agent.quota_reading()
     except Exception as e:  # A quota surface which breaks must not stop a hire.
         reading = QuotaReading(reason=f"the quota read failed: {quota_probe.clean(type(e).__name__)}")
-    return {"reading": reading, "account": quota_probe.account_id(headers.get("chatgpt-account-id"))}
+    return {"reading": reading, "account": signin_account(agent)}
+
+
+def signin_account(agent):
+    """A hash of the account Codex is signed in with, so another account's recorded quota is not taken as its own."""
+    if agent.name != "codex":
+        return None
+    try:
+        tokens = json.loads((agent.dir / "auth.json").read_text()).get("tokens") or {}
+    except (OSError, ValueError, AttributeError):
+        return None
+    return quota_probe.account_id(tokens.get("account_id")) if isinstance(tokens, dict) else None
 
 
 def gather(project, tool=None) -> dict:

@@ -1,11 +1,10 @@
-"""Role-scoped Relay commands."""
+"""Relay commands, named by the role whose responsibility they serve."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import sys
-import time
 from pathlib import Path
 
 from agentop import ops
@@ -15,11 +14,9 @@ from agentop.harnesses.base import TIERS
 from . import (
     archive,
     budget,
-    confine,
     control,
     delivery,
     engine,
-    grants,
     journal,
     meter,
     quota,
@@ -70,26 +67,13 @@ def register_cli(cli):
                             'Dry-run by default; the project, its records and live sessions stay as they are')
     upgraded.add_argument('--apply', action='store_true', help='Refresh instructions and record the upgrade; retry to resume')
     upgraded.add_argument('--restart-roles', action='store_true',
-                          help='Owner at a terminal: restart live roles now, resuming their conversations')
+                          help='Restart live roles now, resuming their conversations')
     legacy = command(commands, 'archive-legacy')
     legacy.description = ('List retired pre-Relay files with purpose, size, mtime and SHA-256 (default); '
                           'archive them reversibly, never deleting')
     choice = legacy.add_mutually_exclusive_group()
     choice.add_argument('--apply', action='store_true', help='Move the listed files into a checksummed archive; retry to resume')
     choice.add_argument('--restore', metavar='SHA256', help='Move an archive back; refuses collisions and changed bytes')
-    owner = commands.add_parser('owner', help='Owner-only decisions, confirmed at a terminal').add_subparsers(
-        dest='operation', required=True)
-    command(owner, 'grants')
-    for name in ('approve', 'deny'):
-        p = command(owner, name)
-        p.add_argument('grant')
-        if name == 'approve':
-            p.add_argument('--expires', type=int, default=grants.DEFAULT_SECONDS, help='Seconds the grant stays usable')
-    for name in ('attach', 'detach'):
-        p = command(owner, name)
-        p.add_argument('path')
-        if name == 'attach':
-            p.add_argument('--read-only', action='store_true', help='Workers may read and run it, never change it')
     for role, names in {'paxton': ('new-plan', 'append', 'edit', 'consult', 'answer', 'withdraw', 'budget', 'pause', 'resume', 'close'),
                         'fox': ('execute', 'steer', 'continue', 'push-back', 'signoff', 'accept-worker', 'give-up', 'confirm', 'close', 'stop-worker', 'run-script'),
                         'worker': ('report', 'tail')}.items():
@@ -106,9 +90,8 @@ def register_cli(cli):
                 limit = p.add_mutually_exclusive_group(required=True)
                 limit.add_argument('--limit', type=int, help='Noncached token limit')
                 limit.add_argument('--revoke', action='store_true', help='Remove this scope budget; parent scope still applies')
-                p.add_argument('--mode', choices=budget.MODES, default=budget.CONTROL)
-                p.add_argument('--reserve', type=int, help='Capacity held per Worker round (default: limit)')
-                p.add_argument('--stale-seconds', type=int, help='Stop after this interval without new measurable usage')
+                p.add_argument('--mode', choices=budget.MODES, default=budget.CONTROL,
+                               help='stop-after-observation stops Worker sessions once observed usage reaches the limit')
             elif name in ('append', 'edit'):
                 adding = name == 'append'
                 p.add_argument('milestone' if adding else 'action')
@@ -157,10 +140,10 @@ def register_cli(cli):
                 p.add_argument('--reason', required=True)
             elif name == 'run-script':
                 p.add_argument('action')
-                p.add_argument('--cwd', help='Folder in the work areas or a Worker worktree (default: the project)')
+                p.add_argument('--cwd', help='Folder to run in (default: the project)')
                 p.add_argument('--timeout', type=int, default=scripts.DEFAULT_SECONDS)
                 p.add_argument('--env', action='append', default=[], metavar='NAME=VALUE',
-                               help='The only variables added to the cleared environment; repeatable')
+                               help='Variable added to the environment; repeatable')
                 p.add_argument('--cmd', nargs=argparse.REMAINDER, required=True,
                                help='Program and arguments, taken as they are; give it last')
             elif name == 'steer':
@@ -180,7 +163,7 @@ def register_cli(cli):
                     p.add_argument('--worktree', metavar='REPO', help='Give the Worker its own Git worktree of REPO')
                     p.add_argument('--base', metavar='SHA', help='Commit the worktree starts from (default: HEAD)')
                     p.add_argument('--no-subagents', action='store_true',
-                                   help='Refuse provider subagents and other agent conversations')
+                                   help="Start the Worker's CLI with its subagents turned off")
                 elif name == 'push-back':
                     feedback = p.add_mutually_exclusive_group()
                     feedback.add_argument('--gap')
@@ -246,8 +229,6 @@ def invoke(args):
         return relay.create_project(args.name, {r: {'tool': getattr(args, f'{r}_tool'), 'model': getattr(args, f'{r}_model')}
                                                for r in relay.ROLE_NAMES})
     project, here = project_of(args)
-    if args.relay_command == 'owner':
-        return owner_command(project, here, args)
     if args.relay_command == 'status':
         return status_of(project, here, args.identity, args.history)
     if args.relay_command == 'rebuild-index':
@@ -256,15 +237,13 @@ def invoke(args):
         return journal.migrate(project, apply=args.apply, rollback=args.rollback, here=here)
     if args.relay_command in ('upgrade', 'archive-legacy'):
         upgrade.check_compatible(project)
-        upgrade.check_caller(project, engine.load(project.name), here)
         if args.relay_command == 'archive-legacy':
             return (upgrade.restore_legacy(project, args.restore) if args.restore
                     else upgrade.archive_legacy(project, apply=args.apply))
         if args.restart_roles:
             if not args.apply:
                 raise ValueError('--restart-roles needs --apply')
-            confirm_owner(here, f'Restart the live Paxton and Fox sessions of {project.name}, '
-                          'resuming their conversations with the new instructions', project.name)
+            upgrade.check_restart_caller(project, engine.load(project.name), here)
         return upgrade.upgrade(project, apply=args.apply, restart=args.restart_roles)
     if args.relay_command == 'gc':
         if args.apply is None and args.restore is None:
@@ -289,13 +268,8 @@ def invoke(args):
         args.evidence = quota.gather(project, args.tool)
     with relay.locked(project.name):
         data = engine.load(project.name)
-        if here:
-            if args.relay_command == 'worker':
-                if not any(w['session'] == here[0] and w['status'] == 'open' for w in data['workers'].values()):
-                    raise relay.Conflict('Only an assigned Worker may report')
-            else:
-                relay.require_role(project, data, here, args.relay_command)
-                upgrade.mark_refreshed(data, args.relay_command, 'next command')
+        if role := engine.current_role(project, data, here):
+            upgrade.mark_refreshed(data, role, 'next command')
         if args.operation in ('execute', 'steer', 'continue', 'consult', 'push-back', 'new-plan', 'signoff', 'accept-worker', 'give-up', 'close', 'budget'):
             relay.collect_usage(project, data)
         engine.review_questions(data)
@@ -304,16 +278,11 @@ def invoke(args):
         except engine.Undelivered:
             engine.save(project.name, data)
             raise
-        except (budget.AdmissionDenied, confine.LaunchDenied) as exc:
+        except budget.AdmissionDenied as exc:
             # Discard partial changes from a rejected compound command.
             audit = engine.load(project.name)
-            if isinstance(exc, confine.LaunchDenied):
-                meter.event(audit, 'worker.launch-denied', tool=exc.tool, reason=exc.reason)
-            else:
-                meter.event(audit, 'budget.exhausted', plan=exc.plan, action=exc.action, reason=str(exc))
+            meter.event(audit, 'budget.exhausted', plan=exc.plan, action=exc.action, reason=str(exc))
             engine.save(project.name, audit)
-            if isinstance(exc, confine.LaunchDenied):
-                raise relay.Conflict(str(exc)) from None
             raise
         engine.review_questions(data)
         engine.save(project.name, data)
@@ -340,8 +309,6 @@ def prepare_execute(project, args):
 def tail_command(project, here, a):
     """Strictly a read of the recorded output: nothing is sent to the Worker."""
     data = engine.load(project.name)
-    if here and any(w['session'] == here[0] for w in data['workers'].values()):
-        raise relay.Conflict('Workers do not read each other\'s output')
     result, offset = control.tail(data, a.worker, a.lines, raw=a.raw)
     if not a.follow:
         return result
@@ -355,25 +322,13 @@ def tail_command(project, here, a):
     return None
 
 
-def as_fox(project, here):
-    data = engine.load(project.name)
-    if here:
-        relay.require_role(project, data, here, 'fox')
-    return data
-
-
 def stop_command(project, here, a):
     reason = read(a.reason)
     with relay.locked(project.name):
-        data = as_fox(project, here)
+        data = engine.load(project.name)
         record = control.request_stop(data, a.worker, reason, here[0] if here else None)
         engine.save(project.name, data)
-    if record['target']:
-        worker = data['workers'][a.worker]
-        outcome = (control.stop_process(record['target']) if worker.get('controlled')
-                   else control.stop_session(project.name, record['target'], worker['tool']))
-    else:
-        outcome = record['outcome']
+    outcome = control.stop(project.name, data['workers'][a.worker], record)
     with relay.locked(project.name):
         data = engine.load(project.name)
         control.finish_stop(data, a.worker, record, outcome)
@@ -389,7 +344,7 @@ def stop_command(project, here, a):
 def script_command(project, here, a):
     """Record, run outside the state lock, then record what happened."""
     with relay.locked(project.name):
-        data = as_fox(project, here)
+        data = engine.load(project.name)
         record = scripts.start(project, data, a.action, a.cmd, cwd=a.cwd, timeout=a.timeout, env=a.env,
                                launched_by=here[0] if here else None)
         engine.save(project.name, data)
@@ -401,67 +356,13 @@ def script_command(project, here, a):
     return {**record, 'stdout_tail': scripts.tail(record, 'stdout'), 'stderr_tail': scripts.tail(record, 'stderr')}
 
 
-def confirm_owner(here, summary, expected):
-    """The owner types the confirmation at a terminal: agent shells and sandboxed Workers have neither."""
-    if here:
-        raise relay.Conflict('Only the owner can do this, from a terminal outside every agentop session')
-    if not sys.stdin.isatty():
-        raise relay.Conflict('This needs the owner at an interactive terminal')
-    print(f'{summary}\nType {expected} to confirm: ', end='', file=sys.stderr, flush=True)
-    if sys.stdin.readline().strip() != expected:
-        raise relay.Conflict('Not confirmed; nothing changed')
-
-
-def owner_command(project, here, a):
-    data = engine.load(project.name)
-    if a.operation == 'grants':
-        return {'grants': list(data.get('grants', {}).values()), 'work_areas': data.get('work_areas', [])}
-    if a.operation in ('approve', 'deny'):
-        grant = grants.get(data, a.grant)
-        confirm_owner(here, json.dumps(grant, indent=2), grant['digest'][:8])
-        shown = grant['digest']
-    else:
-        path = str(Path(a.path).resolve())
-        if a.operation == 'attach':
-            confine.check_root(path, writable=not a.read_only)
-        confirm_owner(here, f'{a.operation} {path} for every Worker of {project.name}', Path(path).name or path)
-    with relay.locked(project.name):
-        data = engine.load(project.name)
-        if a.operation == 'approve':
-            if grants.get(data, a.grant)['digest'] != shown:
-                raise relay.Conflict('The request changed while you were reading it')
-            result = grants.issue(data, a.grant, a.expires)
-        elif a.operation == 'deny':
-            result = grants.refuse(data, a.grant)
-        else:
-            areas = [area for area in data.get('work_areas', []) if area['path'] != path]
-            if a.operation == 'attach':
-                areas.append({'path': path, 'mode': 'ro' if a.read_only else 'rw', 'at': time.time()})
-            data['work_areas'] = areas
-            confine.writable_roots(project, data)
-            meter.event(data, f'work-area.{a.operation}ed', path=path, mode='ro' if getattr(a, 'read_only', False) else 'rw')
-            result = {'work_areas': areas}
-        if a.operation in ('approve', 'deny'):
-            engine.queue(data, 'fox', f'The owner {"approved" if a.operation == "approve" else "denied"} {a.grant}. '
-                         'Run status, then tell the requesting Worker through push-back.', plan=data['current_plan'])
-        engine.save(project.name, data)
-    try:
-        delivery.kick(project.name)
-    except (OpsError, OSError):
-        pass
-    return result
-
-
 def mutate(project, data, here, a):
     kind = a.operation
     if kind == 'new-plan':
         document = json.loads(read(a.file) if a.file == '-' else Path(a.file).read_text())
         return engine.new_plan(project, data, document, read(a.approval), expected_track=a.expected_track)
     if kind == 'budget':
-        value = None if a.revoke else {
-            'limit': a.limit, 'mode': a.mode, 'reserve': a.reserve if a.reserve is not None else a.limit,
-            'stale_seconds': a.stale_seconds if a.stale_seconds is not None else 30,
-        }
+        value = None if a.revoke else {'limit': a.limit, 'mode': a.mode}
         return budget.revision(data, a.plan, a.action, value)
     if kind == 'append':
         return engine.append(project, data, a.milestone, read(a.title), read(a.goal), [read(c) for c in a.accept],
@@ -508,8 +409,6 @@ def mutate(project, data, here, a):
     if kind == 'report':
         if not here and len(engine.open_workers(data)) != 1:
             raise relay.Conflict('Report from the assigned Worker session when several Workers are open')
-        if not here and engine.open_workers(data)[0].get('controlled'):
-            raise relay.Conflict('A protected Worker reports from inside its own round')
         session = here[0] if here else engine.open_workers(data)[0]['session']
         return engine.report(project, data, session, read(a.summary), a.blocked, a.likely)
     raise ValueError(f'Unknown operation {kind}')

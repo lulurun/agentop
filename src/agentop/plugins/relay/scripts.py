@@ -1,8 +1,9 @@
-"""Audited scripts: a fixed argument list run under the Worker sandbox, with a durable record of what ran."""
+"""Recorded scripts: a fixed argument list run on the host, with a durable record of what ran and its output."""
 
 import hashlib
 import os
 import re
+import shutil
 import time
 import uuid
 from pathlib import Path
@@ -11,28 +12,26 @@ import psutil
 
 from agentop.core import Projects
 
-from . import confine, meter, relay
+from . import meter, proc, relay
 
 DEFAULT_SECONDS = 300
 MAX_SECONDS = 3600
 STORED_BYTES = 16 * 1024 * 1024
 TAIL = 4000
 ENV_NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
-SYSTEM_PATH = '/usr/bin:/bin'
 
 
 def environment(pairs):
     found = {}
     for pair in pairs:
         name, separator, value = pair.partition('=')
-        if not separator or not ENV_NAME.fullmatch(name) or name in ('HOME', 'PATH') or '\0' in value:
-            raise ValueError(f'--env takes NAME=VALUE, other than HOME and PATH: {name}')
+        if not separator or not ENV_NAME.fullmatch(name) or '\0' in value:
+            raise ValueError(f'--env takes NAME=VALUE: {name}')
         found[name] = value
     return found
 
 
 def output_folder(project_name):
-    # Hidden from every Worker, so a record cannot be rewritten by the code it describes.
     return Projects.meta_dir(project_name) / 'scripts'
 
 
@@ -41,13 +40,13 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def hashes(argv, cwd, roots):
-    """The executable and every argument naming a file the Worker sandbox could change."""
+def hashes(argv, cwd):
+    """The executable and every argument naming a file."""
     found = {argv[0]: digest(argv[0])}
     for value in argv[1:]:
         try:
             path = (cwd / value).resolve()
-            if any(confine.within(path, root) for root in roots) and path.is_file():
+            if path.is_file():
                 found[str(path)] = digest(path)
         except (OSError, ValueError):
             continue
@@ -70,22 +69,16 @@ def start(project, data, action, argv, *, cwd=None, timeout=DEFAULT_SECONDS, env
     if not 0 < timeout <= MAX_SECONDS:
         raise ValueError(f'--timeout must be 1 to {MAX_SECONDS} seconds')
     scoped = environment(env)
-    confine.probe('codex')
     own = project.dir.resolve()
     cwd = Path(cwd or own)
     cwd = (cwd if cwd.is_absolute() else own / cwd).resolve()
     tree = next((t for t in data.get('worktrees', {}).values()
-                 if t['state'] != 'removed' and confine.within(cwd, Path(t['path']))), None)
-    roots = [Path(tree['path'])] if tree else confine.writable_roots(project, data)
-    if not cwd.is_dir() or not any(confine.within(cwd, root) for root in roots):
-        raise relay.Conflict(f'{cwd} is not a folder in the work areas')
-    if os.sep in argv[0]:
-        program = os.path.abspath(cwd / argv[0])
-    else:
-        program = next((str(Path(p) / argv[0]) for p in SYSTEM_PATH.split(':') if os.access(Path(p) / argv[0], os.X_OK)),
-                       None)
+                 if t['state'] != 'removed' and cwd.is_relative_to(Path(t['path']))), None)
+    if not cwd.is_dir():
+        raise relay.Conflict(f'{cwd} is not a folder')
+    program = os.path.abspath(cwd / argv[0]) if os.sep in argv[0] else shutil.which(argv[0])
     if not program or not Path(program).is_file():
-        raise relay.Conflict(f'{argv[0]} is not a program the sandbox can see. Use a system program or its path')
+        raise relay.Conflict(f'{argv[0]} is not a program on PATH. Give its path')
     argv = [program, *argv[1:]]
     records = data.setdefault('scripts', {})
     sid = f'S{len(records) + 1}'
@@ -95,7 +88,7 @@ def start(project, data, action, argv, *, cwd=None, timeout=DEFAULT_SECONDS, env
         'id': sid, 'launch_id': uuid.uuid4().hex, 'plan': data['current_plan'], 'action': action, 'attempt': attempt,
         'revision': plan(data).get('revision', 1), 'launched_by': launched_by, 'grant': None, 'argv': argv,
         'cwd': str(cwd), 'env': scoped, 'timeout': timeout, 'worktree': tree['id'] if tree else None,
-        'executable': str(Path(program).resolve()), 'hashes': hashes(argv, cwd, roots), 'state': 'running',
+        'executable': str(Path(program).resolve()), 'hashes': hashes(argv, cwd), 'state': 'running',
         'started_at': time.time(), 'runner': {'pid': os.getpid(), 'started': psutil.Process().create_time()},
     }
     meter.event(data, 'script.started', script=sid, launch=record['launch_id'], action=action,
@@ -111,10 +104,8 @@ def run(project, data, record):
     result = {'exit': None, 'timed_out': False}
     try:
         with out.open('xb') as stdout, err.open('xb') as stderr:
-            tree = data.get('worktrees', {}).get(record['worktree']) if record['worktree'] else None
-            code, timed_out = confine.run_script(
-                project, data, record['argv'], cwd=record['cwd'], timeout=record['timeout'], env=record['env'],
-                worktree=tree, stdout=stdout, stderr=stderr)
+            code, timed_out = proc.run(record['argv'], cwd=record['cwd'], timeout=record['timeout'],
+                                       env={**os.environ, **record['env']}, stdout=stdout, stderr=stderr)
         result.update(state='finished', exit=code, timed_out=timed_out)
     except (OSError, ValueError) as exc:
         result.update(state='failed', error=str(exc))
@@ -158,7 +149,7 @@ def tail(record, name):
 
 
 def reconcile(data):
-    """A run whose launcher vanished has ended with it: the sandbox dies with its parent."""
+    """A run whose launcher vanished is recorded as interrupted; its outcome is unknown."""
     for record in data.get('scripts', {}).values():
         if record['state'] != 'running':
             continue

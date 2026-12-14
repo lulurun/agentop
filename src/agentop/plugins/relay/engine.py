@@ -8,7 +8,6 @@ import re
 import time
 import uuid
 from graphlib import CycleError, TopologicalSorter
-from pathlib import Path
 
 from agentop import harnesses
 
@@ -16,10 +15,8 @@ from . import (
     artifacts,
     budget,
     chooser,
-    confine,
     meter,
     metrics,
-    native,
     quota,
     relay,
     role_instructions,
@@ -30,9 +27,7 @@ from .role_instructions import DISCUSSION
 DEFAULTS = {'decision_timeout': 3600, 'decision_score': 70, 'push_backs': 5}
 TERMINAL_ACTIONS = ('done', 'skipped')
 # A Worker attempt in one of these states has no turn which could still receive an instruction.
-ENDED_LAUNCHES = ('controlled-exited', 'budget-stopped', 'operator-stopped', 'denied', 'uncertain')
-# A headless turn which waits for feedback never ends, and its round can't be reviewed further.
-HEADLESS_END = ('Once a report is accepted, end your turn at once: do not wait or poll. Feedback arrives as a new turn.')
+ENDED_LAUNCHES = ('controlled-exited', 'budget-stopped', 'operator-stopped', 'denied', 'uncertain', 'legacy-retired')
 PREDICATE = re.compile(r'actions_exist\(\s*plan=(P[1-9][0-9]*)\s*,\s*ids=\[([^\]]*)\]\s*\)')
 
 fresh = relay.fresh
@@ -411,10 +406,6 @@ def choose(data, tool=None, model=None, tier='standard', evidence=None):
             unavailable=unavailable, accounts={n: v.get('account') for n, v in evidence.items()},
             history=quota.history(data, installed, now), now=now)
     except chooser.NoProvider as exc:
-        # Keep the launch gate's own error, which is audited.
-        for found in evidence.values():
-            if found.get('denied'):
-                raise found['denied'] from None
         raise relay.Conflict(str(exc)) from None
     if selection['basis']['mode'] == 'auto':
         selection['basis']['history_seconds'] = quota.HISTORY_SECONDS
@@ -430,9 +421,9 @@ def new_worker(project, data, coordinator, brief, selection, *, action=None, que
     """Record one Worker attempt and reserve its first round. Returns it with its assignment prompt."""
     wid = f'W{len(data["workers"]) + 1}'
     pid = data['current_plan']
-    capability = confine.admit(project, selection['tool'])
-    if (no_subagents or checkout or inherit) and not capability:
-        raise relay.Conflict('Worktrees and the no-subagents policy need a protected headless Worker')
+    if no_subagents and not harnesses.get_agent(selection['tool']).can_disable_subagents:
+        raise relay.Conflict(f'{selection["tool"]} has no option to turn off subagents. Dispatch without '
+                             '--no-subagents, or choose a tool which has one')
     prefix = f'{pid}_{action}' if action else f'consult_{question or wid}'
     folder = artifacts.worker_dir(pid, wid)
     artifact = (folder / f'{prefix}_{wid}.md').as_posix()
@@ -443,18 +434,9 @@ def new_worker(project, data, coordinator, brief, selection, *, action=None, que
               'status': 'open', 'project': project.name,
               'opened_at': time.time(), 'rounds': [{'round': 1, 'sent_at': time.time()}],
               'launch': 'replacement-pending' if lineage else 'queued', **(lineage or {})}
-    rid = budget.reserve(data, worker, 1)
-    if capability:
-        rid = rid or budget.supervise(data, worker, 1)
-        worker['protection'] = {k: capability[k] for k in ('version', 'platform', 'tool')}
-    if rid:
-        worker.update(controlled=True)
-        if not lineage:
-            worker.update(launch='controlled-queued')
-        worker['rounds'][0]['reservation'] = rid
-    else:
-        meter.anchor(data, worker['session'], worker['tool'], 'worker' if coordinator == 'fox' else 'consult',
-                     pid, at=worker['opened_at'], action=action, attempt=wid)
+    budget.admit(data, worker)
+    meter.anchor(data, worker['session'], worker['tool'], 'worker' if coordinator == 'fox' else 'consult',
+                 pid, at=worker['opened_at'], action=action, attempt=wid)
     if no_subagents:
         worker['no_subagents'] = True
     tree = None
@@ -477,17 +459,13 @@ def new_worker(project, data, coordinator, brief, selection, *, action=None, que
                       acceptance=['Independent evidence and a likelihood score from 0 to 100'])
     with artifacts.directory(project.dir, folder.parts, create=True):
         pass
-    prompt = (f'You are Worker {wid}, hired by {coordinator}, in {project.dir}. Do the assigned work; do not act as a coordinator or read a Relay role skill.\n'
+    prompt = (f'You are Worker {wid}, hired by {coordinator}, in {project.dir}. Your responsibility is this assignment; Paxton and Fox coordinate the project.\n'
               f'Goal: {worker["goal"]}\nCriteria: {json.dumps(worker["acceptance"])}\nBrief:\n{brief}\n'
               f'Write the result to {project.dir.resolve() / artifact}. Preserve previous rounds. '
               'For code, name the commit in the report.\n'
               'Then run agentop relay worker report --summary TEXT' + (' --likely 0-100' if not action else '') +
-              '. Use --blocked if you cannot proceed. ' + (HEADLESS_END if worker.get('controlled')
-                                                           else 'Wait for feedback after reporting; do not stop yourself.'))
+              '. Use --blocked if you cannot proceed. Wait for feedback after reporting; do not stop yourself.')
     prompt += launch_notes(data, worker)
-    if worker.get('controlled') and action:
-        prompt += ('\nFox can send new instructions while you work. Run agentop relay worker inbox between major steps, '
-                   'never to wait for something. A report is refused, with the instructions, until you have received every one.')
     return worker, prompt
 
 
@@ -495,13 +473,10 @@ def launch_notes(data, worker):
     """What a Worker must be told about its checkout and policy, at each fresh conversation."""
     notes = ''
     if tree := data.get('worktrees', {}).get(worker.get('worktree')):
-        results = Path(tree['path']).parents[1] / 'results'
-        notes += (f'\nYour checkout is the Git worktree {tree["path"]} on branch {tree["branch"]}, from commit '
-                  f'{tree["base"]} of {tree["repo"]}. You start in it: change and commit code only there. Only it and '
-                  f'{results} are writable; everything else is read-only. Commit what should be kept; Relay imports '
-                  'your HEAD into that branch of the repository.')
+        notes += (f'\nYour session starts in the Git worktree {tree["path"]}, on branch {tree["branch"]} from commit '
+                  f'{tree["base"]} of {tree["repo"]}. Commit the work for this action on that branch.')
     if worker.get('no_subagents'):
-        notes += '\nSubagents are disabled: do all the work yourself and start no other agent or agent CLI.'
+        notes += '\nThe owner chose to run this action without subagents, so your CLI was started with them turned off.'
     return notes
 
 
@@ -857,9 +832,6 @@ def instruct(data, worker, text, source, **scope):
     """An immutable instruction for the attempt's current round."""
     mid = queue(data, worker['session'], text, kind='instruction', source=source, worker=worker['id'],
                 round=len(worker['rounds']), plan=worker['plan'], action=worker.get('action'), **scope)
-    # A headless turn is never typed into: it pulls the instruction through the broker.
-    if worker.get('controlled'):
-        data['messages'][mid]['state'] = 'held'
     return mid
 
 
@@ -879,7 +851,7 @@ def instruction_text(messages):
 
 
 def acknowledge_instructions(data, worker):
-    """A report accepted after a broker or prompt hand-over is the evidence that the attempt received it."""
+    """A report accepted after an instruction was handed over is the evidence that the attempt received it."""
     for m in instructions(data, worker['id'], len(worker['rounds'])):
         # One replaced by a later revision was still received.
         if m.get('via') and m.get('submission') in ('submitted', 'attempted'):
@@ -903,8 +875,7 @@ def steer(project, data, action, text, *, worker=None, plan_id=None):
     mid = instruct(data, w, relay.text(text, 'text'), 'fox-steer')
     event(data, 'worker.steered', worker=w['id'], action=action, plan=w['plan'], round=len(w['rounds']), effect=mid)
     return {'worker': w['id'], 'round': len(w['rounds']), 'instruction': mid,
-            'delivery': 'next broker request (inbox or report) or turn start' if w.get('controlled')
-            else 'typed when the session is idle'}
+            'delivery': 'typed when the session is idle'}
 
 
 def forwardable(data, q, worker):
@@ -926,7 +897,7 @@ def forward_decision(data, q, worker):
                     if d['question'] == q['id'] and d['answer_revision'] < revision]
     correction = f' This replaces answer revision {max(earlier)}, which you received.' if earlier else ''
     text = (f'The owner decided {q["id"]} (answer revision {revision}) about {q["action"]}. Question: {q["question"]} '
-            f'Answer: {q["answer"]}.{correction} Follow it. It is a decision, not a permission grant.')
+            f'Answer: {q["answer"]}.{correction} Follow it.')
     mid = instruct(data, worker, text, 'owner-answer', question=q['id'], question_revision=question_revision(q),
                    answer_revision=revision, answer_at=q['answered_at'])
     event(data, 'decision.forwarded', question=q['id'], plan=q['plan'], action=q['action'], worker=worker['id'],
@@ -953,38 +924,15 @@ def undelivered_decisions(data, worker):
             and answer_revision(q) not in delivered_revisions(data, q, worker)]
 
 
-def require_settled(data, worker):
-    previous = budget.rounds(data).get(worker['rounds'][-1].get('reservation'))
-    if previous and (previous['state'] != 'settled' if previous['amounts'] else
-                     previous['state'] in ('reserved', 'launching', 'running') or previous.get('termination_unknown')):
-        raise relay.Conflict('Wait for the prior controlled round to settle. Give up if its usage is interrupted.')
-
-
-def reserve_round(project, data, w, number):
-    rid = budget.reserve(data, w, number)
-    if rid and not w.get('controlled'):
-        raise relay.Conflict('Give up this interactive Worker and dispatch a controlled attempt')
-    if not w.get('protection') and confine.admit(project, w['tool']):
-        raise relay.Conflict(f'{w["id"]} predates Worker protection. Give it up and dispatch a protected Worker')
-    if w.get('protection'):
-        confine.probe(w['tool'])
-        rid = rid or budget.supervise(data, w, number)
-    return rid
-
-
-def open_round(data, w, rid, message):
-    """Start the next round of the same attempt with `message`, restating the assignment if it starts fresh."""
-    previous = w['rounds'][-1]
-    w['rounds'].append({'round': len(w['rounds']) + 1, 'sent_at': time.time()})
-    if rid:
-        w['rounds'][-1]['reservation'] = rid
-        w.update(launch='controlled-queued', stopped=False)
-    # A budgeted round is a fresh conversation, so it needs the assignment again.
-    if rid in data.get('budget_reservations', {}):
-        message += (f'\nOriginal goal: {w["goal"]}\nCriteria: {json.dumps(w["acceptance"])}'
-                    f'\nOriginal brief:\n{w["brief"]}\nPrevious report: {previous["summary"]}{launch_notes(data, w)}')
+def require_current(w):
     if w.get('controlled'):
-        message += f'\n{HEADLESS_END}'
+        raise relay.Conflict(f'{w["id"]} was started by the removed headless runtime and cannot take another round. '
+                             'Give it up and dispatch again')
+
+
+def open_round(data, w, message):
+    """Start the next round of the same attempt with `message`, typed into its session."""
+    w['rounds'].append({'round': len(w['rounds']) + 1, 'sent_at': time.time()})
     queue(data, w['session'], message, worker=w['id'], round=len(w['rounds']), plan=w['plan'])
     for q in undelivered_decisions(data, w):
         forward_decision(data, q, w)
@@ -1012,13 +960,13 @@ def push_back(project, data, action, text, kind, *, fresh=False):
     if a['push_backs'] >= max(limit, a['allowance']):
         raise relay.Conflict(f'{action} reached {limit} push-backs. Ask Paxton with fox confirm --action {action} whether continuing is worth it')
     text = relay.text(text, kind or 'gap or better')
-    require_settled(data, w)
+    require_current(w)
     if fresh:
         return replace_worker(project, data, w, text, kind, limit)
-    rid = reserve_round(project, data, w, len(w['rounds']) + 1)
+    budget.admit(data, w)
     r.update(feedback=text, feedback_kind=kind)
     charge_push_back(data, action, limit)
-    open_round(data, w, rid, f'Fox pushes back ({kind}): {text}\nImprove the same assignment, update {w["artifact"]}, and report again.')
+    open_round(data, w, f'Fox pushes back ({kind}): {text}\nImprove the same assignment, update {w["artifact"]}, and report again.')
     event(data, 'fox.push-back', action=action, worker=w['id'], feedback_kind=kind)
     return {'worker': w['id'], 'round': len(w['rounds'])}
 
@@ -1036,14 +984,14 @@ def checkpoint(project, data, action, note=None):
         event(data, 'worker.checkpointed', new_round=False, **scope)
         return {'worker': w['id'], 'round': len(w['rounds']), 'new_round': False,
                 'next': 'Recorded only. Use steer to instruct the running turn.'}
-    require_settled(data, w)
-    rid = reserve_round(project, data, w, len(w['rounds']) + 1)
+    require_current(w)
+    budget.admit(data, w)
     r.setdefault('checkpoints', []).append(record)
     r.update(feedback_kind='checkpoint', feedback=record['note'])
     message = ('Fox recorded a checkpoint and continues the same assignment; this is not a push-back.'
                + (f' Next: {record["note"]}' if record['note'] else '')
                + f'\nContinue, update {w["artifact"]}, and report again.')
-    open_round(data, w, rid, message)
+    open_round(data, w, message)
     event(data, 'worker.checkpointed', new_round=True, **scope)
     return {'worker': w['id'], 'round': len(w['rounds']), 'new_round': True}
 
@@ -1118,13 +1066,49 @@ def replace_worker(project, data, old, feedback, kind, limit):
             'replacement': 'pending: it launches once the old attempt has stopped'}
 
 
+LEGACY_GRANT_STATES = ('requested', 'issued')
+LEGACY_UNSTARTED = ('reserved', 'launching')
+
+
+def legacy_records(data):
+    """Records of the removed Worker sandbox, grant broker and headless runtime, shown as inert history."""
+    found = {k: v for k, v in (('grants', list(data.get('grants', {}).values())),
+                               ('work_areas', data.get('work_areas', [])),
+                               ('supervised_rounds', list(data.get('supervised', {}).values())),
+                               ('budget_reservations', list(data.get('budget_reservations', {}).values()))) if v}
+    if headless := [w['id'] for w in data['workers'].values() if w.get('controlled')]:
+        found['headless_workers'] = headless
+    return found
+
+
+def retire_legacy(data):
+    """Refuse what the removed runtime left pending. Nothing is executed or launched; every record is kept."""
+    now = time.time()
+    for grant in data.get('grants', {}).values():
+        if grant.get('state') in LEGACY_GRANT_STATES:
+            grant['retired'] = {'from': grant['state'], 'at': now, 'reason': 'Worker grants were removed; not executed'}
+            grant['state'] = 'retired'
+            event(data, 'grant.retired', grant=grant['id'], previous=grant['retired']['from'])
+    for section in ('supervised', 'budget_reservations'):
+        for r in data.get(section, {}).values():
+            if r.get('state') in LEGACY_UNSTARTED and 'retired' not in r:
+                r['retired'] = {'from': r['state'], 'at': now, 'reason': 'the headless runtime was removed'}
+                r['state'] = 'rejected'
+                event(data, 'round.retired', reservation=r['id'], worker=r.get('worker'), previous=r['retired']['from'])
+    for w in data['workers'].values():
+        if not w.get('controlled') or w['status'] != 'open' or w.get('launch') == 'legacy-retired':
+            continue
+        running = any(data.get(section, {}).get(r.get('reservation'), {}).get('state') == 'running'
+                      for section in ('supervised', 'budget_reservations') for r in w['rounds'])
+        w.update(launch='legacy-retired', error='started by the removed headless runtime', stopped=not running)
+        event(data, 'worker.legacy-retired', worker=w['id'], running=running)
+        queue(data, w['coordinator'], f'{w["id"]} was started by the removed headless runtime and gets no further '
+              'rounds. ' + ('Stop it with fox stop-worker, then give' if running else 'Give') +
+              ' it up and dispatch again.', worker=w['id'], round=len(w['rounds']))
+
+
 def attempt_stopped(data, w):
-    if not w.get('controlled'):
-        return bool(w.get('stopped'))
-    records = budget.rounds(data)
-    return not any((found := records.get(r.get('reservation'))) and
-                   (found['state'] in ('reserved', 'launching', 'running') or found.get('termination_unknown'))
-                   for r in w['rounds'])
+    return bool(w.get('stopped'))
 
 
 def advance_replacements(data):
@@ -1136,7 +1120,7 @@ def advance_replacements(data):
         if pending.get('state') != 'pending' or not attempt_stopped(data, data['workers'][pending['of']]):
             continue
         pending.update(state='launched', launched_at=time.time())
-        w['launch'] = 'controlled-queued' if w.get('controlled') else 'queued'
+        w['launch'] = 'queued'
         w['rounds'][-1]['sent_at'] = time.time()
         queue(data, w['session'], pending['prompt'], worker=w['id'], round=len(w['rounds']), plan=w['plan'])
         # Delivery follows insertion order: the assignment goes ahead of what arrived while it waited.
@@ -1146,22 +1130,16 @@ def advance_replacements(data):
 
 
 def relaunch(project, data, w):
-    """Retry a replacement whose turn never started. It stays the one linked attempt and costs no push-back."""
+    """Retry a replacement whose session never started. It stays the one linked attempt and costs no push-back."""
     if w['replacement']['state'] == 'pending':
         raise relay.Conflict(f'{w["id"]} is already pending: it launches once {w["replaces"]} has stopped')
-    record = budget.rounds(data).get(w['rounds'][-1].get('reservation'))
-    if (record and record['state'] == 'launching' and record.get('stop') and not record.get('identity')
-            and not record['amounts']):
-        # No supervisor claimed it, and none can once it is rejected under this lock.
-        budget.settle(data, record, complete=False, rejected=True)
-    if not record or record['state'] != 'rejected':
+    require_current(w)
+    if w.get('launch') not in ('uncertain', 'denied') or w['rounds'][-1].get('reported_at'):
         raise relay.Conflict(f'{w["id"]} has no report and did not fail to start. Wait, steer it, or give it up')
-    confine.probe(w['tool'])
-    rid = budget.reserve(data, w, len(w['rounds'])) or budget.supervise(data, w, len(w['rounds']))
+    budget.admit(data, w)
     for m in data['messages'].values():
         if m.get('worker') == w['id'] and m['target'] == w['session'] and m.get('kind') != 'instruction':
             supersede_message(data, m, f'{w["id"]} is launched again')
-    w['rounds'][-1]['reservation'] = rid
     w.pop('error', None)
     w.update(launch='replacement-pending', stopped=False)
     w['replacement'].update(state='pending')
@@ -1435,13 +1413,12 @@ def overview(project, data, here=None, identity=None, history=False):
               'open_workers': len(open_workers(data, 'fox')), 'open_consultations': len(open_workers(data, 'paxton')), 'tasks': workers, 'decisions': questions,
               'waiting_reports': [w['id'] for w in open_workers(data) if w['rounds'][-1].get('reported_at')],
               'eligible': eligible(data), 'history_only': False,
-              'grants': [g for g in data.get('grants', {}).values()
-                         if history or g['state'] in ('requested', 'issued')],
-              'work_areas': data.get('work_areas', []),
               'worktrees': [t for t in data.get('worktrees', {}).values() if history or t['state'] != 'removed'],
               'scripts': [s for s in data.get('scripts', {}).values() if history or s['plan'] == current][-20:],
               'live_output': {w['id']: f'agentop relay worker tail {w["id"]} --project {project.name}'
-                              for w in open_workers(data) if w.get('controlled')}}
+                              for w in open_workers(data)}}
+    if history and (legacy := legacy_records(data)):
+        result['legacy'] = legacy
     if queued := data.get('queued_plan'):
         result['queued'] = data['plans'][queued]
     result['blocked_by_skipped'] = {
@@ -1467,7 +1444,6 @@ def overview(project, data, here=None, identity=None, history=False):
                               for m in instructions(data, w['id'])]
     result['usage'] = meter.report(data)
     result['lineage'] = lineage_report(data, history)
-    result['transports'] = native.report(data, result['roles'], history)
     result['budgets'] = budget.report(data)
     track = track_reference(project, data)
     result['next_direction_track'] = track

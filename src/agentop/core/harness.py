@@ -270,6 +270,13 @@ class Harness:
         """Called once after the agent process appears in tmux."""
         pass
 
+    # Flags which start the tool with its subagents turned off; empty when it has no such option.
+    no_subagents_flags: str = ""
+
+    @property
+    def can_disable_subagents(self) -> bool:
+        return bool(self.no_subagents_flags)
+
     def _build_cmd(self, base_cmd: str, params: dict) -> str:
         """Append agent-specific CLI flags derived from params."""
         cmd = base_cmd
@@ -277,6 +284,8 @@ class Harness:
             cmd += f" --model {shlex.quote(params['model'])}"
         if params.get("add_dir") and self.add_dir_flag:
             cmd += f" {self.add_dir_flag} {shlex.quote(params['add_dir'])}"
+        if params.get("no_subagents") and self.no_subagents_flags:
+            cmd += f" {self.no_subagents_flags}"
         return cmd
 
     def new_session_name(self, short_name: str = "") -> str:

@@ -259,7 +259,7 @@ def test_closure_question_does_not_grant_push_backs(local):
     assert engine.actions(engine.plan(engine.load('pilot')))['M1A1']['allowance'] == 5
 
 
-def test_workerless_close_requires_authorization_and_fox_role(local):
+def test_workerless_close_requires_authorization(local):
     p = pilot(local, count=1)
     qid = confirm(local, p)
     answer(local, p, qid)
@@ -267,8 +267,6 @@ def test_workerless_close_requires_authorization_and_fox_role(local):
     local.here.session = p.fox
     assert '--authorization' in relay_command(local, *args, code=2).err
     relay_command(local, *args, '--skipped', '--authorization', qid, code=2)
-    local.here.session = p.paxton
-    relay_command(local, *args, '--authorization', qid, code=3)
     assert close(local, p, qid)['status']['run_state'] == 'complete'
 
 

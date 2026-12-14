@@ -237,6 +237,8 @@ class ClaudeHarness(Harness):
         moved = os.environ.get("CLAUDE_CONFIG_DIR") if self._home is None else None
         return Path(moved).expanduser() if moved else self.home / ".claude"
 
+    no_subagents_flags = "--disallowedTools Agent,Task,Workflow"
+
     @property
     def launch_cmd(self) -> str:
         return "claude --dangerously-skip-permissions"

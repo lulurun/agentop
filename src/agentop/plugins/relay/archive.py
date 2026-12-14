@@ -8,7 +8,7 @@ import os
 import re
 from pathlib import Path
 
-from . import artifacts, budget, controlled, hostos, relay
+from . import artifacts, budget, control, hostos, relay
 
 ROOT = ('.project', 'relay-archive')
 FORMAT = 1
@@ -44,8 +44,8 @@ def active(data, worker):
     return any(r.get('worker') == worker['id']
                and (r['state'] not in ('rejected', 'settled', 'ambiguous')
                     or r.get('termination_unknown')
-                    or (r.get('identity') and controlled.group_alive(r['identity'])))
-               for r in budget.rounds(data).values())
+                    or (r.get('identity') and control.group_alive(r['identity'])))
+               for r in budget.legacy_rounds(data).values())
 
 
 def references(value):

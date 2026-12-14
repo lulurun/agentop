@@ -6,7 +6,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -39,13 +38,6 @@ def pidfd():
     return True
 
 
-def supervision():
-    """Whether a Relay supervisor can identify and stop its provider tree on this host."""
-    if system() == 'linux':
-        return pidfd()
-    return system() == 'darwin'
-
-
 def _sysctl_string(name):
     libc = _libc()
     size = ctypes.c_size_t(0)
@@ -68,11 +60,11 @@ def boot_id():
 def held(pid):
     """A signaller for `pid`; ProcessLookupError if it is gone.
 
-    On Linux the pidfd keeps naming the same process, so a check made while it is held stays true. macOS has
+    Where pidfd exists it keeps naming the same process, so a check made while it is held stays true. macOS has
     no such handle: callers check identity just before signalling, and pid reuse inside that window is a
     documented residual.
     """
-    if system() == 'linux':
+    if pidfd():
         fd = os.pidfd_open(pid)
         try:
             yield lambda number: signal.pidfd_send_signal(fd, number)
@@ -99,44 +91,6 @@ def rename_noreplace(source_fd, name, target_fd, destination):
     if rename(source_fd, os.fsencode(name), target_fd, os.fsencode(destination), flag):
         error = ctypes.get_errno()
         raise OSError(error, os.strerror(error), destination)
-
-
-def publish_new(folder, name, content):
-    """Create `name` in the directory `folder` (a descriptor) with complete `content`, never replacing a file.
-
-    Returns False when the name already exists. Readers never see a partial file.
-    """
-    if system() == 'linux':
-        fd = os.open('.', os.O_TMPFILE | os.O_WRONLY, 0o644, dir_fd=folder)
-        with os.fdopen(fd, 'wb') as tmp:
-            tmp.write(content)
-            tmp.flush()
-            try:
-                os.link(f'/proc/self/fd/{fd}', name, dst_dir_fd=folder)
-            except FileExistsError:
-                return False
-        return True
-    # No unnamed files: a private name, then link(), which fails rather than replace. An interruption can
-    # leave the private name behind; it is never read as `name`.
-    temporary = f'.{name}.relay-{uuid.uuid4().hex}'
-    fd = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o644, dir_fd=folder)
-    try:
-        with os.fdopen(fd, 'wb') as tmp:
-            tmp.write(content)
-            tmp.flush()
-            os.fsync(tmp.fileno())
-        try:
-            os.link(temporary, name, src_dir_fd=folder, dst_dir_fd=folder)
-        except FileExistsError:
-            return False
-        return True
-    finally:
-        os.unlink(temporary, dir_fd=folder)
-
-
-def directory_flags():
-    """Flags to walk directories by descriptor without following links or opening contents."""
-    return os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, 'O_PATH', os.O_RDONLY)
 
 
 def lsof():

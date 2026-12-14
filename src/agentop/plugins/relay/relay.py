@@ -247,12 +247,6 @@ def selected(project: Project, role: str) -> dict:
     return project.settings[role]
 
 
-def require_role(project: Project, data: dict, here, role: str) -> None:
-    session = data["roles"].get(role, {}).get("session")
-    if here and here[:2] != (session, project.name):
-        raise Conflict(f"Run this in {project.name}'s {ROLE_NAMES[role]} session")
-
-
 def start_params(selection: dict) -> dict:
     return {"model": selection["model"]} if selection["model"] is not None else {}
 

@@ -342,21 +342,18 @@ def typed(monkeypatch, text):
     monkeypatch.setattr(sys, 'stdin', stream)
 
 
-def test_role_restart_needs_the_owner_and_resumes_conversations(local, monkeypatch):
+def test_role_restart_resumes_conversations_and_never_restarts_its_caller(local, monkeypatch):
     p = running(local)
     before = engine.load('pilot')
     ship_new_instructions(monkeypatch)
+    # Consistency, not a role gate: the command would end with the session it runs in.
     local.here.session = p.fox
     refused = relay_command(local, 'upgrade', '--apply', '--restart-roles', code=3)
-    assert 'Only the owner' in refused.err
+    assert 'would restart the session running this command' in refused.err
     assert engine.load('pilot') == before and not local.stops
     local.here.session = None
     relay_command(local, 'upgrade', '--project', 'pilot', '--apply')
     conversations = {r: local.conversations[before['roles'][r]['session']] for r in relay.ROLE_NAMES}
-    typed(monkeypatch, 'wrong')
-    relay_command(local, 'upgrade', '--project', 'pilot', '--apply', '--restart-roles', code=3)
-    assert not local.stops
-    typed(monkeypatch, 'pilot')
     relay_command(local, 'upgrade', '--project', 'pilot', '--apply', '--restart-roles')
     after = engine.load('pilot')
     assert sorted(local.stops) == sorted(before['roles'][r]['session'] for r in relay.ROLE_NAMES)
@@ -367,7 +364,6 @@ def test_role_restart_needs_the_owner_and_resumes_conversations(local, monkeypat
     assert after['workers'] == before['workers'] and after['questions'] == before['questions']
     assert all(after['messages'][m] == before['messages'][m] for m in before['messages'])
     assert after['run_state'] == 'running'
-    typed(monkeypatch, 'pilot')
     assert relay_command(local, 'upgrade', '--project', 'pilot', '--apply', '--restart-roles')['changed'] is False
     assert Path(p.folder / 'AGENTS.md').read_text() == instructions.bundle()['AGENTS.md']
 

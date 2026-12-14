@@ -378,8 +378,9 @@ def apply_locked(project, data, *, restart=False):
     return {**plan(project, data), 'apply': True, 'changed': True, 'recovered': recovered, 'upgrade': record['id']}
 
 
-def check_caller(project, data, here):
-    """Workers and other projects' sessions may not upgrade or archive a project."""
-    if here and (here[1] != project.name or not any(
-            data['roles'].get(r, {}).get('session') == here[0] for r in relay.ROLE_NAMES)):
-        raise relay.Conflict("Run this from a terminal, or from this project's Paxton or Fox session")
+def check_restart_caller(project, data, here):
+    """A role cannot restart the session the command runs in: the command would end with it."""
+    if here and here[1] == project.name and any(
+            data['roles'].get(r, {}).get('session') == here[0] for r in relay.ROLE_NAMES):
+        raise relay.Conflict('--restart-roles would restart the session running this command. '
+                             'Run it from a terminal or another session')

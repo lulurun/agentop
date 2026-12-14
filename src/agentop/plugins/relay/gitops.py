@@ -1,4 +1,4 @@
-"""Host-side Git: bounded, without the repository's hooks or monitors, and never removing a lock."""
+"""Relay's own Git commands: bounded in time, never prompting, and never removing a lock."""
 
 import os
 import time
@@ -10,8 +10,6 @@ from . import proc, relay
 
 TIMEOUT = 120
 LOCK_WAIT_SECONDS = 10
-SAFE = ('-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'submodule.recurse=false',
-        '-c', 'protocol.ext.allow=never')
 
 
 class GitError(relay.Conflict):
@@ -29,7 +27,7 @@ def environment():
 def git(repo, *args, timeout=None, check=True):
     """Stripped stdout; None when `check` is off and Git says no."""
     where = ['-C', str(repo)] if repo else []
-    code, out, err = proc.capture(['git', *SAFE, *where, *args], timeout=timeout or TIMEOUT, env=environment())
+    code, out, err = proc.capture(['git', *where, *args], timeout=timeout or TIMEOUT, env=environment())
     if code is None:
         raise GitError(f'git {args[0]} did not finish within {timeout or TIMEOUT}s and was stopped. {lock_report(repo)}')
     if code:

@@ -3,6 +3,7 @@ import json
 import multiprocessing
 import os
 import sqlite3
+import stat
 import statistics
 import time
 from contextlib import closing
@@ -320,7 +321,7 @@ def crash_authority(phase):
         replace(source, destination, *args, **kwargs)
 
     def syncing(fd):
-        if phase == ('directory-sync' if Path(f'/proc/self/fd/{fd}').is_dir() else 'file-sync'):
+        if phase == ('directory-sync' if stat.S_ISDIR(os.fstat(fd).st_mode) else 'file-sync'):
             os._exit(96)
         fsync(fd)
 
@@ -506,7 +507,7 @@ def cutover_crash(operation, phase):
             sync = journal.os.fsync
 
             def kill_at_directory(fd):
-                if Path(f'/proc/self/fd/{fd}').is_dir():
+                if stat.S_ISDIR(os.fstat(fd).st_mode):
                     os._exit(94)
                 sync(fd)
 

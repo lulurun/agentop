@@ -69,7 +69,7 @@ def test_clear_keeps_registered_role_and_workers_do_not_inherit_it(local):
     assert relay_command(local, 'status')['current_role'] is None
     local.here.session = None
     assert relay_command(local, 'status', '--project', 'pilot')['current_role'] is None
-    assert 'external session with no Relay role or task' in ' '.join((p.folder / 'AGENTS.md').read_text().split())
+    assert "session outside Relay's roles" in ' '.join((p.folder / 'AGENTS.md').read_text().split())
 
 
 def test_legacy_owner_text_moves_to_existing_guide_without_loss(local):
@@ -206,7 +206,7 @@ def test_bundle_and_manifest_are_portable_with_editable_guide(local):
         text = (copied / filename).read_text()
         assert str(folder) not in text and str(copied) not in text
         if filename != 'CLAUDE.md':
-            assert 'PROJECT_GUIDE.md' in text and ('Do not edit' in text or 'must not edit' in text or 'Never edit' in text)
+            assert 'PROJECT_GUIDE.md' in text and ('regenerates' in text or 'regenerated' in text)
     manifest = json.loads((copied / '.project' / instructions.MANIFEST).read_text())
     assert set(manifest) == {'schema_version', 'template_sha256'}
 
@@ -331,7 +331,7 @@ def test_short_router_preserves_role_specific_context_and_owner_text(local, monk
         local.here.session = session
         assert relay_command(local, 'status')['current_role'] == role
         assert 'PROJECT_GUIDE.md' in route[role] and instructions.FILES[role] in route[role]
-        assert instructions.FILES[other] not in route[role] and 'no other role skill' in route[role]
+        assert instructions.FILES[other] not in route[role]
         first = relay.orientation(project, role)
         assert f'{p.folder}/{instructions.FILES[role]}' in first and f'{p.folder}/PROJECT_GUIDE.md' in first
         assert instructions.FILES[other] not in first
@@ -347,16 +347,16 @@ def test_short_router_preserves_role_specific_context_and_owner_text(local, monk
     local.here.session = worker['session']
     assert relay_command(local, 'status')['current_role'] is None
     assert 'You are Worker W1' in brief and f'in {p.folder}.' in brief
-    assert 'or read a Relay role skill' in brief and 'agentop relay worker report' in brief
+    assert 'Paxton and Fox coordinate the project' in brief and 'agentop relay worker report' in brief
     assert f'Write the result to {p.folder.resolve() / worker["artifact"]}.' in brief
     assert 'SKILL.md' not in brief
-    assert 'You are Worker W' in route['worker'] and 'Load no role skill' in route['worker']
+    assert 'You are Worker W' in route['worker'] and 'Paxton and Fox' in route['worker']
     assert 'PROJECT_GUIDE.md' in route['worker'] and 'SKILL.md' not in route['worker']
 
     local.here.session = None
     local.run('relay', 'status', '--json', code=2)
     assert relay_command(local, 'status', '--project', 'pilot')['current_role'] is None
-    assert 'failed status command' in route['external'] and 'no Relay role or task' in route['external']
+    assert 'failed status command' in route['external'] and "outside Relay's roles" in route['external']
     assert 'SKILL.md' not in route['external'] and 'PROJECT_GUIDE.md' not in route['external']
 
     state = (p.folder / '.project/relay.json').read_bytes()
@@ -411,7 +411,7 @@ def test_reset_reads_matching_skill_and_guide_with_targeted_workarounds(local):
     assert not workarounds.exists()
     lookup = ' '.join(router.split())
     assert 'search `WORKAROUNDS.md` in the project root for that operation or error if the file exists' in lookup
-    assert 'Do not read it at startup or after a reset' in lookup and 'do not create an empty one' in lookup
+    assert 'not needed at startup or after a reset' in lookup and 'a missing file is normal' in lookup
     assert 'context compaction' in lookup
 
     delivery = import_module('agentop.plugins.relay.delivery')

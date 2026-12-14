@@ -222,6 +222,8 @@ class CodexHarness(Harness):
         after = words.index("codex") + 1 if "codex" in words else 1
         return words[after : after + 1] != ["exec"]
 
+    no_subagents_flags = "-c features.multi_agent=false -c agents.enabled=false"
+
     @property
     def launch_cmd(self) -> str:
         return "codex --dangerously-bypass-hook-trust --dangerously-bypass-approvals-and-sandbox"

@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from agentop import jsonfile, ops
 
-from . import archive, artifacts, budget, controlled, engine, relay, storage
+from . import archive, artifacts, budget, control, engine, relay, storage
 
 SCHEMA = 3
 ROOT = 'relay-storage'
@@ -242,10 +242,10 @@ def blockers(path, data):
                 found.append(f'Deferred helper job {job.stem} is still registered')
         except (OSError, ValueError, AttributeError, RuntimeError):
             continue
-    for item in budget.rounds(data).values():
+    for item in budget.legacy_rounds(data).values():
         identity = item.get('identity')
         if (item.get('state') in ('launching', 'running') or item.get('termination_unknown')
-                or (identity and controlled.group_alive(identity))):
+                or (identity and control.group_alive(identity))):
             found.append(f'Supervisor for {item.get("worker")} round {item.get("round")} still needs to drain')
     for worker in data['workers'].values():
         stop = worker.get('operator_stop', {})
@@ -278,8 +278,6 @@ def migrate(project, *, apply=False, rollback=False, here=None):
         payload = path.read_bytes()
         raw = json.loads(payload)
         data = relay._read_state(path, raw, recover=True)
-        if here and engine.current_role(project, data, here) is None:
-            raise relay.Conflict('Run the storage cutover from a Relay coordinator or outside a managed session')
         modern = raw['schema_version'] == SCHEMA
         if modern != rollback:
             return {'schema': raw['schema_version'], 'already': True}

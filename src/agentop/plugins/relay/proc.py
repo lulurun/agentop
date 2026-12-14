@@ -48,20 +48,6 @@ def capture(argv, *, timeout, cwd=None, env=None):
         return code, out.read(), err.read()
 
 
-def terminate_descendants(pid):
-    """TERM what runs under `pid`, sparing the sandbox itself, whose exit would kill everything at once."""
-    try:
-        children = psutil.Process(pid).children(recursive=True)
-    except psutil.Error:
-        return
-    for child in children:
-        try:
-            if child.name() != 'bwrap':
-                child.terminate()
-        except psutil.Error:
-            continue
-
-
 def describe(pid):
     """What is knowable of a process: its pid, age and command."""
     try:

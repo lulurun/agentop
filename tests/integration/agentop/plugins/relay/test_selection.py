@@ -11,7 +11,7 @@ from agentop import harnesses
 from agentop.harnesses import claude as claude_harness
 from agentop.harnesses import quota_probe
 from agentop.harnesses.base import Model
-from agentop.plugins.relay import confine, engine, quota
+from agentop.plugins.relay import engine, quota
 from tests.support.relay import local, pilot, relay_command
 
 __all__ = ["local"]
@@ -35,17 +35,16 @@ def host(tmp_path, monkeypatch):
     (codex_home / "auth.json").write_text(json.dumps({"tokens": {"access_token": "secret-token", "account_id": "acct-1"}}))
     (claude_home / ".credentials.json").write_text(json.dumps({"claudeAiOauth": {"accessToken": "secret-oauth"}}))
 
-    def admit(project, tool):
-        if tool == "antigravity":
-            raise confine.LaunchDenied(tool, "no verified protected launch path")
-        return {"tool": tool}
-
-    monkeypatch.setattr(confine, "admit", admit)
     for name, models in {"codex": [("codex-standard", "standard"), ("codex-complex", "complex")],
                          "claude": [("claude-standard", "standard")], "antigravity": [("agy-standard", "standard")]}.items():
         agent = harnesses.get_agent(name)
         monkeypatch.setattr(agent, "_models", tuple(Model(i, i, t) for i, t in models))
         monkeypatch.setattr(agent, "executable", f"/fake/{name}")
+
+    # Most cases compare Codex and Claude; test_antigravity_is_selectable_again covers all three.
+    everything = harnesses.installed
+    monkeypatch.setattr(harnesses, "installed",
+                        lambda agents=None: [h for h in everything(agents) if h.name != "antigravity"])
 
     class Host:
         codex_live = None  # The rateLimits/read result, or None when app-server can't be reached.
@@ -111,8 +110,7 @@ def test_auto_selection_uses_fresh_quota_or_fair_observed_history(host):
     seen = got["basis"]["providers"]
     assert seen["codex"]["account"] == account("acct-1") and seen["claude"]["account"] == account("org-1")
     assert seen["codex"]["windows"][0]["resets_at"] and seen["codex"]["observed_at"]
-    # A provider Workers can't run on is excluded, with the launch gate's reason.
-    assert seen["antigravity"]["state"] == "unavailable" and "protected launch" in got["why"]
+    assert seen["antigravity"] == {"state": "unavailable", "reason": "not installed"}
     assert "secret" not in json.dumps(got) and "owner@example.com" not in json.dumps(got)
 
     # A window which reset since it was observed says nothing: not 0% used.
@@ -144,16 +142,6 @@ def test_absent_auth_gated_and_unsigned_surfaces_are_unknown_or_excluded(host, t
     codex = select()["basis"]["providers"]["codex"]
     assert codex["state"] == "unknown" and "authentication required for <email>" in codex["reason"]
 
-    (tmp_path / "claude/.credentials.json").unlink()
-    got = select()
-    assert got["tool"] == "codex" and got["basis"]["providers"]["claude"]["state"] == "unavailable"
-    assert "No usable claude sign-in" in got["why"]
-
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "key-not-recorded")
-    claude = select()["basis"]["providers"]["claude"]
-    assert claude["state"] == "unknown" and "API key" in claude["reason"]
-    assert "key-not-recorded" not in json.dumps(claude)
-
     from agentop.harnesses import catalogue
 
     everything = catalogue.path().read_text()
@@ -162,11 +150,6 @@ def test_absent_auth_gated_and_unsigned_surfaces_are_unknown_or_excluded(host, t
     got = select()
     assert got["basis"]["providers"]["claude"] == {"state": "unavailable", "reason": "not installed"}
     catalogue.path().write_text(everything)
-
-    (tmp_path / "codex/auth.json").unlink()
-    monkeypatch.delenv("ANTHROPIC_API_KEY")
-    with pytest.raises(confine.LaunchDenied):
-        select()
 
 
 def test_overrides_are_deterministic_and_run_no_quota_command(host):
@@ -329,3 +312,10 @@ def test_schema_2_records_without_the_new_fields_still_load_and_select(local):
     second = relay_command(local, "fox", "execute", "M1A2", "--brief", "Verify it")
     assert engine.load("pilot")["workers"][second["worker"]]["selection_basis"]["mode"] == "auto"
     assert "selection_basis" not in relay_command(local, "status", first["worker"])["record"]
+
+
+def test_antigravity_is_selectable_again(host, monkeypatch):
+    """No launch gate excludes a provider: Antigravity is chosen like the others when it has the best quota."""
+    monkeypatch.setattr(harnesses, "installed", lambda agents=None: list(agents or harnesses.AGENTS))
+    got = engine.choose({}, "antigravity", None, "standard", quota.gather(None, "antigravity"))
+    assert got["tool"] == "antigravity"

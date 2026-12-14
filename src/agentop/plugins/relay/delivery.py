@@ -6,6 +6,7 @@ import hashlib
 import json
 import sys
 import time
+from pathlib import Path
 
 from agentop import ops
 from agentop.core import (
@@ -18,7 +19,7 @@ from agentop.core import (
 )
 from agentop.core.status import hooks
 
-from . import confine, controlled, engine, relay, scripts, telemetry, worktrees
+from . import budget, engine, relay, scripts, telemetry, worktrees
 
 CONTINUE = 'Read FOX_SKILL.md completely, read PROJECT_GUIDE.md, run agentop relay status --json, read the current track DISCUSSION.md, and pursue the next eligible action. Do not wait for acknowledgement of clearing.'
 
@@ -208,11 +209,11 @@ def dispatch(project, data, m):
     if m['state'] != 'queued':
         return
     name, target = project.name, m['target']
-    controlled_worker = data['workers'].get(m.get('worker'), {})
-    if controlled_worker.get('controlled') and target == controlled_worker['session']:
-        controlled.dispatch(project, data, m)
+    worker = data['workers'].get(m.get('worker'), {})
+    if worker.get('controlled') and target == worker['session']:
+        # Legacy headless Workers have no session to type into.
         return
-    if controlled_worker.get('launch') == 'replacement-pending':
+    if worker.get('launch') == 'replacement-pending':
         return
     if target == 'fox' and data.get('clear_requested'):
         return
@@ -279,14 +280,40 @@ def start_worker(project, data, w):
     w['launch'] = 'starting'
     engine.save(name, data)
     try:
-        started = ops.start(w['tool'], str(project.dir), w['id'], relay.start_params(w), name=w['session'], project=name)
+        cwd = project.dir
+        if tree := data.get('worktrees', {}).get(w.get('worktree')):
+            worktrees.create(tree)
+            cwd = Path(tree['path'])
+            if tree['state'] == 'reserved':
+                tree['state'] = 'ready'
+                engine.event(data, 'worktree.created', worktree=tree['id'], worker=w['id'], path=tree['path'],
+                             branch=tree['branch'], base=tree['base'])
+        params = relay.start_params(w)
+        if w.get('no_subagents'):
+            params['no_subagents'] = True
+        started = ops.start(w['tool'], str(cwd), w['id'], params, name=w['session'], project=name)
         w['launch_identity'] = {'pid': started.pid, 'started_at': started.agent_started}
+        if started.agent_session_id:
+            w['conversation'] = started.agent_session_id
         relay.protect_input(name, w['session'], 'locked')
         w['launch'] = 'started'
     except (OpsError, OSError) as exc:
         w.update(launch='uncertain', error=str(exc))
         engine.queue(data, w['coordinator'], f'{w["id"]} startup is uncertain: {exc}. Inspect it, then give up if needed.')
     engine.save(name, data)
+
+
+def enforce_budgets(project, data):
+    """Stop each Worker session in a stop-after-observation scope once its observed usage reaches the limit."""
+    from . import control
+
+    for w, crossing in budget.to_stop(data):
+        target = {'session': w['session'], **w.get('launch_identity', {})}
+        outcome = control.stop_session(project.name, target, w['tool']) if w.get('launch') == 'started' else 'not-running'
+        budget.record_stop(data, w, crossing, outcome)
+        engine.queue(data, w['coordinator'], f'{w["id"]} was stopped: {crossing["scope"]} reached {crossing["observed"]} '
+                     f'of {crossing["limit"]} noncached tokens ({outcome}). Review its partial work, then give it up '
+                     'or revise the budget.', worker=w['id'], round=len(w['rounds']))
 
 
 def tick(name, *, timed=True):
@@ -304,10 +331,10 @@ def reconcile_records(project, timed):
         data = engine.load(name)
         relay.sync_input_policies(name, data)
         relay.collect_usage(project, data)
-        controlled.reconcile(project, data)
+        engine.retire_legacy(data)
         scripts.reconcile(data)
+        enforce_budgets(project, data)
         engine.save(name, data)
-        controlled.apply_stops(data)
         engine.review_questions(data)
         cfg = engine.settings(project)
         for q in list(data['questions'].values()) if timed and data['run_state'] not in ('closing', 'closed') else ():
@@ -332,13 +359,6 @@ def reconcile_records(project, timed):
                 except OpsError as exc:
                     w.update(launch='uncertain', error=str(exc))
                     engine.queue(data, w['coordinator'], f'{w["id"]} launch was interrupted. Inspect its session and give up if it cannot continue.')
-                engine.save(name, data)
-            if w['status'] == 'open' and w.get('launch') == 'queued' and confine.admit(project, w['tool']):
-                # Recorded before protection existed: starting it here would be unprotected.
-                reason = f'{w["id"]} predates Worker protection and was not started. Give it up and dispatch again.'
-                w.update(launch='denied', error=reason, stopped=True)
-                engine.event(data, 'worker.launch-denied', worker=w['id'], tool=w['tool'], reason=reason)
-                engine.queue(data, w['coordinator'], reason)
                 engine.save(name, data)
             if w['status'] == 'open' and w.get('launch') == 'queued':
                 start_worker(project, data, w)

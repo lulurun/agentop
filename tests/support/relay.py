@@ -24,14 +24,13 @@ from agentop.core.status.feed import SessionStatus
 from agentop.core.tmux import Session
 from agentop.harnesses.base import Harness, QuotaWindow
 from agentop.plugin import DEFAULT_ROOT
-from agentop.plugins.relay import confine, delivery, engine
+from agentop.plugins.relay import delivery, engine
 from agentop.service.v3.common import plugins as plugin_mod
 from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.stream import SessionStream
 from tests.support.fixtures import catalogue_from_path, signed_in
 
-Launch = namedtuple("Launch", "tool role model name resumed")
-ADMIT = confine.admit
+Launch = namedtuple("Launch", "tool role model name resumed params cwd", defaults=(None, None))
 
 
 @pytest.fixture
@@ -45,9 +44,6 @@ def local(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("SHELL", "/bin/sh")
     # A supervisor starts its delivery helper through tmux: a socket with no server keeps it off the real one.
     monkeypatch.setenv("AGENTOP_TMUX_SOCKET", f"relay-test-{os.getpid()}")
-    # These fakes stand for tmux Workers recorded without protection, to drive Relay's records and delivery.
-    # The product has no such launch: tests of the protected path restore ADMIT.
-    monkeypatch.setattr(confine, "admit", lambda project, tool: None)
     here = SimpleNamespace(session=None, fail_prompt=False, drop_brief=False, drop_wake=False, transcript=False, clear_mode='confirm')
     live, launches, prompts, wakes, stops = {}, [], {}, [], []
     drafts, status, messages, cleared = {}, {}, {}, {}
@@ -86,13 +82,13 @@ def local(tmp_path, monkeypatch, capsys):
             return f"{self.name} resume {session_id}"
 
         def start_session(self, cwd, short_name, params, *, name, on_progress=None):
-            return self._launch(short_name, params, name, None)
+            return self._launch(short_name, params, name, None, cwd)
 
         def resume_session(self, session_id, cwd, short_name, *, name, on_progress=None, params=None):
-            return self._launch(short_name, params, name, session_id)
+            return self._launch(short_name, params, name, session_id, cwd)
 
-        def _launch(self, role, params, name, resumed):
-            launches.append(Launch(self.name, role, params.get("model"), name, resumed))
+        def _launch(self, role, params, name, resumed, cwd=None):
+            launches.append(Launch(self.name, role, params.get("model"), name, resumed, dict(params), cwd))
             live[name] = 0
             conversations[name] = resumed or f"conversation-{len(launches)}"
             return StartResult(name, len(launches), 1.0, agent_session_id=conversations[name])
@@ -120,6 +116,7 @@ def local(tmp_path, monkeypatch, capsys):
         fake.name = name
         fake.clear_command = '/clear' if name in usage_readers else None
         fake.models = harnesses.get_agent(name).models if name != "antigravity" else ()
+        fake.no_subagents_flags = getattr(harnesses.get_agent(name), "no_subagents_flags", "")
         agents.append(fake)
         if name != "antigravity":
             binary = bin_dir / name

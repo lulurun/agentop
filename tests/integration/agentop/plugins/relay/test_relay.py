@@ -182,14 +182,21 @@ def test_pause_switch_close_and_append(local):
 
 
 @pytest.mark.parametrize('role,operation,args', [
-    ('paxton','append',('M1','--title','x','--goal','y','--accept','z')),
-    ('fox','execute',('M1A1','--brief','x','--tool','codex')),
-    ('worker','report',('--summary','x')),
+    ('paxton', 'append', ('M1', '--title', 'x', '--goal', 'y', '--accept', 'z')),
+    ('fox', 'execute', ('M1A1', '--brief', 'x', '--tool', 'codex')),
 ])
-def test_role_refusals(local, role, operation, args):
+def test_role_commands_are_not_gated_by_the_callers_role(local, role, operation, args):
+    """A command names the responsibility it serves; any session of the project may run it."""
     p = pilot(local)
     local.here.session = p.fox if role != 'fox' else p.paxton
-    relay_command(local, role, operation, *args, code=3)
+    relay_command(local, role, operation, *args)
+
+
+def test_a_report_needs_an_open_worker_to_report_for(local):
+    """State consistency, not a role gate: a session which is no open Worker has no round to report."""
+    p = pilot(local)
+    local.here.session = p.fox
+    assert 'Worker' in relay_command(local, 'worker', 'report', '--summary', 'x', code=3).err
 
 
 @pytest.mark.parametrize('command', ['plan','run','task','yield','decision','inbox','recovery','note','milestone','execution','reconcile'])
