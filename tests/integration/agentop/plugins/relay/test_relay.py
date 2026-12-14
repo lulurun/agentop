@@ -662,7 +662,8 @@ def test_cli_history_resume_inherits_relay_input_before_launch(local, monkeypatc
 
     monkeypatch.setattr(harness, '_launch', launch)
     local.here.session = None
-    result = local.run('past-session', 'resume', source, '--name', 'from-history', '--json')
+    with relay.locked('pilot'):
+        result = local.run('past-session', 'resume', source, '--name', 'from-history', '--json')
     assert registry.load()['sessions'][result['id']].get('human_input') == expected
     assert local.launches[-1].resumed == prior.conversation_id
 

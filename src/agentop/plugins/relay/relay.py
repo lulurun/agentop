@@ -335,10 +335,10 @@ def sync_input_policies(project: str, data: dict) -> None:
 
 def reconcile_input_before_resume(project: str) -> None:
     try:
-        with locked(project):
-            sync_input_policies(project, state(project))
+        data = state(project)
     except UnsupportedState:
-        pass
+        return
+    sync_input_policies(project, data)
 
 
 def text(value, field: str) -> str:
