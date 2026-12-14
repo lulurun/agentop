@@ -7,9 +7,9 @@ from pathlib import Path
 
 from zstandard import ZstdError
 
+from agentop.core import conversation, transcripts
 from agentop.harnesses import get_agent
 from agentop.harnesses.base import Harness
-from agentop.core import transcripts
 
 MAX_FILES = transcripts.MAX_FILES
 
@@ -46,3 +46,10 @@ def request_usage(tool: str | None, session_id: str | None) -> tuple[str, list[d
     except (OSError, ValueError, ZstdError):
         return "unreadable_transcript", []
     return ("unsupported_tool", []) if rows is None else ("observed", rows)
+
+
+# Raw provider records are needed by incremental consumers, independently of displayed messages.
+transcript_files = transcripts.files
+transcript_compressed = conversation.compressed
+transcript_records = conversation.json_lines
+transcript_timestamp = conversation.epoch

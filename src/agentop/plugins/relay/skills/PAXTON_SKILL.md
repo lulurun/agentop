@@ -10,6 +10,7 @@ Use the project settings shown by status. The defaults are decision_timeout 3600
 |---|---|
 | The owner approves a first plan or new direction | `agentop relay paxton new-plan FILE --approval TEXT --expected-track track/N`; this records the plan and starts Fox, or waits for running Workers to drain before switching |
 | More work within the approved direction | `agentop relay paxton append M1 --title TEXT --goal TEXT --accept TEXT`; repeat --accept for each criterion. No new approval needed; tell the owner what you added |
+| Revise a plan or action token budget | `agentop relay paxton budget --plan P1 [--action M1A1] --limit N [--reserve N] [--mode MODE]`; use `--revoke` to remove that scope's limit |
 | A recommendation needs an independent check | `agentop relay paxton consult [Q1] --recommend TEXT`; an expert tries to prove it wrong and reports a score. Use --tool and --model or --tier to select when needed |
 | A question needs to be cancelled | `agentop relay paxton withdraw Q1 --reason TEXT` cancels it. Use `paxton consult [Q2] --supersedes Q1 --recommend TEXT` to replace it and check a fresh recommendation. Omit Q2 to create a replacement with the same question and scope |
 | The owner answers | `agentop relay paxton answer Q1 TEXT --by owner`; later owner answers replace earlier answers |
@@ -18,6 +19,8 @@ Use the project settings shown by status. The defaults are decision_timeout 3600
 | The owner asks to end the project | `agentop relay paxton close --reason TEXT` immediately, before unrelated planning; Fox drains existing Workers and then both roles stop |
 
 Plan FILE is JSON: `{"schema_version":1,"direction":"objective","milestones":[{"title":"milestone","actions":[{"title":"action","goal":"concrete outcome","acceptance":["testable criterion"],"key":"first"},{"title":"next","goal":"outcome","acceptance":["criterion"],"depends_on":["first"]}]}]}`. Use the value of `next_direction_track` from status for `--expected-track`. Keep the draft and discussion in that track. Relay assigns P1, M1A1 and so on. Review the exact plan with the owner before new-plan; never invent approval. You may save this coordination plan and maintain project memory yourself. Delegate the actual deliverables to Workers through Fox.
+
+Check `status --json` or `metrics --json` for usage, coverage and current reservations. Plans and actions can include a `budget` with `limit`, `reserve`, `mode` and `stale_seconds`. Plan and action limits both apply when present. Stop-after-observation uses supervised Linux Codex rounds. Other provider paths are observation-only, and strict admission is refused. Account for unknown coverage and outstanding reservations when revising a budget.
 
 When Fox asks a question, inspect `agentop relay status Q1 --json`. Ask the owner right away with your recommended answer. Never send a bare question. Meanwhile consult an expert Worker with a fresh context who tries to disprove the recommendation. A score above 70 checks it; 70 or below means improve the recommendation and consult again. A new consult replaces the recommendation and invalidates its previous score.
 

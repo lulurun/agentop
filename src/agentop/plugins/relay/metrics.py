@@ -8,6 +8,8 @@ from agentop.core import OpsError, Sessions
 from agentop.harnesses import session_files
 from agentop.harnesses.usage import FIELDS
 
+from . import budget, meter
+
 COMMAND = 'agentop relay metrics'
 
 
@@ -62,6 +64,8 @@ def new_report(project, data, *, current_role=None):
             'scores': [r['likely'] for r in rounds if r.get('likely') is not None],
             'owner_replacements': sum(q.get('answered_by') == 'owner' and len(q['answers']) > 1 for q in questions),
             'clears': data.get('clear_counts', {'done': 0, 'skipped': 0}),
+            'usage': meter.report(data, provenance=True), 'budgets': budget.report(data),
+            'legacy_usage_formula': 'fox-transcript/cache-read-and-write-subtracted/v0',
             'measured_usage': summarize([v['sample'] for v in data['fox_usage'].values()]),
             'tokens_per_action': [{'plan': p['id'], 'action': a['id'], 'usage': summarize([
                 v['sample'] for v in data['fox_usage'].values() if v['plan'] == p['id'] and v['action'] == a['id']])}
@@ -92,4 +96,5 @@ def format_text(report):
             f"Signoffs: {report['signoffs']}; first round: {report['first_round_signoffs']}; give-ups: {report['give_ups']}\n"
             f"Push-backs: {report['push_backs']}; limits reached: {report['limits_reached']}\n"
             f"Questions: {report['questions']}; answers: {report['answers']}\n"
-            f"Clears: {report['clears']}\nMeasured Fox tokens: {shown}")
+            f"Clears: {report['clears']}\nLegacy Fox tokens: {shown}\n"
+            f"Normalized noncached tokens: {report['usage']['total']['tokens']['noncached']}")

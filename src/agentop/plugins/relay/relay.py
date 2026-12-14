@@ -17,7 +17,7 @@ from agentop.core.tmux import Session
 from agentop.harnesses import catalogue
 from agentop.plugin import read_flags
 
-from . import role_instructions
+from . import meter, role_instructions, telemetry
 from .names import OWNER
 
 LOG = logging.getLogger(__name__)
@@ -109,6 +109,16 @@ def check_optional_fields(data):
                 minimum = 0 if field == 'answer_revision' else 1
                 if field in record and (type(record[field]) is not int or record[field] < minimum):
                     raise UnsupportedState(f'Invalid {field} on Relay record {record.get("id")}')
+    for section in ('usage_v1', 'budget_revisions', 'budget_reservations'):
+        if section in data and not isinstance(data[section], dict):
+            raise UnsupportedState(f'Invalid {section} in Relay state')
+    for key in ('epochs', 'threads', 'streams', 'rows', 'coverage'):
+        if not isinstance(data.get('usage_v1', {}).get(key, {}), dict):
+            raise UnsupportedState(f'Invalid usage_v1.{key} in Relay state')
+    if any(not isinstance(r, list) or any(not isinstance(v, dict) or v.get('revision') != i
+                                          for i, v in enumerate(r, 1))
+           for r in data.get('budget_revisions', {}).values()):
+        raise UnsupportedState('Invalid budget revision history in Relay state')
     for message in data.get('messages', {}).values():
         if ('submission' in message and message['submission'] not in _SUBMISSIONS
                 or 'disposition' in message and message['disposition'] not in ('active', 'superseded')):
@@ -205,6 +215,8 @@ def ensure_role(project: Project, data: dict, role: str, *, defer_prompt: bool =
     entry = {"session": session, "generation": session, "ready": False, "resume_from": resume,
              "oriented": not defer_prompt and can_resume and previous.get("oriented", False)}
     data["roles"][role] = entry
+    telemetry.replace_role(data, old_session)
+    meter.anchor(data, session, tool, role, data.get("current_plan"), thread=resume if can_resume else None)
     save(name, data)
 
     params = start_params(selection)
@@ -312,3 +324,7 @@ def reopen_project(name: str) -> dict:
         save(name, data)
         paxton = ensure_role(project, data, 'paxton')
     return {'project': name, 'folder': str(project.dir), 'paxton_session': paxton['session']}
+
+
+def collect_usage(project, data):
+    telemetry.collect(project, data, registry.load(closed=True)['sessions'], Session.list_all())

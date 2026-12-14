@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -10,7 +11,7 @@ from agentop import ops
 from agentop.core import OpsError, ProjectError, Projects
 from agentop.harnesses.base import TIERS
 
-from . import delivery, engine, relay
+from . import budget, controlled, delivery, engine, meter, relay
 from . import metrics as usage
 from .names import OWNER
 
@@ -36,7 +37,7 @@ def register_cli(cli):
     status.add_argument('identity', nargs='?')
     status.add_argument('--history', action='store_true', help="include every plan's Workers and questions")
     command(commands, 'metrics')
-    for role, names in {'paxton': ('new-plan', 'append', 'consult', 'answer', 'withdraw', 'pause', 'resume', 'close'),
+    for role, names in {'paxton': ('new-plan', 'append', 'consult', 'answer', 'withdraw', 'budget', 'pause', 'resume', 'close'),
                         'fox': ('execute', 'push-back', 'signoff', 'give-up', 'confirm'), 'worker': ('report',)}.items():
         sub = commands.add_parser(role).add_subparsers(dest='operation', required=True)
         for name in names:
@@ -45,6 +46,15 @@ def register_cli(cli):
                 p.add_argument('file')
                 p.add_argument('--approval', required=True)
                 p.add_argument('--expected-track', metavar='track/N', help='Require the track shown by status')
+            elif name == 'budget':
+                p.add_argument('--plan', required=True, help='Current or queued plan ID')
+                p.add_argument('--action', help='Action within the selected plan')
+                limit = p.add_mutually_exclusive_group(required=True)
+                limit.add_argument('--limit', type=int, help='Noncached token limit')
+                limit.add_argument('--revoke', action='store_true', help='Remove this scope budget; parent scope still applies')
+                p.add_argument('--mode', choices=budget.MODES, default=budget.CONTROL)
+                p.add_argument('--reserve', type=int, help='Capacity held per Worker round (default: limit)')
+                p.add_argument('--stale-seconds', type=int, help='Stop after this interval without new measurable usage')
             elif name == 'append':
                 p.add_argument('milestone')
                 for field in ('title', 'goal'):
@@ -95,7 +105,12 @@ def read(value):
 
 def project_of(args):
     here = ops.current_session()
-    name = args.project or (here[1] if here else None)
+    if args.relay_command == 'worker' and (credential := os.environ.get(controlled.ENV)) and not here:
+        name = credential.partition(':')[0]
+        if args.project and args.project != name:
+            raise relay.Conflict('Controlled Worker belongs to another project')
+    else:
+        name = args.project or (here[1] if here else None)
     if not name:
         raise ValueError('Give --project NAME or run from a managed Relay session')
     if here and here[1] != name and args.relay_command not in READ_COMMANDS:
@@ -128,7 +143,16 @@ def invoke(args):
                     raise relay.Conflict('Only an assigned Worker may report')
             else:
                 relay.require_role(project, data, here, args.relay_command)
-        result = mutate(project, data, here, args)
+        if args.operation in ('execute', 'consult', 'push-back', 'new-plan', 'signoff', 'give-up', 'close', 'budget'):
+            relay.collect_usage(project, data)
+        try:
+            result = mutate(project, data, here, args)
+        except budget.AdmissionDenied as exc:
+            # Discard partial changes from a rejected compound command.
+            audit = engine.load(project.name)
+            meter.event(audit, 'budget.exhausted', plan=exc.plan, action=exc.action, reason=str(exc))
+            engine.save(project.name, audit)
+            raise
         engine.save(project.name, data)
         engine.render(project, data)
         result = {**result, 'status': engine.overview(project, data, here)}
@@ -145,6 +169,12 @@ def mutate(project, data, here, a):
     if kind == 'new-plan':
         document = json.loads(read(a.file) if a.file == '-' else Path(a.file).read_text())
         return engine.new_plan(project, data, document, read(a.approval), expected_track=a.expected_track)
+    if kind == 'budget':
+        value = None if a.revoke else {
+            'limit': a.limit, 'mode': a.mode, 'reserve': a.reserve if a.reserve is not None else a.limit,
+            'stale_seconds': a.stale_seconds if a.stale_seconds is not None else 30,
+        }
+        return budget.revision(data, a.plan, a.action, value)
     if kind == 'append':
         return engine.append(project, data, a.milestone, read(a.title), read(a.goal), [read(c) for c in a.accept])
     if kind == 'consult':
@@ -164,8 +194,13 @@ def mutate(project, data, here, a):
     if kind == 'confirm':
         return engine.confirm(project, data, read(a.question), read(a.recommend), a.action, a.owner_only, supersedes=a.supersedes)
     if kind == 'report':
+        if not here and (credential := os.environ.get(controlled.ENV)):
+            session = controlled.reporter(data, project.name, credential)
+            return engine.report(project, data, session, read(a.summary), a.blocked, a.likely)
         if not here and len(engine.open_workers(data)) != 1:
             raise relay.Conflict('Report from the assigned Worker session when several Workers are open')
+        if not here and engine.open_workers(data)[0].get('controlled') and not engine.open_workers(data)[0].get('stopped'):
+            raise relay.Conflict('Report from the controlled Worker round')
         session = here[0] if here else engine.open_workers(data)[0]['session']
         return engine.report(project, data, session, read(a.summary), a.blocked, a.likely)
     raise ValueError(f'Unknown operation {kind}')

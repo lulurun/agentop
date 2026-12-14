@@ -18,7 +18,7 @@ from agentop.core import (
 )
 from agentop.core.status import hooks
 
-from . import engine, relay
+from . import controlled, engine, relay, telemetry
 
 CONTINUE = 'Read FOX_SKILL.md completely, read PROJECT_GUIDE.md, run agentop relay status --json, read the current track DISCUSSION.md, and pursue the next eligible action. Do not wait for acknowledgement of clearing.'
 
@@ -177,6 +177,9 @@ def acknowledge(data, m, evidence):
 def reconcile(name, data, m, cache):
     if m['state'] not in ('sending', 'uncertain') and m.get('submission') != 'submitted':
         return
+    worker = data['workers'].get(m.get('worker'))
+    if worker and worker.get('controlled') and m['target'] == worker['session']:
+        return
     if m.get('submission') == 'prepared':
         m.update(state='dropped' if stale(data, m) else 'queued', submission='not_submitted')
         return
@@ -205,6 +208,10 @@ def dispatch(project, data, m):
     if m['state'] != 'queued':
         return
     name, target = project.name, m['target']
+    controlled_worker = data['workers'].get(m.get('worker'), {})
+    if controlled_worker.get('controlled') and target == controlled_worker['session']:
+        controlled.dispatch(project, data, m)
+        return
     if target == 'fox' and data.get('clear_requested'):
         return
     if m.get('continuation_since') is not None:
@@ -246,6 +253,7 @@ def dispatch(project, data, m):
     m.update(state='sending', submission='prepared', sending_at=time.time(), session=sid,
              conversation=session.conversation_id, tool=session.tool, session_pid=session.pid,
              session_started=session.started_at, payload_sha256=hashlib.sha256(payload.encode()).hexdigest())
+    telemetry.bind_message(data, m)
     engine.save(name, data)
     m['submission'] = 'attempted'
     engine.save(name, data)
@@ -270,6 +278,10 @@ def tick(name, *, timed=True):
     with relay.locked(name, wait=False):
         data = engine.load(name)
         relay.sync_input_policies(name, data)
+        relay.collect_usage(project, data)
+        controlled.reconcile(project, data)
+        engine.save(name, data)
+        controlled.apply_stops(data)
         cfg = engine.settings(project)
         for q in list(data['questions'].values()) if timed and data['run_state'] not in ('closing', 'closed') else ():
             if (not q.get('answer') and not engine.cancelled(q) and q.get('plan') == data['current_plan']
@@ -282,6 +294,8 @@ def tick(name, *, timed=True):
             reconcile(name, data, m, receipt_cache)
         engine.save(name, data)
         for w in data['workers'].values():
+            if w.get('controlled'):
+                continue
             if w['status'] == 'open' and w.get('launch') == 'starting':
                 try:
                     session = Sessions.get(w['session'])
@@ -322,6 +336,7 @@ def tick(name, *, timed=True):
                 except (OpsError, OSError) as exc:
                     w['stop_error'] = str(exc)
                 engine.save(name, data)
+        relay.collect_usage(project, data)
         handle_clear(project, data)
         if data['run_state'] == 'closed':
             for entry in data['roles'].values():

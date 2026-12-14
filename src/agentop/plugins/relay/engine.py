@@ -12,7 +12,7 @@ from graphlib import CycleError, TopologicalSorter
 
 from agentop import harnesses
 
-from . import chooser, metrics, relay, role_instructions
+from . import budget, chooser, meter, metrics, relay, role_instructions
 from .role_instructions import DISCUSSION
 
 DEFAULTS = {'decision_timeout': 3600, 'decision_score': 70, 'push_backs': 5}
@@ -89,6 +89,8 @@ def normalize(document):
                 raise ValueError('depends_on must be action references')
             action = {'id': aid, 'title': title, 'goal': relay.text(item.get('goal'), 'goal'),
                       'acceptance': acceptance, 'depends_on': deps, 'status': 'pending', 'push_backs': 0, 'allowance': 0}
+            if 'budget' in item:
+                action['budget'] = budget.config(item['budget'])
             key = item.get('key', aid)
             if key in keys:
                 raise ValueError(f'Duplicate action key {key}')
@@ -104,7 +106,10 @@ def normalize(document):
         tuple(TopologicalSorter({k: a['depends_on'] for k, a in refs.items()}).static_order())
     except CycleError:
         raise ValueError('Cyclic dependencies') from None
-    return {'direction': direction, 'milestones': milestones}
+    normalized = {'direction': direction, 'milestones': milestones}
+    if 'budget' in document:
+        normalized['budget'] = budget.config(document['budget'])
+    return normalized
 
 
 TRACK_MARKERS = frozenset({'PLAN.md', 'DIRECTION.md', 'EXECUTIONS.md', 'DECISIONS.md', 'CLOSED.md'})
@@ -186,7 +191,11 @@ def settle(project, data):
             if q.get('plan') != pid and not cancelled(q):
                 cancel_question(data, q, f'{pid} replaced the plan', historical=True)
         queue(data, 'fox', f'Paxton approved {pid}. Read FOX_SKILL.md completely, run agentop relay status --json, and execute eligible actions.', plan=pid)
-        event(data, 'plan.start', plan=pid)
+        started = event(data, 'plan.start', plan=pid)['at']
+        for role, entry in data['roles'].items():
+            existing = data.get('usage_v1', {}).get('epochs', {}).get(entry.get('session'))
+            if existing:
+                meter.anchor(data, existing['session'], existing['tool'], role, pid, at=started)
     current = plan(data)
     if current and all(a['status'] == 'done' for a in actions(current).values()) and data['run_state'] == 'running':
         data['run_state'] = 'complete'
@@ -251,6 +260,13 @@ def hire(project, data, coordinator, brief, selection, *, action=None, question=
               'tool': selection['tool'], 'model': selection['model'], 'selection': selection['why'],
               'brief': relay.text(brief, 'brief'), 'artifact': artifact, 'status': 'open',
               'opened_at': time.time(), 'rounds': [{'round': 1, 'sent_at': time.time()}], 'launch': 'queued'}
+    rid = budget.reserve(data, worker, 1)
+    if rid:
+        worker.update(controlled=True, launch='controlled-queued')
+        worker['rounds'][0]['reservation'] = rid
+    else:
+        meter.anchor(data, worker['session'], worker['tool'], 'worker' if coordinator == 'fox' else 'consult',
+                     pid, at=worker['opened_at'], action=action, attempt=wid)
     data['workers'][wid] = worker
     if action:
         a = actions(plan(data))[action]
@@ -264,7 +280,7 @@ def hire(project, data, coordinator, brief, selection, *, action=None, question=
               f'Write the result to {artifact}. Preserve previous rounds. For code, name the commit in the report.\n'
               'Then run agentop relay worker report --summary TEXT' + (' --likely 0-100' if not action else '') +
               '. Use --blocked if you cannot proceed. Wait for feedback after reporting; do not stop yourself.')
-    scope = {'worker': wid, 'round': 1, 'plan': pid} if coordinator == 'fox' else {'worker': wid, 'round': 1}
+    scope = {'worker': wid, 'round': 1, 'plan': pid}
     if question:
         q = data['questions'][question]
         worker['recommendation_revision'] = recommendation_revision(q)
@@ -529,12 +545,25 @@ def push_back(project, data, action, text, kind):
     if a['push_backs'] >= max(limit, a['allowance']):
         raise relay.Conflict(f'{action} reached {limit} push-backs. Ask Paxton with fox confirm --action {action} whether continuing is worth it')
     text = relay.text(text, kind)
+    previous = data.get('budget_reservations', {}).get(r.get('reservation'))
+    if previous and previous['state'] != 'settled':
+        raise relay.Conflict('Wait for the prior controlled round to settle. Give up if its usage is interrupted.')
+    rid = budget.reserve(data, w, len(w['rounds']) + 1)
+    if rid and not w.get('controlled'):
+        raise relay.Conflict('Give up this interactive Worker and dispatch a controlled attempt')
     r.update(feedback=text, feedback_kind=kind)
     a['push_backs'] += 1
     if a['push_backs'] == max(limit, a['allowance']):
         event(data, 'fox.push-back-limit', action=action)
     w['rounds'].append({'round': len(w['rounds']) + 1, 'sent_at': time.time()})
-    queue(data, w['session'], f'Fox pushes back ({kind}): {text}\nImprove the same assignment, update {w["artifact"]}, and report again.', worker=w['id'], round=len(w['rounds']), plan=w['plan'])
+    if rid:
+        w['rounds'][-1]['reservation'] = rid
+        w.update(launch='controlled-queued', stopped=False)
+    feedback = f'Fox pushes back ({kind}): {text}\nImprove the same assignment, update {w["artifact"]}, and report again.'
+    if rid:
+        feedback += (f'\nOriginal goal: {w["goal"]}\nCriteria: {json.dumps(w["acceptance"])}'
+                     f'\nOriginal brief:\n{w["brief"]}\nPrevious report: {r["summary"]}')
+    queue(data, w['session'], feedback, worker=w['id'], round=len(w['rounds']), plan=w['plan'])
     event(data, 'fox.push-back', action=action, worker=w['id'], feedback_kind=kind)
     return {'worker': w['id'], 'round': len(w['rounds'])}
 
@@ -638,6 +667,8 @@ def overview(project, data, here=None, identity=None, history=False):
         result['workers'] = [w for w in all_workers
                              if (w.get('action') == identity and w.get('plan') == current)
                              or w.get('question') == identity or w['id'] == identity]
+    result['usage'] = meter.report(data)
+    result['budgets'] = budget.report(data)
     track = track_reference(project, data)
     result['next_direction_track'] = track
     result['next_direction_track_pinned'] = bool(data.get('next_direction_track'))
