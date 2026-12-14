@@ -37,7 +37,7 @@ def register_cli(cli):
     status.add_argument('identity', nargs='?')
     status.add_argument('--history', action='store_true', help="include every plan's Workers, questions and closure facts")
     command(commands, 'metrics')
-    for role, names in {'paxton': ('new-plan', 'append', 'consult', 'answer', 'withdraw', 'budget', 'pause', 'resume', 'close'),
+    for role, names in {'paxton': ('new-plan', 'append', 'edit', 'consult', 'answer', 'withdraw', 'budget', 'pause', 'resume', 'close'),
                         'fox': ('execute', 'push-back', 'signoff', 'accept-worker', 'give-up', 'confirm', 'close'), 'worker': ('report',)}.items():
         sub = commands.add_parser(role).add_subparsers(dest='operation', required=True)
         for name in names:
@@ -55,11 +55,21 @@ def register_cli(cli):
                 p.add_argument('--mode', choices=budget.MODES, default=budget.CONTROL)
                 p.add_argument('--reserve', type=int, help='Capacity held per Worker round (default: limit)')
                 p.add_argument('--stale-seconds', type=int, help='Stop after this interval without new measurable usage')
-            elif name == 'append':
-                p.add_argument('milestone')
+            elif name in ('append', 'edit'):
+                adding = name == 'append'
+                p.add_argument('milestone' if adding else 'action')
                 for field in ('title', 'goal'):
-                    p.add_argument(f'--{field}', required=True)
-                p.add_argument('--accept', required=True, action='append')
+                    p.add_argument(f'--{field}', required=adding)
+                p.add_argument('--accept', required=adding, action='append',
+                               help=None if adding else 'Replaces every criterion')
+                if adding:
+                    p.add_argument('--after', action='append', metavar='ACTION', help='Depend on ACTION; repeatable')
+                else:
+                    deps = p.add_mutually_exclusive_group()
+                    deps.add_argument('--after', action='append', metavar='ACTION',
+                                      help='Replaces every dependency; repeatable')
+                    deps.add_argument('--clear-after', action='store_true', help='Remove every dependency')
+                p.add_argument('--plan', help='Current or queued plan ID; required while a plan is queued')
             elif name == 'consult':
                 p.add_argument('question', nargs='?')
                 p.add_argument('--recommend', required=True)
@@ -189,7 +199,14 @@ def mutate(project, data, here, a):
         }
         return budget.revision(data, a.plan, a.action, value)
     if kind == 'append':
-        return engine.append(project, data, a.milestone, read(a.title), read(a.goal), [read(c) for c in a.accept])
+        return engine.append(project, data, a.milestone, read(a.title), read(a.goal), [read(c) for c in a.accept],
+                             a.after or (), plan_id=a.plan, actor_session=here[0] if here else None)
+    if kind == 'edit':
+        return engine.edit(project, data, a.action, title=None if a.title is None else read(a.title),
+                           goal=None if a.goal is None else read(a.goal),
+                           acceptance=None if a.accept is None else [read(c) for c in a.accept],
+                           after=[] if a.clear_after else a.after, plan_id=a.plan,
+                           actor_session=here[0] if here else None)
     if kind == 'consult':
         return engine.consult(project, data, a.question, read(a.recommend), engine.choose(a.tool, a.model, a.tier), a.owner_only, supersedes=a.supersedes)
     if kind == 'answer':

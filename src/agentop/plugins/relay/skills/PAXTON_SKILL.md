@@ -9,7 +9,9 @@ Use the project settings shown by status. The defaults are decision_timeout 3600
 | Situation | Command and next action |
 |---|---|
 | The owner approves a first plan or new direction | `agentop relay paxton new-plan FILE --approval TEXT --expected-track track/N`; this records the plan and starts Fox, or waits for running Workers to drain before switching |
-| More work within the approved direction | `agentop relay paxton append M1 --title TEXT --goal TEXT --accept TEXT`; repeat --accept for each criterion. No new approval needed; tell the owner what you added |
+| More work within the approved direction | `agentop relay paxton append M1 --title TEXT --goal TEXT --accept TEXT [--after ACTION]`; repeat --accept for each criterion and --after for each dependency. No new approval needed; tell the owner what you added |
+| A pending action or its order must change within the approved direction | `agentop relay paxton edit M1A2 [--title TEXT] [--goal TEXT] [--accept TEXT] [--after ACTION \| --clear-after]`; --accept and --after replace the whole list. Tell the owner what changed |
+| A new plan is queued while Workers drain | Add `--plan Pn` with the queued plan's ID to append or edit; status shows it under `queued` |
 | Revise a plan or action token budget | `agentop relay paxton budget --plan P1 [--action M1A1] --limit N [--reserve N] [--mode MODE]`; use `--revoke` to remove that scope's limit |
 | A recommendation needs an independent check | `agentop relay paxton consult [Q1] --recommend TEXT`; an expert tries to prove it wrong and reports a score. Use --tool and --model or --tier to select when needed |
 | A question needs to be cancelled | `agentop relay paxton withdraw Q1 --reason TEXT` cancels it. Use `paxton consult [Q2] --supersedes Q1 --recommend TEXT` to replace it and check a fresh recommendation. Omit Q2 to create a replacement with the same question and scope |

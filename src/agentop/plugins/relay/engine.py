@@ -69,6 +69,13 @@ def settings(project):
     return {**DEFAULTS, **{k: v for k, v in project.settings.items() if k in DEFAULTS}}
 
 
+def check_acyclic(refs):
+    try:
+        tuple(TopologicalSorter({k: a['depends_on'] for k, a in refs.items()}).static_order())
+    except CycleError:
+        raise ValueError('Cyclic dependencies') from None
+
+
 def normalize(document):
     if not isinstance(document, dict) or not isinstance(document.get('milestones'), list) or not document['milestones']:
         raise ValueError('A plan needs direction and nonempty milestones')
@@ -103,10 +110,7 @@ def normalize(document):
         action['depends_on'] = [keys.get(d, d) for d in action['depends_on']]
         if any(d not in refs for d in action['depends_on']):
             raise ValueError('Unknown dependency')
-    try:
-        tuple(TopologicalSorter({k: a['depends_on'] for k, a in refs.items()}).static_order())
-    except CycleError:
-        raise ValueError('Cyclic dependencies') from None
+    check_acyclic(refs)
     normalized = {'direction': direction, 'milestones': milestones}
     if 'budget' in document:
         normalized['budget'] = budget.config(document['budget'])
@@ -205,24 +209,119 @@ def settle(project, data):
                 meter.anchor(data, existing['session'], existing['tool'], role, pid, at=started)
 
 
-def append(project, data, milestone, title, goal, acceptance):
-    current = plan(data)
-    if not current or data.get('queued_plan') or data['run_state'] in ('closing', 'closed'):
-        raise relay.Conflict('There is no current plan that can be appended')
-    if any(a['title'] == title for a in actions(current).values()):
+def plan_revision(target):
+    return target.get('revision', 1)
+
+
+def editable_plan(data, pid=None):
+    """The plan an append or edit applies to: the current one, or `pid` naming it or the queued one."""
+    if data['run_state'] in ('closing', 'closed'):
+        raise relay.Conflict('The project is closing or closed')
+    current, queued = data.get('current_plan'), data.get('queued_plan')
+    if pid is None:
+        if queued:
+            raise relay.Conflict(f'{queued} is queued to replace {current}. Add --plan {queued} to change the queued plan')
+        pid = current
+    if pid not in data['plans']:
+        raise relay.Conflict(f'No plan {pid}' if pid else 'There is no current plan')
+    if queued and pid == current:
+        raise relay.Conflict(f'{pid} is draining and {queued} replaces it. Use --plan {queued}')
+    if pid not in (current, queued):
+        raise relay.Conflict(f'{pid} is history. Choose the current or queued plan')
+    return data['plans'][pid]
+
+
+def dependencies(data, target, aid, references):
+    refs = actions(target)
+    found = list(dict.fromkeys(relay.text(r, 'dependency') for r in references))
+    for ref in found:
+        if ref == aid:
+            raise ValueError(f'{aid} cannot depend on itself')
+        if ref not in refs:
+            others = [pid for pid, p in data['plans'].items() if ref in actions(p)]
+            hint = f'; it belongs to {", ".join(others)} and dependencies cannot cross plans' if others else ''
+            raise ValueError(f'Unknown dependency {ref} in {target["id"]}{hint}')
+    return found
+
+
+def next_action_id(data, target, milestone):
+    used = [*actions(target), *(e.get('action') for e in data['events'] if e.get('plan') == target['id'])]
+    numbers = [int(m[1]) for a in used if a and (m := re.fullmatch(rf'{milestone["id"]}A([0-9]+)', a))]
+    return f'{milestone["id"]}A{max(numbers, default=0) + 1}'
+
+
+def title_taken(target, title, aid=None):
+    if any(a['title'] == title and a['id'] != aid for a in actions(target).values()):
         raise relay.Conflict('An action with that title already exists')
-    target = next((m for m in current['milestones'] if m['id'] == milestone), None)
-    if not target:
-        raise relay.Conflict(f'No milestone {milestone}')
-    aid = f'{milestone}A{len(target["actions"]) + 1}'
-    target['actions'].append({'id': aid, 'title': relay.text(title, 'title'), 'goal': relay.text(goal, 'goal'),
-                              'acceptance': [relay.text(v, 'criterion') for v in acceptance], 'depends_on': [],
-                              'status': 'pending', 'push_backs': 0, 'allowance': 0})
-    if data['run_state'] == 'complete':
+
+
+def record_plan_change(data, target, kind, aid, actor_session, verb, **fields):
+    target['revision'] = plan_revision(target) + 1
+    event(data, kind, plan=target['id'], action=aid, revision=target['revision'], actor='paxton',
+          actor_session=actor_session, **fields)
+    # A queued plan's messages would be dropped as stale; its adoption message covers the change.
+    if target['id'] == data['current_plan']:
+        queue(data, 'fox', f'Paxton {verb} {aid}. Run agentop relay status and pursue eligible work.', plan=target['id'])
+
+
+def append(project, data, milestone, title, goal, acceptance, after=(), *, plan_id=None, actor_session=None):
+    target = editable_plan(data, plan_id)
+    title = relay.text(title, 'title')
+    title_taken(target, title)
+    group = next((m for m in target['milestones'] if m['id'] == milestone), None)
+    if not group:
+        raise relay.Conflict(f'No milestone {milestone} in {target["id"]}')
+    aid = next_action_id(data, target, group)
+    action = {'id': aid, 'title': title, 'goal': relay.text(goal, 'goal'),
+              'acceptance': [relay.text(v, 'criterion') for v in acceptance],
+              'depends_on': dependencies(data, target, aid, after),
+              'status': 'pending', 'push_backs': 0, 'allowance': 0}
+    check_acyclic({**actions(target), aid: action})
+    group['actions'].append(action)
+    if target['id'] == data['current_plan'] and data['run_state'] == 'complete':
         data['run_state'] = 'running'
-    queue(data, 'fox', f'Paxton appended {aid}. Run agentop relay status and pursue eligible work.', plan=current['id'])
-    event(data, 'paxton.append', plan=current['id'], action=aid)
-    return {'action': aid}
+    record_plan_change(data, target, 'action.appended', aid, actor_session, 'appended', previous=None,
+                       changes={k: action[k] for k in ('title', 'goal', 'acceptance', 'depends_on')})
+    return {'plan': target['id'], 'action': aid, 'revision': target['revision']}
+
+
+def edit(project, data, aid, *, title=None, goal=None, acceptance=None, after=None, plan_id=None,
+         actor_session=None):
+    """Change a pending action; `after` replaces its dependencies and None leaves a field unchanged."""
+    target = editable_plan(data, plan_id)
+    refs = actions(target)
+    action = refs.get(aid)
+    if not action:
+        raise relay.Conflict(f'No action {aid} in {target["id"]}')
+    if any(w['plan'] == target['id'] and w.get('action') == aid for w in open_workers(data, 'fox')):
+        raise relay.Conflict(f'{aid} has an open Worker; only a pending action can be edited')
+    if action['status'] != 'pending':
+        raise relay.Conflict(f'{aid} is {action["status"]}; only a pending action can be edited')
+    if title is None and goal is None and acceptance is None and after is None:
+        raise ValueError('Give --title, --goal, --accept, --after or --clear-after')
+    changes = {}
+    if title is not None:
+        changes['title'] = relay.text(title, 'title')
+        title_taken(target, changes['title'], aid)
+    if goal is not None:
+        changes['goal'] = relay.text(goal, 'goal')
+    if acceptance is not None:
+        changes['acceptance'] = [relay.text(v, 'criterion') for v in relay._items(acceptance, 'acceptance')]
+    if after is not None:
+        changes['depends_on'] = dependencies(data, target, aid, after)
+    changes = {k: v for k, v in changes.items() if v != action[k]}
+    if not changes:
+        return {'plan': target['id'], 'action': aid, 'revision': plan_revision(target), 'unchanged': True}
+    check_acyclic({**refs, aid: {**action, **changes}})
+    previous = {k: action[k] for k in changes}
+    action.update(changes)
+    if changes.keys() - {'depends_on'}:
+        # An approval to close covered the old wording.
+        for q in list(data['questions'].values()):
+            if q.get('plan') == target['id'] and q.get('action') == aid and q.get('close_as') and not cancelled(q):
+                cancel_question(data, q, f'{aid} was edited', historical=True)
+    record_plan_change(data, target, 'action.edited', aid, actor_session, 'edited', previous=previous, changes=changes)
+    return {'plan': target['id'], 'action': aid, 'revision': target['revision']}
 
 
 def eligible(data):
@@ -754,6 +853,8 @@ def overview(project, data, here=None, identity=None, history=False):
               'open_workers': len(open_workers(data, 'fox')), 'open_consultations': len(open_workers(data, 'paxton')), 'tasks': workers, 'decisions': questions,
               'waiting_reports': [w['id'] for w in open_workers(data) if w['rounds'][-1].get('reported_at')],
               'eligible': eligible(data), 'history_only': False}
+    if queued := data.get('queued_plan'):
+        result['queued'] = data['plans'][queued]
     result['blocked_by_skipped'] = {
         aid: blocked for aid in refs if aid in unfinished
         if (blocked := [dep for dep in refs[aid]['depends_on'] if refs[dep]['status'] == 'skipped'])

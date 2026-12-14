@@ -109,6 +109,9 @@ def check_optional_fields(data):
                 minimum = 0 if field == 'answer_revision' else 1
                 if field in record and (type(record[field]) is not int or record[field] < minimum):
                     raise UnsupportedState(f'Invalid {field} on Relay record {record.get("id")}')
+    for plan in data.get('plans', {}).values():
+        if 'revision' in plan and (type(plan['revision']) is not int or plan['revision'] < 1):
+            raise UnsupportedState(f'Invalid revision on Relay plan {plan.get("id")}')
     for section in ('usage_v1', 'budget_revisions', 'budget_reservations'):
         if section in data and not isinstance(data[section], dict):
             raise UnsupportedState(f'Invalid {section} in Relay state')
