@@ -151,6 +151,20 @@ def test_tail_reads_the_session_conversation_and_changes_nothing(local):
     assert path.read_bytes() == before
 
 
+def test_tail_marks_a_long_message_it_cuts(local):
+    p = pilot(local)
+    wid = execute(local, p)['worker']
+    delivery.tick('pilot')
+    session = engine.load('pilot')['workers'][wid]['session']
+    local.record(session, 'x' * 600 + 'END')
+    view = relay_command(local, 'worker', 'tail', wid, '--lines', '1')
+    line, = view['lines']
+    assert 'END' not in line
+    assert '[cut: ' in line and '--raw shows the whole message' in line
+    whole, = relay_command(local, 'worker', 'tail', wid, '--lines', '1', '--raw')['lines']
+    assert whole.endswith('x' * 600 + 'END') and '[cut' not in whole
+
+
 @pytest.mark.parametrize('mode', ['stop-after-observation', 'observation-only'])
 def test_an_owner_budget_stops_the_session_once_observed_usage_reaches_it(local, monkeypatch, mode):
     p = pilot(local)

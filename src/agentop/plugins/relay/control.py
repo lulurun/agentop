@@ -180,7 +180,10 @@ def read_output(data, wid):
 
 def render(message, *, raw=False):
     text = proc.printable(f'{message.role}: {message.text}')
-    return text if raw else text[:TAIL_CHARS]
+    if raw or len(text) <= TAIL_CHARS:
+        return text
+    # A cut message says so, rather than passing for the whole of it.
+    return f'{text[:TAIL_CHARS]} [cut: {len(text) - TAIL_CHARS} more characters; --raw shows the whole message]'
 
 
 def label(worker, source):
