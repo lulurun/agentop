@@ -119,7 +119,7 @@ def test_cli_commands_run_from_any_session_of_the_project(local, caller):
     scope = ('--project', 'pilot') if caller == 'external' else ()
     relay_command(local, 'worker', 'tail', wid, *scope)
     relay_command(local, 'fox', 'steer', 'M1A1', '--text', 'Look again', *scope)
-    relay_command(local, 'fox', 'run-script', 'M1A1', *scope, '--cmd', '/bin/true')
+    relay_command(local, 'fox', 'run-script', 'M1A1', *scope, '--cmd', sys.executable, '-c', 'pass')
     relay_command(local, 'paxton', 'append', 'M1', '--title', 'More', '--goal', 'g', '--accept', 'a', *scope)
     relay_command(local, 'fox', 'execute', 'M1A2', '--brief', 'Do it', '--tool', 'claude', *scope)
     relay_command(local, 'fox', 'stop-worker', wid, '--reason', 'enough', *scope)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import sys
 import time
 
 import pytest
@@ -118,7 +119,7 @@ class Writer(ClaudeHarness):
     """Claude, answering every summary request the same way."""
 
     ask_model = "fake"
-    executable = "/bin/true"
+    executable = sys.executable
 
     def ask_cmd(self, system):
         return ["true"]

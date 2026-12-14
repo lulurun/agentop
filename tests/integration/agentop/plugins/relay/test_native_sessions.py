@@ -266,7 +266,8 @@ def test_run_script_runs_on_the_host_with_a_record(local, monkeypatch):
     assert result['stdout_tail'].strip() == f'{os.environ["HOME"]} bar'
     assert (p.folder / 'where').read_text().strip() == str(p.folder.resolve())
     assert result['hashes'] and result['stdout']['sha256'] and result['env'] == {'FOO': 'bar'}
-    slow = relay_command(local, 'fox', 'run-script', 'M1A1', '--timeout', '1', '--cmd', '/bin/sh', '-c', 'exec /usr/bin/sleep 30')
+    slow = relay_command(local, 'fox', 'run-script', 'M1A1', '--timeout', '1', '--cmd',
+                         sys.executable, '-c', 'import time; time.sleep(30)')
     assert slow['timed_out'] and slow['exit'] is None
     data = json.loads((Projects.meta_dir('pilot') / 'relay.json').read_text())
     assert [s['state'] for s in data['scripts'].values()] == ['finished', 'finished']
