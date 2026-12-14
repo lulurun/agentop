@@ -38,7 +38,7 @@ The app's **New session** page preselects them. A start that names no model does
 
 `agentop relay fox execute ACTION --tier T` and `paxton consult` use the chooser (`plugins/relay/chooser.py`). `--tool` or `--model` override it: nothing is read and the choice is deterministic. Otherwise the evidence is gathered before the state lock (`plugins/relay/quota.py`), and the chosen tool is the first listed model of the tier on:
 
-1. **Available providers only.** A tool is left out, with the reason, when it isn't installed, the protected launch gate refuses it (Antigravity), or Workers have no usable sign-in for it.
+1. **Available providers only.** A tool is left out, with the reason, when it isn't installed.
 2. **Measured quota**, read now without a model turn: Codex `app-server` `account/rateLimits/read` (else the newest rollout's `rate_limits`), Claude `claude -p /usage`, Antigravity `agy usage --json`. A reading is **unknown**, with a reason, when the read fails or is auth-gated, it is over 15 minutes old, a window has reset since it was taken, it belongs to another account than the Workers sign in with, or Workers use an API key. A limit scoped to some models counts only for them. 90% or a provider refusal is **exhausted**; among measured tools, one in a clearly lower 20-point band is preferred.
 3. **Observed history** rotates among the rest, unknown quota included, over the project's last 24 hours: a failed launch in the past hour with no success since goes last; then fewest admissions; then least metered noncached tokens (only when every candidate's samples are all measured); then least recently chosen; then codex, claude, antigravity. Unknown is never given a percentage, and token counts are never turned into one.
 
