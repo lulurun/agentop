@@ -23,6 +23,10 @@ POLL_SECONDS = 0.10
 # Time for a provider to end its turn after the Worker is closed, before it is stopped.
 CLOSE_SECONDS = 15
 CLAUDE_TOOLS = 'Bash,Read,Edit,Write,Glob,Grep'
+# Neither provider loads the guidance of a repository below the folder it starts in.
+GUIDANCE = ('Follow the repository guidance: AGENTS.md and CLAUDE.md in {folder}. Before changing files in a folder '
+            'below it which has its own, read and follow that one too.')
+NESTED_LIMIT = 30
 
 
 def stream_path(rid):
@@ -47,6 +51,56 @@ def create_home(project, wid):
         (home / '.codex').mkdir(mode=0o700)
         (home / '.claude').mkdir(mode=0o700)
     return home
+
+
+def nested_guidance(folder, roots):
+    """Guidance files of the repositories in the work areas, for the Worker to read before changing them."""
+    found = []
+    for root in roots:
+        # The project's own guidance is loaded already; an attached work area's is not.
+        folders = [] if root == folder else [root]
+        folders += sorted(root.glob('*')) + sorted(root.glob('*/*'))
+        for directory in folders:
+            if any(part.startswith('.') for part in directory.relative_to(root).parts) or directory.is_symlink():
+                continue
+            path = next((directory / name for name in ('CLAUDE.md', 'AGENTS.md')
+                         if (directory / name).is_file()), None)
+            # A Worker can name folders, and the name goes into later prompts.
+            if path and re.fullmatch(r'[\w./@+ -]+', str(path)):
+                found.append(str(path))
+    return found
+
+
+def guidance(folder, roots):
+    text = GUIDANCE.format(folder=folder)
+    nested = nested_guidance(folder, roots)
+    if nested:
+        listed = ', '.join(nested[:NESTED_LIMIT])
+        more = ', and others like them' if len(nested) > NESTED_LIMIT else ''
+        text += (f' Nested guidance files, each applying to its folder: {listed}{more}. Before you create or change '
+                 'a file in one of those folders, read its guidance file and follow it.')
+    return text
+
+
+def claude_memory(folder, home, run_folder):
+    """The mounts which give a Claude Worker the project's guidance.
+
+    Print mode reads project memory only together with project settings and hooks, so a read-only user memory
+    imports it instead. The import resolves inside the sandbox.
+    """
+    target = next((folder / name for name in ('CLAUDE.md', 'AGENTS.md') if (folder / name).is_file()), None)
+    if target is None:
+        return [], []
+    config = home / '.claude'
+    if config.is_symlink() or not config.is_dir():
+        raise ValueError(f'{config} is not a folder. Inspect the Worker\'s private home')
+    if (config / 'CLAUDE.md').is_symlink():
+        (config / 'CLAUDE.md').unlink()
+    source = run_folder / 'CLAUDE.md'
+    source.write_text('@' + str(target).replace(' ', '\\ ') + '\n')
+    inside_config = f'{confine.HOME_INSIDE}/.claude'
+    # The folder is mounted on itself so it cannot be renamed to get the memory file out of the way.
+    return [(config, inside_config)], [(source, f'{inside_config}/CLAUDE.md')]
 
 
 def launch(project, rid):
@@ -418,12 +472,14 @@ def run(project, rid):
                                                                denied=kind, detail=detail))
             inner = [confine.PYTHON, '-IS', f'{confine.RUN_INSIDE}/agent.py', 'launch', str(confine.PORT), '--',
                      str(binary), *argv(worker, policy, thread)]
+            pinned, memory = claude_memory(project.dir, home, run_folder) if tool == 'claude' else ([], [])
             command = confine.command(
-                capability, policy, argv=inner, cwd=project.dir, env=environment(tool), home=home,
+                capability, policy, argv=inner, cwd=project.dir,
+                env={**environment(tool), 'AGENTOP_RELAY_FOLDER': str(project.dir)}, home=home,
                 mounts=[(mount, str(mount)), (inside.__file__, f'{confine.RUN_INSIDE}/agent.py'),
                         (shim, f'{confine.RUN_INSIDE}/bin/agentop'), (run_folder / 'sock', inside.SOCKETS),
-                        (run_folder / 'replies', inside.REPLIES)],
-                writable_mounts=[(run_folder / 'requests', inside.REQUESTS)])
+                        (run_folder / 'replies', inside.REPLIES), *memory],
+                writable_mounts=[(run_folder / 'requests', inside.REQUESTS), *pinned])
             marker = stream_path(rid)
             marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
@@ -436,7 +492,7 @@ def run(project, rid):
         record(project.name, 'worker.policy-probed', worker=worker['id'], tool=tool, round=len(worker['rounds']),
                platform=capability['platform'], version=capability['version'], provider=str(binary),
                writable=[str(p) for p in policy.roots], resumed=bool(thread))
-        watch(project, rid, process, prompt)
+        watch(project, rid, process, f'{prompt}\n\n{guidance(project.dir, policy.roots)}')
     finally:
         if policy:
             for path in confine.repair(policy):

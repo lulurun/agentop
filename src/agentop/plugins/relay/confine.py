@@ -293,10 +293,10 @@ def command(capability, policy, *, argv, cwd, env, home=None, mounts=(), writabl
         cmd += ['--tmpfs', str(path), '--remount-ro', str(path)]
     for path in policy.masked:
         cmd += ['--ro-bind', '/dev/null', str(path)]
-    for source, target in mounts:
-        cmd += ['--ro-bind', str(source), str(target)]
     for source, target in writable_mounts:
         cmd += ['--bind', str(source), str(target)]
+    for source, target in mounts:
+        cmd += ['--ro-bind', str(source), str(target)]
     cmd += ['--remount-ro', '/', '--chdir', str(cwd)]
     base = {'HOME': HOME_INSIDE, 'PATH': f'{RUN_INSIDE}/bin:/usr/bin:/bin', 'LANG': 'C.UTF-8',
             'TMPDIR': '/tmp', 'SHELL': '/bin/sh', 'USER': 'worker', 'TERM': 'dumb'}

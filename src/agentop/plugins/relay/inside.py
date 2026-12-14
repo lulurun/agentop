@@ -69,7 +69,8 @@ USAGE = """A protected Worker can only run:
   agentop relay worker report --summary TEXT [--blocked] [--likely N]
   agentop relay worker request-effect --kind push|deploy|restart -- ARGV...
   agentop relay worker request-effect --kind write --source FILE --target PATH
-  agentop relay worker effect G1"""
+  agentop relay worker effect G1
+  agentop relay status --json"""
 
 
 def parse(args):
@@ -105,6 +106,10 @@ def parse(args):
 
 
 def cli(args):
+    # Project guidance has every session read its role here; a Worker has none and sees no records.
+    if list(args) in (['relay', 'status'], ['relay', 'status', '--json']):
+        print(json.dumps({'current_role': None, 'folder': os.environ.get('AGENTOP_RELAY_FOLDER')}))
+        return 0
     try:
         value = parse(list(args))
     except ValueError:

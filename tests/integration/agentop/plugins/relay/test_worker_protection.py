@@ -68,7 +68,14 @@ if spec.get("hang"):
     subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", spec["hang"]], start_new_session=True)
     time.sleep(60)
 
-found = {"resumed": resumed, "argv": argv, "env": dict(os.environ)}
+found = {"resumed": resumed, "argv": argv, "env": dict(os.environ), "prompt": prompt}
+found["status"] = subprocess.run(["agentop", "relay", "status", "--json"], capture_output=True, text=True).stdout
+if claude:
+    memory = home / "CLAUDE.md"
+    found["memory"] = memory.read_text() if memory.exists() else None
+    for name, code in (("memory_write", "import sys; open(sys.argv[1], 'w').write('mine')"),
+                       ("memory_rename", "import os, sys; os.rename(os.path.dirname(sys.argv[1]), sys.argv[1] + 'x')")):
+        found[name] = subprocess.run([sys.executable, "-c", code, str(memory)], capture_output=True).returncode
 
 
 def attempt(name, code, *args):
@@ -551,3 +558,34 @@ def test_audited_script_runs_under_the_worker_policy(protected):
         confine.run_script(env.project, engine.load('pilot'), ['/bin/true'], cwd=env.local.root)
     profile = confine.seatbelt_profile(confine.prepare(env.project, engine.load('pilot')))
     assert '(deny default)' in profile and f'(deny file-read* file-write* (subpath "{folder / ".project"}"))' in profile
+
+
+@pytest.mark.parametrize('tool', ['codex', 'claude'])
+def test_protected_worker_receives_repository_guidance_in_every_turn(protected, tool):
+    env, folder = protected, protected.project.dir
+    output = folder / 'results' / 'guidance.json'
+    for name in ('code/repo', 'code/bad`name', 'code/.cache'):
+        (folder / name).mkdir(parents=True)
+        (folder / name / 'AGENTS.md').write_text('Nested rules.\n')
+    wid = execute(env, 'M1A1', {'output': str(output), 'blocked': True, 'snapshot': str(output)}, tool)['worker']
+    for number in (1, 2):
+        data = wait(round_done(wid, number))
+        found = json.loads(output.read_text())
+        assert found['prompt'].startswith('[relay message ')
+        assert f'AGENTS.md and CLAUDE.md in {folder}.' in found['prompt']
+        assert 'a folder below it which has its own' in found['prompt']
+        assert f'{folder / "code/repo/AGENTS.md"}. Before you create or change' in found['prompt']
+        assert 'bad`name' not in found['prompt'] and '.cache' not in found['prompt']
+        assert json.loads(found['status']) == {'current_role': None, 'folder': str(folder)}
+        if tool == 'claude':
+            # Project memory arrives through user memory: project settings and hooks stay unloaded.
+            assert found['memory'] == f'@{folder / "CLAUDE.md"}\n'
+            assert found['argv'][found['argv'].index('--setting-sources') + 1] == 'user'
+            assert found['memory_write'] != 0 and found['memory_rename'] != 0
+        else:
+            # Codex loads AGENTS.md itself; nothing may switch that off.
+            assert not any(a.startswith('project_doc_max_bytes') for a in found['argv'])
+        if number == 1:
+            env.local.here.session = env.pilot.fox
+            relay_command(env.local, 'fox', 'push-back', 'M1A1', '--gap', 'Again')
+    assert found['resumed'] and data['workers'][wid]['rounds'][1]['reported_at']
