@@ -15,16 +15,8 @@ from typing import Optional
 import psutil
 
 from agentop.core.conversation import TRANSCRIPT, Message, Reader, epoch, json_lines
-from agentop.harnesses import oneshot, quota_probe
-from agentop.harnesses.base import (
-    CliRunner,
-    Harness,
-    Model,
-    ModelList,
-    QuotaReading,
-    QuotaWindow,
-    infer_tier,
-)
+from agentop.harnesses import oneshot
+from agentop.harnesses.base import CliRunner, Harness, Model, ModelList, infer_tier
 from agentop.harnesses.models import SavedSession, saved_session
 
 _TOOL_DIR = "antigravity-cli"
@@ -284,29 +276,6 @@ class AntigravityHarness(Harness):
         return ModelList(tuple(models), source="agy models")
 
     ask_model = "gemini-3.8-flash-low"
-
-    def quota_reading(self) -> QuotaReading:
-        """From `agy usage --json`, which names no account."""
-        try:
-            executable = self.executable or shutil.which("agy")
-            if not executable:
-                raise quota_probe.Unavailable("agy is not on PATH")
-            answer = quota_probe.json_output([executable, "usage", "--json"])
-            groups = ((answer.get("command") or {}).get("data") or {}).get("groups") or []
-            windows = []
-            for group in groups:
-                listed = str(group.get("description") or "").partition(":")[2]
-                models = tuple(m.strip() for m in listed.split(",") if m.strip()) or (str(group.get("name")),)
-                for bucket in group.get("buckets") or []:
-                    left = bucket.get("remaining_fraction")
-                    if isinstance(left, (int, float)) and 0 <= left <= 1:
-                        windows.append(QuotaWindow(f"{bucket.get('window')} {group.get('name')}",
-                                                   round((1 - left) * 100, 2), epoch(bucket.get("reset_time")), models))
-            if not windows:
-                raise quota_probe.Unavailable("reports no limit")
-        except (quota_probe.Unavailable, AttributeError, TypeError) as e:
-            return QuotaReading(reason=f"agy usage: {quota_probe.clean(e)}")
-        return QuotaReading(tuple(windows), time.time(), "agy usage --json", current_signin=True)
 
     def ask_cmd(self, system: str, model: Optional[str] = None) -> list[str]:
         # agy has no system prompt flag, and print mode takes the prompt only as -p's

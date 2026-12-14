@@ -102,6 +102,32 @@ def complete_clear(data, clear):
     data.pop('clear_requested', None)
 
 
+CLEAR_GUARD = 'agentop.plugins.relay.delivery:clear_guard'
+
+
+def clear_guard(session_id, *, file, role=None, request=None):
+    """Whether the deferred clear may run now: rechecked from the records file by the after-turn helper."""
+    try:
+        data = json.loads(Path(file).read_text())
+    except (OSError, ValueError):
+        return False
+    workers = data.get('workers') if isinstance(data, dict) else None
+    if not isinstance(workers, dict) or any(
+            not isinstance(w, dict) or not isinstance(w.get('status'), str) for w in workers.values()):
+        return False
+    if request:
+        clear = data.get('clear_requested')
+        roles = data.get('roles')
+        holder = roles.get(role) if isinstance(roles, dict) else None
+        if (not isinstance(clear, dict) or not isinstance(holder, dict)
+                or clear.get('id') != request or clear.get('session') != session_id
+                or holder.get('session') != session_id
+                or holder.get('generation', session_id) != clear.get('generation')):
+            return False
+    return not any(w['status'] == 'open' and (not role or w.get('coordinator') in (None, role))
+                   for w in workers.values())
+
+
 def handle_clear(project, data):
     clear = data.get('clear_requested')
     if not clear:
@@ -114,9 +140,10 @@ def handle_clear(project, data):
         clear['job_id'] = clear.get('id')
         engine.save(name, data)
         try:
-            job = ops.clear_after_turn(sid, project=name, since=clear['at'],
-                                       guard_file=str(Projects.meta_dir(name) / 'relay.json'), guard_role='fox',
-                                       guard_request=clear.get('id'))
+            job = ops.clear_after_turn(sid, project=name, since=clear['at'], job_id=clear.get('id'),
+                                       guard=CLEAR_GUARD, guard_args={
+                                           'file': str(Projects.meta_dir(name) / 'relay.json'), 'role': 'fox',
+                                           'request': clear.get('id')})
             clear['job_id'] = (job or {}).get('job_id', clear['job_id'])
             engine.event(data, 'fox.clear-requested', clear_job=clear['job_id'])
         except (OpsError, OSError):

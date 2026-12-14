@@ -6,10 +6,9 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 
 from agentop import harnesses
-from agentop.harnesses import quota_probe
-from agentop.harnesses.models import QuotaReading
 
-from . import chooser, meter
+from . import chooser, meter, quota_probe, quota_readers
+from .quota_readers import QuotaReading
 
 HISTORY_SECONDS = 24 * 3600
 FAILED_LAUNCHES = ("denied", "uncertain")
@@ -18,7 +17,7 @@ FAILED_LAUNCHES = ("denied", "uncertain")
 def _probe(project, agent) -> dict:
     """{reading} for an installed tool, with why its quota is unknown when it is."""
     try:
-        reading = agent.quota_reading()
+        reading = quota_readers.read(agent)
     except Exception as e:  # A quota surface which breaks must not stop a hire.
         reading = QuotaReading(reason=f"the quota read failed: {quota_probe.clean(type(e).__name__)}")
     return {"reading": reading, "account": signin_account(agent)}

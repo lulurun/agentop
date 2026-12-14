@@ -83,7 +83,7 @@ def no_real_model(monkeypatch):
     monkeypatch.setattr(Harness, "ask", refuse)
     # Nor runs a tool's quota command, which would use the machine's own sign-in.
     try:
-        from agentop.harnesses import quota_probe
+        from agentop.plugins.relay import quota_probe
     except ImportError:
         return
 

@@ -1,6 +1,7 @@
 """The session harness stands alone, and Relay's shipped guidance describes coordination without adding restrictions."""
 
 import ast
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -44,6 +45,18 @@ def test_the_harness_imports_nothing_from_relay_or_any_plugin():
     loaded = subprocess.run([sys.executable, '-c', probe],
                             capture_output=True, text=True, check=True).stdout
     assert loaded.strip() == '[]'
+
+
+# Relay concerns which must not be in the harness: quota and budget logic, provider selection, Relay records.
+HARNESS_FORBIDDEN = ('quota_reading', 'QuotaReading', 'quota_probe', 'budget', 'chooser', 'select_provider',
+                     'guard_request', 'guard_role', 'clear_requested', "'workers'", '"workers"', 'coordinator')
+
+
+def test_the_harness_holds_no_quota_budget_selection_or_relay_record_logic():
+    assert not (SRC / 'harnesses' / 'quota_probe.py').exists()
+    for path in harness_files():
+        text = path.read_text()
+        assert not [word for word in HARNESS_FORBIDDEN if word in text], path
 
 
 def test_the_harness_offers_start_send_read_and_stop():
@@ -96,3 +109,26 @@ def test_cli_commands_run_from_any_session_of_the_project(local, caller):
     relay_command(local, 'fox', 'execute', 'M1A2', '--brief', 'Do it', '--tool', 'claude', *scope)
     relay_command(local, 'fox', 'stop-worker', wid, '--reason', 'enough', *scope)
     assert engine.load('pilot')['workers'][wid]['stopped']
+
+
+def test_the_deferred_clear_guard_is_relays_and_counts_only_its_coordinators_open_workers(tmp_path):
+    from agentop.plugins.relay import delivery
+    records = tmp_path / 'relay.json'
+
+    def guard(data, **args):
+        records.write_text(json.dumps(data))
+        return delivery.clear_guard('fox-1', file=str(records), **args)
+
+    assert guard({'workers': {}})
+    assert not guard({'workers': {'W1': {'status': 'open'}}})
+    assert guard({'workers': {'X': {'status': 'open', 'coordinator': 'paxton'}}}, role='fox')
+    assert not guard({'workers': {'X': {'status': 'open', 'coordinator': 'fox'}}}, role='fox')
+    for invalid in (None, {'storage': 'pointer'}, {'workers': []}, {'workers': {'W1': {}}}):
+        assert not guard(invalid)
+    roles = {'fox': {'session': 'fox-1', 'generation': 'g'}}
+    clear = {'id': 'c1', 'session': 'fox-1', 'generation': 'g'}
+    assert guard({'workers': {}, 'roles': roles, 'clear_requested': clear}, role='fox', request='c1')
+    assert not guard({'workers': {}, 'roles': roles, 'clear_requested': clear}, role='fox', request='c2')
+    assert not guard({'workers': {}, 'roles': roles, 'clear_requested': {**clear, 'generation': 'h'}},
+                     role='fox', request='c1')
+    assert not delivery.clear_guard('fox-1', file=str(tmp_path / 'missing.json'))

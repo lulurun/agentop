@@ -32,24 +32,6 @@ class QuotaWindow:
     name: str
     used_percent: float
     resets_at: Optional[float] = None
-    # The models this limit is scoped to, as the provider names them; empty: every model.
-    models: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class QuotaReading:
-    """What a tool's quota surface said, when and for which account; `reason` says why there are no windows."""
-
-    windows: tuple[QuotaWindow, ...] = ()
-    observed_at: Optional[float] = None
-    source: Optional[str] = None
-    # A hash of the provider's account id, never the id.
-    account: Optional[str] = None
-    # Read just now with the stored sign-in, so it is that sign-in's even without an account id.
-    current_signin: bool = False
-    # The provider says ordinary use is refused now.
-    blocked: bool = False
-    reason: Optional[str] = None
 
 
 class SavedSession(TypedDict, total=False):

@@ -7,7 +7,8 @@ import time
 from typing import Optional
 
 from agentop import harnesses
-from agentop.harnesses.models import QuotaReading, QuotaWindow
+
+from .quota_readers import QuotaReading, QuotaWindow
 
 # The last tie-break, after quota and history.
 ORDER = ("codex", "claude", "antigravity")

@@ -599,7 +599,7 @@ def test_storage_cutover_drains_old_clear_jobs_and_guard_stays_fail_closed(proje
 
     def schedule():
         job.write_text(json.dumps({'id': 'one', 'then': 'Continue', 'since': time.time(),
-                                   'guard_file': str(source), 'guard_role': 'fox'}))
+                                   'guard': delivery.CLEAR_GUARD, 'guard_args': {'file': str(source), 'role': 'fox'}}))
 
     schedule()
     baseline = tree_state(project.dir)

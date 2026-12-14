@@ -13,7 +13,6 @@ import tempfile
 import threading
 import time
 from collections.abc import Iterable
-from typing import Optional
 
 TIMEOUT = 20.0
 
@@ -22,7 +21,7 @@ class Unavailable(RuntimeError):
     """The quota could not be read; the message is safe to record."""
 
 
-def account_id(raw) -> Optional[str]:
+def account_id(raw) -> str | None:
     return hashlib.sha256(raw.encode()).hexdigest()[:12] if isinstance(raw, str) and raw else None
 
 

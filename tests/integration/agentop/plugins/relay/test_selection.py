@@ -8,10 +8,8 @@ from collections import Counter
 import pytest
 
 from agentop import harnesses
-from agentop.harnesses import claude as claude_harness
-from agentop.harnesses import quota_probe
 from agentop.harnesses.base import Model
-from agentop.plugins.relay import engine, quota
+from agentop.plugins.relay import engine, quota, quota_probe, quota_readers
 from tests.support.relay import local, pilot, relay_command
 
 __all__ = ["local"]
@@ -262,11 +260,11 @@ def test_antigravity_quota_is_the_providers_own_fraction(monkeypatch):
     groups = [{"name": "Gemini Models", "description": "Models within this group: Gemini 4 Hydrogen",
                "buckets": [bucket, {"window": "5h"}]}]
     monkeypatch.setattr(quota_probe, "json_output", lambda cmd: {"command": {"data": {"groups": groups}}})
-    reading = agent.quota_reading()
+    reading = quota_readers.read(agent)
     window, = reading.windows
     assert (window.used_percent, window.models, reading.account) == (75.0, ("Gemini 4 Hydrogen",), None)
     monkeypatch.setattr(quota_probe, "json_output", lambda cmd: {})
-    assert "reports no limit" in agent.quota_reading().reason
+    assert "reports no limit" in quota_readers.read(agent).reason
 
 
 def test_claude_usage_reset_times_are_read(host):
@@ -274,7 +272,7 @@ def test_claude_usage_reset_times_are_read(host):
     text = ("Current session: 75% used · 3h 1m of 5h · resets Dec 14, 1:40pm (Asia/Tokyo)\n"
             "Current week (all models): 57% used · day 4 of 7 · resets Jan 2, 7pm (Asia/Tokyo)\n"
             "Current week (Sonnet only): 3% used")
-    session, week, sonnet = claude_harness._usage_windows(text, now)
+    session, week, sonnet = quota_readers._usage_windows(text, now)
     assert (session.name, session.used_percent, week.name, sonnet.models) == ("5h", 75.0, "weekly", ("Sonnet",))
     assert time.gmtime(session.resets_at)[:5] == (2026, 12, 14, 4, 40)
     assert time.gmtime(week.resets_at)[:5] == (2027, 1, 2, 10, 0)

@@ -38,42 +38,47 @@ def test_the_target_is_looked_up_in_the_given_project():
         ops.clear("alpha/dev", sessions, "beta")
 
 
-def test_after_turn_helper_rechecks_open_workers_before_clearing(tmp_path, monkeypatch):
-    monkeypatch.setenv('AGENTOP_HOME', str(tmp_path))
-    guard = tmp_path / 'relay.json'
-    guard.write_text(json.dumps({'workers': {}}))
+GUARD_CALLS = []
+
+
+def guard(session_id, *, answer):
+    GUARD_CALLS.append((session_id, answer))
+    if answer == 'raise':
+        raise RuntimeError('broken guard')
+    return answer
+
+
+def write_job(**fields):
     job = ops._after_turn_job('fox')
-    job.parent.mkdir(parents=True)
-    job.write_text(json.dumps({'id':'one','since':time.time(),'then':'Continue','guard_file':str(guard)}))
+    job.parent.mkdir(parents=True, exist_ok=True)
+    job.write_text(json.dumps({'id': 'one', 'since': time.time(), 'then': 'Continue', **fields}))
+    return job
+
+
+@pytest.mark.parametrize(('fields', 'expected'), [
+    ({}, True),
+    ({'guard': f'{__name__}:guard', 'guard_args': {'answer': True}}, True),
+    ({'guard': f'{__name__}:guard', 'guard_args': {'answer': False}}, False),
+    ({'guard': f'{__name__}:guard', 'guard_args': {'answer': 'yes'}}, False),
+    ({'guard': f'{__name__}:guard', 'guard_args': {'answer': 'raise'}}, False),
+    ({'guard': 'no.such.module:guard'}, False),
+    # A job from before guards were named callables is never acted on.
+    ({'guard_file': '/nonexistent/relay.json'}, False),
+])
+def test_after_turn_helper_asks_the_named_guard_before_clearing(tmp_path, monkeypatch, fields, expected):
+    monkeypatch.setenv('AGENTOP_HOME', str(tmp_path))
+    GUARD_CALLS.clear()
+    job = write_job(**fields)
 
     def wait_for_end(then, *, since, wanted):
-        assert wanted()
-        guard.write_text(json.dumps({'workers': {'W1': {'status':'open'}}}))
-        assert not wanted()
-        for invalid in (None, {'storage': 'pointer'}, {'workers': []}, {'workers': {'W1': {}}}):
-            guard.write_text(json.dumps(invalid))
-            assert not wanted()
-        return False
+        return wanted()
 
     monkeypatch.setattr(ops.Sessions, 'get', lambda sid: SimpleNamespace(clear_after_turn=wait_for_end))
     ops._clear_after_turn_now('fox', 'one')
     assert not job.exists()
-    assert json.loads(ops.after_turn_result_path('fox').read_text()) == {'id':'one','cleared':False}
-
-
-def test_after_turn_guard_can_count_only_the_callers_workers(tmp_path, monkeypatch):
-    monkeypatch.setenv('AGENTOP_HOME', str(tmp_path))
-    guard = tmp_path / 'relay.json'
-    guard.write_text(json.dumps({'workers': {'expert': {'status':'open','coordinator':'paxton'}}}))
-    job = ops._after_turn_job('fox')
-    job.parent.mkdir(parents=True)
-    job.write_text(json.dumps({'id':'one','since':time.time(),'then':'Continue','guard_file':str(guard),'guard_role':'fox'}))
-    def clear(then, *, since, wanted):
-        assert wanted()
-        return True
-    monkeypatch.setattr(ops.Sessions, 'get', lambda sid: SimpleNamespace(clear_after_turn=clear))
-    ops._clear_after_turn_now('fox', 'one')
-    assert json.loads(ops.after_turn_result_path('fox').read_text())['cleared']
+    assert json.loads(ops.after_turn_result_path('fox').read_text()) == {'id': 'one', 'cleared': expected}
+    if 'guard_args' in fields:
+        assert GUARD_CALLS == [('fox', fields['guard_args']['answer'])]
 
 
 def idle_row(name, last, status="running", project="default", counted=True):

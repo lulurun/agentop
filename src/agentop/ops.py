@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import logging
 import os
@@ -517,14 +518,17 @@ def clear_session(target: str, project: str | None = None) -> dict:
 
 
 def clear_after_turn(target: str, project: str | None = None, *, then: str | None = None,
-                     guard_file: str | None = None, guard_role: str | None = None,
-                     guard_request: str | None = None, since: float | None = None) -> dict:
-    """Clear a session once its running turn ends, then send it `then`. Returns at once, so a session can do it to itself. Raises OpsError."""
+                     guard: str | None = None, guard_args: dict | None = None,
+                     job_id: str | None = None, since: float | None = None) -> dict:
+    """Clear a session once its running turn ends, then send it `then`. Returns at once, so a session can do it to itself. Raises OpsError.
+
+    `guard`, a "module:function", is called as function(session_id, **guard_args) before the clear; it must return True.
+    """
     if then is not None and not then.strip():
         raise OpsError("The prompt is empty")
     session = _core_agent(find_session(target, project=project), "cleared")
-    job = {"id": guard_request or uuid.uuid4().hex, "since": since if since is not None else time.time(),
-           "then": then, "guard_file": guard_file, "guard_role": guard_role, "guard_request": guard_request}
+    job = {"id": job_id or uuid.uuid4().hex, "since": since if since is not None else time.time(),
+           "then": then, "guard": guard, "guard_args": guard_args or {}}
     # One per session: a later call replaces the job, and the earlier helper then stops.
     write_json_atomic(_after_turn_job(session.id), job)
     kept = (HOME_ENV, tmux.SOCKET_ENV, "TMUX", "TMUX_TMPDIR", "PATH")
@@ -579,27 +583,15 @@ def _clear_after_turn_now(session_id: str, job_id: str) -> None:
         def wanted():
             if current() is None:
                 return False
-            if not job.get("guard_file"):
+            if job.get("guard_file"):  # A job written before guards were named callables: never clear on it.
+                return False
+            if not job.get("guard"):
                 return True
+            module, _, function = job["guard"].partition(":")
             try:
-                data = json.loads(Path(job["guard_file"]).read_text())
-            except (OSError, ValueError):
+                return getattr(importlib.import_module(module), function)(session_id, **job.get("guard_args", {})) is True
+            except Exception:  # noqa: BLE001 - a guard which fails must stop the clear, never the helper.
                 return False
-            workers = data.get("workers") if isinstance(data, dict) else None
-            if not isinstance(workers, dict) or any(
-                    not isinstance(w, dict) or not isinstance(w.get("status"), str) for w in workers.values()):
-                return False
-            if request := job.get("guard_request"):
-                clear = data.get("clear_requested")
-                roles = data.get("roles")
-                role = roles.get(job.get("guard_role")) if isinstance(roles, dict) else None
-                if (not isinstance(clear, dict) or not isinstance(role, dict)
-                        or clear.get("id") != request or clear.get("session") != session_id
-                        or role.get("session") != session_id
-                        or role.get("generation", session_id) != clear.get("generation")):
-                    return False
-            return not any(w["status"] == "open" and (not job.get("guard_role") or w.get("coordinator") in (None, job["guard_role"]))
-                           for w in workers.values())
 
         cleared = Sessions.get(session_id).clear_after_turn(job["then"], since=job["since"], wanted=wanted)
     except OpsError as exc:

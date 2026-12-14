@@ -237,7 +237,8 @@ def blockers(path, data):
             found.append(f'Deferred helper job {job.stem} is still registered')
             continue
         try:
-            guard = json.loads(job.read_text()).get('guard_file')
+            recorded = json.loads(job.read_text())
+            guard = (recorded.get('guard_args') or {}).get('file') or recorded.get('guard_file')
             if isinstance(guard, str) and Path(guard).resolve() == path.resolve():
                 found.append(f'Deferred helper job {job.stem} is still registered')
         except (OSError, ValueError, AttributeError, RuntimeError):
