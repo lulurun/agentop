@@ -18,7 +18,7 @@ from agentop.core import (
 )
 from agentop.core.status import hooks
 
-from . import confine, controlled, engine, relay, telemetry
+from . import confine, controlled, engine, relay, scripts, telemetry, worktrees
 
 CONTINUE = 'Read FOX_SKILL.md completely, read PROJECT_GUIDE.md, run agentop relay status --json, read the current track DISCUSSION.md, and pursue the next eligible action. Do not wait for acknowledgement of clearing.'
 
@@ -292,11 +292,19 @@ def tick(name, *, timed=True):
     project = Projects.find(name)
     if project is None:
         return
+    reconcile_records(project, timed)
+    # Git work runs outside the state lock.
+    worktrees.cleanup(project, engine.attempt_stopped)
+
+
+def reconcile_records(project, timed):
+    name = project.name
     with relay.locked(name, wait=False):
         data = engine.load(name)
         relay.sync_input_policies(name, data)
         relay.collect_usage(project, data)
         controlled.reconcile(project, data)
+        scripts.reconcile(data)
         engine.save(name, data)
         controlled.apply_stops(data)
         engine.review_questions(data)

@@ -2,6 +2,7 @@
 
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -47,6 +48,8 @@ def launch(port, argv):
     server.bind(('127.0.0.1', port))
     server.listen(64)
     threading.Thread(target=serve, args=(server,), daemon=True).start()
+    # A stop TERMs the provider; this process leaving first would kill the sandbox before it could finish.
+    signal.signal(signal.SIGTERM, lambda *_: None)
     return subprocess.call(argv)
 
 

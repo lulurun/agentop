@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 import time
@@ -11,7 +12,18 @@ from agentop import ops
 from agentop.core import OpsError, ProjectError, Projects
 from agentop.harnesses.base import TIERS
 
-from . import budget, confine, delivery, engine, grants, meter, relay
+from . import (
+    budget,
+    confine,
+    control,
+    delivery,
+    engine,
+    grants,
+    meter,
+    relay,
+    scripts,
+    worktrees,
+)
 from . import metrics as usage
 from .names import OWNER
 
@@ -51,7 +63,8 @@ def register_cli(cli):
         if name == 'attach':
             p.add_argument('--read-only', action='store_true', help='Workers may read and run it, never change it')
     for role, names in {'paxton': ('new-plan', 'append', 'edit', 'consult', 'answer', 'withdraw', 'budget', 'pause', 'resume', 'close'),
-                        'fox': ('execute', 'steer', 'continue', 'push-back', 'signoff', 'accept-worker', 'give-up', 'confirm', 'close'), 'worker': ('report',)}.items():
+                        'fox': ('execute', 'steer', 'continue', 'push-back', 'signoff', 'accept-worker', 'give-up', 'confirm', 'close', 'stop-worker', 'run-script'),
+                        'worker': ('report', 'tail')}.items():
         sub = commands.add_parser(role).add_subparsers(dest='operation', required=True)
         for name in names:
             p = command(sub, name)
@@ -106,6 +119,22 @@ def register_cli(cli):
                 if name == 'withdraw':
                     p.add_argument('question')
                 p.add_argument('--reason', required=True)
+            elif name == 'tail':
+                p.add_argument('worker')
+                p.add_argument('--lines', type=int, default=40)
+                p.add_argument('--follow', action='store_true', help='Stream until the round ends')
+                p.add_argument('--raw', action='store_true', help='Provider events as recorded')
+            elif name == 'stop-worker':
+                p.add_argument('worker')
+                p.add_argument('--reason', required=True)
+            elif name == 'run-script':
+                p.add_argument('action')
+                p.add_argument('--cwd', help='Folder in the work areas or a Worker worktree (default: the project)')
+                p.add_argument('--timeout', type=int, default=scripts.DEFAULT_SECONDS)
+                p.add_argument('--env', action='append', default=[], metavar='NAME=VALUE',
+                               help='The only variables added to the cleared environment; repeatable')
+                p.add_argument('--cmd', nargs=argparse.REMAINDER, required=True,
+                               help='Program and arguments, taken as they are; give it last')
             elif name == 'steer':
                 p.add_argument('action')
                 p.add_argument('--text', required=True, help='Instruction for the running turn')
@@ -120,6 +149,10 @@ def register_cli(cli):
                 p.add_argument('action')
                 if name == 'execute':
                     p.add_argument('--brief', required=True)
+                    p.add_argument('--worktree', metavar='REPO', help='Give the Worker its own Git worktree of REPO')
+                    p.add_argument('--base', metavar='SHA', help='Commit the worktree starts from (default: HEAD)')
+                    p.add_argument('--no-subagents', action='store_true',
+                                   help='Refuse provider subagents and other agent conversations')
                 elif name == 'push-back':
                     feedback = p.add_mutually_exclusive_group()
                     feedback.add_argument('--gap')
@@ -183,6 +216,14 @@ def invoke(args):
     if args.relay_command == 'metrics':
         data = engine.load(project.name)
         return usage.new_report(project, data, current_role=engine.current_role(project, data, here))
+    if args.operation == 'tail':
+        return tail_command(project, here, args)
+    if args.operation == 'stop-worker':
+        return stop_command(project, here, args)
+    if args.operation == 'run-script':
+        return script_command(project, here, args)
+    if args.operation == 'execute':
+        prepare_execute(project, args)
     with relay.locked(project.name):
         data = engine.load(project.name)
         if here:
@@ -220,6 +261,76 @@ def invoke(args):
         result['delivery_pending'] = str(exc)
         result['next'] = 'The command is recorded. The service loop will retry pending delivery; do not repeat the mutation.'
     return result
+
+
+def prepare_execute(project, args):
+    """Read the brief and check the repository before taking the state lock."""
+    args.brief = read(args.brief)
+    args.launch = {'worktree': args.worktree, 'base': args.base, 'no_subagents': args.no_subagents}
+    data = engine.load(project.name)
+    policy = engine.launch_policy(data, args.action, args.launch)
+    args.resolved = (worktrees.resolve(project, data, policy['worktree'], policy['base'])
+                     if policy['worktree'] else None)
+
+
+def tail_command(project, here, a):
+    """Strictly a read of the recorded output: nothing is sent to the Worker."""
+    data = engine.load(project.name)
+    if here and any(w['session'] == here[0] for w in data['workers'].values()):
+        raise relay.Conflict('Workers do not read each other\'s output')
+    result, offset = control.tail(data, a.worker, a.lines, raw=a.raw)
+    if not a.follow:
+        return result
+    for line in result['lines']:
+        print(line)
+    control.follow(project.name, a.worker, offset, lambda line: print(line, flush=True), raw=a.raw)
+    return None
+
+
+def as_fox(project, here):
+    data = engine.load(project.name)
+    if here:
+        relay.require_role(project, data, here, 'fox')
+    return data
+
+
+def stop_command(project, here, a):
+    reason = read(a.reason)
+    with relay.locked(project.name):
+        data = as_fox(project, here)
+        record = control.request_stop(data, a.worker, reason, here[0] if here else None)
+        engine.save(project.name, data)
+    if record['target']:
+        worker = data['workers'][a.worker]
+        outcome = (control.stop_process(record['target']) if worker.get('controlled')
+                   else control.stop_session(project.name, record['target'], worker['tool']))
+    else:
+        outcome = record['outcome']
+    with relay.locked(project.name):
+        data = engine.load(project.name)
+        control.finish_stop(data, a.worker, record, outcome)
+        engine.save(project.name, data)
+    try:
+        delivery.kick(project.name)
+    except (OpsError, OSError):
+        pass
+    return {'worker': a.worker, 'outcome': outcome, 'status': data['workers'][a.worker]['status'],
+            'next': 'The Worker record stays open with its partial work. Give it up, or push back after a report.'}
+
+
+def script_command(project, here, a):
+    """Record, run outside the state lock, then record what happened."""
+    with relay.locked(project.name):
+        data = as_fox(project, here)
+        record = scripts.start(project, data, a.action, a.cmd, cwd=a.cwd, timeout=a.timeout, env=a.env,
+                               launched_by=here[0] if here else None)
+        engine.save(project.name, data)
+    result = scripts.run(project, data, record)
+    with relay.locked(project.name):
+        data = engine.load(project.name)
+        record = scripts.finish(data, record['id'], result)
+        engine.save(project.name, data)
+    return {**record, 'stdout_tail': scripts.tail(record, 'stdout'), 'stderr_tail': scripts.tail(record, 'stderr')}
 
 
 def confirm_owner(here, summary, expected):
@@ -307,7 +418,8 @@ def mutate(project, data, here, a):
     if kind in ('pause', 'resume', 'close'):
         return engine.control(project, data, kind, read(a.reason) if kind == 'close' else None)
     if kind == 'execute':
-        return engine.execute(project, data, a.action, read(a.brief), engine.choose(a.tool, a.model, a.tier))
+        return engine.execute(project, data, a.action, a.brief, engine.choose(a.tool, a.model, a.tier),
+                              a.launch, a.resolved)
     if kind == 'push-back':
         text = a.gap or a.better
         if not text and not a.fresh:
@@ -340,6 +452,8 @@ def run(args):
         if sum(v == '-' for v in vars(args).values() if isinstance(v, str)) > 1:
             raise ValueError('Only one argument can read stdin')
         result = invoke(args)
+        if result is None:
+            return
         if args.relay_command == 'metrics' and not args.json:
             print(usage.format_text(result))
         else:

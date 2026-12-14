@@ -8,16 +8,26 @@ import re
 import time
 import uuid
 from graphlib import CycleError, TopologicalSorter
+from pathlib import Path
 
 from agentop import harnesses
 
-from . import budget, chooser, confine, meter, metrics, relay, role_instructions
+from . import (
+    budget,
+    chooser,
+    confine,
+    meter,
+    metrics,
+    relay,
+    role_instructions,
+    worktrees,
+)
 from .role_instructions import DISCUSSION
 
 DEFAULTS = {'decision_timeout': 3600, 'decision_score': 70, 'push_backs': 5}
 TERMINAL_ACTIONS = ('done', 'skipped')
 # A Worker attempt in one of these states has no turn which could still receive an instruction.
-ENDED_LAUNCHES = ('controlled-exited', 'budget-stopped', 'denied', 'uncertain')
+ENDED_LAUNCHES = ('controlled-exited', 'budget-stopped', 'operator-stopped', 'denied', 'uncertain')
 # A headless turn which waits for feedback never ends, and its round can't be reviewed further.
 HEADLESS_END = ('Once a report is accepted, end your turn at once: do not wait or poll. Feedback arrives as a new turn.')
 PREDICATE = re.compile(r'actions_exist\(\s*plan=(P[1-9][0-9]*)\s*,\s*ids=\[([^\]]*)\]\s*\)')
@@ -84,6 +94,34 @@ def check_acyclic(refs):
         raise ValueError('Cyclic dependencies') from None
 
 
+def launch_config(value):
+    """A plan's or action's launch defaults."""
+    if not isinstance(value, dict) or set(value) - {'no_subagents', 'worktree', 'base'}:
+        raise ValueError('launch takes no_subagents, worktree and base')
+    if not isinstance(value.get('no_subagents', False), bool):
+        raise ValueError('launch.no_subagents must be true or false')  # noqa: TRY004
+    for key in ('worktree', 'base'):
+        if key in value:
+            relay.text(value[key], f'launch.{key}')
+    return dict(value)
+
+
+def launch_policy(data, aid, override=None):
+    """What an execute of `aid` uses: plan defaults, then the action's, then the command. A default only tightens."""
+    current = plan(data) or {}
+    action = actions(plan(data)).get(aid, {})
+    layers = [current.get('launch', {}), action.get('launch', {}), override or {}]
+    merged = {}
+    for layer in layers:
+        if 'worktree' in layer:
+            merged.pop('base', None)
+        merged.update({k: v for k, v in layer.items() if v is not None and k != 'no_subagents'})
+    if not merged.get('worktree') and merged.get('base'):
+        raise ValueError('--base needs a worktree')
+    return {'no_subagents': any(layer.get('no_subagents') for layer in layers),
+            'worktree': merged.get('worktree'), 'base': merged.get('base')}
+
+
 def normalize(document):
     if not isinstance(document, dict) or not isinstance(document.get('milestones'), list) or not document['milestones']:
         raise ValueError('A plan needs direction and nonempty milestones')
@@ -107,6 +145,8 @@ def normalize(document):
                       'acceptance': acceptance, 'depends_on': deps, 'status': 'pending', 'push_backs': 0, 'allowance': 0}
             if 'budget' in item:
                 action['budget'] = budget.config(item['budget'])
+            if 'launch' in item:
+                action['launch'] = launch_config(item['launch'])
             key = item.get('key', aid)
             if key in keys:
                 raise ValueError(f'Duplicate action key {key}')
@@ -122,6 +162,8 @@ def normalize(document):
     normalized = {'direction': direction, 'milestones': milestones}
     if 'budget' in document:
         normalized['budget'] = budget.config(document['budget'])
+    if 'launch' in document:
+        normalized['launch'] = launch_config(document['launch'])
     return normalized
 
 
@@ -361,11 +403,14 @@ def choose(tool=None, model=None, tier='standard'):
     return selection
 
 
-def new_worker(project, data, coordinator, brief, selection, *, action=None, question=None, lineage=None):
+def new_worker(project, data, coordinator, brief, selection, *, action=None, question=None, lineage=None,
+               no_subagents=False, checkout=None, inherit=None):
     """Record one Worker attempt and reserve its first round. Returns it with its assignment prompt."""
     wid = f'W{len(data["workers"]) + 1}'
     pid = data['current_plan']
     capability = confine.admit(project, selection['tool'])
+    if (no_subagents or checkout or inherit) and not capability:
+        raise relay.Conflict('Worktrees and the no-subagents policy need a protected headless Worker')
     prefix = f'{pid}_{action}' if action else f'consult_{question or wid}'
     artifact = f'results/{prefix}_{wid}.md'
     worker = {'id': wid, 'plan': pid, 'action': action, 'question': question, 'coordinator': coordinator,
@@ -386,6 +431,18 @@ def new_worker(project, data, coordinator, brief, selection, *, action=None, que
     else:
         meter.anchor(data, worker['session'], worker['tool'], 'worker' if coordinator == 'fox' else 'consult',
                      pid, at=worker['opened_at'], action=action, attempt=wid)
+    if no_subagents:
+        worker['no_subagents'] = True
+    tree = None
+    if checkout:
+        tree = worktrees.reserve(data, project, worker, checkout)
+    elif inherit:
+        tree = data['worktrees'][inherit]
+        if tree['state'] not in worktrees.ACTIVE:
+            raise relay.Conflict(f'{inherit} was already cleaned up; give up and dispatch again')
+        tree['worker'] = wid
+    if tree:
+        worker['worktree'] = tree['id']
     data['workers'][wid] = worker
     if action:
         a = actions(plan(data))[action]
@@ -396,18 +453,34 @@ def new_worker(project, data, coordinator, brief, selection, *, action=None, que
                       acceptance=['Independent evidence and a likelihood score from 0 to 100'])
     prompt = (f'You are Worker {wid}, hired by {coordinator}, in {project.dir}. Do the assigned work; do not act as a coordinator.\n'
               f'Goal: {worker["goal"]}\nCriteria: {json.dumps(worker["acceptance"])}\nBrief:\n{brief}\n'
-              f'Write the result to {artifact}. Preserve previous rounds. For code, name the commit in the report.\n'
+              f'Write the result to {project.dir.resolve() / artifact if tree else artifact}. Preserve previous rounds. '
+              'For code, name the commit in the report.\n'
               'Then run agentop relay worker report --summary TEXT' + (' --likely 0-100' if not action else '') +
               '. Use --blocked if you cannot proceed. ' + (HEADLESS_END if worker.get('controlled')
                                                            else 'Wait for feedback after reporting; do not stop yourself.'))
+    prompt += launch_notes(data, worker)
     if worker.get('controlled') and action:
         prompt += ('\nFox can send new instructions while you work. Run agentop relay worker inbox between major steps, '
                    'never to wait for something. A report is refused, with the instructions, until you have received every one.')
     return worker, prompt
 
 
-def hire(project, data, coordinator, brief, selection, *, action=None, question=None):
-    worker, prompt = new_worker(project, data, coordinator, brief, selection, action=action, question=question)
+def launch_notes(data, worker):
+    """What a Worker must be told about its checkout and policy, at each fresh conversation."""
+    notes = ''
+    if tree := data.get('worktrees', {}).get(worker.get('worktree')):
+        results = Path(tree['path']).parents[1] / 'results'
+        notes += (f'\nYour checkout is the Git worktree {tree["path"]} on branch {tree["branch"]}, from commit '
+                  f'{tree["base"]} of {tree["repo"]}. You start in it: change and commit code only there. Only it and '
+                  f'{results} are writable; everything else is read-only. Commit what should be kept; Relay imports '
+                  'your HEAD into that branch of the repository.')
+    if worker.get('no_subagents'):
+        notes += '\nSubagents are disabled: do all the work yourself and start no other agent or agent CLI.'
+    return notes
+
+
+def hire(project, data, coordinator, brief, selection, *, action=None, question=None, **launch):
+    worker, prompt = new_worker(project, data, coordinator, brief, selection, action=action, question=question, **launch)
     wid = worker['id']
     pid = worker['plan']
     scope = {'worker': wid, 'round': 1, 'plan': pid}
@@ -421,10 +494,21 @@ def hire(project, data, coordinator, brief, selection, *, action=None, question=
     return {'worker': wid, 'session': worker['session'], 'artifact': worker['artifact']}
 
 
-def execute(project, data, action, brief, selection):
+def execute(project, data, action, brief, selection, launch=None, resolved=None):
+    """`resolved` is the worktree request already checked outside the state lock, if it still matches."""
     if action not in eligible(data):
         raise relay.Conflict(f'{action} cannot start: inspect status, dependencies, questions and run controls')
-    return hire(project, data, 'fox', brief, selection, action=action)
+    policy = launch_policy(data, action, launch)
+    checkout = None
+    if policy['worktree']:
+        request = [policy['worktree'], policy['base']]
+        checkout = resolved if resolved and resolved['request'] == request else worktrees.resolve(project, data, *request)
+    result = hire(project, data, 'fox', brief, selection, action=action, no_subagents=policy['no_subagents'],
+                  checkout=checkout)
+    worker = data['workers'][result['worker']]
+    if worker.get('worktree'):
+        result['worktree'] = data['worktrees'][worker['worktree']]
+    return result
 
 
 def question_revision(q):
@@ -683,7 +767,10 @@ def report(project, data, session, summary, blocked=False, likely=None):
                 copy.write(source.read_bytes())
         current.update(artifact=str(target.relative_to(project.dir.resolve())), sha256=hashlib.sha256(target.read_bytes()).hexdigest())
     acknowledge_instructions(data, worker)
-    queue(data, worker['coordinator'], f'{worker["id"]} reported for {worker.get("action") or worker.get("question") or "consultation"}. Run agentop relay status {worker.get("action") or worker.get("question") or worker["id"]} --json and judge the evidence.', worker=worker['id'], round=len(worker['rounds']),
+    tree = data.get('worktrees', {}).get(worker.get('worktree'), {})
+    missing = (f' Its commits are not yet in branch {tree["branch"]}: {tree["export_error"]}'
+               if tree.get('export_error') else '')
+    queue(data, worker['coordinator'], f'{worker["id"]} reported for {worker.get("action") or worker.get("question") or "consultation"}. Run agentop relay status {worker.get("action") or worker.get("question") or worker["id"]} --json and judge the evidence.{missing}', worker=worker['id'], round=len(worker['rounds']),
           **({'question': q['id'], 'plan': q['plan'], 'question_revision': question_revision(q),
               'recommendation_revision': recommendation_revision(q)} if q else {}))
     event(data, 'worker.report', worker=worker['id'], round=len(worker['rounds']), likely=likely)
@@ -844,7 +931,7 @@ def open_round(data, w, rid, message):
     # A budgeted round is a fresh conversation, so it needs the assignment again.
     if rid in data.get('budget_reservations', {}):
         message += (f'\nOriginal goal: {w["goal"]}\nCriteria: {json.dumps(w["acceptance"])}'
-                    f'\nOriginal brief:\n{w["brief"]}\nPrevious report: {previous["summary"]}')
+                    f'\nOriginal brief:\n{w["brief"]}\nPrevious report: {previous["summary"]}{launch_notes(data, w)}')
     if w.get('controlled'):
         message += f'\n{HEADLESS_END}'
     queue(data, w['session'], message, worker=w['id'], round=len(w['rounds']), plan=w['plan'])
@@ -965,7 +1052,8 @@ def replace_worker(project, data, old, feedback, kind, limit):
     selection = {'tool': old['tool'], 'model': old['model'], 'why': f'fresh replacement of {old["id"]}'}
     lineage = {'replaces': old['id'], 'generation': len(chain) + 1}
     old.update(status='replaced', closed_at=time.time(), note='Replaced by a fresh attempt')
-    worker, prompt = new_worker(project, data, 'fox', old['brief'], selection, action=action, lineage=lineage)
+    worker, prompt = new_worker(project, data, 'fox', old['brief'], selection, action=action, lineage=lineage,
+                                no_subagents=old.get('no_subagents', False), inherit=old.get('worktree'))
     old['replaced_by'] = worker['id']
     worker['replacement'] = {'state': 'pending', 'of': old['id'], 'requested_at': time.time(),
                              'prompt': prompt + handoff_text(data, chain)}
@@ -1298,7 +1386,11 @@ def overview(project, data, here=None, identity=None, history=False):
               'eligible': eligible(data), 'history_only': False,
               'grants': [g for g in data.get('grants', {}).values()
                          if history or g['state'] in ('requested', 'issued')],
-              'work_areas': data.get('work_areas', [])}
+              'work_areas': data.get('work_areas', []),
+              'worktrees': [t for t in data.get('worktrees', {}).values() if history or t['state'] != 'removed'],
+              'scripts': [s for s in data.get('scripts', {}).values() if history or s['plan'] == current][-20:],
+              'live_output': {w['id']: f'agentop relay worker tail {w["id"]} --project {project.name}'
+                              for w in open_workers(data) if w.get('controlled')}}
     if queued := data.get('queued_plan'):
         result['queued'] = data['plans'][queued]
     result['blocked_by_skipped'] = {
@@ -1311,7 +1403,7 @@ def overview(project, data, here=None, identity=None, history=False):
         result['history_omitted'] = {'tasks': len(all_workers) - len(workers), 'decisions': len(all_questions) - len(questions),
                                      'see': 'status ID for one record in full; status --history for every plan'}
     if identity:
-        found = actions(plan(data)).get(identity) or data['questions'].get(identity) or data['workers'].get(identity) or data['messages'].get(identity) or data.get('grants', {}).get(identity)
+        found = actions(plan(data)).get(identity) or data['questions'].get(identity) or data['workers'].get(identity) or data['messages'].get(identity) or data.get('grants', {}).get(identity) or data.get('scripts', {}).get(identity)
         if not found:
             raise relay.Conflict(f'No current action, question, Worker or delivery effect {identity}')
         result['record'] = found

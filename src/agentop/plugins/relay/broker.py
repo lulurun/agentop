@@ -21,6 +21,10 @@ ROUTES = {
 }
 DROPPED = ('authorization', 'x-api-key', 'cookie', 'host', 'content-length', 'connection', 'chatgpt-account-id',
            'proxy-authorization', 'accept-encoding', 'transfer-encoding', 'upgrade', 'expect')
+# Provider tools which start another agent, as each CLI names them in a request.
+SPAWN_TOOLS = {'codex': {'spawn_agent', 'spawn_agents_on_csv', 'followup_task', 'resume_agent', 'send_input'},
+               'claude': {'Agent', 'Task', 'Workflow'}}
+CONVERSATION_HEADERS = {'codex': ('thread-id', 'session-id', 'session_id'), 'claude': ('x-claude-code-session-id',)}
 MAX_BODY = 32 * 1024 * 1024
 MAX_REQUEST = 256 * 1024
 REQUEST_NAME = re.compile(r'[0-9a-f]{32}\.json')
@@ -69,6 +73,46 @@ def upstream(tool):
     return kind, origin, prefix, headers
 
 
+def offered_tools(value):
+    """The tool names a request offers the model, at the top level or inside input items."""
+    names = set()
+    stack = list(value.get('tools') or [])
+    for item in value.get('input') or []:
+        if isinstance(item, dict):
+            stack.extend(item.get('tools') or [])
+    while stack:
+        tool = stack.pop()
+        if isinstance(tool, dict):
+            names.add(tool.get('name'))
+            stack.extend(tool.get('tools') or [])
+    return names
+
+
+class OneAgent:
+    """A no-subagents turn: one conversation, offered no tool which starts another agent."""
+
+    def __init__(self, tool, conversation=None):
+        self.tool, self.conversation = tool, conversation
+        self.lock = threading.Lock()
+
+    def violation(self, headers, body):
+        if headers.get('Content-Encoding'):
+            return 'a compressed request cannot be checked'
+        try:
+            value = json.loads(body)
+            spawning = offered_tools(value) & SPAWN_TOOLS[self.tool]
+        except (ValueError, TypeError, AttributeError):
+            return 'the request cannot be checked'
+        if spawning:
+            return f'the request offers {", ".join(sorted(spawning))}'
+        found = next((headers[name] for name in CONVERSATION_HEADERS[self.tool] if headers.get(name)), None)
+        with self.lock:
+            self.conversation = self.conversation or found
+            if not found or found != self.conversation:
+                return 'the request belongs to another agent conversation'
+        return None
+
+
 class ProviderHandler(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
 
@@ -98,6 +142,9 @@ class ProviderHandler(http.server.BaseHTTPRequestHandler):
             denied('provider-route', f'{self.command} {route.path[:120]}')
             return self.refuse(404, 'The broker does not forward this request')
         body = self.rfile.read(int(length))
+        if self.server.guard and self.command == 'POST' and (reason := self.server.guard.violation(self.headers, body)):
+            denied('subagent', reason)
+            return self.refuse(403, f'Subagents are disabled for this Worker: {reason}')
         try:
             _, origin, prefix, auth = upstream(tool)
         except NoCredential as exc:
@@ -143,7 +190,7 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 class Broker:
     """Serves one attempt from `folder`: its `requests` are Worker-written, its `replies` only Relay writes."""
 
-    def __init__(self, folder, tool, answer, denied):
+    def __init__(self, folder, tool, answer, denied, guard=None):
         self.requests, self.replies = folder / 'requests', folder / 'replies'
         self.answer, self.denied = answer, denied
         self.seen = set()
@@ -155,7 +202,7 @@ class Broker:
         self.provider = None
         if tool:
             self.provider = Server(str(folder / 'sock' / 'provider.sock'), ProviderHandler)
-            self.provider.tool, self.provider.denied = tool, denied
+            self.provider.tool, self.provider.denied, self.provider.guard = tool, denied, guard
             threading.Thread(target=self.provider.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True).start()
 
     def serve_requests(self):

@@ -12,6 +12,8 @@ from pathlib import Path
 
 from agentop import paths
 
+from . import proc
+
 POLICY_VERSION = 1
 PYTHON = '/usr/bin/python3'
 HOME_INSIDE = '/home/worker'
@@ -24,6 +26,8 @@ PROTECTED_DIRS = ('track', '.claude', '.codex', '.agents')
 CONFIG_NAMES = ('.claude', '.codex', '.agents', '.mcp.json', '.envrc', '.vscode')
 # Unsandboxed sessions in the folder would follow these; one which appears during a turn is removed.
 OVERRIDE_FILES = ('AGENTS.override.md', 'CLAUDE.local.md')
+# Relay's Worker worktrees: each is writable only by the Worker it belongs to.
+TREES = 'relay-worktrees'
 MAX_HARDLINK_MOUNTS = 512
 SYSTEM_ETC = ('ssl', 'ca-certificates', 'passwd', 'group', 'ld.so.cache', 'ld.so.conf', 'ld.so.conf.d',
               'localtime', 'nsswitch.conf', 'alternatives', 'gitconfig')
@@ -159,11 +163,21 @@ def _ensure_dir(path):
     path.mkdir(exist_ok=True)
 
 
-def prepare(project, data, *, readable=()):
-    """Compute the mounts for one launch from the folders as they are now."""
+def prepare(project, data, *, readable=(), worktree=None):
+    """Compute the mounts for one launch from the folders as they are now.
+
+    With a `worktree` record, only that checkout and results/ are writable; the project is readable.
+    """
     own = project.dir.resolve()
-    policy = Policy(writable_roots(project, data), readable=[*readonly_roots(data), *readable])
-    for name in (*PROTECTED_DIRS, 'results'):
+    shared = [*readonly_roots(data), *readable]
+    if worktree:
+        repo = check_root(worktree['repo'], writable=False)
+        shared += [own, *([] if within(repo, own) else [repo])]
+        policy = Policy([check_root(worktree['path'], writable=False), own / 'results'], readable=shared)
+    else:
+        policy = Policy(writable_roots(project, data), readable=shared)
+    # TREES exists before any worktree does, so a turn already running cannot write into a later one.
+    for name in (*PROTECTED_DIRS, 'results', TREES):
         _ensure_dir(own / name)
     _plain(own / '.mcp.json')
     if not (own / '.mcp.json').exists():
@@ -185,6 +199,15 @@ def prepare(project, data, *, readable=()):
     links = {}
     for root in policy.roots:
         _walk(root, own, policy, links)
+    trees = own / TREES
+    # A read-only mount does not stop a connection to a socket, so what is only readable is masked too.
+    for folder in (*(policy.readable if worktree else ()), trees):
+        if folder.is_dir():
+            seen = Policy([])
+            _walk(folder, own, seen, {})
+            policy.masked.extend(seen.masked)
+    if not worktree:
+        policy.readonly.append(trees)
     external = {path.parent for found, total in links.values() if len(found) < total for path in found}
     exposed = [path for found, total in links.values() if len(found) < total for path in found]
     if len(exposed) > MAX_HARDLINK_MOUNTS:
@@ -211,7 +234,8 @@ def _walk(root, own, policy, links):
             for entry in entries:
                 path = Path(entry.path)
                 top = folder == own
-                if top and entry.name in (*PROTECTED_FILES, *PROTECTED_DIRS, *OVERRIDE_FILES, '.mcp.json', '.project'):
+                if top and entry.name in (*PROTECTED_FILES, *PROTECTED_DIRS, *OVERRIDE_FILES, '.mcp.json', '.project',
+                                          TREES):
                     continue
                 if entry.is_symlink():
                     continue
@@ -305,18 +329,26 @@ def command(capability, policy, *, argv, cwd, env, home=None, mounts=(), writabl
     return [*cmd, '--', *argv]
 
 
-def run_script(project, data, argv, *, cwd=None, timeout=300):
-    """Run an audited script under the Worker file, network and process policy, without credentials."""
+def run_script(project, data, argv, *, cwd=None, timeout=300, env=None, worktree=None, stdout=None, stderr=None):
+    """Run under the Worker file, network and process policy, without credentials.
+
+    With `stdout`, output goes to those files and (exit code, timed out) is returned; without, a CompletedProcess.
+    """
     if not argv or not all(isinstance(a, str) for a in argv):
         raise ValueError('A script needs a structured argument list')
     capability = probe('codex')
-    policy = prepare(project, data)
+    policy = prepare(project, data, worktree=worktree)
     cwd = Path(cwd or project.dir).resolve()
     if not any(within(cwd, root) for root in policy.roots):
         raise ValueError(f'{cwd} is outside the work areas')
+    cmd = command(capability, policy, argv=argv, cwd=cwd, env=env or {})
     try:
-        return subprocess.run(command(capability, policy, argv=argv, cwd=cwd, env={}), capture_output=True,
-                              stdin=subprocess.DEVNULL, timeout=timeout, check=False)
+        if stdout is not None:
+            return proc.run(cmd, timeout=timeout, stdout=stdout, stderr=stderr)
+        code, out, err = proc.capture(cmd, timeout=timeout)
+        if code is None:
+            raise subprocess.TimeoutExpired(argv, timeout, out, err)
+        return subprocess.CompletedProcess(argv, code, out, err)
     finally:
         repair(policy)
 

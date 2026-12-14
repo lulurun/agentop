@@ -5,13 +5,12 @@ import json
 import os
 import shutil
 import stat
-import subprocess
 import tempfile
 import time
 import uuid
 from pathlib import Path
 
-from . import confine, meter, relay
+from . import confine, meter, proc, relay
 
 KINDS = ('push', 'deploy', 'restart', 'write')
 DEFAULT_SECONDS = 900
@@ -232,14 +231,13 @@ def private_repository(grant, private):
 
 def run(argv, cwd, env):
     try:
-        done = subprocess.run(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True,
-                              timeout=EXECUTION_SECONDS, check=False)
-    except subprocess.TimeoutExpired:
-        return {'exit': None, 'output': 'Timed out', 'output_sha256': None}
+        code, out, err = proc.capture(argv, cwd=cwd, env=env, timeout=EXECUTION_SECONDS)
     except OSError as exc:
         return {'exit': None, 'output': str(exc), 'output_sha256': None}
-    output = done.stdout + done.stderr
-    return {'exit': done.returncode, 'output': output[-OUTPUT_LIMIT:].decode(errors='replace'),
+    if code is None:
+        return {'exit': None, 'output': 'Timed out', 'output_sha256': None}
+    output = out + err
+    return {'exit': code, 'output': output[-OUTPUT_LIMIT:].decode(errors='replace'),
             'output_sha256': hashlib.sha256(output).hexdigest()}
 
 
