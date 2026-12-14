@@ -50,7 +50,7 @@ async function relayFlow(page: Page, info: TestInfo, { expectNoTrack }: { expect
   expect((await request).postDataJSON()).toEqual({ name: "pilot", paxton: { tool: "codex", model: "gpt-6.2-sol" }, fox: { tool: "claude", model: "claude-sonnet-5-5" } });
   await expect(page.getByRole("tab", { name: "Paxton: pilot", exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole("tab", { name: "Progress: pilot", exact: true })).toBeVisible();
-  await expect(page.getByTestId("terminal")).toContainText("Paxton and Workers are never automatically cleared", { timeout: 45_000 });
+  await expect(page.getByTestId("terminal")).toContainText("PAXTON_SKILL.md", { timeout: 45_000 });
   expect(Object.values(sessions(s)).map((r) => r.display_name)).toEqual(["Paxton"]);
   const paxton = Object.keys(sessions(s))[0];
   await expect.poll(() => page.evaluate(() => {
