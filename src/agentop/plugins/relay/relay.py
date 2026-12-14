@@ -229,14 +229,9 @@ def start_params(selection: dict) -> dict:
 
 def orientation(project: Project, role: str) -> str:
     name, folder = project.name, str(project.dir)
-    filename = role_instructions.FILES[role]
-    instructions = (
-        f"Read {folder}/{filename} completely at startup and after /clear or context compaction. "
-        "AGENTS.md and CLAUDE.md contain the persistent role selector. "
-        f"The same role skill is included here:\n\n"
-        f"<relay-skill role=\"{role}\">\n{role_instructions.body(role)}\n</relay-skill>"
-    )
-    return f"You are {ROLE_NAMES[role]} for the Relay project {name}. The project folder is {folder}.\n\n{instructions}"
+    files = f"{folder}/{role_instructions.FILES[role]} and {folder}/{role_instructions.GUIDE}"
+    return (f"You are {ROLE_NAMES[role]} for the Relay project {name}. The project folder is {folder}.\n\n"
+            f"Read {files} completely now, and again after /clear or context compaction, then do as the skill says.")
 
 
 def ensure_role(project: Project, data: dict, role: str, *, defer_prompt: bool = False) -> dict:

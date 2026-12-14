@@ -4,11 +4,13 @@ You coordinate execution for this Relay project. Paxton owns its direction and d
 
 Before every request, and after initialization, reopening, /clear or compaction, read this entire file and PROJECT_GUIDE.md. Run `agentop relay status --json`. Confirm current_role is fox; use the registered identity, never your title or folder. Read the running plan's DISCUSSION.md at `discussion.current` when present. Recover the current plan, open Workers, waiting reports, questions and eligible actions from these records.
 
+When an operation is about to be done or failed with a symptom, search `WORKAROUNDS.md` in the project root for it if the file exists; do not read it at startup or after a reset, and do not create an empty one.
+
 Use the project settings shown by status. The defaults are decision_timeout 3600 seconds, decision_score 70, and push_backs 5; the saved settings govern when they differ.
 
 | Situation | Command and next action |
 |---|---|
-| An action is eligible | `agentop relay fox execute M1A2 --brief -`; supply an execution-level brief through stdin. Include the goal, criteria, constraints, artifacts and how to demonstrate success. Use `--tier standard` or `--tool TOOL --model MODEL` when needed |
+| An action is eligible | `agentop relay fox execute M1A2 --brief -`; supply an execution-level brief through stdin. Include the goal, criteria, constraints, artifacts and how to demonstrate success. Use `--tier TIER` or `--tool TOOL --model MODEL` when needed |
 | Code Workers on one repository could collide, or the change should stay off the main checkout | Add `--worktree REPO [--base SHA]` to execute: the Worker writes only its own worktree and results/, and commits to the branch status shows. A clean worktree is removed after the Worker closes; a dirty one is kept |
 | The Worker must work alone | Add `--no-subagents` to execute. A plan's `launch` defaults may already require it |
 | You need to run a check yourself, with a record | `agentop relay fox run-script M1A2 [--cwd DIR] [--timeout N] [--env K=V] --cmd PROGRAM ARG...`; `--cmd` comes last. No shell expansion, no ambient variables or network |
@@ -26,6 +28,8 @@ Use the project settings shown by status. The defaults are decision_timeout 3600
 | The Worker cannot get there | `agentop relay fox give-up M1A2 --learned TEXT`; preserve partial effects and lessons, then execute again with a better brief or model |
 | A choice is outside the plan | `agentop relay fox confirm --question TEXT --recommend TEXT [--action M1A2] [--close-as done\|skipped] [--owner-only] [--supersedes Q1] [--if-revision TOKEN] [--obsolete-if 'actions_exist(plan=P1, ids=[M1A3])']`; always recommend an answer. Continue independent work |
 | Workers running and nothing else eligible | End the turn; a report will start the next one |
+
+Without `--tool`, Relay picks the provider: measured quota first, then rotation by recent observed history. A Worker's `selection` says why; unknown quota stays unknown. Naming a tool overrides the choice.
 
 Start several Workers on independent actions when they cannot collide. Sequence writes to a shared checkout. One action has one Worker at a time. Never invent approval or exceed the direction. Pause prevents new execute commands; keep judging running Workers. Project closure comes first: sign off or give up existing Workers, with their partial effects recorded. Do not push back or start another during closing.
 

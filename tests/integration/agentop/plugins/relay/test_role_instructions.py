@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 import shutil
 from importlib import import_module
 from pathlib import Path
@@ -26,7 +27,7 @@ relay = import_module('agentop.plugins.relay.relay')
 
 
 def create(local):
-    local.set_flags(**{'relay': True})
+    local.set_flags(relay=True)
     return relay_command(local, 'create', 'pilot', *PAIR_ARGS)
 
 
@@ -38,11 +39,9 @@ def test_skills_and_selector_exist_before_launch_and_startup_uses_the_same_body(
         folder = Path(cwd)
         for role, filename in instructions.FILES.items():
             assert (folder / filename).read_text().strip() == instructions.body(role)
-            assert instructions.body(role) in (folder / 'AGENTS.md').read_text()
+            assert instructions.body(role) not in (folder / 'AGENTS.md').read_text()
         selector = (folder / 'AGENTS.md').read_text()
         assert 'current_role' in selector
-        assert 'token-saving optimization for Fox' in selector
-        assert 'requires no acknowledgement from another role' in selector
         assert (folder / 'CLAUDE.md').read_text() == '@AGENTS.md\n'
         observed.append(short_name)
         return original(tool, cwd, short_name, params, **kwargs)
@@ -50,8 +49,9 @@ def test_skills_and_selector_exist_before_launch_and_startup_uses_the_same_body(
     monkeypatch.setattr(ops, 'start', launch)
     result = create(local)
     assert observed == ['Paxton']
-    assert instructions.body('paxton') in local.prompts[result['paxton_session']]
-    assert 'after /clear or context compaction' in local.prompts[result['paxton_session']]
+    prompt = local.prompts[result['paxton_session']]
+    assert f"{result['folder']}/PAXTON_SKILL.md" in prompt and instructions.body('paxton') not in prompt
+    assert 'after /clear or context compaction' in prompt
     assert not local.clears
 
 
@@ -62,14 +62,14 @@ def test_clear_keeps_registered_role_and_workers_do_not_inherit_it(local):
         assert relay_command(local, 'status')['current_role'] == role
         local.confirm_clear(session)
         assert relay_command(local, 'status')['current_role'] == role
-        assert instructions.body(role) in relay.orientation(Projects.find('pilot'), role)
+        assert instructions.FILES[role] in relay.orientation(Projects.find('pilot'), role)
     registry.upsert_session('lookalike', {'project': 'pilot', 'managed': True, 'tool': 'codex',
                                         'display_name': 'Paxton', 'status': 'running'})
     local.here.session = 'lookalike'
     assert relay_command(local, 'status')['current_role'] is None
     local.here.session = None
     assert relay_command(local, 'status', '--project', 'pilot')['current_role'] is None
-    assert '`null`: you are a Worker' in (p.folder / 'AGENTS.md').read_text()
+    assert 'external session with no Relay role or task' in ' '.join((p.folder / 'AGENTS.md').read_text().split())
 
 
 def test_legacy_owner_text_moves_to_existing_guide_without_loss(local):
@@ -130,7 +130,7 @@ def test_shipped_bundle_change_installs_once_and_preserves_guide(local, monkeypa
     instructions.write(project)
     assert guide.read_text() == memory
     assert (folder / '.project' / instructions.MANIFEST).read_bytes() != old_manifest
-    for filename in ('AGENTS.md', 'PAXTON_SKILL.md', 'FOX_SKILL.md'):
+    for filename in ('PAXTON_SKILL.md', 'FOX_SKILL.md'):
         assert 'Updated shipped role guidance.' in (folder / filename).read_text()
     files = [folder / name for name in instructions.bundle()]
     files.extend([guide, folder / '.project' / instructions.MANIFEST])
@@ -284,29 +284,6 @@ def close_kept_session(local):
     return result['paxton_session']
 
 
-def test_fresh_context_has_full_conditional_skills_without_initial_prompt(local):
-    p = pilot(local, count=1)
-    for role, session in [('paxton', p.paxton), ('fox', p.fox)]:
-        local.here.session = session
-        local.confirm_clear(session)
-        local.prompts.clear()
-        local.messages.clear()
-        for filename in ('AGENTS.md', 'CLAUDE.md'):
-            text = (p.folder / filename).read_text()
-            if text.strip() == '@AGENTS.md':
-                text = (p.folder / 'AGENTS.md').read_text()
-            assert instructions.body(role) in text
-            assert 'Before every request' in text and 'compaction' in text
-            assert 'only the section matching' in text and '`null`, neither section applies' in text
-            start = f'<relay-skill when-current-role="{role}">\n'
-            section = text.split(start)[1].split('</relay-skill>')[0]
-            assert section.strip() == (p.folder / instructions.FILES[role]).read_text().strip()
-            assert '`agentop relay status --json`' in section
-            assert 'discussion.current' in section if role == 'fox' else 'next_direction' in section
-        assert relay_command(local, 'status')['current_role'] == role
-    assert not local.restores
-
-
 def test_reopen_drops_pending_messages_and_keeps_plan_idle(local):
     session = close_kept_session(local)
     data = relay.state('pilot')
@@ -317,3 +294,152 @@ def test_reopen_drops_pending_messages_and_keeps_plan_idle(local):
     data = relay.state('pilot')
     assert data['run_state'] == 'idle' and data['messages']['old']['state'] == 'dropped'
     assert not local.clears
+
+
+def routes(text):
+    """The router's bullet for each role context."""
+    found = re.split(r'^- ', text.split('## Relay roles')[1].split('\n\nWhen you are about')[0], flags=re.MULTILINE)[1:]
+    assert len(found) == 4
+    return {key: ' '.join(bullet.split()) for key, bullet in zip(('paxton', 'fox', 'worker', 'external'), found)}
+
+
+def old_router(owner_before, owner_after):
+    """A generated AGENTS.md as installed before the short router, with both skills embedded."""
+    sections = ''.join(f'<relay-skill when-current-role="{role}">\n{instructions.body(role)}\n</relay-skill>\n'
+                       for role in instructions.FILES)
+    return f'{owner_before}{instructions.BEGIN}\n## Relay roles\n\n{sections}{instructions.END}{owner_after}'
+
+
+def assert_no_skill_bodies(text):
+    assert '<relay-skill' not in text
+    for role in instructions.FILES:
+        for paragraph in instructions.body(role).split('\n\n'):
+            assert paragraph.startswith('When an operation is') or paragraph not in text
+
+
+def test_short_router_preserves_role_specific_context_and_owner_text(local, monkeypatch):
+    p = pilot(local, count=1)
+    project = Projects.find('pilot')
+    agents = p.folder / 'AGENTS.md'
+    router = agents.read_text()
+    assert len(router.splitlines()) <= 40 and len(router.encode()) <= 2500
+    assert (p.folder / 'CLAUDE.md').read_text() == '@AGENTS.md\n'
+    assert_no_skill_bodies(router)
+
+    route = routes(router)
+    for role, other, session in (('paxton', 'fox', p.paxton), ('fox', 'paxton', p.fox)):
+        local.here.session = session
+        assert relay_command(local, 'status')['current_role'] == role
+        assert 'PROJECT_GUIDE.md' in route[role] and instructions.FILES[role] in route[role]
+        assert instructions.FILES[other] not in route[role] and 'no other role skill' in route[role]
+        first = relay.orientation(project, role)
+        assert f'{p.folder}/{instructions.FILES[role]}' in first and f'{p.folder}/PROJECT_GUIDE.md' in first
+        assert instructions.FILES[other] not in first
+        assert_no_skill_bodies(first)
+
+    local.here.session = p.fox
+    relay_command(local, 'fox', 'execute', 'M1A1', '--brief', 'Do it')
+    engine_module = import_module('agentop.plugins.relay.engine')
+    worker = engine_module.load('pilot')['workers']['W1']
+    delivery = import_module('agentop.plugins.relay.delivery')
+    delivery.tick('pilot')
+    brief = local.prompts[worker['session']]
+    local.here.session = worker['session']
+    assert relay_command(local, 'status')['current_role'] is None
+    assert 'You are Worker W1' in brief and f'in {p.folder}.' in brief
+    assert 'or read a Relay role skill' in brief and 'agentop relay worker report' in brief
+    assert f'Write the result to {p.folder.resolve() / worker["artifact"]}.' in brief
+    assert 'SKILL.md' not in brief
+    assert 'You are Worker W' in route['worker'] and 'Load no role skill' in route['worker']
+    assert 'PROJECT_GUIDE.md' in route['worker'] and 'SKILL.md' not in route['worker']
+
+    local.here.session = None
+    local.run('relay', 'status', '--json', code=2)
+    assert relay_command(local, 'status', '--project', 'pilot')['current_role'] is None
+    assert 'failed status command' in route['external'] and 'no Relay role or task' in route['external']
+    assert 'SKILL.md' not in route['external'] and 'PROJECT_GUIDE.md' not in route['external']
+
+    state = (p.folder / '.project/relay.json').read_bytes()
+    manifest = p.folder / '.project' / instructions.MANIFEST
+    manifest.unlink()
+    before, after = 'Owner: follow our style guide.\n', '\n@docs/claude-only.md\nOwner: keep this preference.\n'
+    agents.write_text(old_router(before, after))
+    (p.folder / 'CLAUDE.md').write_text('@AGENTS.md\n@docs/review.md\nOwner: Claude review rule.\n')
+    instructions.write(project)
+    memory = (p.folder / instructions.GUIDE).read_text()
+    assert before in memory and after in memory
+    assert 'Claude Code-specific guidance' in memory and '@docs/review.md\nOwner: Claude review rule.\n' in memory
+    assert_no_skill_bodies(memory)
+    assert agents.read_text() == router and (p.folder / '.project/relay.json').read_bytes() == state
+
+    saved = snapshot(p.folder)
+    instructions.write(project)
+    instructions.write(project)
+    assert snapshot(p.folder) == saved
+
+    manifest.unlink()
+    begin, stop = instructions.BEGIN, instructions.END
+    for broken in (f'Owner\n{begin}\n', f'Owner\n{stop}\n', f'{stop}\nOwner\n{begin}\n',
+                   f'{begin}\n{stop}\nOwner\n{begin}\nsecond\n{stop}\n'):
+        agents.write_text(broken)
+        saved = snapshot(p.folder)
+        with pytest.raises(ValueError, match='malformed'):
+            instructions.write(project)
+        assert snapshot(p.folder) == saved
+    agents.write_text(router)
+    instructions.write(project)
+
+    for session in (p.paxton, p.fox):
+        local.here.session = session
+        role = relay_command(local, 'status')['current_role']
+        local.confirm_clear(session)
+        assert relay_command(local, 'status')['current_role'] == role
+    data = relay.state('pilot')
+    data.update(run_state='closed', closed_by='Paxton')
+    relay.save('pilot', data)
+    saved = {name: (p.folder / name).read_bytes() for name in (*instructions.bundle(), instructions.GUIDE)}
+    local.here.session = None
+    relay.reopen_project('pilot')
+    assert {name: (p.folder / name).read_bytes() for name in saved} == saved
+
+
+def test_reset_reads_matching_skill_and_guide_with_targeted_workarounds(local):
+    p = pilot(local, count=1)
+    project = Projects.find('pilot')
+    workarounds = p.folder / 'WORKAROUNDS.md'
+    router = (p.folder / 'AGENTS.md').read_text()
+    assert not workarounds.exists()
+    lookup = ' '.join(router.split())
+    assert 'search `WORKAROUNDS.md` in the project root for that operation or error if the file exists' in lookup
+    assert 'Do not read it at startup or after a reset' in lookup and 'do not create an empty one' in lookup
+    assert 'context compaction' in lookup
+
+    delivery = import_module('agentop.plugins.relay.delivery')
+    route = routes(router)
+    for role, session in (('paxton', p.paxton), ('fox', p.fox)):
+        local.here.session = session
+        local.confirm_clear(session)
+        assert relay_command(local, 'status')['current_role'] == role
+        assert re.findall(r'[A-Z_]+\.md', route[role]) == ['PROJECT_GUIDE.md', instructions.FILES[role]]
+        startup = relay.orientation(project, role)
+        assert 'WORKAROUNDS' not in startup and '/clear or context compaction' in startup
+        skill = ' '.join((p.folder / instructions.FILES[role]).read_text().split())
+        assert 'search `WORKAROUNDS.md`' in skill and 'do not read it at startup or after a reset' in skill
+    assert 'FOX_SKILL.md' in delivery.CONTINUE and 'PROJECT_GUIDE.md' in delivery.CONTINUE
+    assert 'PAXTON_SKILL' not in delivery.CONTINUE and 'WORKAROUNDS' not in delivery.CONTINUE
+
+    log = '## push fails\nUse the other remote.\n'
+    workarounds.write_text(log)
+    old = '# Project guide\n\n## Old section\n\nKeep every line, even stale ones.\n'
+    (p.folder / instructions.GUIDE).write_text(old)
+    (p.folder / '.project' / instructions.MANIFEST).unlink()
+    (p.folder / 'AGENTS.md').write_text(old_router('Owner: an old rule.\n', ''))
+    instructions.write(project)
+    memory = (p.folder / instructions.GUIDE).read_text()
+    assert memory.startswith(old) and 'Owner: an old rule.' in memory
+    assert workarounds.read_text() == log
+    for filename in (*instructions.bundle(), instructions.GUIDE):
+        assert 'Use the other remote.' not in (p.folder / filename).read_text()
+    workarounds.unlink()
+    instructions.write(project)
+    assert not workarounds.exists()

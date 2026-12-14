@@ -45,16 +45,12 @@ def _run(bench: Bench, harness: Harness) -> None:
     bench.step(f"Relay started Paxton as {paxton.id}")
 
     old = set(bench.transcripts(harness))
-    # A new rule in both copies of the skill: the file, and AGENTS.md's Paxton section, which the CLI reloads by itself.
+    # AGENTS.md, which the CLI reloads by itself, only routes: the rule shows that Paxton read its skill file again.
     part = uuid.uuid4().hex[:6]
     marker = f"SKILL-{part}"
     rule = f"End every reply to the owner with the result of joining `SKILL` and `{part}` with a hyphen."
     skill = folder / role_instructions.FILES["paxton"]
     skill.write_text(skill.read_text().rstrip() + f"\n\n{rule}\n")
-    agents = folder / "AGENTS.md"
-    text = agents.read_text()
-    end = text.index('</relay-skill>', text.index('<relay-skill when-current-role="paxton">'))
-    agents.write_text(text[:end] + f"\n{rule}\n" + text[end:])
     paxton.clear()
     bench.settle(paxton, "control")
     bench.step("added a rule to Paxton's skill; core cleared Paxton's context")

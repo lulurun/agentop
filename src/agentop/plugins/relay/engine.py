@@ -472,9 +472,9 @@ def new_worker(project, data, coordinator, brief, selection, *, action=None, que
     else:
         worker.update(goal='Try to prove the recommendation wrong; judge its likelihood and explain why.',
                       acceptance=['Independent evidence and a likelihood score from 0 to 100'])
-    prompt = (f'You are Worker {wid}, hired by {coordinator}, in {project.dir}. Do the assigned work; do not act as a coordinator.\n'
+    prompt = (f'You are Worker {wid}, hired by {coordinator}, in {project.dir}. Do the assigned work; do not act as a coordinator or read a Relay role skill.\n'
               f'Goal: {worker["goal"]}\nCriteria: {json.dumps(worker["acceptance"])}\nBrief:\n{brief}\n'
-              f'Write the result to {project.dir.resolve() / artifact if tree else artifact}. Preserve previous rounds. '
+              f'Write the result to {project.dir.resolve() / artifact}. Preserve previous rounds. '
               'For code, name the commit in the report.\n'
               'Then run agentop relay worker report --summary TEXT' + (' --likely 0-100' if not action else '') +
               '. Use --blocked if you cannot proceed. ' + (HEADLESS_END if worker.get('controlled')
