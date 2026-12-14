@@ -13,6 +13,7 @@ from agentop.core import OpsError, ProjectError, Projects
 from agentop.harnesses.base import TIERS
 
 from . import (
+    archive,
     budget,
     confine,
     control,
@@ -23,6 +24,7 @@ from . import (
     quota,
     relay,
     scripts,
+    storage,
     worktrees,
 )
 from . import metrics as usage
@@ -50,6 +52,13 @@ def register_cli(cli):
     status.add_argument('identity', nargs='?')
     status.add_argument('--history', action='store_true', help="include every plan's Workers, questions and closure facts")
     command(commands, 'metrics')
+    gc = command(commands, 'gc')
+    archival = gc.add_mutually_exclusive_group()
+    archival.add_argument('--dry-run', action='store_true', help='Print a checksummed archive manifest (default)')
+    archival.add_argument('--apply', metavar='MANIFEST', help='Archive from a saved manifest file or stdin (-)')
+    archival.add_argument('--restore', metavar='SHA256', help='Restore from this archive; retry to resume')
+    index = command(commands, 'rebuild-index')
+    index.description = 'Build a disposable SQLite index from the authoritative Relay JSON revision'
     owner = commands.add_parser('owner', help='Owner-only decisions, confirmed at a terminal').add_subparsers(
         dest='operation', required=True)
     command(owner, 'grants')
@@ -202,7 +211,15 @@ def project_of(args):
 
 
 def project_status(project):
-    return engine.overview(project, engine.load(project.name), ops.current_session())
+    return status_of(project, ops.current_session())
+
+
+def status_of(project, here, identity=None, history=False):
+    if identity is None and not history:
+        cached = storage.current(project, here)
+        if cached is not None:
+            return cached
+    return engine.overview(project, engine.load(project.name), here, identity, history=history)
 
 
 def invoke(args):
@@ -213,7 +230,17 @@ def invoke(args):
     if args.relay_command == 'owner':
         return owner_command(project, here, args)
     if args.relay_command == 'status':
-        return engine.overview(project, engine.load(project.name), here, args.identity, history=args.history)
+        return status_of(project, here, args.identity, args.history)
+    if args.relay_command == 'rebuild-index':
+        return storage.rebuild(project)
+    if args.relay_command == 'gc':
+        if args.apply is None and args.restore is None:
+            return archive.dry_run(project, engine.load(project.name))
+        manifest = None
+        if args.apply is not None:
+            manifest = json.loads(sys.stdin.read() if args.apply == '-' else Path(args.apply).read_text())
+        with relay.locked(project.name):
+            return archive.collect(project, engine.load(project.name), manifest, restore_id=args.restore)
     if args.relay_command == 'metrics':
         data = engine.load(project.name)
         return usage.new_report(project, data, current_role=engine.current_role(project, data, here))

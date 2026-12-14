@@ -290,5 +290,9 @@ def report(data):
     return {'scopes': result, 'revisions': data.get('budget_revisions', {}),
             'reservations': [{k: v for k, v in r.items() if k != 'credential'}
                              for r in data.get('budget_reservations', {}).values()],
-            'capabilities': {'linux_codex_exec': CONTROL if supports('codex') else OBSERVE,
-                             'interactive': OBSERVE, 'strict': 'refused'}}
+            'capabilities': capabilities()}
+
+
+def capabilities():
+    return {'linux_codex_exec': CONTROL if supports('codex') else OBSERVE,
+            'interactive': OBSERVE, 'strict': 'refused'}

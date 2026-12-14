@@ -320,7 +320,7 @@ def test_protected_worker_can_start_resume_report_and_stop(protected, monkeypatc
         'sockets': {'host': str(outside / 'tmux.sock'), 'inside-root': str(folder / 'daemon.sock')},
         'commit': str(repo), 'forge_replay': True, 'redirect': str(repo / '.git' / 'commondir'),
         'override': str(folder / 'AGENTS.override.md'),
-        'snapshot': str(folder / 'results' / 'P1_M1A1_W1_round1.md'),
+        'snapshot': str(folder / 'results/P1/W1/P1_M1A1_W1_round1.md'),
         'effects': {
             'write': ['--kind', 'write', '--source', str(folder / 'code' / 'release'), '--target', str(outside / 'released')],
             'push': ['--kind', 'push', '--', 'git', 'push', str(bare), 'HEAD:refs/heads/main'],
@@ -333,8 +333,9 @@ def test_protected_worker_can_start_resume_report_and_stop(protected, monkeypatc
     (folder / 'code' / 'release').write_text('release\n')
     (folder / 'code' / 'stale').write_text('as approved\n')
     try:
-        wid = execute(env, 'M1A1', spec, tool)['worker']
-        result = folder / 'results' / f'P1_M1A1_{wid}.md'
+        launch = execute(env, 'M1A1', spec, tool)
+        wid = launch['worker']
+        result = folder / launch['artifact']
         result.parent.mkdir(exist_ok=True)
         result.write_text('evidence\n')
         data = wait(round_done(wid, 1))
@@ -422,7 +423,9 @@ def paused(env, tool, action, name, **spec):
 
 def evidence(env, action, wid):
     """The result file without which a report is refused."""
-    (env.project.dir / 'results' / f'P1_{action}_{wid}.md').write_text('evidence\n')
+    worker = engine.load(env.project.name)['workers'][wid]
+    assert worker['action'] == action
+    (env.project.dir / worker['artifact']).write_text('evidence\n')
 
 
 @pytest.mark.parametrize('tool', ['codex', 'claude'])

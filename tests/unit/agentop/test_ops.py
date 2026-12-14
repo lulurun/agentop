@@ -50,6 +50,9 @@ def test_after_turn_helper_rechecks_open_workers_before_clearing(tmp_path, monke
         assert wanted()
         guard.write_text(json.dumps({'workers': {'W1': {'status':'open'}}}))
         assert not wanted()
+        for invalid in (None, {'storage': 'pointer'}, {'workers': []}, {'workers': {'W1': {}}}):
+            guard.write_text(json.dumps(invalid))
+            assert not wanted()
         return False
 
     monkeypatch.setattr(ops.Sessions, 'get', lambda sid: SimpleNamespace(clear_after_turn=wait_for_end))

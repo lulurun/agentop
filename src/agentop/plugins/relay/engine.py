@@ -13,6 +13,7 @@ from pathlib import Path
 from agentop import harnesses
 
 from . import (
+    artifacts,
     budget,
     chooser,
     confine,
@@ -433,11 +434,13 @@ def new_worker(project, data, coordinator, brief, selection, *, action=None, que
     if (no_subagents or checkout or inherit) and not capability:
         raise relay.Conflict('Worktrees and the no-subagents policy need a protected headless Worker')
     prefix = f'{pid}_{action}' if action else f'consult_{question or wid}'
-    artifact = f'results/{prefix}_{wid}.md'
+    folder = artifacts.worker_dir(pid, wid)
+    artifact = (folder / f'{prefix}_{wid}.md').as_posix()
     worker = {'id': wid, 'plan': pid, 'action': action, 'question': question, 'coordinator': coordinator,
               'session': harnesses.get_agent(selection['tool']).new_session_name(wid),
               'tool': selection['tool'], 'model': selection['model'], 'selection': selection['why'],
-              'brief': relay.text(brief, 'brief'), 'artifact': artifact, 'status': 'open', 'project': project.name,
+              'brief': relay.text(brief, 'brief'), 'artifact': artifact, 'artifact_layout': 1,
+              'status': 'open', 'project': project.name,
               'opened_at': time.time(), 'rounds': [{'round': 1, 'sent_at': time.time()}],
               'launch': 'replacement-pending' if lineage else 'queued', **(lineage or {})}
     rid = budget.reserve(data, worker, 1)
@@ -472,6 +475,8 @@ def new_worker(project, data, coordinator, brief, selection, *, action=None, que
     else:
         worker.update(goal='Try to prove the recommendation wrong; judge its likelihood and explain why.',
                       acceptance=['Independent evidence and a likelihood score from 0 to 100'])
+    with artifacts.directory(project.dir, folder.parts, create=True):
+        pass
     prompt = (f'You are Worker {wid}, hired by {coordinator}, in {project.dir}. Do the assigned work; do not act as a coordinator or read a Relay role skill.\n'
               f'Goal: {worker["goal"]}\nCriteria: {json.dumps(worker["acceptance"])}\nBrief:\n{brief}\n'
               f'Write the result to {project.dir.resolve() / artifact}. Preserve previous rounds. '
@@ -783,21 +788,18 @@ def report(project, data, session, summary, blocked=False, likely=None):
                           'update the result and report again.\n' + instruction_text(undelivered))
     if worker['coordinator'] == 'paxton' and not blocked and (type(likely) is not int or not 0 <= likely <= 100):
         raise ValueError('An expert report needs --likely 0-100')
-    source = result_path(project, worker['artifact'])
-    if not blocked and not source.is_file():
-        raise relay.Conflict(f'Write the result file first: {worker["artifact"]}')
-    current.update(summary=relay.text(summary, 'summary'), blocked=blocked, likely=likely, reported_at=time.time())
-    if source.is_file():
-        target = source.with_name(f'{source.stem}_round{len(worker["rounds"])}{source.suffix}')
-        # results/ is Worker-writable: a planted link must not redirect this write.
-        if target.is_symlink():
-            raise relay.Conflict('This round snapshot path is a link. Inspect and remove it')
-        if target.exists() and target.read_bytes() != source.read_bytes():
-            raise relay.Conflict('This round snapshot already exists with different content')
-        if not target.exists():
-            with target.open('xb') as copy:
-                copy.write(source.read_bytes())
-        current.update(artifact=str(target.relative_to(project.dir.resolve())), sha256=hashlib.sha256(target.read_bytes()).hexdigest())
+    summary = relay.text(summary, 'summary')
+    if worker.get('artifact_layout') == 1:
+        try:
+            path, digest = artifacts.snapshot(project.dir, worker['artifact'], len(worker['rounds']))
+        except FileNotFoundError:
+            if not blocked:
+                raise relay.Conflict(f'Write the result file first: {worker["artifact"]}') from None
+        else:
+            current.update(artifact=path, sha256=digest)
+    else:
+        legacy_snapshot(project, worker, current, blocked)
+    current.update(summary=summary, blocked=blocked, likely=likely, reported_at=time.time())
     acknowledge_instructions(data, worker)
     tree = data.get('worktrees', {}).get(worker.get('worktree'), {})
     missing = (f' Its commits are not yet in branch {tree["branch"]}: {tree["export_error"]}'
@@ -813,6 +815,23 @@ def report(project, data, session, summary, blocked=False, likely=None):
             q.update(score=None if blocked else likely, score_revision=recommendation_revision(q))
         settle(project, data)
     return {'worker': worker['id'], 'round': len(worker['rounds'])}
+
+
+def legacy_snapshot(project, worker, current, blocked):
+    source = result_path(project, worker['artifact'])
+    if not blocked and not source.is_file():
+        raise relay.Conflict(f'Write the result file first: {worker["artifact"]}')
+    if source.is_file():
+        target = source.with_name(f'{source.stem}_round{len(worker["rounds"])}{source.suffix}')
+        # results/ is Worker-writable: a planted link must not redirect this write.
+        if target.is_symlink():
+            raise relay.Conflict('This round snapshot path is a link. Inspect and remove it')
+        if target.exists() and target.read_bytes() != source.read_bytes():
+            raise relay.Conflict('This round snapshot already exists with different content')
+        if not target.exists():
+            with target.open('xb') as copy:
+                copy.write(source.read_bytes())
+        current.update(artifact=str(target.relative_to(project.dir.resolve())), sha256=hashlib.sha256(target.read_bytes()).hexdigest())
 
 
 def result_path(project, path):

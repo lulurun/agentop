@@ -194,6 +194,13 @@ def prepare(project, data, *, readable=(), worktree=None):
     for snapshot in (own / 'results').glob('*_round*'):
         if not snapshot.is_symlink():
             policy.readonly.append(snapshot)
+    for worker in data['workers'].values():
+        if worker.get('artifact_layout') == 1:
+            for round_record in worker['rounds']:
+                if relative := round_record.get('artifact'):
+                    snapshot = own / relative
+                    if snapshot.is_relative_to(own / 'results') and snapshot.resolve() == snapshot and snapshot.is_file():
+                        policy.readonly.append(snapshot)
     links = {}
     for root in policy.roots:
         _walk(root, own, policy, links)

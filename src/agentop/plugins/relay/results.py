@@ -78,16 +78,20 @@ def by_action(project: str, n: int, plan: str | None, rows: list[dict]) -> dict:
 
     seen: set[str] = set()
     for row in sorted(rows, key=lambda r: r["id"]):
+        if not row.get("action"):
+            continue
         artifact = (row.get("input") or {}).get("artifact")
-        if not row.get("action") or not artifact:
-            continue
-        path = _artifact_path(base, artifact)
-        if path is None:
-            continue
-        entry = _entry(base, path, row["id"], "artifact")
-        if entry["path"] not in seen:
-            seen.add(entry["path"])
-            action(row["action"])["results"].append(entry)
+        candidates = [(artifact, "artifact")]
+        if row.get("artifact_layout") == 1:
+            candidates.extend((r.get("artifact"), "supporting") for r in row["rounds"])
+        for relative, kind in candidates:
+            path = _artifact_path(base, relative)
+            if path is None:
+                continue
+            entry = _entry(base, path, row["id"] if kind == "artifact" else None, kind)
+            if entry["path"] not in seen:
+                seen.add(entry["path"])
+                action(row["action"])["results"].append(entry)
 
     truncated = False
     folder = base / RESULTS_DIR

@@ -585,15 +585,21 @@ def _clear_after_turn_now(session_id: str, job_id: str) -> None:
                 data = json.loads(Path(job["guard_file"]).read_text())
             except (OSError, ValueError):
                 return False
+            workers = data.get("workers") if isinstance(data, dict) else None
+            if not isinstance(workers, dict) or any(
+                    not isinstance(w, dict) or not isinstance(w.get("status"), str) for w in workers.values()):
+                return False
             if request := job.get("guard_request"):
-                clear = data.get("clear_requested", {})
-                role = data.get("roles", {}).get(job["guard_role"], {})
-                if (clear.get("id") != request or clear.get("session") != session_id
+                clear = data.get("clear_requested")
+                roles = data.get("roles")
+                role = roles.get(job.get("guard_role")) if isinstance(roles, dict) else None
+                if (not isinstance(clear, dict) or not isinstance(role, dict)
+                        or clear.get("id") != request or clear.get("session") != session_id
                         or role.get("session") != session_id
                         or role.get("generation", session_id) != clear.get("generation")):
                     return False
-            return not any(w["status"] == "open" and (not job.get("guard_role") or w.get("coordinator") == job["guard_role"])
-                           for w in data.get("workers", {}).values())
+            return not any(w["status"] == "open" and (not job.get("guard_role") or w.get("coordinator") in (None, job["guard_role"]))
+                           for w in workers.values())
 
         cleared = Sessions.get(session_id).clear_after_turn(job["then"], since=job["since"], wanted=wanted)
     except OpsError as exc:
