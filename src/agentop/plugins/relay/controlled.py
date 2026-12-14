@@ -256,6 +256,7 @@ def reconcile(project, data):
                 r['termination_unknown'] = False
                 w['stopped'] = True
                 budget.stop_observed(data, r)
+            budget.late_usage(data, r)
             continue
         now = time.time()
         if r['state'] == 'reserved' and w['status'] != 'open':

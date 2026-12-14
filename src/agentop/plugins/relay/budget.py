@@ -76,9 +76,13 @@ def reservations(data):
     return data.setdefault('budget_reservations', {})
 
 
+SUPERVISED = ('codex', 'claude')
+
+
 def supports(tool):
-    if (tool != 'codex' or sys.platform != 'linux' or not hasattr(os, 'pidfd_open')
-            or not hasattr(signal, 'pidfd_send_signal') or not shutil.which('codex')):
+    """Stop-after-observation: a supervised headless turn whose usage the supervisor reads while it runs."""
+    if (tool not in SUPERVISED or sys.platform != 'linux' or not hasattr(os, 'pidfd_open')
+            or not hasattr(signal, 'pidfd_send_signal') or not shutil.which(tool)):
         return False
     try:
         fd = os.pidfd_open(os.getpid())
@@ -146,10 +150,10 @@ def reserve(data, w, round_number):
             continue
         if mode == 'strict':
             raise AdmissionDenied(pid, aid, 'Strict budgets require provider request bounds and child admission. '
-                                  'Use stop-after-observation on controlled Linux Codex or observation-only.')
+                                  'Use stop-after-observation on controlled Linux Codex or Claude, or observation-only.')
         if not supports(w['tool']):
             raise AdmissionDenied(pid, aid, f'{w["tool"]} is observation-only here. '
-                                  'Use controlled Linux Codex or revise the budget to observation-only.')
+                                  'Use controlled Linux Codex or Claude, or revise the budget to observation-only.')
         action_scope = aid if '/' in key else None
         used, unknown = coverage(data, pid, action_scope)
         if unknown or any((r['state'] == 'ambiguous' or (r['state'] == 'launching' and r.get('stop')))
@@ -256,17 +260,39 @@ def settle(data, r, *, complete, rejected=False, stopped=False):
                     unknown=unknown, remaining=outstanding_for(r, spent))
 
 
+def _overshoot(data, r, stop):
+    if stop.get('limit') is not None:
+        scope = stop['scope']
+        measured, _ = coverage(data, r['plan'], r['action'] if '/' in scope else None)
+        if 'reservation exhausted' in stop['reason']:
+            measured, _ = round_spend(data, r)
+        stop['overshoot_lower_bound'] = max(stop['overshoot_lower_bound'], measured - stop['limit'])
+
+
 def stop_observed(data, r):
     if (stop := r.get('stop')) and 'observed_at' not in stop:
         at = time.time()
         stop.update(observed_at=at, latency_seconds=max(0, at - stop['requested_at']))
-        if stop.get('limit') is not None:
-            scope = stop['scope']
-            measured, _ = coverage(data, r['plan'], r['action'] if '/' in scope else None)
-            if 'reservation exhausted' in stop['reason']:
-                measured, _ = round_spend(data, r)
-            stop['overshoot_lower_bound'] = max(stop['overshoot_lower_bound'], measured - stop['limit'])
+        stop['measured_at_stop'], stop['unknown_at_stop'] = round_spend(data, r)
+        _overshoot(data, r, stop)
         meter.event(data, 'worker.stopped', reservation=r['id'], worker=r['worker'], **stop)
+
+
+def late_usage(data, r):
+    """Usage recorded after the stop was observed raises the overshoot bound; it is never dropped."""
+    stop = r.get('stop')
+    if not stop or 'observed_at' not in stop:
+        return
+    spent, unknown = round_spend(data, r)
+    stop.setdefault('measured_at_stop', spent)
+    stop.setdefault('unknown_at_stop', unknown)
+    late, unseen = spent - stop['measured_at_stop'], unknown - stop['unknown_at_stop']
+    if (late, unseen) == (stop.get('late_after_stop', 0), stop.get('unknown_after_stop', 0)):
+        return
+    stop.update(late_after_stop=late, unknown_after_stop=unseen)
+    _overshoot(data, r, stop)
+    meter.event(data, 'usage.late-after-stop', reservation=r['id'], worker=r['worker'], late=late, unknown=unseen,
+                overshoot_lower_bound=stop['overshoot_lower_bound'])
 
 
 def outstanding_for(r, spent):
@@ -295,4 +321,5 @@ def report(data):
 
 def capabilities():
     return {'linux_codex_exec': CONTROL if supports('codex') else OBSERVE,
+            'linux_claude_print': CONTROL if supports('claude') else OBSERVE,
             'interactive': OBSERVE, 'strict': 'refused'}

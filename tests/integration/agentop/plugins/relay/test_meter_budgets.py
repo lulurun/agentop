@@ -222,9 +222,9 @@ time.sleep(30)
     path.chmod(0o755)
 
 
-def fixture_processes():
+def fixture_processes(marker='relay-fixture-child'):
     return [p for p in psutil.process_iter(['cmdline', 'status'])
-            if 'relay-fixture-child' in (p.info['cmdline'] or []) and p.info['status'] != psutil.STATUS_ZOMBIE]
+            if marker in (p.info['cmdline'] or []) and p.info['status'] != psutil.STATUS_ZOMBIE]
 
 
 def poll(project, predicate, *, timeout=10):
@@ -362,7 +362,10 @@ def test_budget_admission_survives_concurrency_and_crash(local, monkeypatch, cap
     relay_command(local, 'paxton', 'budget', '--plan', 'P1', '--action', 'M1A4',
                   '--limit', '12', '--stale-seconds', '1')
     local.here.session = p.fox
-    refused = relay_command(local, 'fox', 'execute', 'M1A4', '--brief', 'must refuse', '--tool', 'claude', code=3)
+    # A provider this host cannot supervise (no pidfd or binary) gets no stop budget.
+    with monkeypatch.context() as patch:
+        patch.setattr(budget, 'supports', lambda tool: tool == 'codex')
+        refused = relay_command(local, 'fox', 'execute', 'M1A4', '--brief', 'must refuse', '--tool', 'claude', code=3)
     assert 'observation-only' in refused.err
     stale_worker = relay_command(local, 'fox', 'execute', 'M1A4', '--brief', 'stale fixture', '--tool', 'codex')
     stale_rid = engine.load('pilot')['workers'][stale_worker['worker']]['rounds'][0]['reservation']
@@ -430,3 +433,94 @@ def test_controlled_round_completion_releases_reserve_and_authenticates_report(l
     assert [r['tokens']['noncached'] for r in result['usage']['rounds'] if r['attempt'] == wid] == [4, 4]
     assert result['budgets']['scopes'][0]['measured'] == 8
     assert result['budgets']['scopes'][0]['reserved'] == 0
+
+
+CLAUDE_PROVIDER = '''#!/usr/bin/python3
+import datetime, json, os, subprocess, sys, time
+from pathlib import Path
+from uuid import uuid4
+
+frame = json.loads(sys.stdin.readline())
+sid = str(uuid4())
+print(json.dumps({"type": "system", "subtype": "init", "session_id": sid}), flush=True)
+print(json.dumps({"type": "user", "uuid": frame["uuid"], "session_id": sid, "isReplay": True,
+                  "message": frame["message"]}), flush=True)
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "relay-claude-fixture-child"],
+                         start_new_session=True)
+time.sleep(0.35)
+stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
+log = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "projects" / "-fixture" / f"{sid}.jsonl"
+log.parent.mkdir(parents=True, exist_ok=True)
+usage = {"input_tokens": 10, "cache_read_input_tokens": 4, "cache_creation_input_tokens": 2, "output_tokens": 3}
+log.write_text(json.dumps({"type": "assistant", "timestamp": stamp, "sessionId": sid,
+                           "message": {"id": "msg-first", "model": "fixture", "usage": usage}}) + "\\n")
+print(json.dumps({"type": "assistant", "session_id": sid, "message": {"id": "msg-first", "usage": usage}}), flush=True)
+for line in sys.stdin:
+    request = json.loads(line)
+    if request.get("type") == "control_request":
+        print(json.dumps({"type": "control_response", "response": {"subtype": "success",
+                          "request_id": request["request_id"]}}), flush=True)
+        print(json.dumps({"type": "result", "subtype": "error_during_execution", "is_error": True,
+                          "session_id": sid}), flush=True)
+        # The provider is slow to leave: the supervisor's deadline and the PID namespace end it.
+        time.sleep(30)
+time.sleep(30)
+'''
+
+
+@pytest.mark.skipif(sys.platform != 'linux' or not hasattr(os, 'pidfd_open') or not Path('/usr/bin/bwrap').exists(),
+                    reason='controlled path requires Linux pidfd and bwrap')
+def test_claude_stop_after_observation_records_overshoot_and_late_usage(local, monkeypatch, capsys):
+    from agentop.plugins.relay import budget, controlled
+
+    monkeypatch.setattr(confine, 'admit', ADMIT)
+    # The service reads the Worker's private transcripts with the real Claude layout.
+    monkeypatch.setattr(harnesses.get_agent('claude'), 'transcript_files', lambda thread, root=None: (
+        root, sorted(p for p in (root or local.root).glob(f'*/{thread}.jsonl') if p.is_file())))
+    binary = local.root / 'bin' / 'claude'
+    binary.write_text(CLAUDE_PROVIDER)
+    binary.chmod(0o755)
+    monkeypatch.setenv('ANTHROPIC_API_KEY', 'fixture-key')
+    monkeypatch.setenv('PATH', f'{local.root / "bin"}:/usr/bin')
+    monkeypatch.setenv('PYTHONPATH', str(Path(relay.__file__).parents[4] / 'src'))
+    p = pilot(local, count=1)
+    assert budget.supports('claude') and budget.capabilities()['linux_claude_print'] == budget.CONTROL
+    local.here.session = p.paxton
+    relay_command(local, 'paxton', 'budget', '--plan', 'P1', '--action', 'M1A1', '--limit', '12')
+    local.here.session = p.fox
+    launched = relay_command(local, 'fox', 'execute', 'M1A1', '--brief', 'claude budget fixture', '--tool', 'claude')
+    wid = launched['worker']
+    rid = engine.load('pilot')['workers'][wid]['rounds'][0]['reservation']
+    data = poll('pilot', lambda s: s['budget_reservations'][rid]['state'] == 'ambiguous', timeout=30)
+    r = data['budget_reservations'][rid]
+    stop = r['stop']
+    assert r['thread'] and stop['reason'] == 'P1/M1A1 exhausted'
+    assert stop['observed'] == 15 and stop['limit'] == 12 and stop['overshoot_lower_bound'] == 3
+    assert stop['threshold_observed_at'] <= stop['requested_at'] <= stop['observed_at']
+    assert 0 <= stop['latency_seconds'] < 10 and stop['coverage_after_stop'] == 'unseen_possible'
+    assert r['native']['interrupt']['method'] == 'control-request'
+    assert not fixture_processes('relay-claude-fixture-child') and data['workers'][wid]['stopped']
+    with capsys.disabled():
+        print(f"claude request_to_stop={stop['latency_seconds']:.6f}s overshoot_lower_bound={stop['overshoot_lower_bound']}")
+
+    # A row written after the stop still counts: the overshoot bound rises instead of the usage vanishing.
+    home = controlled.provider_root('claude', controlled.worker_home('pilot', wid))
+    log, = home.glob(f'*/{r["thread"]}.jsonl')
+    late = {'input_tokens': 5, 'cache_read_input_tokens': 0, 'cache_creation_input_tokens': 0, 'output_tokens': 0}
+    append(log, {'type': 'assistant', 'timestamp': stamp(time.time()), 'sessionId': r['thread'],
+                 'message': {'id': 'msg-late', 'model': 'fixture', 'usage': late}})
+    data = poll('pilot', lambda s: s['budget_reservations'][rid]['stop'].get('late_after_stop'))
+    stop = data['budget_reservations'][rid]['stop']
+    assert stop['late_after_stop'] == 5 and stop['overshoot_lower_bound'] == 8 and stop['measured_at_stop'] == 15
+    # A row without usable counts is unknown, never zero.
+    append(log, {'type': 'assistant', 'timestamp': stamp(time.time()), 'sessionId': r['thread'],
+                 'message': {'id': 'msg-unpriced', 'model': 'fixture', 'usage': {'output_tokens': 2}}})
+    data = poll('pilot', lambda s: s['budget_reservations'][rid]['stop'].get('unknown_after_stop'))
+    assert data['budget_reservations'][rid]['stop']['unknown_after_stop'] == 1
+    kinds = [e['kind'] for e in data['events']]
+    assert {'budget.reserved', 'budget.exhausted', 'worker.stop-requested', 'worker.stopped'} <= set(kinds)
+    assert kinds.count('usage.late-after-stop') == 2
+    # Unknown coverage now blocks new budgeted admission in the scope.
+    relay_command(local, 'fox', 'give-up', 'M1A1', '--learned', 'Budget stopped the Claude turn')
+    refused = relay_command(local, 'fox', 'execute', 'M1A1', '--brief', 'again', '--tool', 'claude', code=3)
+    assert 'unknown' in refused.err
