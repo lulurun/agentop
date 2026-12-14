@@ -26,6 +26,7 @@ from . import (
     grants,
     inside,
     meter,
+    native,
     proc,
     relay,
     telemetry,
@@ -183,6 +184,7 @@ def consume(data, r):
                          r['plan'], at=r['started_at'], action=r['action'], attempt=r['worker'])
     epoch.update(controlled=True, round=r['round'], profile=str(root))
     latest = r.get('last_usage_at')
+    offset = r.get('stream_offset', 0)
 
     def bind(thread):
         if not isinstance(thread, str) or not telemetry.THREAD.fullmatch(thread) or (
@@ -206,6 +208,7 @@ def consume(data, r):
             if not isinstance(item, dict):
                 r['stream_unknown'] = True
                 continue
+            native.observe(data, r, item)
             kind = item.get('type')
             if kind == 'thread.started':
                 bind(item.get('thread_id'))
@@ -229,6 +232,16 @@ def consume(data, r):
                 r['stream_unknown'] = True
     if latest is not None:
         r['last_usage_at'] = latest
+    # A provider without an input echo proves receipt only through its saved conversation.
+    if tool == 'codex' and r.get('stream_offset', 0) != offset and r.get('native', {}).get('receipt') != 'acknowledged':
+        native.recover(data, r, root)
+
+
+def settle_turn(data, r):
+    if 'native' in r:
+        worker = data['workers'][r['worker']]
+        root = provider_root(worker['tool'], worker_home(r['project'], worker['id']))
+        native.settle(data, r, root)
 
 
 def reconcile(project, data):
@@ -277,6 +290,7 @@ def reconcile(project, data):
             status = signal_supervisor(r)
             if status == 'gone':
                 consume(data, r)
+                settle_turn(data, r)
                 complete = bool(r.get('native_complete') and not r.get('stream_unknown')
                                 and r.get('provider_exit') == 0 and not r.get('stop'))
                 group_gone = not group_alive(r['identity'])
@@ -365,7 +379,8 @@ def argv(worker, policy, thread=None, cwd=None, extra_dirs=()):
         if worker['model']:
             command.extend(('--model', worker['model']))
         return [*command, *(('resume', thread) if thread else ()), '-']
-    command = ['-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'dontAsk',
+    command = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
+               '--replay-user-messages', '--permission-mode', 'dontAsk',
                '--allowedTools', CLAUDE_TOOLS, '--setting-sources', 'user', '--strict-mcp-config']
     if worker.get('no_subagents'):
         # --allowedTools only pre-approves; --tools is what removes Agent and Workflow from the model's list.
@@ -510,9 +525,13 @@ def run(project, rid):
         timer = threading.Timer(proc.GRACE_SECONDS, kill_group)
         timer.daemon = True
         timer.start()
+        # The watcher interrupts the turn first; this covers a watcher which is stuck.
         # Only the provider's tree: Relay's own Git children must finish.
         if provider:
-            proc.terminate_descendants(provider[0].pid)
+            fallback = threading.Timer(native.INTERRUPT_SECONDS + 0.5,
+                                       lambda: proc.terminate_descendants(provider[0].pid))
+            fallback.daemon = True
+            fallback.start()
 
     signal.signal(signal.SIGTERM, shut_down)
     with relay.locked(project.name, bounded=False):
@@ -590,7 +609,7 @@ def run(project, rid):
                platform=capability['platform'], version=capability['version'], provider=str(binary),
                writable=[str(p) for p in policy.roots], resumed=bool(thread), worktree=tree and tree['id'],
                no_subagents=bool(worker.get('no_subagents')))
-        watch(project, rid, process, f'{prompt}\n\n{guidance(project.dir, policy.roots)}')
+        watch(project, rid, process, f'{prompt}\n\n{guidance(project.dir, policy.roots)}', stopping)
     finally:
         if policy:
             for path in confine.repair(policy):
@@ -649,18 +668,42 @@ def report_git_locks(project, worker, policy):
             relay.save(project.name, data)
 
 
-def watch(project, rid, process, prompt):
-    # A large prompt must not block the telemetry and stop loop on a full pipe.
-    def submit():
-        try:
-            process.stdin.write(prompt.encode())
-            process.stdin.close()
-        except (BrokenPipeError, OSError):
-            pass
+def watch(project, rid, process, prompt, stopping):
+    with relay.locked(project.name, bounded=False):
+        data = relay.load(project.name)
+        r = budget.rounds(data)[rid]
+        tool = data['workers'][r['worker']]['tool']
+        turn = native.begin(data, r, tool, prompt)
+        relay.save(project.name, data)
+    submitted, writing = threading.Event(), threading.Lock()
 
+    def send(content, *, close=False):
+        if not writing.acquire(timeout=1):
+            return False
+        try:
+            if process.stdin.closed:
+                return False
+            process.stdin.write(content)
+            process.stdin.flush()
+            if close:
+                process.stdin.close()
+            return True
+        except (BrokenPipeError, OSError, ValueError):
+            return False
+        finally:
+            writing.release()
+
+    def submit():
+        # Claude's input stays open for the interrupt request; Codex reads to the end of it.
+        send(native.frame(tool, prompt, turn['input_id']), close=tool == 'codex')
+        submitted.set()
+
+    # A large prompt must not block the telemetry and stop loop on a full pipe.
     threading.Thread(target=submit, daemon=True).start()
+    deadline = None
     while True:
         code = process.poll()
+        interrupt = False
         with relay.locked(project.name, bounded=False):
             data = relay.load(project.name)
             r = budget.rounds(data)[rid]
@@ -684,9 +727,26 @@ def watch(project, rid, process, prompt):
                 reason, crossing = 'Worker closed', None
             if reason:
                 budget.stop_request(data, r, reason, crossing)
+            if (r.get('stop') or stopping) and deadline is None and code is None:
+                deadline = time.monotonic() + native.INTERRUPT_SECONDS
+                method = 'control-request' if tool == 'claude' else 'sigint'
+                interrupt = submitted.is_set() and native.request_interrupt(data, r, method)
+                if not interrupt:
+                    deadline = time.monotonic()
+            answered = r['native']['result_seen']
+            if code is not None:
+                settle_turn(data, r)
             relay.save(project.name, data)
-            done = r.get('stop') or code is not None
-        if done:
+        if code is not None:
+            break
+        if interrupt:
+            if tool == 'claude':
+                send(native.interrupt_frame(rid))
+            else:
+                native.signal_interrupt(process.pid, f'{confine.RUN_INSIDE}/agent.py')
+        if answered and not process.stdin.closed:
+            send(b'', close=True)
+        if deadline is not None and time.monotonic() >= deadline:
             break
         time.sleep(POLL_SECONDS)
     if process.poll() is None:

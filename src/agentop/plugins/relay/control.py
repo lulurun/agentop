@@ -148,6 +148,14 @@ def render(line):
             text = body.get('text') or body.get('command') or body.get('message') or ''
             status = f' (exit {body["exit_code"]})' if body.get('exit_code') is not None else ''
             line = f'{kind} {body.get("type", "")}: {text}{status}'
+        elif kind == 'turn.failed':
+            line = f'{kind}: {item.get("error", {}).get("message", "")}'
+        elif kind == 'result':
+            line = f'{kind}: {item.get("subtype", "")} {item.get("terminal_reason", "")}'.rstrip()
+        elif kind == 'command_lifecycle':
+            line = f'input {item.get("state", "")}'
+        elif item.get('isReplay'):
+            line = 'user: (input receipt)'
         elif kind in ('assistant', 'user'):
             parts = item.get('message', {}).get('content', [])
             shown = [p.get('text') or p.get('name') and f'{p["name"]} {json.dumps(p.get("input", {}))}'

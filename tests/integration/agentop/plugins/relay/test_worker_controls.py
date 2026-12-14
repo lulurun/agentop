@@ -34,7 +34,8 @@ import json, os, re, signal, subprocess, sys, time, urllib.request, uuid
 from pathlib import Path
 
 argv = sys.argv[1:]
-prompt = sys.stdin.read()
+prompt = (json.loads(sys.stdin.readline())["message"]["content"][0]["text"] if "-p" in sys.argv
+          else sys.stdin.read())
 claude = "-p" in argv
 flag = "--resume" if claude else "resume"
 resumed = argv[argv.index(flag) + 1] if flag in argv else None
@@ -53,11 +54,12 @@ else:
 if "linger" in spec:
     marker = Path(spec["linger"]["marker"])
 
-    def on_term(*_):
-        marker.write_text("term\n")
+    def on_stop(number, _):
+        marker.write_text(signal.Signals(number).name + "\n")
         sys.exit(0)
 
-    signal.signal(signal.SIGTERM, signal.SIG_IGN if spec["linger"].get("ignore") else on_term)
+    for number in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(number, signal.SIG_IGN if spec["linger"].get("ignore") else on_stop)
     print(json.dumps({"type": "item.completed", "item": {"type": "agent_message",
                                                         "text": "working \u001b[31mred\u0007"}}), flush=True)
     subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)", spec["linger"]["tag"]],
@@ -292,11 +294,11 @@ def test_worktree_and_script_controls_are_bounded(managed, monkeypatch):
         del data['workers']['W9'], data['supervised']['a' * 32]
         engine.save('pilot', data)
 
-        # A real stop: TERM reaches the provider, the tree goes, the unrelated process stays.
+        # A real stop: the Codex interrupt reaches the provider, the tree goes, the unrelated process stays.
         wid, tag, marker = lingering(env, 'M1A2')
         result = fox(env, 'stop-worker', wid, '--reason', 'Looping')
         assert result['outcome'] == 'terminated' and result['status'] == 'open'
-        assert marker.read_text() == 'term\n' and not tagged(tag) and sleeper.poll() is None
+        assert marker.read_text() == 'SIGINT\n' and not tagged(tag) and sleeper.poll() is None
         data = wait(lambda d: d['workers'][wid].get('launch') == 'operator-stopped')
         assert data['workers'][wid]['operator_stop']['reason'] == 'Looping'
         assert any(e['kind'] == 'worker.operator-stopped' and e['outcome'] == 'terminated' for e in data['events'])

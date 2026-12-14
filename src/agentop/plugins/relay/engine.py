@@ -18,6 +18,7 @@ from . import (
     confine,
     meter,
     metrics,
+    native,
     quota,
     relay,
     role_instructions,
@@ -1447,6 +1448,7 @@ def overview(project, data, here=None, identity=None, history=False):
                               for m in instructions(data, w['id'])]
     result['usage'] = meter.report(data)
     result['lineage'] = lineage_report(data, history)
+    result['transports'] = native.report(data, result['roles'], history)
     result['budgets'] = budget.report(data)
     track = track_reference(project, data)
     result['next_direction_track'] = track

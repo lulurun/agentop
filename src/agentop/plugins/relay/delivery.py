@@ -254,7 +254,8 @@ def dispatch(project, data, m):
     payload = f'{marked_prompt(m)}\n{text}'
     m.update(state='sending', submission='prepared', sending_at=time.time(), session=sid,
              conversation=session.conversation_id, tool=session.tool, session_pid=session.pid,
-             session_started=session.started_at, payload_sha256=hashlib.sha256(payload.encode()).hexdigest())
+             session_started=session.started_at, payload_sha256=hashlib.sha256(payload.encode()).hexdigest(),
+             transport='interactive-degraded')
     telemetry.bind_message(data, m)
     engine.save(name, data)
     m['submission'] = 'attempted'

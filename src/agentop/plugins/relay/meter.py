@@ -345,15 +345,19 @@ def reconcile(data):
 
 def effective_rows(data):
     rows = list(data.get('usage_v1', {}).get('rows', {}).values())
-    native_threads = {(r['tool'], r['account_scope'], r['thread']) for r in rows
-                      if r['source'] == 'native' and r['covers_turn'] and r['request'].startswith('exec:')}
+    # An exec total covers its thread up to when it was seen, not the rounds which resume it later.
+    native_until = {}
+    for r in rows:
+        if r['source'] == 'native' and r['covers_turn'] and r['request'].startswith('exec:'):
+            key = r['tool'], r['account_scope'], r['thread']
+            native_until[key] = max(native_until.get(key, 0), r['at'])
     covered = {(r['tool'], r['account_scope'], r['thread'], r['turn']) for r in rows
                if r['source'] == 'native' and r['covers_turn'] and r['turn']}
     aliases = {identity(r['tool'], r['account_scope'], r['thread'], alias) for r in rows
                if r['source'] == 'native' for alias in r['aliases']}
     return [r for r in rows if r['source'] == 'native' or (r['id'] not in aliases
             and (r['tool'], r['account_scope'], r['thread'], r['turn']) not in covered
-            and (r['tool'], r['account_scope'], r['thread']) not in native_threads)]
+            and (r['at'] or 0) > native_until.get((r['tool'], r['account_scope'], r['thread']), -1))]
 
 
 def descendants(sources, roots):

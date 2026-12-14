@@ -29,7 +29,8 @@ import json, os, re, subprocess, sys, time, uuid
 from pathlib import Path
 
 argv = sys.argv[1:]
-prompt = sys.stdin.read()
+prompt = (json.loads(sys.stdin.readline())["message"]["content"][0]["text"] if "-p" in sys.argv
+          else sys.stdin.read())
 resumed = argv[argv.index("resume") + 1] if "resume" in argv else argv[argv.index("--resume") + 1] if "--resume" in argv else None
 claude = "-p" in argv
 thread = resumed or str(uuid.uuid4())
