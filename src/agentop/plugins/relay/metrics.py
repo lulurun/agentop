@@ -49,7 +49,10 @@ def capture_new(data, action):
 def new_report(project, data, *, current_role=None):
     workers = list(data['workers'].values())
     rounds = [r for w in workers for r in w['rounds']]
-    signed = [w for w in workers if w['coordinator'] == 'fox' and w['status'] == 'accepted']
+    accepted = [w for w in workers if w['coordinator'] == 'fox' and w['status'] == 'accepted']
+    partial = sum(w.get('acceptance_decision', {}).get('reason') == 'accepted-partial' for w in accepted)
+    signed = [w for w in accepted if w.get('acceptance_decision', {}).get('reason') != 'accepted-partial']
+    workerless = [e for e in data['events'] if e['kind'] == 'action.closed' and e.get('authorization')]
     questions = list(data['questions'].values())
     return {'project': project.name, 'current_role': current_role,
             'push_backs': {k: sum(r.get('feedback_kind') == k for r in rounds) for k in ('gap', 'better')},
@@ -57,6 +60,9 @@ def new_report(project, data, *, current_role=None):
                                      for p in data['plans'].values() for m in p['milestones'] for a in m['actions']],
             'first_round_signoffs': sum(len(w['rounds']) == 1 for w in signed), 'signoffs': len(signed),
             'first_round_rate': _ratio(sum(len(w['rounds']) == 1 for w in signed), len(signed)),
+            'accepted_partial': partial,
+            'workerless_closures': {outcome: sum(e['outcome'] == outcome for e in workerless)
+                                    for outcome in ('done', 'skipped')},
             'give_ups': sum(w['status'] == 'failed' and w['coordinator'] == 'fox' for w in workers),
             'limits_reached': sum(e['kind'] == 'fox.push-back-limit' for e in data['events']),
             'questions': len(questions), 'decisions': questions,
@@ -94,6 +100,7 @@ def format_text(report):
     return (f"Relay metrics for {report['project']}\n"
             f"Current role: {report['current_role'] or 'null'}\n"
             f"Signoffs: {report['signoffs']}; first round: {report['first_round_signoffs']}; give-ups: {report['give_ups']}\n"
+            f"Partial acceptances: {report['accepted_partial']}; workerless closures: {report['workerless_closures']}\n"
             f"Push-backs: {report['push_backs']}; limits reached: {report['limits_reached']}\n"
             f"Questions: {report['questions']}; answers: {report['answers']}\n"
             f"Clears: {report['clears']}\nLegacy Fox tokens: {shown}\n"

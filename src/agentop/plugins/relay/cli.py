@@ -35,10 +35,10 @@ def register_cli(cli):
         create.add_argument(f'--{role}-model')
     status = command(commands, 'status')
     status.add_argument('identity', nargs='?')
-    status.add_argument('--history', action='store_true', help="include every plan's Workers and questions")
+    status.add_argument('--history', action='store_true', help="include every plan's Workers, questions and closure facts")
     command(commands, 'metrics')
     for role, names in {'paxton': ('new-plan', 'append', 'consult', 'answer', 'withdraw', 'budget', 'pause', 'resume', 'close'),
-                        'fox': ('execute', 'push-back', 'signoff', 'give-up', 'confirm'), 'worker': ('report',)}.items():
+                        'fox': ('execute', 'push-back', 'signoff', 'accept-worker', 'give-up', 'confirm', 'close'), 'worker': ('report',)}.items():
         sub = commands.add_parser(role).add_subparsers(dest='operation', required=True)
         for name in names:
             p = command(sub, name)
@@ -68,6 +68,17 @@ def register_cli(cli):
                 p.add_argument('question')
                 p.add_argument('answer')
                 p.add_argument('--by', choices=('owner', 'paxton'), required=True)
+            elif name == 'close' and role == 'fox':
+                p.add_argument('action')
+                outcome = p.add_mutually_exclusive_group(required=True)
+                for value in engine.TERMINAL_ACTIONS:
+                    outcome.add_argument(f'--{value}', dest='outcome', action='store_const', const=value)
+                p.add_argument('--evidence', required=True, help='Evidence and reason for workerless closure')
+                p.add_argument('--authorization', required=True, metavar='Q',
+                               help='Current scoped closure decision answered "approve done" or "approve skipped"')
+            elif name == 'accept-worker':
+                p.add_argument('worker')
+                p.add_argument('--checked', required=True, help='Checks supporting acceptance while the action stays open')
             elif name in ('close', 'withdraw'):
                 if name == 'withdraw':
                     p.add_argument('question')
@@ -86,6 +97,8 @@ def register_cli(cli):
                 for field in ('question', 'recommend'):
                     p.add_argument(f'--{field}', required=True)
                 p.add_argument('--action')
+                p.add_argument('--close-as', choices=engine.TERMINAL_ACTIONS,
+                               help='Request explicit closure authorization for --action')
                 p.add_argument('--owner-only', action='store_true')
             elif name == 'report':
                 p.add_argument('--summary', required=True)
@@ -143,7 +156,7 @@ def invoke(args):
                     raise relay.Conflict('Only an assigned Worker may report')
             else:
                 relay.require_role(project, data, here, args.relay_command)
-        if args.operation in ('execute', 'consult', 'push-back', 'new-plan', 'signoff', 'give-up', 'close', 'budget'):
+        if args.operation in ('execute', 'consult', 'push-back', 'new-plan', 'signoff', 'accept-worker', 'give-up', 'close', 'budget'):
             relay.collect_usage(project, data)
         try:
             result = mutate(project, data, here, args)
@@ -183,6 +196,11 @@ def mutate(project, data, here, a):
         return engine.answer(project, data, a.question, read(a.answer), a.by)
     if kind == 'withdraw':
         return engine.withdraw(data, a.question, read(a.reason))
+    if kind == 'close' and a.relay_command == 'fox':
+        return engine.close_action(project, data, a.action, a.outcome, read(a.evidence), a.authorization,
+                                   actor_session=here[0] if here else None)
+    if kind == 'accept-worker':
+        return engine.accept_worker(project, data, a.worker, read(a.checked), actor_session=here[0] if here else None)
     if kind in ('pause', 'resume', 'close'):
         return engine.control(project, data, kind, read(a.reason) if kind == 'close' else None)
     if kind == 'execute':
@@ -190,9 +208,11 @@ def mutate(project, data, here, a):
     if kind == 'push-back':
         return engine.push_back(project, data, a.action, read(a.gap or a.better), 'gap' if a.gap else 'better')
     if kind in ('signoff', 'give-up'):
-        return engine.finish(project, data, a.action, read(a.checked if kind == 'signoff' else a.learned), kind == 'signoff')
+        return engine.finish(project, data, a.action, read(a.checked if kind == 'signoff' else a.learned),
+                             kind == 'signoff', actor_session=here[0] if here else None)
     if kind == 'confirm':
-        return engine.confirm(project, data, read(a.question), read(a.recommend), a.action, a.owner_only, supersedes=a.supersedes)
+        return engine.confirm(project, data, read(a.question), read(a.recommend), a.action, a.owner_only,
+                              supersedes=a.supersedes, close_as=a.close_as)
     if kind == 'report':
         if not here and (credential := os.environ.get(controlled.ENV)):
             session = controlled.reporter(data, project.name, credential)

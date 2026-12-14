@@ -16,6 +16,7 @@ from . import budget, chooser, meter, metrics, relay, role_instructions
 from .role_instructions import DISCUSSION
 
 DEFAULTS = {'decision_timeout': 3600, 'decision_score': 70, 'push_backs': 5}
+TERMINAL_ACTIONS = ('done', 'skipped')
 
 fresh = relay.fresh
 load = relay.load
@@ -182,10 +183,16 @@ def settle(project, data):
                 supersede_message(data, message, 'The project closed')
         event(data, 'closed')
         return
+    paused = data['run_state'] == 'paused'
+    current = plan(data)
+    if (current and data['run_state'] in ('running', 'paused')
+            and all(a['status'] in TERMINAL_ACTIONS for a in actions(current).values())):
+        data['run_state'] = 'complete'
+        queue(data, 'paxton', f'{current["id"]} is complete. Read status, judge the whole against the direction, append missing work or tell the owner it is done.', plan=current['id'])
+        event(data, 'plan.complete', plan=current['id'])
     if data.get('queued_plan'):
         pid = data.pop('queued_plan')
         data['queued_plan'] = None
-        paused = data['run_state'] == 'paused'
         data.update(current_plan=pid, run_state='paused' if paused else 'running')
         for q in data['questions'].values():
             if q.get('plan') != pid and not cancelled(q):
@@ -196,11 +203,6 @@ def settle(project, data):
             existing = data.get('usage_v1', {}).get('epochs', {}).get(entry.get('session'))
             if existing:
                 meter.anchor(data, existing['session'], existing['tool'], role, pid, at=started)
-    current = plan(data)
-    if current and all(a['status'] == 'done' for a in actions(current).values()) and data['run_state'] == 'running':
-        data['run_state'] = 'complete'
-        queue(data, 'paxton', f'{current["id"]} is complete. Read status, judge the whole against the direction, append missing work or tell the owner it is done.', plan=current['id'])
-        event(data, 'plan.complete', plan=current['id'])
 
 
 def append(project, data, milestone, title, goal, acceptance):
@@ -360,6 +362,8 @@ def cancel_question(data, q, reason, *, replacement=None, historical=False):
 
 
 def revoke_allowance(data, q):
+    if q.get('close_as'):
+        return
     action = actions(data['plans'].get(q['plan'])).get(q.get('action'))
     if not action:
         return
@@ -387,7 +391,7 @@ def withdraw(data, qid, reason):
     return q
 
 
-def confirm(project, data, question, recommend, action=None, owner_only=False, *, supersedes=None):
+def confirm(project, data, question, recommend, action=None, owner_only=False, *, supersedes=None, close_as=None):
     if not plan(data) or data['run_state'] in ('closed', 'closing'):
         raise relay.Conflict('No active plan for a question')
     old = question_for(data, supersedes) if supersedes else None
@@ -397,20 +401,34 @@ def confirm(project, data, question, recommend, action=None, owner_only=False, *
         if action != old.get('action'):
             raise relay.Conflict('A replacement must apply to the same action')
         owner_only = owner_only or old['owner_only']
-    if action and action not in actions(plan(data)):
+        if close_as is None:
+            close_as = old.get('close_as')
+    target = actions(plan(data)).get(action)
+    if action and not target:
         raise relay.Conflict(f'No action {action}')
+    if close_as is not None:
+        if close_as not in TERMINAL_ACTIONS:
+            raise ValueError('Closure outcome must be done or skipped')
+        if (not target or target['status'] not in ('pending', 'working')
+                or data['run_state'] not in ('running', 'paused')):
+            raise relay.Conflict('Closure confirmation requires an unfinished action in the active plan')
     qid = f'Q{len(data["questions"]) + 1}'
     q = {'id': qid, 'plan': data['current_plan'], 'action': action,
          'question': relay.text(question, 'question'), 'recommend': relay.text(recommend, 'recommendation'),
          'owner_only': owner_only, 'created_at': time.time(), 'score': None, 'answer': None, 'answers': [],
          'revision': 1, 'recommendation_revision': 1, 'answer_revision': 0}
+    if close_as is not None:
+        q['close_as'] = close_as
     if old:
         q['supersedes'] = supersedes
         cancel_question(data, old, f'Replaced by {qid}', replacement=qid)
     data['questions'][qid] = q
-    queue(data, 'paxton', f'Fox asks {qid}: {question}\nRecommendation: {recommend}\nAsk the owner right away with a recommendation, then run paxton consult {qid} to check it.',
+    closure = (f'\nScoped decision: close {action} as {close_as}. '
+               f'To authorize, answer "approve {close_as}".' if close_as else '')
+    queue(data, 'paxton', f'Fox asks {qid}: {question}\nRecommendation: {recommend}{closure}\nAsk the owner right away with a recommendation, then run paxton consult {qid} to check it.',
           plan=q['plan'], question=qid, question_open=True, question_revision=q['revision'])
-    event(data, 'fox.confirm', question=qid, action=action, plan=q['plan'], supersedes=supersedes)
+    event(data, 'fox.confirm', question=qid, action=action, plan=q['plan'], supersedes=supersedes,
+          **({'close_as': close_as} if close_as else {}))
     return q
 
 
@@ -423,8 +441,8 @@ def consult(project, data, qid, recommend, selection, owner_only=False, *, super
         if qid:
             q = question_for(data, qid)
             if (qid == supersedes or q.get('action') != old.get('action')
-                    or q.get('answer') or q.get('supersedes')):
-                raise relay.Conflict('Choose an unanswered replacement for the same action, or omit Q to create one')
+                    or q.get('close_as') != old.get('close_as') or q.get('answer') or q.get('supersedes')):
+                raise relay.Conflict('Choose an unanswered replacement with the same scope, or omit Q to create one')
             owner_only = owner_only or old['owner_only']
             q['supersedes'] = supersedes
             cancel_question(data, old, f'Replaced by {qid}', replacement=qid)
@@ -472,7 +490,7 @@ def answer(project, data, qid, text, by, *, timeout=False):
         if message.get('question') == qid and (message.get('question_open') or 'answer_at' in message):
             supersede_message(data, message, f'{qid} answer revision {revision}')
     end_consults(data, f'{qid} was answered', lambda w: w['question'] == qid)
-    if q.get('action'):
+    if q.get('action') and not q.get('close_as'):
         a = actions(data['plans'].get(q['plan'])).get(q['action'])
         limit = settings(project)['push_backs']
         if a and a['push_backs'] >= max(limit, a['allowance']):
@@ -575,21 +593,100 @@ def request_clear(data):
                                'generation': fox.get('generation', sid)}
 
 
-def finish(project, data, action, text, signoff):
+def _settle_fox(project, data):
+    settle(project, data)
+    if not open_workers(data, 'fox') and data['run_state'] != 'closed' and not data.get('clear_requested'):
+        request_clear(data)
+
+
+def _fox_result(data, action):
+    return {'action': action, 'open_workers': len(open_workers(data, 'fox')),
+            'next': 'End your turn now; the after-turn helper will continue from durable records.' if data.get('clear_requested') else 'Judge reports and execute eligible actions.'}
+
+
+def _accept_worker(data, worker, evidence, reason, actor_session):
+    fact = event(data, 'worker.accepted', plan=worker['plan'], action=worker['action'], worker=worker['id'],
+                 reason=reason, evidence=evidence, actor='fox', actor_session=actor_session, authorization=None)
+    worker.update(status='accepted', closed_at=fact['at'], checked=evidence, acceptance_decision=fact)
+
+
+def _close_action(data, action, outcome, evidence, actor_session, *, worker=None, question=None):
+    fact = event(data, 'action.closed', plan=data['current_plan'], action=action['id'], outcome=outcome,
+                 reason='signoff' if worker else 'authorized', evidence=evidence, actor='fox',
+                 actor_session=actor_session, worker=worker, authorization=question['id'] if question else None,
+                 answer_revision=answer_revision(question) if question else None)
+    action.update(status=outcome, closure=fact)
+    return fact
+
+
+def accept_worker(project, data, wid, checked, *, actor_session=None):
+    worker = data['workers'].get(wid)
+    if not worker or worker['coordinator'] != 'fox':
+        raise relay.Conflict(f'No Fox Worker {wid}')
+    checked = relay.text(checked, 'checked')
+    action = worker['action']
+    decision = worker.get('acceptance_decision', {})
+    if decision.get('reason') == 'accepted-partial' and decision['evidence'] == checked:
+        return {**_fox_result(data, action), 'worker': wid, 'acceptance': decision, 'replayed': True}
+    target = actions(plan(data)).get(action)
+    if (data['run_state'] not in ('running', 'paused') or worker['plan'] != data['current_plan']
+            or worker['status'] != 'open' or not target or target['status'] != 'working'):
+        raise relay.Conflict(f'{wid} is not an open Worker for a working action in the active plan')
+    if not worker['rounds'][-1].get('reported_at'):
+        raise relay.Conflict('Accepting a Worker requires a report and your checks')
+    _accept_worker(data, worker, checked, 'accepted-partial', actor_session)
+    target['status'] = 'pending'
+    metrics.capture_new(data, action)
+    _settle_fox(project, data)
+    return {**_fox_result(data, action), 'worker': wid, 'acceptance': worker['acceptance_decision']}
+
+
+def close_action(project, data, aid, outcome, evidence, authorization, *, actor_session=None):
+    if outcome not in TERMINAL_ACTIONS:
+        raise ValueError('Closure outcome must be done or skipped')
+    evidence = relay.text(evidence, 'evidence')
+    refs = actions(plan(data))
+    action = refs.get(aid)
+    if not action:
+        raise relay.Conflict(f'No current action {aid}')
+    q = question_for(data, authorization)
+    if (q.get('action') != aid or q.get('close_as') != outcome
+            or q.get('answer') != f'approve {outcome}' or q.get('answered_by') not in ('owner', 'paxton', 'timeout')):
+        raise relay.Conflict(f'{authorization} must explicitly authorize closing {aid} as {outcome}')
+    closure = action.get('closure', {})
+    if (closure.get('authorization') == authorization and closure['outcome'] == outcome
+            and closure['evidence'] == evidence):
+        return {**_fox_result(data, aid), 'closure': closure, 'replayed': True}
+    if data['run_state'] not in ('running', 'paused'):
+        raise relay.Conflict('Action closure requires an active plan')
+    if any(w['plan'] == data['current_plan'] and w.get('action') == aid for w in open_workers(data, 'fox')):
+        raise relay.Conflict(f'{aid} has an open Worker')
+    if action['status'] != 'pending':
+        raise relay.Conflict(f'{aid} is {action["status"]}; only a pending action can be closed')
+    if outcome == 'done' and any(refs[dep]['status'] != 'done' for dep in action['depends_on']):
+        raise relay.Conflict(f'{aid} cannot close as done while prerequisites are unmet')
+    fact = _close_action(data, action, outcome, evidence, actor_session, question=q)
+    metrics.capture_new(data, aid)
+    _settle_fox(project, data)
+    return {**_fox_result(data, aid), 'closure': fact}
+
+
+def finish(project, data, action, text, signoff, *, actor_session=None):
     w = worker_for(data, action)
     if signoff and not w['rounds'][-1].get('reported_at'):
         raise relay.Conflict('Signoff needs a report and your checks against every criterion')
     text = relay.text(text, 'checked' if signoff else 'learned')
-    w.update(status='accepted' if signoff else 'failed', closed_at=time.time(),
-             **({'checked': text} if signoff else {'note': text}))
-    actions(plan(data))[action]['status'] = 'done' if signoff else 'pending'
+    target = actions(plan(data))[action]
+    if signoff:
+        _accept_worker(data, w, text, 'signoff', actor_session)
+        _close_action(data, target, 'done', text, actor_session, worker=w['id'])
+    else:
+        w.update(status='failed', closed_at=time.time(), note=text)
+        target['status'] = 'pending'
     metrics.capture_new(data, action)
     event(data, 'fox.signoff' if signoff else 'fox.give-up', action=action, worker=w['id'], evidence=text)
-    settle(project, data)
-    if not open_workers(data, 'fox') and data['run_state'] != 'closed':
-        request_clear(data)
-    return {'action': action, 'open_workers': len(open_workers(data, 'fox')),
-            'next': 'End your turn now; the after-turn helper will continue from durable records.' if data.get('clear_requested') else 'Judge reports and execute eligible actions.'}
+    _settle_fox(project, data)
+    return _fox_result(data, action)
 
 
 def control(project, data, kind, reason=None):
@@ -615,7 +712,8 @@ def control(project, data, kind, reason=None):
 
 
 _BRIEF_DROPS = ('brief', 'rounds', 'launch_identity', 'goal', 'acceptance', 'checked', 'selection')
-_ANSWERED_KEEPS = ('id', 'plan', 'action', 'owner_only', 'score', 'answer', 'answered_by', 'answered_at')
+_ANSWERED_KEEPS = ('id', 'plan', 'action', 'owner_only', 'score', 'answer', 'answered_by', 'answered_at',
+                   'close_as', 'answer_revision')
 
 
 def _brief_worker(worker):
@@ -634,7 +732,8 @@ def current_role(project, data, here):
 def overview(project, data, here=None, identity=None, history=False):
     role = current_role(project, data, here)
     current = data.get('current_plan')
-    unfinished = {i for i, a in actions(plan(data)).items() if a.get('status') != 'done'}
+    refs = actions(plan(data))
+    unfinished = {i for i, a in refs.items() if a['status'] not in TERMINAL_ACTIONS}
     all_workers = list(data['workers'].values())
     all_questions = list(data['questions'].values())
     if history:
@@ -655,7 +754,13 @@ def overview(project, data, here=None, identity=None, history=False):
               'open_workers': len(open_workers(data, 'fox')), 'open_consultations': len(open_workers(data, 'paxton')), 'tasks': workers, 'decisions': questions,
               'waiting_reports': [w['id'] for w in open_workers(data) if w['rounds'][-1].get('reported_at')],
               'eligible': eligible(data), 'history_only': False}
-    if not history:
+    result['blocked_by_skipped'] = {
+        aid: blocked for aid in refs if aid in unfinished
+        if (blocked := [dep for dep in refs[aid]['depends_on'] if refs[dep]['status'] == 'skipped'])
+    }
+    if history:
+        result['action_closures'] = [e for e in data['events'] if e['kind'] == 'action.closed']
+    else:
         result['history_omitted'] = {'tasks': len(all_workers) - len(workers), 'decisions': len(all_questions) - len(questions),
                                      'see': 'status ID for one record in full; status --history for every plan'}
     if identity:
@@ -693,9 +798,11 @@ def render(project, data):
                 lines.append(f'\n### {a["id"]}: {a["title"]} [{a["status"]}]\n\n{a["goal"]}\n')
                 lines.extend(f'- {c}\n' for c in a['acceptance'])
         write_text(folder / 'PLAN.md', ''.join(lines))
+        entries = [(f'{w["id"]} {w["action"]}', w) for w in data['workers'].values() if w['plan'] == pid]
+        entries.extend((f'{a["id"]} closed as {a["status"]}', a['closure'])
+                       for a in actions(p).values() if a.get('closure', {}).get('authorization'))
         write_text(folder / 'EXECUTIONS.md', '\n\n'.join(
-            f'## {w["id"]} {w["action"]}\n\n```json\n{json.dumps(w, indent=2)}\n```'
-            for w in data['workers'].values() if w['plan'] == pid))
+            f'## {heading}\n\n```json\n{json.dumps(record, indent=2)}\n```' for heading, record in entries))
 
 
 def write_text(path, text):

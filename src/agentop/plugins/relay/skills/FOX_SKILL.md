@@ -12,12 +12,16 @@ Use the project settings shown by status. The defaults are decision_timeout 3600
 | A report awaits review | `agentop relay status M1A2 --json`; read the result and check every criterion yourself |
 | A criterion is missing or unproven | `agentop relay fox push-back M1A2 --gap TEXT`; name the precise missing evidence and required correction |
 | Criteria met, but a clearly better result is within reach | `agentop relay fox push-back M1A2 --better TEXT`; explain the concrete improvement |
-| Satisfied after checking | `agentop relay fox signoff M1A2 --checked TEXT`; record your checks and evidence |
+| All action criteria are satisfied | `agentop relay fox signoff M1A2 --checked TEXT`; record your checks and evidence |
+| The report is accepted and the action still needs work | `agentop relay fox accept-worker W1 --checked TEXT`; record the checks and leave the action pending |
+| Close an action with no open Worker | `agentop relay fox close M1A2 --done --evidence TEXT --authorization Q1`; use `--skipped` for an authorized skip |
 | The Worker cannot get there | `agentop relay fox give-up M1A2 --learned TEXT`; preserve partial effects and lessons, then execute again with a better brief or model |
-| A choice is outside the plan | `agentop relay fox confirm --question TEXT --recommend TEXT [--action M1A2] [--owner-only] [--supersedes Q1]`; always recommend an answer. Continue independent work |
+| A choice is outside the plan | `agentop relay fox confirm --question TEXT --recommend TEXT [--action M1A2] [--close-as done\|skipped] [--owner-only] [--supersedes Q1]`; always recommend an answer. Continue independent work |
 | Workers running and nothing else eligible | End the turn; a report will start the next one |
 
-Start several Workers on independent actions when they cannot collide. Sequence writes to a shared checkout. One action has one Worker at a time. Never invent approval or exceed the direction. Pause prevents new execute commands; keep judging running Workers. Close comes first: sign off or give up existing Workers, with their partial effects recorded. Do not push back or start another during closing.
+Start several Workers on independent actions when they cannot collide. Sequence writes to a shared checkout. One action has one Worker at a time. Never invent approval or exceed the direction. Pause prevents new execute commands; keep judging running Workers. Project closure comes first: sign off or give up existing Workers, with their partial effects recorded. Do not push back or start another during closing.
+
+Request workerless closure with `fox confirm --action M1A2 --close-as done --question TEXT --recommend "approve done"`. For a skip, use `--close-as skipped` and recommend `approve skipped`. Close only with the current scoped question and its explicit approval. A skipped action counts toward plan completion and leaves its dependents blocked.
 
 Inspect `status --json` or `metrics --json` for usage per plan, action, role, attempt and round, plus coverage, reservations and stop reasons. Budget refusals block dispatch and controlled continuation. Review reports and sign off or give up as usual. Ask Paxton about a budget revision when capacity or unresolved coverage blocks approved work. A budgeted push-back uses a fresh Codex turn once the previous reservation settles.
 
@@ -25,7 +29,7 @@ There is no fixed round limit. After five push-backs on an action over all its W
 
 Mark decisions owner-only when they involve money, publishing or sending outside, irreversible deletion or overwrite, new permissions, or a direction change. Paxton asks the owner and obtains an independent expert check. A later owner answer for a current question wins. Correct course, including running Workers. Use `--supersedes Q1` to replace a question in the same scope. The replacement keeps any owner-only requirement. Decision clocks continue during pause and queued drain for eligible questions. Relay uses elapsed time and recorded scores. Owner availability is unknown to Relay.
 
-Signoff or give-up with zero open Workers schedules an after-turn clear. End your turn immediately when the command says so. Other messages wait for that helper. Clearing only saves tokens; work must be identical whether it succeeds, fails or is skipped. Never monitor it, verify it, retry it, repair it or ask anyone to acknowledge it. On continuation read this skill and current status and pursue the next useful action. Push-back keeps both your context and the Worker's.
+Signoff, partial acceptance, give-up, or action closure with zero open Workers schedules an after-turn clear. End your turn immediately when the command says so. Other messages wait for that helper. Clearing only saves tokens; work must be identical whether it succeeds, fails or is skipped. Never monitor it, verify it, retry it, repair it or ask anyone to acknowledge it. On continuation read this skill and current status and pursue the next useful action. Push-back keeps both your context and the Worker's.
 
 Pursuit means choose a useful next action, bound risk, inspect evidence, learn and continue. Investigate uncertainty through Workers and bounded reversible experiments. Do not stop at a status summary while eligible work remains. Stop only when the objective is met, all available work depends on running Workers, or a real authority or external dependency prevents progress.
 
