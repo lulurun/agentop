@@ -161,6 +161,25 @@ def test_codex_finds_the_thread_of_a_process_that_has_exited(tmp_path, monkeypat
     assert CodexHarness().session_id_after(4243, 100.0) is None
 
 
+def test_codex_skips_an_internal_thread_it_keeps_no_record_of(tmp_path, monkeypatch):
+    """Codex 0.177 logs a helper thread (naming the session) after the conversation's own: seen in a real turn."""
+    import sqlite3
+
+    from agentop.harnesses.codex import CodexHarness
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".codex").mkdir()
+    with sqlite3.connect(tmp_path / ".codex/logs_2.sqlite") as db:
+        db.execute("CREATE TABLE logs (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INT, thread_id TEXT, process_uuid TEXT)")
+        for thread in ("MAIN", "TITLER", "MAIN", "TITLER"):
+            db.execute("INSERT INTO logs (ts, thread_id, process_uuid) VALUES (150, ?, 'pid:4242:a')", (thread,))
+    with sqlite3.connect(tmp_path / ".codex/state_5.sqlite") as db:
+        db.execute("CREATE TABLE threads (id TEXT, title TEXT, first_user_message TEXT, tokens_used INT, "
+                   "rollout_path TEXT, created_at_ms INT)")
+        db.execute("INSERT INTO threads (id) VALUES ('MAIN')")
+    assert CodexHarness().session_id_after(4242, 100.0) == "MAIN"
+
+
 def test_codex_exec_is_not_a_session_and_saves_nothing():
     codex = CodexHarness()
     system = 'Say "hi".\nThen stop. 日本語'

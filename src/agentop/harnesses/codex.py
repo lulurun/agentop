@@ -236,18 +236,20 @@ class CodexHarness(Harness):
         prefix = f"pid:{pid}:"
         try:
             with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2) as conn:
-                row = conn.execute(
+                rows = conn.execute(
                     """
                     SELECT thread_id FROM logs
                     WHERE process_uuid >= ? AND process_uuid < ? AND thread_id IS NOT NULL AND ts >= ?
-                    ORDER BY id DESC
-                    LIMIT 1
+                    GROUP BY thread_id
+                    ORDER BY MAX(id) DESC
                     """,
                     (prefix, prefix[:-1] + ";", int(start) - 1),
-                ).fetchone()
+                ).fetchall()
         except sqlite3.Error:
             return None
-        return row[0] if row else None
+        threads = [row[0] for row in rows]
+        # Codex also logs internal threads (such as the one naming the session), which it keeps no record of.
+        return next((t for t in threads if self._thread_by_id(t)), threads[0] if threads else None)
 
     def session_id_after(self, pid: int, started: float) -> Optional[str]:
         """Codex's log keeps which thread each process worked on, after it exits."""
