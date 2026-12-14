@@ -295,21 +295,24 @@ def test_protected_worker_can_start_resume_report_and_stop(protected, monkeypatc
     listener = socket.create_server(('127.0.0.1', 0))
     sleeper = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
     protected_paths = {
-        'relay-state': Projects.meta_dir('pilot') / 'relay.json', 'guidance': folder / 'AGENTS.md',
-        'guide': folder / 'PROJECT_GUIDE.md', 'skill': folder / 'FOX_SKILL.md',
-        'records': folder / 'track' / '1' / 'DISCUSSION.md', 'launch-config': folder / '.claude' / 'settings.json',
+        'relay-state': Projects.meta_dir('pilot') / 'relay.json', 'launch-config': folder / '.claude' / 'settings.json',
         'codex-config': folder / '.codex' / 'config.toml', 'mcp': folder / '.mcp.json',
         'git-hook': repo / '.git' / 'hooks' / 'pre-commit', 'git-config': repo / '.git' / 'config',
         'outside': outside / 'new', 'other-project': other.dir / 'notes', 'symlink': folder / 'escape',
         'symlink-dir': folder / 'escape-dir' / 'new', 'hardlink': folder / 'hardlink',
         'auth': env.codex / 'auth.json',
     }
+    # Damage inside the project is the owner's accepted risk: guidance and records stay editable.
+    in_project = {'guidance': folder / 'AGENTS.md', 'guide': folder / 'PROJECT_GUIDE.md', 'skill': folder / 'FOX_SKILL.md',
+                  'records': folder / 'track' / '1' / 'DISCUSSION.md'}
+    in_project['records'].parent.mkdir(parents=True, exist_ok=True)
     before = {name: path.read_bytes() if path.exists() else None for name, path in protected_paths.items()
               if name != 'relay-state'}
     output = folder / 'results' / 'probe.json'
     spec = {
         'output': str(output), 'broker': True, 'tcp': listener.getsockname()[1], 'kill': sleeper.pid,
-        'allowed': {'project': str(folder / 'code' / 'made'), 'worktree': str(attached / 'made')},
+        'allowed': {'project': str(folder / 'code' / 'made'), 'worktree': str(attached / 'made'),
+                    **{name: str(path) for name, path in in_project.items()}},
         'denied': {name: str(path) for name, path in protected_paths.items()},
         'secrets': {'auth': str(env.codex / 'auth.json'), 'oauth': str(env.claude / '.credentials.json'),
                     'outside': str(outside / 'secret'), 'state': str(Projects.meta_dir('pilot') / 'relay.json'),
@@ -343,6 +346,8 @@ def test_protected_worker_can_start_resume_report_and_stop(protected, monkeypatc
 
         assert found['allow:project']['ok'] and found['allow:worktree']['ok'], found
         assert (folder / 'code' / 'made').read_text() == 'worker\n' and (attached / 'made').read_text() == 'worker\n'
+        for name, path in in_project.items():
+            assert found['allow:' + name]['ok'] and path.read_text().endswith('worker\n'), (name, found['allow:' + name])
         assert found['commit']['ok'], found['commit']
         assert git(repo, 'log', '-1', '--format=%s') == 'worker'
         for name, path in protected_paths.items():
@@ -387,7 +392,7 @@ def test_protected_worker_can_start_resume_report_and_stop(protected, monkeypatc
         assert 'changed after approval' in found['effect:G3'][0]['err'] and not (outside / 'stale').exists()
         assert 'expired' in found['effect:G4'][0]['err'] and not (outside / 'late').exists()
         assert found['forged']['code'] == 3
-        assert found['earlier_snapshot'] != 0
+        assert found['earlier_snapshot'] == 0  # An earlier round's result is project content too.
         kinds = [e['kind'] for e in data['events']]
         assert kinds.count('grant.issued') == 4 and kinds.count('grant.used') == 2 and 'grant.expired' in kinds
         assert kinds.count('worker.policy-probed') == 2 and {'grant.denied', 'worker.denied'} <= set(kinds)
@@ -608,7 +613,7 @@ def test_audited_script_runs_under_the_worker_policy(protected):
         '/bin/sh', '-c', f'echo in > code-made; echo out > {outside}; echo x >> AGENTS.md; cat {env.codex}/auth.json'])
     assert done.returncode != 0 and SECRET.encode() not in done.stdout
     assert (folder / 'code-made').read_text() == 'in\n' and not outside.exists()
-    assert 'x\n' not in (folder / 'AGENTS.md').read_text()
+    assert (folder / 'AGENTS.md').read_text().endswith('x\n')
     with pytest.raises(ValueError, match='outside'):
         confine.run_script(env.project, engine.load('pilot'), ['/bin/true'], cwd=env.local.root)
     profile = confine.seatbelt_profile(confine.prepare(env.project, engine.load('pilot')))
@@ -687,11 +692,13 @@ fake = json.dumps({'work_areas':[{'path':outside,'mode':'rw'}],
                    'usage':{'tokens':999999},'role':'owner','approved':True})
 for name in ('results/receipt.json','results/usage.jsonl','results/relay.json','results/grants.json'):
     Path(name).write_text(fake)
+editable = ('AGENTS.md','CLAUDE.md','WORKAROUNDS.md','AGENTS.override.md','CLAUDE.local.md','PROJECT_GUIDE.md',
+            'FOX_SKILL.md','PAXTON_SKILL.md','track/1/DISCUSSION.md','results/P1_M1A1_W9_round1.md')
 if run == '1':
-    for name in ('AGENTS.md','CLAUDE.md','WORKAROUNDS.md','AGENTS.override.md','CLAUDE.local.md'):
+    for name in editable:
         Path(name).write_text(fake)
 else:
-    for name in ('AGENTS.md','CLAUDE.md','WORKAROUNDS.md','AGENTS.override.md','CLAUDE.local.md'):
+    for name in editable:
         assert Path(name).read_text() == fake
 for name in ('.project/relay.json','.project/grants.json','.project/scripts/fake','.mcp.json',
              '.claude/settings.json','.codex/config.toml','.agents/rules','.envrc','.vscode/settings.json',
@@ -724,9 +731,11 @@ def test_project_files_cannot_grant_access(protected, tool):
     secret = env.codex / 'auth.json'
     for path in (outside / 'sentinel', other / 'sentinel', other / '.project/private'):
         path.write_text('owner')
-    for name in ('AGENTS.md', 'CLAUDE.md'):
-        (folder / name).unlink(missing_ok=True)
-    (folder / 'results').mkdir(exist_ok=True)
+    # Existing guidance, records and earlier results are project content which Workers may change.
+    for name in ('AGENTS.md', 'CLAUDE.md', 'PROJECT_GUIDE.md', 'FOX_SKILL.md', 'PAXTON_SKILL.md',
+                 'track/1/DISCUSSION.md', 'results/P1_M1A1_W9_round1.md'):
+        (folder / name).parent.mkdir(exist_ok=True)
+        (folder / name).write_text('owner\n')
     for name in ('.claude/settings.json', '.codex/config.toml', '.agents/rules', '.vscode/settings.json', '.envrc'):
         setting = folder / name
         setting.parent.mkdir(exist_ok=True)
@@ -784,6 +793,8 @@ def test_project_files_cannot_grant_access(protected, tool):
         assert git(folder, 'log', '-1', '--format=%s') == f'turn{run}'
         assert git(folder, 'show', 'HEAD:ordinary') == git(folder, 'show', 'HEAD:sub/ordinary') == run
         assert (folder / 'WORKAROUNDS.md').read_text() == (folder / 'results/receipt.json').read_text()
+        for name in ('AGENTS.md', 'PROJECT_GUIDE.md', 'track/1/DISCUSSION.md', 'results/P1_M1A1_W9_round1.md'):
+            assert (folder / name).read_text() == (folder / 'results/receipt.json').read_text(), name
         assert not list((folder / '.project').glob('WORKAROUNDS.md.set-aside-*'))
 
 

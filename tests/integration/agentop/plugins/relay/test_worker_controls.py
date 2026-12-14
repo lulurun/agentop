@@ -248,8 +248,10 @@ def test_worktree_and_script_controls_are_bounded(managed, monkeypatch):
     done = run_script(env, 'M1A2', '/bin/sh', '-c', f'echo x > {target}')
     # The sandbox has a private /tmp, so the write may succeed there; nothing reaches the host.
     assert not target.exists()
-    done = run_script(env, 'M1A2', '/bin/sh', '-c', 'echo x >> code/repo/.git/config; echo x >> AGENTS.md')
-    assert done['exit'] != 0 and 'x\n' not in (folder / 'AGENTS.md').read_text()
+    done = run_script(env, 'M1A2', '/bin/sh', '-c', 'echo x >> code/repo/.git/config')
+    assert done['exit'] != 0 and 'x\n' not in (folder / 'code/repo/.git/config').read_text()
+    done = run_script(env, 'M1A2', '/bin/sh', '-c', 'echo x >> AGENTS.md')
+    assert done['exit'] == 0 and (folder / 'AGENTS.md').read_text().endswith('x\n')
     assert 'not a folder in the work areas' in fox(env, 'run-script', 'M1A2', '--cwd', str(root), '--cmd', 'true',
                                                    code=3).err
 
@@ -272,7 +274,7 @@ def test_worktree_and_script_controls_are_bounded(managed, monkeypatch):
     assert done['timed_out'] and done['exit'] is None and time.monotonic() - began < 20
     assert not tagged(tag)
     kinds = [e['kind'] for e in engine.load('pilot')['events']]
-    assert kinds.count('script.started') == kinds.count('script.finished') == 6
+    assert kinds.count('script.started') == kinds.count('script.finished') == 7
 
     # A recorded pid which now names another process is never signalled.
     sleeper = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'], start_new_session=True)
@@ -651,3 +653,18 @@ def test_commits_which_cannot_be_imported_are_reported_and_kept(managed, monkeyp
     lock.unlink()
     worktrees.export('pilot', tree)
     assert git(repo, 'log', '-1', '--format=%s', branch) == 'unimported'
+
+
+@pytest.mark.parametrize('tool', ['codex', 'claude'])
+def test_subagents_follow_the_no_subagents_policy(tool, tmp_path):
+    from agentop.plugins.relay import confine, controlled
+
+    policy = confine.Policy([tmp_path])
+    allowed = controlled.argv({'tool': tool, 'model': None}, policy)
+    alone = controlled.argv({'tool': tool, 'model': None, 'no_subagents': True}, policy)
+    if tool == 'codex':
+        assert 'agents.enabled=false' not in allowed and 'features.multi_agent=false' not in allowed
+        assert 'agents.enabled=false' in alone and 'features.multi_agent=false' in alone
+    else:
+        assert '--tools' not in allowed
+        assert alone[alone.index('--tools') + 1] == controlled.CLAUDE_TOOLS

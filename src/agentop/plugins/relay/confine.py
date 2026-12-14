@@ -20,11 +20,12 @@ HOME_INSIDE = '/home/worker'
 RUN_INSIDE = '/run/relay'
 PORT = 8991
 PROVIDERS = ('codex', 'claude')
-# Relay records and guidance, and config which unsandboxed sessions in the folder would load and execute.
-PROTECTED_FILES = ('AGENTS.md', 'CLAUDE.md', 'PAXTON_SKILL.md', 'FOX_SKILL.md', 'PROJECT_GUIDE.md', 'WORKAROUNDS.md')
-PROTECTED_DIRS = ('track', '.claude', '.codex', '.agents')
-CONFIG_NAMES = ('.claude', '.codex', '.agents', '.mcp.json', '.envrc', '.vscode')
-OVERRIDE_FILES = ('AGENTS.override.md', 'CLAUDE.local.md')
+# Guidance, track/ and results stay writable: damage inside the project is the owner's accepted risk.
+# Config which unsandboxed sessions in the folder load and execute (hooks, MCP servers, direnv, tasks) would
+# run Worker-written code outside the sandbox, so it is read-only. The top-level directories always exist,
+# so a Worker cannot plant one.
+CONFIG_DIRS = ('.claude', '.codex', '.agents')
+CONFIG_NAMES = (*CONFIG_DIRS, '.mcp.json', '.envrc', '.vscode')
 # Relay's Worker worktrees: each is writable only by the Worker it belongs to.
 TREES = 'relay-worktrees'
 MAX_HARDLINK_MOUNTS = 512
@@ -177,30 +178,20 @@ def prepare(project, data, *, readable=(), worktree=None):
     else:
         policy = Policy(writable_roots(project, data), readable=shared)
     # TREES exists before any worktree does, so a turn already running cannot write into a later one.
-    for name in (*PROTECTED_DIRS, 'results', TREES):
+    for name in (*CONFIG_DIRS, 'results', TREES):
         _ensure_dir(own / name)
     try:
         with (own / '.mcp.json').open('x') as config:
             config.write('{"mcpServers": {}}\n')
     except FileExistsError:
         pass
-    for name in (*PROTECTED_FILES, *PROTECTED_DIRS, *OVERRIDE_FILES, '.mcp.json'):
+    for name in (*CONFIG_DIRS, '.mcp.json'):
         path = own / name
         _plain(path)
-        if path.exists():
-            policy.readonly.append(path)
+        policy.readonly.append(path)
+    # Relay records hold grants and work areas: a Worker which could write them would mint outside access.
     _plain(own / '.project')
     policy.hidden.append(own / '.project')
-    for snapshot in (own / 'results').glob('*_round*'):
-        if not snapshot.is_symlink():
-            policy.readonly.append(snapshot)
-    for worker in data['workers'].values():
-        if worker.get('artifact_layout') == 1:
-            for round_record in worker['rounds']:
-                if relative := round_record.get('artifact'):
-                    snapshot = own / relative
-                    if snapshot.is_relative_to(own / 'results') and snapshot.resolve() == snapshot and snapshot.is_file():
-                        policy.readonly.append(snapshot)
     links = {}
     for root in policy.roots:
         _walk(root, own, policy, links)
@@ -211,6 +202,7 @@ def prepare(project, data, *, readable=(), worktree=None):
             seen = Policy([])
             _walk(folder, own, seen, {})
             policy.masked.extend(seen.masked)
+    # Worktrees keep their Git metadata in the repository, which may be outside the project; each is its Worker's own.
     if not worktree:
         policy.readonly.append(trees)
     external = {path.parent for found, total in links.values() if len(found) < total for path in found}
@@ -220,6 +212,7 @@ def prepare(project, data, *, readable=(), worktree=None):
         if len(exposed) > MAX_HARDLINK_MOUNTS or any(p in policy.roots for p in exposed):
             raise ValueError('Too many files are hard-linked outside the work areas to protect. '
                              'Recreate those files with copies, such as UV_LINK_MODE=copy.')
+    # A hard-linked file shares its inode with a path outside the work areas: writing it would write outside.
     policy.readonly.extend(exposed)
     protected = [*policy.readonly, *policy.hidden, *policy.masked, *policy.git_dirs]
     pinned = set()
@@ -239,8 +232,7 @@ def _walk(root, own, policy, links):
             for entry in entries:
                 path = Path(entry.path)
                 top = folder == own
-                if top and entry.name in (*PROTECTED_FILES, *PROTECTED_DIRS, *OVERRIDE_FILES, '.mcp.json', '.project',
-                                          TREES):
+                if top and entry.name in (*CONFIG_DIRS, '.mcp.json', '.project', TREES):
                     continue
                 if entry.is_symlink():
                     continue
@@ -324,6 +316,7 @@ def _git(path, policy):
         return
     _prepare_git_dir(path)
     policy.git_dirs.append(path)
+    # Hooks and config run on the host whenever an unsandboxed session uses this repository; commondir redirects writes.
     for name in ('hooks', 'config', 'config.worktree', 'info', 'modules', 'commondir'):
         child = path / name
         _plain(child)

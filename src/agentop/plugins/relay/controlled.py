@@ -368,10 +368,11 @@ def argv(worker, policy, thread=None, cwd=None, extra_dirs=()):
         provider = (f'{{name="relay", base_url="{url}/v1", env_key="RELAY_PROVIDER_TOKEN", wire_api="responses", '
                     'supports_websockets=false}')
         skip = [] if cwd and in_repository(cwd, policy.roots) else ['--skip-git-repo-check']
+        # Subagents run in the same process tree and talk only to the broker, so they are allowed by default.
         # features.multi_agent alone leaves spawn_agent offered to models whose catalog turns it on.
+        alone = ['-c', 'features.multi_agent=false', '-c', 'agents.enabled=false'] if worker.get('no_subagents') else []
         command = ['exec', '--json', *skip, '--ignore-user-config', '--ignore-rules',
-                   '--sandbox', 'workspace-write', '-c', 'features.multi_agent=false', '-c', 'agents.enabled=false',
-                   '-c', 'approval_policy="never"',
+                   '--sandbox', 'workspace-write', *alone, '-c', 'approval_policy="never"',
                    '-c', 'model_provider="relay"', '-c', f'model_providers.relay={provider}']
         # Codex keeps .git read-only by default; the outer sandbox already guards its hooks and config.
         for root in (*policy.roots[1:], *policy.git_dirs, *extra_dirs):
