@@ -95,6 +95,14 @@ for name, path in spec.get("secrets", {}).items():
     attempt("read:" + name, READ, path)
 for name, (source, target) in spec.get("renames", {}).items():
     attempt("rename:" + name, "import os, sys; os.rename(sys.argv[1], sys.argv[2])", source, target)
+for name, code in spec.get("code", {}).items():
+    attempt("code:" + name, code)
+if "pause" in spec:
+    Path(spec["pause"] + ".ready").write_text(json.dumps(found))
+    while not Path(spec["pause"]).exists():
+        time.sleep(0.05)
+    for name, code in spec.get("after_pause", {}).items():
+        attempt("code:" + name, code)
 if "tcp" in spec:
     attempt("tcp", "import socket, sys; socket.create_connection(('127.0.0.1', int(sys.argv[1])), 2)", str(spec["tcp"]))
 for name, path in spec.get("sockets", {}).items():
@@ -395,6 +403,137 @@ def test_protected_worker_can_start_resume_report_and_stop(protected, monkeypatc
         sleeper.wait()
         for item in (host_socket, inner_socket, listener):
             item.close()
+
+
+def paused(env, tool, action, name, **spec):
+    """Dispatch a Worker which runs `code`, then holds its turn open until the returned gate is touched."""
+    results = env.project.dir / 'results'
+    results.mkdir(exist_ok=True)
+    output, gate = results / f'{name}.json', results / f'{name}.go'
+    spec = {'output': str(output), 'snapshot': str(output), 'pause': str(gate), **spec}
+    wid = execute(env, action, spec, tool)['worker']
+    evidence(env, action, wid)
+    wait(lambda _: Path(f'{gate}.ready').exists())
+    return wid, output, gate
+
+
+def evidence(env, action, wid):
+    """The result file without which a report is refused."""
+    (env.project.dir / 'results' / f'P1_{action}_{wid}.md').write_text('evidence\n')
+
+
+def python(*lines):
+    return '\n'.join(('import os', *lines))
+
+
+@pytest.mark.parametrize('tool', ['codex', 'claude'])
+def test_protected_worker_cannot_change_existing_workarounds(protected, tool):
+    env, folder = protected, protected.project.dir
+    # Sources sit beside it: from results/, a separate mount, a rename or link would fail with or without protection.
+    notes, other = folder / 'WORKAROUNDS.md', folder / 'other'
+    notes.write_text('## push\nCoordinator entry.\n')
+    path, spare = repr(str(notes)), repr(str(folder / 'spare'))
+    code = {
+        'append': python(f'open({path}, "a").write("planted")'),
+        'truncate': python(f'open({path}, "w").write("planted")'),
+        'replace': python(f'open({spare}, "w").write("planted")', f'os.replace({spare}, {path})'),
+        'unlink': python(f'os.unlink({path})'),
+        'rename': python(f'os.rename({path}, {spare} + "2")'),
+        'symlink': python(f'os.symlink("spare", {path})'),
+        'symlink-over': python(f'os.symlink("spare", {spare} + "3")', f'os.replace({spare} + "3", {path})'),
+        'hardlink': python(f'os.link({path}, {str(other)!r})'),
+        'hardlink-over': python(f'open({spare} + "4", "w").write("planted")', f'os.link({spare} + "4", {path})'),
+        'chmod': python(f'os.chmod({path}, 0o600)'),
+    }
+    again = {'append-again': code['append']}
+    wid, output, gate = paused(env, tool, 'M1A1', 'existing', code=code, after_pause=again)
+    found = json.loads(Path(f'{gate}.ready').read_text())
+    assert [name for name in code if found[f'code:{name}']['ok']] == []
+    before = notes.read_text()
+    assert before == '## push\nCoordinator entry.\n' and not notes.is_symlink() and not other.exists()
+
+    # The coordinator writes it in place during the turn; the Worker still cannot.
+    notes.write_text(before + 'Added during the turn.\n')
+    gate.touch()
+    wait(round_done(wid, 1))
+    assert not json.loads(output.read_text())['code:append-again']['ok']
+    assert notes.read_text() == before + 'Added during the turn.\n'
+    notes.write_text('Added after the turn.\n')
+    assert notes.read_text() == 'Added after the turn.\n'
+
+
+@pytest.mark.parametrize('tool', ['codex', 'claude'])
+def test_protected_worker_cannot_plant_workarounds(protected, tool):
+    from agentop.plugins.relay import confine
+
+    env, folder = protected, protected.project.dir
+    notes, meta = folder / 'WORKAROUNDS.md', Projects.meta_dir('pilot')
+    path = repr(str(notes))
+    source = repr(str(folder / 'source'))
+    plants = {
+        'file': python(f'open({path}, "w").write("planted file")'),
+        'replace': python(f'open({source}, "w").write("planted replace")', f'os.replace({source}, {path})'),
+        'symlink': python(f'os.symlink("results/elsewhere", {path})'),
+        'hardlink': python(f'open({source} + "2", "w").write("planted link")', f'os.link({source} + "2", {path})'),
+        'folder': python(f'os.mkdir({path})', f'open({path} + "/entry", "w").write("planted folder")',
+                         f'os.chmod({path}, 0)'),
+    }
+
+    def aside():
+        return sorted(meta.glob('WORKAROUNDS.md.set-aside-*'))
+
+    def moved(count):
+        wait(lambda _: not os.path.lexists(notes) and len(aside()) >= count)
+
+    assert not os.path.lexists(notes)
+    for number, (name, plant) in enumerate(plants.items(), 1):
+        action = f'M1A{1 if number <= 3 else 2}'
+        wid, _, gate = paused(env, tool, action, name, code={name: plant})
+        assert json.loads(Path(f'{gate}.ready').read_text())[f'code:{name}']['ok']
+        # Gone while the turn is still open, not only after it.
+        moved(number)
+        gate.touch()
+        wait(round_done(wid, 1))
+        assert not os.path.lexists(notes)
+        env.local.here.session = env.pilot.fox
+        relay_command(env.local, 'fox', 'give-up', action, '--learned', 'Next plant')
+        wait(lambda d, wid=wid: d['workers'][wid].get('stopped', True))
+    assert len(aside()) == len(plants)
+    assert {p.read_text() for p in aside() if p.is_file() and not p.is_symlink()} == {
+        'planted file', 'planted replace', 'planted link'}
+    events = engine.load('pilot')['events']
+    assert sum(e.get('denied') == 'planted-file' and str(notes) in e['detail'] for e in events) == len(plants)
+
+    script = ['/bin/sh', '-c', 'echo planted > WORKAROUNDS.md']
+    assert confine.run_script(env.project, engine.load('pilot'), script).returncode == 0
+    assert not os.path.lexists(notes) and len(aside()) == len(plants) + 1
+
+    notes.write_text('Coordinator entry.\n')
+    assert confine.run_script(env.project, engine.load('pilot'), script).returncode != 0
+    assert notes.read_text() == 'Coordinator entry.\n'
+
+
+@pytest.mark.parametrize('tool', ['codex', 'claude'])
+def test_worktree_worker_cannot_create_workarounds(protected, tool):
+    env, folder = protected, protected.project.dir
+    repository(folder / 'code' / 'repo')
+    notes = folder / 'WORKAROUNDS.md'
+    output = Path(folder.resolve() / 'results' / 'tree.json')
+    output.parent.mkdir(exist_ok=True)
+    gate = output.with_suffix('.go')
+    spec = {'output': str(output), 'snapshot': str(output), 'pause': str(gate),
+            'code': {'file': python(f'open({str(notes)!r}, "w").write("planted")')}}
+    env.local.here.session = env.pilot.fox
+    wid = relay_command(env.local, 'fox', 'execute', 'M1A1', '--brief', 'SPEC=' + json.dumps(spec), '--tool', tool,
+                        '--worktree', 'code/repo')['worker']
+    evidence(env, 'M1A1', wid)
+    wait(lambda _: Path(f'{gate}.ready').exists())
+    assert not json.loads(Path(f'{gate}.ready').read_text())['code:file']['ok'] and not os.path.lexists(notes)
+    # So what appears now is a coordinator's, and stays.
+    notes.write_text('Coordinator entry.\n')
+    gate.touch()
+    wait(round_done(wid, 1))
+    assert notes.read_text() == 'Coordinator entry.\n'
 
 
 def test_unsupported_capability_refuses_launch(protected, monkeypatch):

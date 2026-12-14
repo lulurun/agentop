@@ -6,6 +6,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -21,7 +22,9 @@ RUN_INSIDE = '/run/relay'
 PORT = 8991
 PROVIDERS = ('codex', 'claude')
 # Relay records and guidance, and config which unsandboxed sessions in the folder would load and execute.
-PROTECTED_FILES = ('AGENTS.md', 'CLAUDE.md', 'PAXTON_SKILL.md', 'FOX_SKILL.md', 'PROJECT_GUIDE.md')
+PROTECTED_FILES = ('AGENTS.md', 'CLAUDE.md', 'PAXTON_SKILL.md', 'FOX_SKILL.md', 'PROJECT_GUIDE.md', 'WORKAROUNDS.md')
+# Coordinators follow it and write it, and agentop never creates it: one which appears during a turn is moved aside.
+WORKAROUNDS = 'WORKAROUNDS.md'
 PROTECTED_DIRS = ('track', '.claude', '.codex', '.agents')
 CONFIG_NAMES = ('.claude', '.codex', '.agents', '.mcp.json', '.envrc', '.vscode')
 # Unsandboxed sessions in the folder would follow these; one which appears during a turn is removed.
@@ -151,6 +154,7 @@ class Policy:
     readable: list = field(default_factory=list)
     git_dirs: list = field(default_factory=list)
     absent: list = field(default_factory=list)
+    quarantine: list = field(default_factory=list)
 
 
 def _plain(path):
@@ -191,6 +195,9 @@ def prepare(project, data, *, readable=(), worktree=None):
         path = own / name
         _plain(path)
         (policy.readonly if path.exists() else policy.absent).append(path)
+    # A worktree Worker cannot write the project folder, so there it can only be a coordinator's.
+    if not worktree and not (own / WORKAROUNDS).exists():
+        policy.quarantine.append(own / WORKAROUNDS)
     _plain(own / '.project')
     policy.hidden.append(own / '.project')
     for snapshot in (own / 'results').glob('*_round*'):
@@ -274,9 +281,25 @@ def _git(path, policy):
             policy.readonly.append(child)
 
 
+def set_aside(policy):
+    """Move what appeared at a quarantined path to the hidden .project/. Never deletes: its author may be a coordinator."""
+    moved = []
+    for path in policy.quarantine:
+        target = path.parent / '.project' / f'{path.name}.set-aside-{time.time_ns()}'
+        try:
+            # Moving a folder to another parent needs write permission on it.
+            if path.is_dir() and not path.is_symlink():
+                path.chmod(0o700)
+            path.rename(target)
+        except OSError:
+            continue  # Absent, or changed under us: the next call sees it again.
+        moved.append(f'{path} (moved to {target})')
+    return moved
+
+
 def repair(policy):
     """Remove files a Worker added which host tools would obey: a git redirection, or instruction overrides."""
-    removed = []
+    removed = set_aside(policy)
     added = [folder / 'commondir' for folder in policy.git_dirs if folder / 'commondir' not in policy.readonly]
     for path in (*added, *policy.absent):
         if path.is_symlink() or path.is_file():
