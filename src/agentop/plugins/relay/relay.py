@@ -109,6 +109,13 @@ def check_optional_fields(data):
                 minimum = 0 if field == 'answer_revision' else 1
                 if field in record and (type(record[field]) is not int or record[field] < minimum):
                     raise UnsupportedState(f'Invalid {field} on Relay record {record.get("id")}')
+    for question in data.get('questions', {}).values():
+        predicate = question.get('obsolete_if')
+        if predicate is not None and (not isinstance(predicate, dict) or not isinstance(predicate.get('ids'), list)
+                                      or not isinstance(predicate.get('plan'), str)):
+            raise UnsupportedState(f'Invalid obsolete_if on Relay question {question.get("id")}')
+        if not isinstance(question.get('snapshot', {}), dict):
+            raise UnsupportedState(f'Invalid snapshot on Relay question {question.get("id")}')
     for plan in data.get('plans', {}).values():
         if 'revision' in plan and (type(plan['revision']) is not int or plan['revision'] < 1):
             raise UnsupportedState(f'Invalid revision on Relay plan {plan.get("id")}')

@@ -212,6 +212,8 @@ def dispatch(project, data, m):
     if controlled_worker.get('controlled') and target == controlled_worker['session']:
         controlled.dispatch(project, data, m)
         return
+    if controlled_worker.get('launch') == 'replacement-pending':
+        return
     if target == 'fox' and data.get('clear_requested'):
         return
     if m.get('continuation_since') is not None:
@@ -271,6 +273,21 @@ def dispatch(project, data, m):
         continuation_outcome(data, m['continuation'], 'submitted')
 
 
+def start_worker(project, data, w):
+    name = project.name
+    w['launch'] = 'starting'
+    engine.save(name, data)
+    try:
+        started = ops.start(w['tool'], str(project.dir), w['id'], relay.start_params(w), name=w['session'], project=name)
+        w['launch_identity'] = {'pid': started.pid, 'started_at': started.agent_started}
+        relay.protect_input(name, w['session'], 'locked')
+        w['launch'] = 'started'
+    except (OpsError, OSError) as exc:
+        w.update(launch='uncertain', error=str(exc))
+        engine.queue(data, w['coordinator'], f'{w["id"]} startup is uncertain: {exc}. Inspect it, then give up if needed.')
+    engine.save(name, data)
+
+
 def tick(name, *, timed=True):
     project = Projects.find(name)
     if project is None:
@@ -282,10 +299,11 @@ def tick(name, *, timed=True):
         controlled.reconcile(project, data)
         engine.save(name, data)
         controlled.apply_stops(data)
+        engine.review_questions(data)
         cfg = engine.settings(project)
         for q in list(data['questions'].values()) if timed and data['run_state'] not in ('closing', 'closed') else ():
             if (not q.get('answer') and not engine.cancelled(q) and q.get('plan') == data['current_plan']
-                    and not q['owner_only'] and engine.current_score(q)
+                    and not q['owner_only'] and engine.current_score(q) and not q.get('stale')
                     and q['score'] is not None and q['score'] > cfg['decision_score']
                     and time.time() >= q['created_at'] + cfg['decision_timeout']):
                 engine.answer(project, data, q['id'], q['recommend'], 'paxton', timeout=True)
@@ -314,17 +332,7 @@ def tick(name, *, timed=True):
                 engine.queue(data, w['coordinator'], reason)
                 engine.save(name, data)
             if w['status'] == 'open' and w.get('launch') == 'queued':
-                w['launch'] = 'starting'
-                engine.save(name, data)
-                try:
-                    started = ops.start(w['tool'], str(project.dir), w['id'], relay.start_params(w), name=w['session'], project=name)
-                    w['launch_identity'] = {'pid': started.pid, 'started_at': started.agent_started}
-                    relay.protect_input(name, w['session'], 'locked')
-                    w['launch'] = 'started'
-                except (OpsError, OSError) as exc:
-                    w.update(launch='uncertain', error=str(exc))
-                    engine.queue(data, w['coordinator'], f'{w["id"]} startup is uncertain: {exc}. Inspect it, then give up if needed.')
-                engine.save(name, data)
+                start_worker(project, data, w)
             if w['status'] != 'open' and w.get('launch') == 'queued':
                 w['stopped'] = True
             if w['status'] != 'open' and not w.get('stopped'):
@@ -343,6 +351,11 @@ def tick(name, *, timed=True):
                 except (OpsError, OSError) as exc:
                     w['stop_error'] = str(exc)
                 engine.save(name, data)
+        engine.advance_replacements(data)
+        engine.save(name, data)
+        for w in data['workers'].values():
+            if w['status'] == 'open' and w.get('replacement') and not w.get('controlled') and w['launch'] == 'queued':
+                start_worker(project, data, w)
         relay.collect_usage(project, data)
         handle_clear(project, data)
         if data['run_state'] == 'closed':
@@ -394,6 +407,7 @@ def main():
             data = engine.load(name)
             pending = any(m['state'] in ('queued', 'sending') for m in data['messages'].values())
             effects = data.get('clear_requested') or any(w.get('launch') in ('queued', 'starting')
+                or (w['status'] == 'open' and w.get('launch') == 'replacement-pending' and data['run_state'] != 'closing')
                 or (w['status'] != 'open' and not w.get('stopped')) for w in data['workers'].values())
             if not pending and not effects:
                 return

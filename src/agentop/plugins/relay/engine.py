@@ -16,10 +16,19 @@ from .role_instructions import DISCUSSION
 
 DEFAULTS = {'decision_timeout': 3600, 'decision_score': 70, 'push_backs': 5}
 TERMINAL_ACTIONS = ('done', 'skipped')
+# A Worker attempt in one of these states has no turn which could still receive an instruction.
+ENDED_LAUNCHES = ('controlled-exited', 'budget-stopped', 'denied', 'uncertain')
+# A headless turn which waits for feedback never ends, and its round can't be reviewed further.
+HEADLESS_END = ('Once a report is accepted, end your turn at once: do not wait or poll. Feedback arrives as a new turn.')
+PREDICATE = re.compile(r'actions_exist\(\s*plan=(P[1-9][0-9]*)\s*,\s*ids=\[([^\]]*)\]\s*\)')
 
 fresh = relay.fresh
 load = relay.load
 save = relay.save
+
+
+class Undelivered(relay.Conflict):
+    """A refused report which handed instructions over, so the hand-over must be saved."""
 
 
 def event(data, kind, **fields):
@@ -38,7 +47,7 @@ def queue(data, target, text, **scope):
 def supersede_message(data, message, reason):
     if message.get('disposition') == 'superseded':
         return
-    if message['state'] == 'queued':
+    if message['state'] in ('queued', 'held'):
         message['state'] = 'dropped'
     message.update(disposition='superseded', superseded_at=time.time(), superseded_reason=reason)
     event(data, 'message.superseded', effect=message['id'], reason=reason)
@@ -281,6 +290,7 @@ def append(project, data, milestone, title, goal, acceptance, after=(), *, plan_
         data['run_state'] = 'running'
     record_plan_change(data, target, 'action.appended', aid, actor_session, 'appended', previous=None,
                        changes={k: action[k] for k in ('title', 'goal', 'acceptance', 'depends_on')})
+    review_questions(data)
     return {'plan': target['id'], 'action': aid, 'revision': target['revision']}
 
 
@@ -320,6 +330,7 @@ def edit(project, data, aid, *, title=None, goal=None, acceptance=None, after=No
             if q.get('plan') == target['id'] and q.get('action') == aid and q.get('close_as') and not cancelled(q):
                 cancel_question(data, q, f'{aid} was edited', historical=True)
     record_plan_change(data, target, 'action.edited', aid, actor_session, 'edited', previous=previous, changes=changes)
+    review_questions(data)
     return {'plan': target['id'], 'action': aid, 'revision': target['revision']}
 
 
@@ -350,7 +361,8 @@ def choose(tool=None, model=None, tier='standard'):
     return selection
 
 
-def hire(project, data, coordinator, brief, selection, *, action=None, question=None):
+def new_worker(project, data, coordinator, brief, selection, *, action=None, question=None, lineage=None):
+    """Record one Worker attempt and reserve its first round. Returns it with its assignment prompt."""
     wid = f'W{len(data["workers"]) + 1}'
     pid = data['current_plan']
     capability = confine.admit(project, selection['tool'])
@@ -360,13 +372,16 @@ def hire(project, data, coordinator, brief, selection, *, action=None, question=
               'session': harnesses.get_agent(selection['tool']).new_session_name(wid),
               'tool': selection['tool'], 'model': selection['model'], 'selection': selection['why'],
               'brief': relay.text(brief, 'brief'), 'artifact': artifact, 'status': 'open', 'project': project.name,
-              'opened_at': time.time(), 'rounds': [{'round': 1, 'sent_at': time.time()}], 'launch': 'queued'}
+              'opened_at': time.time(), 'rounds': [{'round': 1, 'sent_at': time.time()}],
+              'launch': 'replacement-pending' if lineage else 'queued', **(lineage or {})}
     rid = budget.reserve(data, worker, 1)
     if capability:
         rid = rid or budget.supervise(data, worker, 1)
         worker['protection'] = {k: capability[k] for k in ('version', 'platform', 'tool')}
     if rid:
-        worker.update(controlled=True, launch='controlled-queued')
+        worker.update(controlled=True)
+        if not lineage:
+            worker.update(launch='controlled-queued')
         worker['rounds'][0]['reservation'] = rid
     else:
         meter.anchor(data, worker['session'], worker['tool'], 'worker' if coordinator == 'fox' else 'consult',
@@ -383,7 +398,18 @@ def hire(project, data, coordinator, brief, selection, *, action=None, question=
               f'Goal: {worker["goal"]}\nCriteria: {json.dumps(worker["acceptance"])}\nBrief:\n{brief}\n'
               f'Write the result to {artifact}. Preserve previous rounds. For code, name the commit in the report.\n'
               'Then run agentop relay worker report --summary TEXT' + (' --likely 0-100' if not action else '') +
-              '. Use --blocked if you cannot proceed. Wait for feedback after reporting; do not stop yourself.')
+              '. Use --blocked if you cannot proceed. ' + (HEADLESS_END if worker.get('controlled')
+                                                           else 'Wait for feedback after reporting; do not stop yourself.'))
+    if worker.get('controlled') and action:
+        prompt += ('\nFox can send new instructions while you work. Run agentop relay worker inbox between major steps, '
+                   'never to wait for something. A report is refused, with the instructions, until you have received every one.')
+    return worker, prompt
+
+
+def hire(project, data, coordinator, brief, selection, *, action=None, question=None):
+    worker, prompt = new_worker(project, data, coordinator, brief, selection, action=action, question=question)
+    wid = worker['id']
+    pid = worker['plan']
     scope = {'worker': wid, 'round': 1, 'plan': pid}
     if question:
         q = data['questions'][question]
@@ -392,7 +418,7 @@ def hire(project, data, coordinator, brief, selection, *, action=None, question=
                      recommendation_revision=recommendation_revision(q))
     queue(data, worker['session'], prompt, **scope)
     event(data, f'{coordinator}.hire', worker=wid, action=action, plan=pid)
-    return {'worker': wid, 'session': worker['session'], 'artifact': artifact}
+    return {'worker': wid, 'session': worker['session'], 'artifact': worker['artifact']}
 
 
 def execute(project, data, action, brief, selection):
@@ -493,9 +519,11 @@ def withdraw(data, qid, reason):
     return q
 
 
-def confirm(project, data, question, recommend, action=None, owner_only=False, *, supersedes=None, close_as=None):
+def confirm(project, data, question, recommend, action=None, owner_only=False, *, supersedes=None, close_as=None,
+            if_revision=None, obsolete_if=None):
     if not plan(data) or data['run_state'] in ('closed', 'closing'):
         raise relay.Conflict('No active plan for a question')
+    review_questions(data)
     old = question_for(data, supersedes) if supersedes else None
     if old:
         if action is None:
@@ -514,6 +542,13 @@ def confirm(project, data, question, recommend, action=None, owner_only=False, *
         if (not target or target['status'] not in ('pending', 'working')
                 or data['run_state'] not in ('running', 'paused')):
             raise relay.Conflict('Closure confirmation requires an unfinished action in the active plan')
+    tokens = list(dict.fromkeys(if_revision or ()))
+    check_revisions(data, tokens, action)
+    predicate = parse_predicate(data, obsolete_if) if obsolete_if else None
+    if predicate is None and old and old['plan'] == data['current_plan']:
+        predicate = old.get('obsolete_if')
+    if predicate and predicate_holds(data, predicate):
+        raise relay.Conflict(f'{describe(predicate)} already holds, so there is nothing to ask. Run status and re-read the plan')
     qid = f'Q{len(data["questions"]) + 1}'
     q = {'id': qid, 'plan': data['current_plan'], 'action': action,
          'question': relay.text(question, 'question'), 'recommend': relay.text(recommend, 'recommendation'),
@@ -521,6 +556,9 @@ def confirm(project, data, question, recommend, action=None, owner_only=False, *
          'revision': 1, 'recommendation_revision': 1, 'answer_revision': 0}
     if close_as is not None:
         q['close_as'] = close_as
+    q['snapshot'] = {'tokens': tokens} if tokens else {'missing': True}
+    if predicate:
+        q['obsolete_if'] = predicate
     if old:
         q['supersedes'] = supersedes
         cancel_question(data, old, f'Replaced by {qid}', replacement=qid)
@@ -570,11 +608,14 @@ def consult(project, data, qid, recommend, selection, owner_only=False, *, super
 
 
 def answer(project, data, qid, text, by, *, timeout=False):
+    review_questions(data)
     q = question_for(data, qid)
     if data['run_state'] in ('closing', 'closed'):
         raise relay.Conflict('The project is closing or closed')
     if by != 'owner':
         cfg = settings(project)
+        if q.get('stale'):
+            raise relay.Conflict(f'{qid} is stale: its plan snapshot changed. Refresh it with confirm --supersedes or withdraw it')
         if q['owner_only'] or q['score'] is None or q['score'] <= cfg['decision_score'] or not current_score(q):
             raise relay.Conflict('This recommendation must wait for the owner or a passing expert score')
         if time.time() < q['created_at'] + cfg['decision_timeout']:
@@ -587,7 +628,8 @@ def answer(project, data, qid, text, by, *, timeout=False):
     q.update(answer=relay.text(text, 'answer'), answered_by='timeout' if timeout else by,
              answered_at=time.time(), answer_revision=revision)
     q['answers'].append({'text': text, 'by': q['answered_by'], 'at': q['answered_at'], 'revision': revision,
-                         'recommendation_revision': recommendation_revision(q)})
+                         'recommendation_revision': recommendation_revision(q),
+                         **({'stale': True} if q.get('stale') else {})})
     for message in data['messages'].values():
         if message.get('question') == qid and (message.get('question_open') or 'answer_at' in message):
             supersede_message(data, message, f'{qid} answer revision {revision}')
@@ -606,6 +648,7 @@ def answer(project, data, qid, text, by, *, timeout=False):
           plan=q['plan'], question=qid, question_revision=question_revision(q), answer_revision=revision,
           answer_at=q['answered_at'])
     event(data, 'paxton.answer', question=qid, by=q['answered_by'], plan=q['plan'], revision=revision)
+    forward_answer(data, q)
     return q
 
 
@@ -619,6 +662,9 @@ def report(project, data, session, summary, blocked=False, likely=None):
     current = worker['rounds'][-1]
     if current.get('reported_at'):
         raise relay.Conflict('This round already has a report; wait for feedback')
+    if undelivered := take_instructions(data, worker, 'report-reply'):
+        raise Undelivered('The report was not accepted: Fox sent instructions you had not received. Act on them, '
+                          'update the result and report again.\n' + instruction_text(undelivered))
     if worker['coordinator'] == 'paxton' and not blocked and (type(likely) is not int or not 0 <= likely <= 100):
         raise ValueError('An expert report needs --likely 0-100')
     source = result_path(project, worker['artifact'])
@@ -636,6 +682,7 @@ def report(project, data, session, summary, blocked=False, likely=None):
             with target.open('xb') as copy:
                 copy.write(source.read_bytes())
         current.update(artifact=str(target.relative_to(project.dir.resolve())), sha256=hashlib.sha256(target.read_bytes()).hexdigest())
+    acknowledge_instructions(data, worker)
     queue(data, worker['coordinator'], f'{worker["id"]} reported for {worker.get("action") or worker.get("question") or "consultation"}. Run agentop relay status {worker.get("action") or worker.get("question") or worker["id"]} --json and judge the evidence.', worker=worker['id'], round=len(worker['rounds']),
           **({'question': q['id'], 'plan': q['plan'], 'question_revision': question_revision(q),
               'recommendation_revision': recommendation_revision(q)} if q else {}))
@@ -657,46 +704,424 @@ def result_path(project, path):
     return target
 
 
-def push_back(project, data, action, text, kind):
+def live(worker):
+    """Whether this attempt has a turn which can still receive an instruction."""
+    return (worker['status'] == 'open' and not worker['rounds'][-1].get('reported_at')
+            and worker.get('launch') not in ENDED_LAUNCHES)
+
+
+def instructions(data, wid, number=None):
+    return [m for m in data['messages'].values() if m.get('kind') == 'instruction' and m['worker'] == wid
+            and (number is None or m['round'] == number)]
+
+
+def instruct(data, worker, text, source, **scope):
+    """An immutable instruction for the attempt's current round."""
+    mid = queue(data, worker['session'], text, kind='instruction', source=source, worker=worker['id'],
+                round=len(worker['rounds']), plan=worker['plan'], action=worker.get('action'), **scope)
+    # A headless turn is never typed into: it pulls the instruction through the broker.
+    if worker.get('controlled'):
+        data['messages'][mid]['state'] = 'held'
+    return mid
+
+
+def take_instructions(data, worker, via):
+    """Hand every instruction not yet submitted to the attempt over `via`. Nothing already submitted is resent."""
+    found = [m for m in instructions(data, worker['id'], len(worker['rounds']))
+             if m.get('disposition') == 'active' and m['state'] in ('held', 'queued')
+             and m.get('submission') in ('pending', 'not_submitted')]
+    for m in found:
+        m.update(state='sent', submission='submitted', sent_at=time.time(), via=via)
+        event(data, 'message.submitted', effect=m['id'], worker=worker['id'], source=via)
+    return found
+
+
+def instruction_text(messages):
+    return '\n'.join(f'[instruction {m["id"]}] {m["text"]}' for m in messages)
+
+
+def acknowledge_instructions(data, worker):
+    """A report accepted after a broker or prompt hand-over is the evidence that the attempt received it."""
+    for m in instructions(data, worker['id'], len(worker['rounds'])):
+        # One replaced by a later revision was still received.
+        if m.get('via') and m.get('submission') in ('submitted', 'attempted'):
+            receipt = {'kind': 'report-after-delivery', 'worker': worker['id'], 'round': len(worker['rounds']),
+                       'via': m['via']}
+            m.update(state='sent', submission='acknowledged', receipt=receipt)
+            event(data, 'message.acknowledged', effect=m['id'], receipt=receipt)
+
+
+def steer(project, data, action, text, *, worker=None, plan_id=None):
     if data['run_state'] in ('closing', 'closed'):
-        raise relay.Conflict('During close, sign off or give up; do not push back')
+        raise relay.Conflict('During close, sign off or give up; do not steer')
+    if plan_id and plan_id != data['current_plan']:
+        raise relay.Conflict(f'{plan_id} is not the running plan {data["current_plan"]}')
     w = worker_for(data, action)
-    r = w['rounds'][-1]
-    if not r.get('reported_at'):
-        raise relay.Conflict('No report is waiting for review')
-    a = actions(plan(data))[action]
-    limit = settings(project)['push_backs']
-    if a['push_backs'] >= max(limit, a['allowance']):
-        raise relay.Conflict(f'{action} reached {limit} push-backs. Ask Paxton with fox confirm --action {action} whether continuing is worth it')
-    text = relay.text(text, kind)
-    previous = budget.rounds(data).get(r.get('reservation'))
+    if worker and worker != w['id']:
+        raise relay.Conflict(f'{worker} is not the current attempt for {action}; it is {w["id"]}')
+    if not live(w):
+        raise relay.Conflict(f'{w["id"]} has no running turn. After a report use push-back or continue --checkpoint; '
+                             'after an exit, give it up')
+    mid = instruct(data, w, relay.text(text, 'text'), 'fox-steer')
+    event(data, 'worker.steered', worker=w['id'], action=action, plan=w['plan'], round=len(w['rounds']), effect=mid)
+    return {'worker': w['id'], 'round': len(w['rounds']), 'instruction': mid,
+            'delivery': 'next broker request (inbox or report) or turn start' if w.get('controlled')
+            else 'typed when the session is idle'}
+
+
+def forwardable(data, q, worker):
+    return (q['plan'] == worker['plan'] and q.get('action') == worker.get('action') and not q.get('close_as')
+            and q.get('answered_by') == 'owner' and not cancelled(q))
+
+
+def delivered_revisions(data, q, worker):
+    return [m['answer_revision'] for m in instructions(data, worker['id'])
+            if m.get('question') == q['id'] and m['state'] == 'sent']
+
+
+def forward_decision(data, q, worker):
+    revision = answer_revision(q)
+    earlier = delivered_revisions(data, q, worker)
+    if old := data['workers'].get(worker.get('replaces')):
+        # The handoff carried these.
+        earlier += [d['answer_revision'] for d in old['rounds'][-1]['sealed']['decisions']
+                    if d['question'] == q['id'] and d['answer_revision'] < revision]
+    correction = f' This replaces answer revision {max(earlier)}, which you received.' if earlier else ''
+    text = (f'The owner decided {q["id"]} (answer revision {revision}) about {q["action"]}. Question: {q["question"]} '
+            f'Answer: {q["answer"]}.{correction} Follow it. It is a decision, not a permission grant.')
+    mid = instruct(data, worker, text, 'owner-answer', question=q['id'], question_revision=question_revision(q),
+                   answer_revision=revision, answer_at=q['answered_at'])
+    event(data, 'decision.forwarded', question=q['id'], plan=q['plan'], action=q['action'], worker=worker['id'],
+          round=len(worker['rounds']), answer_revision=revision, effect=mid)
+
+
+def forward_answer(data, q):
+    if q['plan'] != data['current_plan']:
+        return
+    for w in open_workers(data, 'fox'):
+        if not forwardable(data, q, w):
+            continue
+        if live(w):
+            forward_decision(data, q, w)
+        else:
+            event(data, 'decision.held', question=q['id'], plan=q['plan'], action=q['action'], worker=w['id'],
+                  answer_revision=answer_revision(q))
+
+
+def undelivered_decisions(data, worker):
+    """Owner answers given during this attempt whose latest revision it has not been handed."""
+    return [q for q in data['questions'].values() if forwardable(data, q, worker)
+            and q['answered_at'] >= worker.get('opened_at', 0)
+            and answer_revision(q) not in delivered_revisions(data, q, worker)]
+
+
+def require_settled(data, worker):
+    previous = budget.rounds(data).get(worker['rounds'][-1].get('reservation'))
     if previous and (previous['state'] != 'settled' if previous['amounts'] else
                      previous['state'] in ('reserved', 'launching', 'running') or previous.get('termination_unknown')):
         raise relay.Conflict('Wait for the prior controlled round to settle. Give up if its usage is interrupted.')
-    rid = budget.reserve(data, w, len(w['rounds']) + 1)
+
+
+def reserve_round(project, data, w, number):
+    rid = budget.reserve(data, w, number)
     if rid and not w.get('controlled'):
         raise relay.Conflict('Give up this interactive Worker and dispatch a controlled attempt')
     if not w.get('protection') and confine.admit(project, w['tool']):
         raise relay.Conflict(f'{w["id"]} predates Worker protection. Give it up and dispatch a protected Worker')
     if w.get('protection'):
         confine.probe(w['tool'])
-        rid = rid or budget.supervise(data, w, len(w['rounds']) + 1)
-    r.update(feedback=text, feedback_kind=kind)
-    a['push_backs'] += 1
-    if a['push_backs'] == max(limit, a['allowance']):
-        event(data, 'fox.push-back-limit', action=action)
+        rid = rid or budget.supervise(data, w, number)
+    return rid
+
+
+def open_round(data, w, rid, message):
+    """Start the next round of the same attempt with `message`, restating the assignment if it starts fresh."""
+    previous = w['rounds'][-1]
     w['rounds'].append({'round': len(w['rounds']) + 1, 'sent_at': time.time()})
     if rid:
         w['rounds'][-1]['reservation'] = rid
         w.update(launch='controlled-queued', stopped=False)
-    feedback = f'Fox pushes back ({kind}): {text}\nImprove the same assignment, update {w["artifact"]}, and report again.'
     # A budgeted round is a fresh conversation, so it needs the assignment again.
     if rid in data.get('budget_reservations', {}):
-        feedback += (f'\nOriginal goal: {w["goal"]}\nCriteria: {json.dumps(w["acceptance"])}'
-                     f'\nOriginal brief:\n{w["brief"]}\nPrevious report: {r["summary"]}')
-    queue(data, w['session'], feedback, worker=w['id'], round=len(w['rounds']), plan=w['plan'])
+        message += (f'\nOriginal goal: {w["goal"]}\nCriteria: {json.dumps(w["acceptance"])}'
+                    f'\nOriginal brief:\n{w["brief"]}\nPrevious report: {previous["summary"]}')
+    if w.get('controlled'):
+        message += f'\n{HEADLESS_END}'
+    queue(data, w['session'], message, worker=w['id'], round=len(w['rounds']), plan=w['plan'])
+    for q in undelivered_decisions(data, w):
+        forward_decision(data, q, w)
+
+
+def charge_push_back(data, action, limit):
+    a = actions(plan(data))[action]
+    a['push_backs'] += 1
+    if a['push_backs'] == max(limit, a['allowance']):
+        event(data, 'fox.push-back-limit', action=action)
+
+
+def push_back(project, data, action, text, kind, *, fresh=False):
+    if data['run_state'] in ('closing', 'closed'):
+        raise relay.Conflict('During close, sign off or give up; do not push back')
+    w = worker_for(data, action)
+    r = w['rounds'][-1]
+    # Only a replacement's first round is launched from its stored handoff.
+    if fresh and w.get('replaces') and len(w['rounds']) == 1 and not r.get('reported_at'):
+        return relaunch(project, data, w)
+    if not r.get('reported_at'):
+        raise relay.Conflict('No report is waiting for review')
+    a = actions(plan(data))[action]
+    limit = settings(project)['push_backs']
+    if a['push_backs'] >= max(limit, a['allowance']):
+        raise relay.Conflict(f'{action} reached {limit} push-backs. Ask Paxton with fox confirm --action {action} whether continuing is worth it')
+    text = relay.text(text, kind or 'gap or better')
+    require_settled(data, w)
+    if fresh:
+        return replace_worker(project, data, w, text, kind, limit)
+    rid = reserve_round(project, data, w, len(w['rounds']) + 1)
+    r.update(feedback=text, feedback_kind=kind)
+    charge_push_back(data, action, limit)
+    open_round(data, w, rid, f'Fox pushes back ({kind}): {text}\nImprove the same assignment, update {w["artifact"]}, and report again.')
     event(data, 'fox.push-back', action=action, worker=w['id'], feedback_kind=kind)
     return {'worker': w['id'], 'round': len(w['rounds'])}
+
+
+def checkpoint(project, data, action, note=None):
+    """Record progress on an attempt; after its report, continue it without charging a push-back."""
+    if data['run_state'] in ('closing', 'closed'):
+        raise relay.Conflict('During close, sign off or give up; do not continue')
+    w = worker_for(data, action)
+    r = w['rounds'][-1]
+    record = {'at': time.time(), 'note': relay.text(note, 'note') if note is not None else None}
+    scope = {'worker': w['id'], 'action': action, 'plan': w['plan'], 'round': len(w['rounds'])}
+    if not r.get('reported_at'):
+        r.setdefault('checkpoints', []).append(record)
+        event(data, 'worker.checkpointed', new_round=False, **scope)
+        return {'worker': w['id'], 'round': len(w['rounds']), 'new_round': False,
+                'next': 'Recorded only. Use steer to instruct the running turn.'}
+    require_settled(data, w)
+    rid = reserve_round(project, data, w, len(w['rounds']) + 1)
+    r.setdefault('checkpoints', []).append(record)
+    r.update(feedback_kind='checkpoint', feedback=record['note'])
+    message = ('Fox recorded a checkpoint and continues the same assignment; this is not a push-back.'
+               + (f' Next: {record["note"]}' if record['note'] else '')
+               + f'\nContinue, update {w["artifact"]}, and report again.')
+    open_round(data, w, rid, message)
+    event(data, 'worker.checkpointed', new_round=True, **scope)
+    return {'worker': w['id'], 'round': len(w['rounds']), 'new_round': True}
+
+
+def seal_round(project, data, w, feedback, kind):
+    r = w['rounds'][-1]
+    if r.get('artifact'):
+        path = result_path(project, r['artifact'])
+        if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != r['sha256']:
+            raise relay.Conflict(f'The reviewed result {r["artifact"]} changed or is missing; it cannot be sealed. Inspect it')
+    decisions = [{'question': q['id'], 'revision': question_revision(q), 'answer_revision': answer_revision(q),
+                  'by': q['answered_by'], 'owner_only': q['owner_only'], 'question_text': q['question'],
+                  'answer': q['answer']}
+                 for q in data['questions'].values()
+                 if q['plan'] == w['plan'] and q.get('action') == w['action'] and q.get('answer')
+                 and not q.get('close_as') and not cancelled(q)]
+    return {'at': time.time(), 'artifact': r.get('artifact'), 'sha256': r.get('sha256'), 'feedback': feedback,
+            'feedback_kind': kind, 'decisions': decisions,
+            'instructions': [m['id'] for m in instructions(data, w['id'])]}
+
+
+def lineage_of(data, w):
+    chain = [w]
+    while chain[0].get('replaces'):
+        chain.insert(0, data['workers'][chain[0]['replaces']])
+    return chain
+
+
+def handoff_text(data, chain):
+    old = chain[-1]
+    r = old['rounds'][-1]
+    sealed = r['sealed']
+    lines = [f'\nThis is a fresh replacement for {old["id"]}. You do not have its conversation; work from this handoff.',
+             f'Its reviewed result is {sealed["artifact"]} (sha256 {sealed["sha256"]}).' if sealed['artifact']
+             else 'It reported blocked without a result file.',
+             f'Its report: {r["summary"]}', 'Deliverables already in the project stay; build on them.']
+    for past in chain:
+        for item in past['rounds']:
+            if item.get('feedback_kind') in ('gap', 'better'):
+                lines.append(f'Push-back on {past["id"]} round {item["round"]} ({item["feedback_kind"]}): {item["feedback"]}')
+            elif item.get('feedback_kind') == 'checkpoint' and item.get('feedback'):
+                lines.append(f'Checkpoint on {past["id"]} round {item["round"]}: {item["feedback"]}')
+        lines.extend(f'Instruction to {past["id"]}: {m["text"]}' for m in instructions(data, past['id'])
+                     if m['source'] == 'fox-steer')
+    lines.extend(f'Decision {d["question"]} (answer revision {d["answer_revision"]}, by {d["by"]}): '
+                 f'{d["question_text"]} Answer: {d["answer"]}' for d in sealed['decisions'])
+    return '\n'.join(lines)
+
+
+def replace_worker(project, data, old, feedback, kind, limit):
+    """Seal the reviewed round, close its attempt and record one linked replacement to launch."""
+    r = old['rounds'][-1]
+    action = old['action']
+    sealed = seal_round(project, data, old, feedback, kind)
+    r.update(feedback=feedback, feedback_kind=kind, sealed=sealed)
+    chain = lineage_of(data, old)
+    selection = {'tool': old['tool'], 'model': old['model'], 'why': f'fresh replacement of {old["id"]}'}
+    lineage = {'replaces': old['id'], 'generation': len(chain) + 1}
+    old.update(status='replaced', closed_at=time.time(), note='Replaced by a fresh attempt')
+    worker, prompt = new_worker(project, data, 'fox', old['brief'], selection, action=action, lineage=lineage)
+    old['replaced_by'] = worker['id']
+    worker['replacement'] = {'state': 'pending', 'of': old['id'], 'requested_at': time.time(),
+                             'prompt': prompt + handoff_text(data, chain)}
+    for m in instructions(data, old['id']):
+        if m['state'] not in ('sent', 'dropped'):
+            supersede_message(data, m, f'{old["id"]} was replaced by {worker["id"]}')
+    charge_push_back(data, action, limit)
+    event(data, 'fox.push-back', action=action, worker=old['id'], feedback_kind=kind, fresh=True)
+    event(data, 'worker.replaced', action=action, plan=old['plan'], worker=old['id'], replacement=worker['id'])
+    return {'worker': worker['id'], 'replaces': old['id'], 'round': 1, 'artifact': worker['artifact'],
+            'replacement': 'pending: it launches once the old attempt has stopped'}
+
+
+def attempt_stopped(data, w):
+    if not w.get('controlled'):
+        return bool(w.get('stopped'))
+    records = budget.rounds(data)
+    return not any((found := records.get(r.get('reservation'))) and
+                   (found['state'] in ('reserved', 'launching', 'running') or found.get('termination_unknown'))
+                   for r in w['rounds'])
+
+
+def advance_replacements(data):
+    """Launch each pending replacement whose old attempt is confirmed stopped."""
+    if data['run_state'] in ('closing', 'closed'):
+        return
+    for w in open_workers(data, 'fox'):
+        pending = w.get('replacement', {})
+        if pending.get('state') != 'pending' or not attempt_stopped(data, data['workers'][pending['of']]):
+            continue
+        pending.update(state='launched', launched_at=time.time())
+        w['launch'] = 'controlled-queued' if w.get('controlled') else 'queued'
+        w['rounds'][-1]['sent_at'] = time.time()
+        queue(data, w['session'], pending['prompt'], worker=w['id'], round=len(w['rounds']), plan=w['plan'])
+        # Delivery follows insertion order: the assignment goes ahead of what arrived while it waited.
+        for m in instructions(data, w['id']):
+            data['messages'][m['id']] = data['messages'].pop(m['id'])
+        event(data, 'worker.replacement-launched', worker=w['id'], replaces=pending['of'], action=w['action'])
+
+
+def relaunch(project, data, w):
+    """Retry a replacement whose turn never started. It stays the one linked attempt and costs no push-back."""
+    if w['replacement']['state'] == 'pending':
+        raise relay.Conflict(f'{w["id"]} is already pending: it launches once {w["replaces"]} has stopped')
+    record = budget.rounds(data).get(w['rounds'][-1].get('reservation'))
+    if (record and record['state'] == 'launching' and record.get('stop') and not record.get('identity')
+            and not record['amounts']):
+        # No supervisor claimed it, and none can once it is rejected under this lock.
+        budget.settle(data, record, complete=False, rejected=True)
+    if not record or record['state'] != 'rejected':
+        raise relay.Conflict(f'{w["id"]} has no report and did not fail to start. Wait, steer it, or give it up')
+    confine.probe(w['tool'])
+    rid = budget.reserve(data, w, len(w['rounds'])) or budget.supervise(data, w, len(w['rounds']))
+    for m in data['messages'].values():
+        if m.get('worker') == w['id'] and m['target'] == w['session'] and m.get('kind') != 'instruction':
+            supersede_message(data, m, f'{w["id"]} is launched again')
+    w['rounds'][-1]['reservation'] = rid
+    w.pop('error', None)
+    w.update(launch='replacement-pending', stopped=False)
+    w['replacement'].update(state='pending')
+    event(data, 'worker.replacement-retried', worker=w['id'], replaces=w['replaces'], action=w['action'])
+    return {'worker': w['id'], 'replaces': w['replaces'], 'round': len(w['rounds']), 'replacement': 'pending'}
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()[:12]
+
+
+def revisions(data):
+    """Tokens for the facts a question can rest on: the plan's shape, each action and what is ready."""
+    current = plan(data)
+    if not current:
+        return {'plan': None, 'eligibility': None, 'actions': {}}
+    pid = current['id']
+    refs = actions(current)
+    attempts = {w.get('action'): w['id'] for w in open_workers(data, 'fox') if w['plan'] == pid}
+    ready = [aid for aid, a in refs.items()
+             if a['status'] == 'pending' and all(refs[d]['status'] == 'done' for d in a['depends_on'])]
+    found = {aid: f'action:{pid}/{aid}:' + digest([a['title'], a['goal'], a['acceptance'], a['depends_on'], a['status'],
+                                                   [refs[d]['status'] for d in a['depends_on']], attempts.get(aid)])
+             for aid, a in refs.items()}
+    return {'plan': f'plan:{pid}:' + digest([plan_revision(current), sorted(refs), data.get('queued_plan')]),
+            'eligibility': f'eligibility:{pid}:' + digest([data['run_state'], data.get('queued_plan'), sorted(ready)]),
+            'actions': found}
+
+
+def current_token(tokens, token):
+    kind, _, rest = token.partition(':')
+    if kind == 'action':
+        return tokens['actions'].get(rest.partition(':')[0].partition('/')[2])
+    return tokens.get(kind) if kind in ('plan', 'eligibility') else None
+
+
+def check_revisions(data, given, action):
+    tokens = revisions(data)
+    for token in given:
+        current = current_token(tokens, token)
+        if token.startswith('action:') and action and token.partition('/')[2].partition(':')[0] != action:
+            raise relay.Conflict(f'{token} is not the revision of {action}')
+        if current != token:
+            raise relay.Conflict(f'Stale revision {token}; the current one is {current or "absent"}. '
+                                 'Run status, reconsider the question, then ask again')
+
+
+def parse_predicate(data, value):
+    match = PREDICATE.fullmatch(value.strip())
+    ids = [v.strip() for v in match[2].split(',')] if match else []
+    if not ids or not all(re.fullmatch(r'M[1-9][0-9]*A[1-9][0-9]*', v) for v in ids):
+        raise ValueError('--obsolete-if accepts actions_exist(plan=P1, ids=[M1A2,M1A3])')
+    if match[1] != data['current_plan']:
+        raise relay.Conflict(f'The predicate must name the running plan {data["current_plan"]}')
+    return {'kind': 'actions_exist', 'plan': match[1], 'ids': ids}
+
+
+def describe(predicate):
+    return f'{predicate["kind"]}(plan={predicate["plan"]}, ids=[{",".join(predicate["ids"])}])'
+
+
+def predicate_holds(data, predicate):
+    # An unknown kind proves nothing.
+    return (predicate.get('kind') == 'actions_exist' and predicate['plan'] == data['current_plan']
+            and set(predicate['ids']) <= actions(plan(data)).keys())
+
+
+def review_questions(data):
+    """Retire unanswered questions their own typed condition disproves; flag those whose snapshot moved.
+
+    Question and recommendation text are never read.
+    """
+    if data['run_state'] == 'closed':
+        return
+    tokens = None
+    for q in list(data['questions'].values()):
+        if q.get('answer') or cancelled(q) or q.get('plan') != data['current_plan']:
+            continue
+        predicate = q.get('obsolete_if')
+        if predicate and predicate_holds(data, predicate):
+            q['obsolete'] = {'at': time.time(), 'predicate': predicate,
+                             'plan_revision': plan_revision(plan(data))}
+            cancel_question(data, q, f'Obsolete: {describe(predicate)} holds')
+            event(data, 'question.obsolete', question=q['id'], plan=q['plan'], predicate=predicate,
+                  plan_revision=q['obsolete']['plan_revision'])
+            queue(data, 'fox', f'{q["id"]} is obsolete because {describe(predicate)} holds. It needs no answer. '
+                  'Run status and continue.', plan=q['plan'])
+            continue
+        snapshot = q.get('snapshot', {}).get('tokens')
+        if not snapshot or q.get('stale'):
+            continue
+        tokens = tokens or revisions(data)
+        changed = [t for t in snapshot if current_token(tokens, t) != t]
+        if changed:
+            q['stale'] = {'at': time.time(), 'changed': changed}
+            event(data, 'question.stale', question=q['id'], plan=q['plan'], changed=changed)
+            queue(data, 'fox', f'{q["id"]} is stale: what it was asked about changed. Run status, then refresh it with '
+                  f'fox confirm --supersedes {q["id"]} --if-revision TOKEN, or ask Paxton to withdraw it.',
+                  plan=q['plan'], question=q['id'], question_revision=question_revision(q))
 
 
 def request_clear(data):
@@ -778,6 +1203,8 @@ def close_action(project, data, aid, outcome, evidence, authorization, *, actor_
         raise relay.Conflict(f'{aid} is {action["status"]}; only a pending action can be closed')
     if outcome == 'done' and any(refs[dep]['status'] != 'done' for dep in action['depends_on']):
         raise relay.Conflict(f'{aid} cannot close as done while prerequisites are unmet')
+    if q.get('stale') and q['answered_by'] != 'owner':
+        raise relay.Conflict(f'{authorization} is stale. Request the closure again')
     fact = _close_action(data, action, outcome, evidence, actor_session, question=q)
     metrics.capture_new(data, aid)
     _settle_fox(project, data)
@@ -789,6 +1216,7 @@ def finish(project, data, action, text, signoff, *, actor_session=None):
     if signoff and not w['rounds'][-1].get('reported_at'):
         raise relay.Conflict('Signoff needs a report and your checks against every criterion')
     text = relay.text(text, 'checked' if signoff else 'learned')
+    unseen = [q['id'] for q in undelivered_decisions(data, w)]
     target = actions(plan(data))[action]
     if signoff:
         _accept_worker(data, w, text, 'signoff', actor_session)
@@ -797,9 +1225,10 @@ def finish(project, data, action, text, signoff, *, actor_session=None):
         w.update(status='failed', closed_at=time.time(), note=text)
         target['status'] = 'pending'
     metrics.capture_new(data, action)
-    event(data, 'fox.signoff' if signoff else 'fox.give-up', action=action, worker=w['id'], evidence=text)
+    event(data, 'fox.signoff' if signoff else 'fox.give-up', action=action, worker=w['id'], evidence=text,
+          **({'undelivered_decisions': unseen} if unseen else {}))
     _settle_fox(project, data)
-    return _fox_result(data, action)
+    return {**_fox_result(data, action), **({'undelivered_decisions': unseen} if unseen else {})}
 
 
 def control(project, data, kind, reason=None):
@@ -824,7 +1253,7 @@ def control(project, data, kind, reason=None):
     return {'run_state': data['run_state']}
 
 
-_BRIEF_DROPS = ('brief', 'rounds', 'launch_identity', 'goal', 'acceptance', 'checked', 'selection')
+_BRIEF_DROPS = ('brief', 'rounds', 'launch_identity', 'goal', 'acceptance', 'checked', 'selection', 'replacement')
 _ANSWERED_KEEPS = ('id', 'plan', 'action', 'owner_only', 'score', 'answer', 'answered_by', 'answered_at',
                    'close_as', 'answer_revision')
 
@@ -890,7 +1319,11 @@ def overview(project, data, here=None, identity=None, history=False):
         result['workers'] = [w for w in all_workers
                              if (w.get('action') == identity and w.get('plan') == current)
                              or w.get('question') == identity or w['id'] == identity]
+    result['revisions'] = revisions(data)
+    result['instructions'] = [m for w in workers if w['status'] == 'open' or history
+                              for m in instructions(data, w['id'])]
     result['usage'] = meter.report(data)
+    result['lineage'] = lineage_report(data, history)
     result['budgets'] = budget.report(data)
     track = track_reference(project, data)
     result['next_direction_track'] = track
@@ -901,6 +1334,24 @@ def overview(project, data, here=None, identity=None, history=False):
     result['next'] = ('End this turn; the helper will continue Fox.' if data.get('clear_requested') else
                       f'Review {result["waiting_reports"]}; execute eligible actions {result["eligible"]}; pursue unresolved questions.')
     return result
+
+
+def lineage_report(data, history):
+    """Replaced attempts with their totals: push-backs, and usage overall and per round."""
+    found = []
+    for w in data['workers'].values():
+        if not w.get('replaces') or w.get('replaced_by') or not (history or w['plan'] == data['current_plan']):
+            continue
+        chain = lineage_of(data, w)
+        ids = [v['id'] for v in chain]
+        rows = [r for r in meter.effective_rows(data) if r['assignment'] and r['assignment']['attempt'] in ids]
+        found.append({'plan': w['plan'], 'action': w['action'], 'attempts': ids,
+                      'push_backs': actions(data['plans'][w['plan']])[w['action']]['push_backs'],
+                      'usage': meter.summarize(rows),
+                      'rounds': [{'attempt': v['id'], 'round': r['round'], **meter.summarize(
+                          [x for x in rows if x['assignment']['attempt'] == v['id'] and x['assignment']['round'] == r['round']])}
+                          for v in chain for r in v['rounds']]})
+    return found
 
 
 def render(project, data):

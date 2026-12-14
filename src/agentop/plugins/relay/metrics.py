@@ -53,13 +53,23 @@ def new_report(project, data, *, current_role=None):
     partial = sum(w.get('acceptance_decision', {}).get('reason') == 'accepted-partial' for w in accepted)
     signed = [w for w in accepted if w.get('acceptance_decision', {}).get('reason') != 'accepted-partial']
     workerless = [e for e in data['events'] if e['kind'] == 'action.closed' and e.get('authorization')]
+    pushed = {w['id']: any(r.get('feedback_kind') in ('gap', 'better') for r in w['rounds']) for w in workers}
+
+    def first_round(worker):
+        # A replacement or a checkpoint is judged by the push-backs behind it, not by its round count.
+        while worker:
+            if pushed[worker['id']]:
+                return False
+            worker = data['workers'].get(worker.get('replaces'))
+        return True
+
     questions = list(data['questions'].values())
     return {'project': project.name, 'current_role': current_role,
             'push_backs': {k: sum(r.get('feedback_kind') == k for r in rounds) for k in ('gap', 'better')},
             'push_backs_per_action': [{'plan': p['id'], 'action': a['id'], 'count': a['push_backs']}
                                      for p in data['plans'].values() for m in p['milestones'] for a in m['actions']],
-            'first_round_signoffs': sum(len(w['rounds']) == 1 for w in signed), 'signoffs': len(signed),
-            'first_round_rate': _ratio(sum(len(w['rounds']) == 1 for w in signed), len(signed)),
+            'first_round_signoffs': sum(map(first_round, signed)), 'signoffs': len(signed),
+            'first_round_rate': _ratio(sum(map(first_round, signed)), len(signed)),
             'accepted_partial': partial,
             'workerless_closures': {outcome: sum(e['outcome'] == outcome for e in workerless)
                                     for outcome in ('done', 'skipped')},

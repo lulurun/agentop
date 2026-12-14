@@ -67,6 +67,7 @@ def request(value):
 
 USAGE = """A protected Worker can only run:
   agentop relay worker report --summary TEXT [--blocked] [--likely N]
+  agentop relay worker inbox
   agentop relay worker request-effect --kind push|deploy|restart -- ARGV...
   agentop relay worker request-effect --kind write --source FILE --target PATH
   agentop relay worker effect G1
@@ -102,7 +103,7 @@ def parse(args):
         for key in ('source', 'target'):
             if key in value:
                 value[key] = os.path.abspath(value[key])
-    return value if operation in ('report', 'request-effect', 'effect') else None
+    return value if operation in ('report', 'inbox', 'request-effect', 'effect') else None
 
 
 def cli(args):

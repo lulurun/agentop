@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 import time
 from collections import namedtuple
@@ -42,6 +43,8 @@ def local(tmp_path, monkeypatch, capsys):
     bin_dir.mkdir()
     monkeypatch.setenv("PATH", str(bin_dir))
     monkeypatch.setenv("SHELL", "/bin/sh")
+    # A supervisor starts its delivery helper through tmux: a socket with no server keeps it off the real one.
+    monkeypatch.setenv("AGENTOP_TMUX_SOCKET", f"relay-test-{os.getpid()}")
     # These fakes stand for tmux Workers recorded without protection, to drive Relay's records and delivery.
     # The product has no such launch: tests of the protected path restore ADMIT.
     monkeypatch.setattr(confine, "admit", lambda project, tool: None)

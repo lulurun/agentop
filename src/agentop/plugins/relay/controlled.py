@@ -297,6 +297,9 @@ def dispatch(project, data, message):
         r['launch_error'] = str(exc)
         budget.settle(data, r, complete=False, rejected=True)
         message.update(state='dropped', submission='not_submitted', error=str(exc))
+        worker.update(launch='denied', error=str(exc), stopped=True)
+        engine.queue(data, worker['coordinator'], f'{worker["id"]} was not started: {exc}. Retry a replacement with '
+                     'push-back --fresh, or give it up.', worker=worker['id'], round=len(worker['rounds']))
 
 
 def argv(worker, policy, thread=None):
@@ -364,8 +367,20 @@ def answer(project, rid, policy, request):
         _, w = current(data, rid)
         if operation == 'report':
             likely = request.get('likely')
-            result = engine.report(project, data, w['session'], request.get('summary'),
-                                   bool(request.get('blocked')), likely)
+            try:
+                result = engine.report(project, data, w['session'], request.get('summary'),
+                                       bool(request.get('blocked')), likely)
+            except engine.Undelivered:
+                relay.save(project.name, data)
+                raise
+            result = {**result, 'next': engine.HEADLESS_END}
+        elif operation == 'inbox':
+            engine.take_instructions(data, w, 'inbox')
+            result = {'instructions': [{'id': m['id'], 'text': m['text']}
+                                       for m in engine.instructions(data, w['id'], len(w['rounds']))
+                                       if m['disposition'] == 'active' and m['state'] in ('sent', 'sending')]}
+            if w['rounds'][-1].get('reported_at'):
+                result = {'instructions': [], 'next': engine.HEADLESS_END}
         elif operation == 'request-effect':
             made = grants.request(data, project, w, request, policy.roots)
             result = {'grant': made['id'], 'state': made['state'],
@@ -377,7 +392,7 @@ def answer(project, rid, policy, request):
                 relay.save(project.name, data)
                 raise
         else:
-            raise relay.Conflict('A protected Worker may only report, request an effect and run a granted one')
+            raise relay.Conflict('A protected Worker may only report, read its inbox, request an effect and run a granted one')
         relay.save(project.name, data)
         if operation == 'report':
             engine.render(project, data)
@@ -414,6 +429,9 @@ def reject(project, rid, reason):
         budget.settle(data, r, complete=False, rejected=True)
         r['launch_error'] = reason
         w.update(launch='denied', error=reason, stopped=True)
+        for m in data['messages'].values():
+            if m.get('carried_by') == rid and m['state'] == 'sending':
+                m.update(state='held', submission='not_submitted')
         meter.event(data, 'worker.launch-denied', worker=w['id'], tool=w['tool'], reason=reason)
         engine.queue(data, w['coordinator'], f'{w["id"]} was not started: {reason} Give it up, then dispatch again '
                      'once the cause is fixed.', worker=w['id'], round=len(w['rounds']))
@@ -451,8 +469,12 @@ def run(project, rid):
                  resumed=bool(thread))
         if thread:
             r['thread'] = None
-        relay.save(project.name, data)
         prompt = f'[relay message {message["id"]}]\n{message["text"]}'
+        if carried := engine.take_instructions(data, worker, 'turn-prompt'):
+            for m in carried:
+                m.update(state='sending', submission='attempted', carried_by=rid)
+            prompt += f'\n{engine.instruction_text(carried)}'
+        relay.save(project.name, data)
     tool = worker['tool']
     served = policy = run_folder = None
     try:
@@ -526,6 +548,9 @@ def watch(project, rid, process, prompt):
             w = data['workers'][r['worker']]
             if m['state'] == 'sending':
                 m.update(state='sent', submission='submitted', sent_at=time.time())
+            for carried in data['messages'].values():
+                if carried.get('carried_by') == rid and carried['state'] == 'sending':
+                    carried.update(state='sent', submission='submitted', sent_at=time.time())
             if code is not None:
                 r['provider_exit'] = code
             consume(data, r)

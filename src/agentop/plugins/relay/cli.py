@@ -51,7 +51,7 @@ def register_cli(cli):
         if name == 'attach':
             p.add_argument('--read-only', action='store_true', help='Workers may read and run it, never change it')
     for role, names in {'paxton': ('new-plan', 'append', 'edit', 'consult', 'answer', 'withdraw', 'budget', 'pause', 'resume', 'close'),
-                        'fox': ('execute', 'push-back', 'signoff', 'accept-worker', 'give-up', 'confirm', 'close'), 'worker': ('report',)}.items():
+                        'fox': ('execute', 'steer', 'continue', 'push-back', 'signoff', 'accept-worker', 'give-up', 'confirm', 'close'), 'worker': ('report',)}.items():
         sub = commands.add_parser(role).add_subparsers(dest='operation', required=True)
         for name in names:
             p = command(sub, name)
@@ -106,14 +106,26 @@ def register_cli(cli):
                 if name == 'withdraw':
                     p.add_argument('question')
                 p.add_argument('--reason', required=True)
+            elif name == 'steer':
+                p.add_argument('action')
+                p.add_argument('--text', required=True, help='Instruction for the running turn')
+                p.add_argument('--worker', help='Refuse unless this is the current attempt')
+                p.add_argument('--plan', help='Refuse unless this is the running plan')
+            elif name == 'continue':
+                p.add_argument('action')
+                p.add_argument('--checkpoint', action='store_true', required=True,
+                               help='Record progress; after a report, continue without a push-back')
+                p.add_argument('--note', help='What was reached and what comes next')
             elif name in ('execute', 'push-back', 'signoff', 'give-up'):
                 p.add_argument('action')
                 if name == 'execute':
                     p.add_argument('--brief', required=True)
                 elif name == 'push-back':
-                    feedback = p.add_mutually_exclusive_group(required=True)
+                    feedback = p.add_mutually_exclusive_group()
                     feedback.add_argument('--gap')
                     feedback.add_argument('--better')
+                    p.add_argument('--fresh', action='store_true',
+                                   help='Replace the attempt with a fresh one; alone, retry a replacement which did not start')
                 else:
                     p.add_argument('--checked' if name == 'signoff' else '--learned', required=True)
             elif name == 'confirm':
@@ -122,6 +134,9 @@ def register_cli(cli):
                 p.add_argument('--action')
                 p.add_argument('--close-as', choices=engine.TERMINAL_ACTIONS,
                                help='Request explicit closure authorization for --action')
+                p.add_argument('--if-revision', action='append', metavar='TOKEN',
+                               help='A revision token from status which the question rests on; repeatable')
+                p.add_argument('--obsolete-if', metavar='PREDICATE', help='actions_exist(plan=P1, ids=[M1A2,M1A3])')
                 p.add_argument('--owner-only', action='store_true')
             elif name == 'report':
                 p.add_argument('--summary', required=True)
@@ -176,10 +191,14 @@ def invoke(args):
                     raise relay.Conflict('Only an assigned Worker may report')
             else:
                 relay.require_role(project, data, here, args.relay_command)
-        if args.operation in ('execute', 'consult', 'push-back', 'new-plan', 'signoff', 'accept-worker', 'give-up', 'close', 'budget'):
+        if args.operation in ('execute', 'steer', 'continue', 'consult', 'push-back', 'new-plan', 'signoff', 'accept-worker', 'give-up', 'close', 'budget'):
             relay.collect_usage(project, data)
+        engine.review_questions(data)
         try:
             result = mutate(project, data, here, args)
+        except engine.Undelivered:
+            engine.save(project.name, data)
+            raise
         except (budget.AdmissionDenied, confine.LaunchDenied) as exc:
             # Discard partial changes from a rejected compound command.
             audit = engine.load(project.name)
@@ -191,6 +210,7 @@ def invoke(args):
             if isinstance(exc, confine.LaunchDenied):
                 raise relay.Conflict(str(exc)) from None
             raise
+        engine.review_questions(data)
         engine.save(project.name, data)
         engine.render(project, data)
         result = {**result, 'status': engine.overview(project, data, here)}
@@ -289,13 +309,22 @@ def mutate(project, data, here, a):
     if kind == 'execute':
         return engine.execute(project, data, a.action, read(a.brief), engine.choose(a.tool, a.model, a.tier))
     if kind == 'push-back':
-        return engine.push_back(project, data, a.action, read(a.gap or a.better), 'gap' if a.gap else 'better')
+        text = a.gap or a.better
+        if not text and not a.fresh:
+            raise ValueError('Give --gap or --better')
+        return engine.push_back(project, data, a.action, read(text), 'gap' if a.gap else 'better' if a.better else None,
+                                fresh=a.fresh)
+    if kind == 'steer':
+        return engine.steer(project, data, a.action, read(a.text), worker=a.worker, plan_id=a.plan)
+    if kind == 'continue':
+        return engine.checkpoint(project, data, a.action, None if a.note is None else read(a.note))
     if kind in ('signoff', 'give-up'):
         return engine.finish(project, data, a.action, read(a.checked if kind == 'signoff' else a.learned),
                              kind == 'signoff', actor_session=here[0] if here else None)
     if kind == 'confirm':
         return engine.confirm(project, data, read(a.question), read(a.recommend), a.action, a.owner_only,
-                              supersedes=a.supersedes, close_as=a.close_as)
+                              supersedes=a.supersedes, close_as=a.close_as, if_revision=a.if_revision,
+                              obsolete_if=a.obsolete_if)
     if kind == 'report':
         if not here and len(engine.open_workers(data)) != 1:
             raise relay.Conflict('Report from the assigned Worker session when several Workers are open')
