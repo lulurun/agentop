@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import json
 import multiprocessing
@@ -55,8 +56,8 @@ def populated(project, factor):
         data['messages'][eid] = {'id': eid, 'state': 'sent', 'target': 'fox', 'body': 'transcript evidence ' * 25}
         engine.event(data, 'message.acknowledged', effect=eid, sequence=i, details={'unknown': True})
         data.setdefault('usage_v1', {}).setdefault('rows', {})[f'u{i}'] = {
-            'id': f'u{i}', 'tool': 'codex', 'thread': f'worker-{i}', 'source': 'native',
-            'request': str(i), 'covers_turn': False, 'account_scope': 'fixture', 'turn': None, 'aliases': [],
+            'id': f'u{i}', 'tool': 'codex', 'thread': f'worker-{i}', 'source': 'rollout',
+            'request': str(i), 'account_scope': 'fixture', 'turn': None,
             'at': i, 'tokens': {'input': 6, 'cached': 2, 'output': 4, 'noncached': 8},
             'assignment': {'plan': 'P1', 'action': 'M1A1', 'role': 'worker', 'attempt': 'W1', 'round': 1},
             'unknown-row-key': [1, None, 'θ'],
@@ -409,6 +410,38 @@ def test_manifest_checksum_and_restore_collision(project, monkeypatch):
     assert target.read_bytes() == b'original'
 
 
+@pytest.mark.parametrize('restore', [False, True])
+def test_gc_preserves_both_files_when_destination_appears_during_move(project, monkeypatch, restore):
+    data, closed, _ = scratch_setup(project, monkeypatch)
+    original = closed / 'a'
+    original.write_bytes(b'original')
+    dry = archive.dry_run(project, data)
+    stored = project.dir.joinpath(*archive.ROOT, dry['sha256'], '0.file')
+    if restore:
+        archive.collect(project, data, dry)
+    source, destination = (stored, original) if restore else (original, stored)
+    restore_id = dry['sha256'] if restore else None
+
+    move = archive.move
+
+    def race(source_fd, name, target_fd, target):
+        if target == destination.name:
+            destination.write_bytes(b'other writer')
+        move(source_fd, name, target_fd, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(archive, 'move', race)
+        with pytest.raises(FileExistsError) as exc:
+            archive.collect(project, data, dry, restore_id=restore_id)
+    assert exc.value.errno == errno.EEXIST
+    assert source.read_bytes() == b'original'
+    assert destination.read_bytes() == b'other writer'
+    destination.rename(destination.with_name('other'))
+    archive.collect(project, data, dry, restore_id=restore_id)
+    assert destination.read_bytes() == b'original' and not source.exists()
+    assert destination.with_name('other').read_bytes() == b'other writer'
+
+
 def projection_file(project):
     return project.meta_dir / 'relay.json'
 
@@ -657,15 +690,12 @@ def test_cutover_refuses_missing_pointer_and_running_out_of_lock_operations(proj
     source = projection_file(project)
     data = relay.load(project.name)
     data['scripts'] = {'S1': {'id': 'S1', 'state': 'running'}}
-    data['supervised'] = {'r': {'worker': 'W1', 'round': 1, 'state': 'running'}}
     relay.save(project.name, data)
     caught = journal.migrate(project)
     assert any('Script S1' in reason for reason in caught['blockers'])
-    assert any('Supervisor for W1' in reason for reason in caught['blockers'])
-    with pytest.raises(relay.Conflict, match='needs to drain'):
+    with pytest.raises(relay.Conflict, match='Script S1 is still running'):
         journal.migrate(project, apply=True)
     data['scripts']['S1']['state'] = 'finished'
-    data['supervised']['r']['state'] = 'settled'
     relay.save(project.name, data)
     journal.migrate(project, apply=True)
     snapshot = source.read_bytes()

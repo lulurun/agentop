@@ -27,7 +27,7 @@ from .role_instructions import DISCUSSION
 DEFAULTS = {'decision_timeout': 3600, 'decision_score': 70, 'push_backs': 5}
 TERMINAL_ACTIONS = ('done', 'skipped')
 # A Worker attempt in one of these states has no turn which could still receive an instruction.
-ENDED_LAUNCHES = ('controlled-exited', 'budget-stopped', 'operator-stopped', 'denied', 'uncertain', 'legacy-retired')
+ENDED_LAUNCHES = ('budget-stopped', 'operator-stopped', 'denied', 'uncertain')
 PREDICATE = re.compile(r'actions_exist\(\s*plan=(P[1-9][0-9]*)\s*,\s*ids=\[([^\]]*)\]\s*\)')
 
 fresh = relay.fresh
@@ -418,7 +418,7 @@ def choose(data, tool=None, model=None, tier='standard', evidence=None):
 
 def new_worker(project, data, coordinator, brief, selection, *, action=None, question=None, lineage=None,
                no_subagents=False, checkout=None, inherit=None):
-    """Record one Worker attempt and reserve its first round. Returns it with its assignment prompt."""
+    """Record one Worker attempt and its first round. Returns it with its assignment prompt."""
     wid = f'W{len(data["workers"]) + 1}'
     pid = data['current_plan']
     if no_subagents and not harnesses.get_agent(selection['tool']).can_disable_subagents:
@@ -924,12 +924,6 @@ def undelivered_decisions(data, worker):
             and answer_revision(q) not in delivered_revisions(data, q, worker)]
 
 
-def require_current(w):
-    if w.get('controlled'):
-        raise relay.Conflict(f'{w["id"]} was started by the removed headless runtime and cannot take another round. '
-                             'Give it up and dispatch again')
-
-
 def open_round(data, w, message):
     """Start the next round of the same attempt with `message`, typed into its session."""
     w['rounds'].append({'round': len(w['rounds']) + 1, 'sent_at': time.time()})
@@ -960,7 +954,6 @@ def push_back(project, data, action, text, kind, *, fresh=False):
     if a['push_backs'] >= max(limit, a['allowance']):
         raise relay.Conflict(f'{action} reached {limit} push-backs. Ask Paxton with fox confirm --action {action} whether continuing is worth it')
     text = relay.text(text, kind or 'gap or better')
-    require_current(w)
     if fresh:
         return replace_worker(project, data, w, text, kind, limit)
     budget.admit(data, w)
@@ -984,7 +977,6 @@ def checkpoint(project, data, action, note=None):
         event(data, 'worker.checkpointed', new_round=False, **scope)
         return {'worker': w['id'], 'round': len(w['rounds']), 'new_round': False,
                 'next': 'Recorded only. Use steer to instruct the running turn.'}
-    require_current(w)
     budget.admit(data, w)
     r.setdefault('checkpoints', []).append(record)
     r.update(feedback_kind='checkpoint', feedback=record['note'])
@@ -1066,47 +1058,6 @@ def replace_worker(project, data, old, feedback, kind, limit):
             'replacement': 'pending: it launches once the old attempt has stopped'}
 
 
-LEGACY_GRANT_STATES = ('requested', 'issued')
-LEGACY_UNSTARTED = ('reserved', 'launching')
-
-
-def legacy_records(data):
-    """Records of the removed Worker sandbox, grant broker and headless runtime, shown as inert history."""
-    found = {k: v for k, v in (('grants', list(data.get('grants', {}).values())),
-                               ('work_areas', data.get('work_areas', [])),
-                               ('supervised_rounds', list(data.get('supervised', {}).values())),
-                               ('budget_reservations', list(data.get('budget_reservations', {}).values()))) if v}
-    if headless := [w['id'] for w in data['workers'].values() if w.get('controlled')]:
-        found['headless_workers'] = headless
-    return found
-
-
-def retire_legacy(data):
-    """Refuse what the removed runtime left pending. Nothing is executed or launched; every record is kept."""
-    now = time.time()
-    for grant in data.get('grants', {}).values():
-        if grant.get('state') in LEGACY_GRANT_STATES:
-            grant['retired'] = {'from': grant['state'], 'at': now, 'reason': 'Worker grants were removed; not executed'}
-            grant['state'] = 'retired'
-            event(data, 'grant.retired', grant=grant['id'], previous=grant['retired']['from'])
-    for section in ('supervised', 'budget_reservations'):
-        for r in data.get(section, {}).values():
-            if r.get('state') in LEGACY_UNSTARTED and 'retired' not in r:
-                r['retired'] = {'from': r['state'], 'at': now, 'reason': 'the headless runtime was removed'}
-                r['state'] = 'rejected'
-                event(data, 'round.retired', reservation=r['id'], worker=r.get('worker'), previous=r['retired']['from'])
-    for w in data['workers'].values():
-        if not w.get('controlled') or w['status'] != 'open' or w.get('launch') == 'legacy-retired':
-            continue
-        running = any(data.get(section, {}).get(r.get('reservation'), {}).get('state') == 'running'
-                      for section in ('supervised', 'budget_reservations') for r in w['rounds'])
-        w.update(launch='legacy-retired', error='started by the removed headless runtime', stopped=not running)
-        event(data, 'worker.legacy-retired', worker=w['id'], running=running)
-        queue(data, w['coordinator'], f'{w["id"]} was started by the removed headless runtime and gets no further '
-              'rounds. ' + ('Stop it with fox stop-worker, then give' if running else 'Give') +
-              ' it up and dispatch again.', worker=w['id'], round=len(w['rounds']))
-
-
 def attempt_stopped(data, w):
     return bool(w.get('stopped'))
 
@@ -1133,7 +1084,6 @@ def relaunch(project, data, w):
     """Retry a replacement whose session never started. It stays the one linked attempt and costs no push-back."""
     if w['replacement']['state'] == 'pending':
         raise relay.Conflict(f'{w["id"]} is already pending: it launches once {w["replaces"]} has stopped')
-    require_current(w)
     if w.get('launch') not in ('uncertain', 'denied') or w['rounds'][-1].get('reported_at'):
         raise relay.Conflict(f'{w["id"]} has no report and did not fail to start. Wait, steer it, or give it up')
     budget.admit(data, w)
@@ -1417,8 +1367,6 @@ def overview(project, data, here=None, identity=None, history=False):
               'scripts': [s for s in data.get('scripts', {}).values() if history or s['plan'] == current][-20:],
               'live_output': {w['id']: f'agentop relay worker tail {w["id"]} --project {project.name}'
                               for w in open_workers(data)}}
-    if history and (legacy := legacy_records(data)):
-        result['legacy'] = legacy
     if queued := data.get('queued_plan'):
         result['queued'] = data['plans'][queued]
     result['blocked_by_skipped'] = {
@@ -1431,7 +1379,7 @@ def overview(project, data, here=None, identity=None, history=False):
         result['history_omitted'] = {'tasks': len(all_workers) - len(workers), 'decisions': len(all_questions) - len(questions),
                                      'see': 'status ID for one record in full; status --history for every plan'}
     if identity:
-        found = actions(plan(data)).get(identity) or data['questions'].get(identity) or data['workers'].get(identity) or data['messages'].get(identity) or data.get('grants', {}).get(identity) or data.get('scripts', {}).get(identity)
+        found = actions(plan(data)).get(identity) or data['questions'].get(identity) or data['workers'].get(identity) or data['messages'].get(identity) or data.get('scripts', {}).get(identity)
         if not found:
             raise relay.Conflict(f'No current action, question, Worker or delivery effect {identity}')
         result['record'] = found
@@ -1464,7 +1412,7 @@ def lineage_report(data, history):
             continue
         chain = lineage_of(data, w)
         ids = [v['id'] for v in chain]
-        rows = [r for r in meter.effective_rows(data) if r['assignment'] and r['assignment']['attempt'] in ids]
+        rows = [r for r in meter.rows(data) if r['assignment'] and r['assignment']['attempt'] in ids]
         found.append({'plan': w['plan'], 'action': w['action'], 'attempts': ids,
                       'push_backs': actions(data['plans'][w['plan']])[w['action']]['push_backs'],
                       'usage': meter.summarize(rows),

@@ -205,9 +205,6 @@ def acknowledge(data, m, evidence):
 def reconcile(name, data, m, cache):
     if m['state'] not in ('sending', 'uncertain') and m.get('submission') != 'submitted':
         return
-    worker = data['workers'].get(m.get('worker'))
-    if worker and worker.get('controlled') and m['target'] == worker['session']:
-        return
     if m.get('submission') == 'prepared':
         m.update(state='dropped' if stale(data, m) else 'queued', submission='not_submitted')
         return
@@ -237,9 +234,6 @@ def dispatch(project, data, m):
         return
     name, target = project.name, m['target']
     worker = data['workers'].get(m.get('worker'), {})
-    if worker.get('controlled') and target == worker['session']:
-        # Legacy headless Workers have no session to type into.
-        return
     if worker.get('launch') == 'replacement-pending':
         return
     if target == 'fox' and data.get('clear_requested'):
@@ -358,7 +352,6 @@ def reconcile_records(project, timed):
         data = engine.load(name)
         relay.sync_input_policies(name, data)
         relay.collect_usage(project, data)
-        engine.retire_legacy(data)
         scripts.reconcile(data)
         enforce_budgets(project, data)
         engine.save(name, data)
@@ -375,8 +368,6 @@ def reconcile_records(project, timed):
             reconcile(name, data, m, receipt_cache)
         engine.save(name, data)
         for w in data['workers'].values():
-            if w.get('controlled'):
-                continue
             if w['status'] == 'open' and w.get('launch') == 'starting':
                 try:
                     session = Sessions.get(w['session'])
@@ -410,7 +401,7 @@ def reconcile_records(project, timed):
         engine.advance_replacements(data)
         engine.save(name, data)
         for w in data['workers'].values():
-            if w['status'] == 'open' and w.get('replacement') and not w.get('controlled') and w['launch'] == 'queued':
+            if w['status'] == 'open' and w.get('replacement') and w['launch'] == 'queued':
                 start_worker(project, data, w)
         relay.collect_usage(project, data)
         handle_clear(project, data)

@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import json
 import os
 import re
+import sys
 from pathlib import Path
 
-from . import artifacts, budget, control, hostos, relay
+from . import artifacts, relay
 
 ROOT = ('.project', 'relay-archive')
 FORMAT = 1
@@ -35,17 +37,11 @@ def scratch_dirs(data):
             for w in data['workers'].values() if w.get('artifact_layout') == 1}
 
 
-def active(data, worker):
+def active(worker):
     if worker['status'] not in CLOSED:
         return True
-    if not worker.get('controlled'):
-        sessions = relay.Session.list_all()
-        return sessions is None or worker.get('session') in sessions
-    return any(r.get('worker') == worker['id']
-               and (r['state'] not in ('rejected', 'settled', 'ambiguous')
-                    or r.get('termination_unknown')
-                    or (r.get('identity') and control.group_alive(r['identity'])))
-               for r in budget.legacy_rounds(data).values())
+    sessions = relay.Session.list_all()
+    return sessions is None or worker.get('session') in sessions
 
 
 def references(value):
@@ -97,7 +93,7 @@ def dry_run(project, data):
     for parent, worker in scratch_dirs(data).items():
         try:
             with artifacts.directory(project.dir, Path(parent).parts) as folder:
-                is_active = active(data, worker)
+                is_active = active(worker)
                 for name in sorted(os.listdir(folder)):
                     path = f'{parent}/{name}'
                     reason = 'active Worker' if is_active else 'unknown' if not NAME.fullmatch(name) else None
@@ -165,10 +161,16 @@ def _save_manifest(folder, document):
 
 
 def move(source, name, target, destination):
-    try:
-        hostos.rename_noreplace(source, name, target, destination)
-    except NotImplementedError as exc:
-        raise relay.Conflict(f'Relay archive requires {exc}') from None
+    # Move one directory entry atomically, failing if another writer creates the destination first.
+    libc = ctypes.CDLL(None, use_errno=True)
+    symbol, flag = ('renameatx_np', 0x4) if sys.platform == 'darwin' else ('renameat2', 1)
+    rename = getattr(libc, symbol, None)
+    if rename is None:
+        raise relay.Conflict(f'Relay archive requires exclusive rename ({symbol})')
+    rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    if rename(source, os.fsencode(name), target, os.fsencode(destination), flag) != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), destination)
 
 
 def _match(folder, name, entry, *, strict=False, durable=False):
@@ -236,7 +238,7 @@ def collect(project, data, document, *, restore_id=None):
         for index, entry in enumerate(entries):
             path = Path(entry['path'])
             worker = dirs.get(path.parent.as_posix())
-            if not worker or active(data, worker) or (not restore and referenced(project, entry['path'], refs)):
+            if not worker or active(worker) or (not restore and referenced(project, entry['path'], refs)):
                 raise relay.Conflict(f'Unknown, active or referenced artifact: {path}')
             with artifacts.directory(project.dir, path.parent.parts) as folder:
                 if os.fstat(archive).st_dev != os.fstat(folder).st_dev:

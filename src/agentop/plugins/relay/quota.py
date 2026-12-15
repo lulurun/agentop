@@ -71,7 +71,7 @@ def history(data, names, now) -> dict:
             h = found.get(e.get("tool"))
             if h is not None and e.get("at", 0) >= since:
                 outcome(h, "failed", e["at"])
-    for row in meter.effective_rows(data):
+    for row in meter.rows(data):
         h = found.get(row.get("tool"))
         if h is None or (row.get("at") or 0) < since:
             continue

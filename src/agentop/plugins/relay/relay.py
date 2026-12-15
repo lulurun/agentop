@@ -13,8 +13,6 @@ from contextvars import ContextVar
 from dataclasses import asdict
 from pathlib import Path
 
-import psutil
-
 from agentop import harnesses, jsonfile, ops, paths
 from agentop.core import OpsError, Project, Projects
 from agentop.core import records as registry
@@ -22,7 +20,7 @@ from agentop.core.tmux import Session
 from agentop.harnesses import catalogue
 from agentop.plugin import read_flags
 
-from . import hostos, meter, proc, role_instructions, telemetry
+from . import meter, role_instructions, telemetry
 from .names import OWNER
 
 LOG = logging.getLogger(__name__)
@@ -67,20 +65,7 @@ def pair(tool: str, model: str | None) -> dict:
     return {"tool": tool, "model": agent.model_id(model, agent.listed_models()) if model is not None else None}
 
 
-def lock_holder(path: Path) -> str:
-    """Who holds an flock on `path`, as far as the kernel and the process table tell."""
-    try:
-        for pid in hostos.flock_holders(path):
-            if any(f.path == str(path) for f in psutil.Process(pid).open_files()):
-                found = proc.describe(pid)
-                age = f', running {int(time.time() - found["started"])}s' if found['started'] else ''
-                return f'held by pid {pid}{age}: {found["command"]}'
-    except (OSError, ValueError, IndexError, psutil.Error):
-        pass
-    return 'holder not identified'
-
-
-def _flock(lock, path: Path, wait: bool, bounded: bool) -> None:
+def _flock(lock, wait: bool, bounded: bool) -> None:
     if not wait or not bounded:
         fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
         return
@@ -91,14 +76,13 @@ def _flock(lock, path: Path, wait: bool, bounded: bool) -> None:
             return
         except BlockingIOError:
             if time.monotonic() >= deadline:
-                raise Conflict(f'The Relay lock stayed busy for {LOCK_WAIT_SECONDS:g}s; {lock_holder(path)}. '
-                               'The lock file is left in place. Retry once that process finishes.') from None
+                raise Conflict(f'The Relay lock stayed busy for {LOCK_WAIT_SECONDS:g}s. Retry shortly.') from None
             time.sleep(0.01)
 
 
 @contextmanager
 def locked(project: str, *, wait: bool = True, bounded: bool = True):
-    """Hold the project's state lock. Supervisors pass bounded=False: giving up would kill their turn."""
+    """Hold the project's state lock."""
     meta = Projects.meta_dir(project)
     path = meta / "relay.lock"
     if not path.exists():
@@ -110,7 +94,7 @@ def locked(project: str, *, wait: bool = True, bounded: bool = True):
         except (OSError, ValueError):
             pass
     with path.open("a") as lock:
-        _flock(lock, path, wait, bounded)
+        _flock(lock, wait, bounded)
         token = _HELD_LOCK.set((project, os.getpid()))
         try:
             yield
@@ -163,14 +147,12 @@ def check_optional_fields(data):
     for plan in data.get('plans', {}).values():
         if 'revision' in plan and (type(plan['revision']) is not int or plan['revision'] < 1):
             raise UnsupportedState(f'Invalid revision on Relay plan {plan.get("id")}')
-    for section in ('usage_v1', 'budget_revisions', 'budget_reservations', 'supervised', 'grants',
-                    'worktrees', 'scripts'):
+    if (any(data.get(key) for key in ('supervised', 'budget_reservations', 'grants', 'work_areas'))
+            or any(w.get('controlled') or w.get('protection') for w in data.get('workers', {}).values())):
+        raise UnsupportedState('Relay state uses the removed headless or sandbox runtime.')
+    for section in ('usage_v1', 'budget_revisions', 'worktrees', 'scripts'):
         if section in data and not isinstance(data[section], dict):
             raise UnsupportedState(f'Invalid {section} in Relay state')
-    areas = data.get('work_areas', [])
-    if not isinstance(areas, list) or any(not isinstance(a, dict) or a.get('mode') not in ('rw', 'ro')
-                                          or not isinstance(a.get('path'), str) for a in areas):
-        raise UnsupportedState('Invalid work_areas in Relay state')
     for key in ('epochs', 'threads', 'streams', 'rows', 'coverage'):
         if not isinstance(data.get('usage_v1', {}).get(key, {}), dict):
             raise UnsupportedState(f'Invalid usage_v1.{key} in Relay state')

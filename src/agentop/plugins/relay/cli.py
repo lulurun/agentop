@@ -68,12 +68,6 @@ def register_cli(cli):
     upgraded.add_argument('--apply', action='store_true', help='Refresh instructions and record the upgrade; retry to resume')
     upgraded.add_argument('--restart-roles', action='store_true',
                           help='Restart live roles now, resuming their conversations')
-    legacy = command(commands, 'archive-legacy')
-    legacy.description = ('List retired pre-Relay files with purpose, size, mtime and SHA-256 (default); '
-                          'archive them reversibly, never deleting')
-    choice = legacy.add_mutually_exclusive_group()
-    choice.add_argument('--apply', action='store_true', help='Move the listed files into a checksummed archive; retry to resume')
-    choice.add_argument('--restore', metavar='SHA256', help='Move an archive back; refuses collisions and changed bytes')
     for role, names in {'paxton': ('new-plan', 'append', 'edit', 'consult', 'answer', 'withdraw', 'budget', 'pause', 'resume', 'close'),
                         'fox': ('execute', 'steer', 'continue', 'push-back', 'signoff', 'accept-worker', 'give-up', 'confirm', 'close', 'stop-worker', 'run-script'),
                         'worker': ('report', 'tail')}.items():
@@ -235,11 +229,7 @@ def invoke(args):
         return storage.rebuild(project)
     if args.relay_command == 'migrate-storage':
         return journal.migrate(project, apply=args.apply, rollback=args.rollback, here=here)
-    if args.relay_command in ('upgrade', 'archive-legacy'):
-        upgrade.check_compatible(project)
-        if args.relay_command == 'archive-legacy':
-            return (upgrade.restore_legacy(project, args.restore) if args.restore
-                    else upgrade.archive_legacy(project, apply=args.apply))
+    if args.relay_command == 'upgrade':
         if args.restart_roles:
             if not args.apply:
                 raise ValueError('--restart-roles needs --apply')

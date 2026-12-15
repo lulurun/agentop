@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from agentop import jsonfile, ops
 
-from . import archive, artifacts, budget, control, engine, relay, storage
+from . import archive, artifacts, engine, relay, storage
 
 SCHEMA = 3
 ROOT = 'relay-storage'
@@ -21,7 +21,7 @@ DB = 'records.sqlite3'
 GENERATION = re.compile(r'[0-9a-f]{32}')
 MAPS = frozenset({
     'plans', 'workers', 'questions', 'messages', 'fox_usage', 'usage_v1', 'budget_revisions',
-    'budget_reservations', 'supervised', 'grants', 'worktrees', 'scripts',
+    'worktrees', 'scripts',
 })
 USAGE = frozenset({'epochs', 'threads', 'streams', 'rows', 'coverage'})
 FILTERS = {
@@ -243,11 +243,6 @@ def blockers(path, data):
                 found.append(f'Deferred helper job {job.stem} is still registered')
         except (OSError, ValueError, AttributeError, RuntimeError):
             continue
-    for item in budget.legacy_rounds(data).values():
-        identity = item.get('identity')
-        if (item.get('state') in ('launching', 'running') or item.get('termination_unknown')
-                or (identity and control.group_alive(identity))):
-            found.append(f'Supervisor for {item.get("worker")} round {item.get("round")} still needs to drain')
     for worker in data['workers'].values():
         stop = worker.get('operator_stop', {})
         if stop.get('target') and stop.get('outcome') is None:

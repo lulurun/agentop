@@ -4,7 +4,6 @@ import json
 import re
 import time
 from functools import lru_cache
-from pathlib import Path
 
 from zstandard import ZstdError
 
@@ -32,9 +31,8 @@ def refresh_bindings(project, data, sessions, live):
             when = max(record.get('created_at', 0), activated)
             meter.anchor(data, sid, record['tool'], name, pid, at=when, thread=role.get('resume_from'))
     for w in data['workers'].values():
-        if not w.get('controlled'):
-            meter.anchor(data, w['session'], w['tool'], 'worker' if w['coordinator'] == 'fox' else 'consult',
-                         w['plan'], at=w['opened_at'], action=w.get('action'), attempt=w['id'])
+        meter.anchor(data, w['session'], w['tool'], 'worker' if w['coordinator'] == 'fox' else 'consult',
+                     w['plan'], at=w['opened_at'], action=w.get('action'), attempt=w['id'])
     for e in meter.state(data)['epochs'].values():
         sid, tool = e['session'], e['tool']
         record = sessions.get(sid, {})
@@ -110,42 +108,32 @@ def collect(project, data, sessions, live):
     primary = {}
     for e in ledger['epochs'].values():
         tool, sid = e['tool'], e['session']
-        if e.get('controlled') and not e['threads']:
-            continue
         supported = tool in ('codex', 'claude')
         if not supported or not e['threads']:
             ledger['coverage'][sid] = {'status': 'unsupported_tool' if not supported else 'missing_conversation',
                                        'role': e['role'], 'session': sid}
             continue
         ledger['coverage'].pop(sid, None)
-        profile = e.get('profile')
-        scope = account_scope(tool, Path(profile) if profile else harnesses.get_agent(tool).transcripts_root())
+        scope = account_scope(tool, harnesses.get_agent(tool).transcripts_root())
         bindings = e.setdefault('thread_scopes', {})
         for thread in e['threads']:
             if bindings.setdefault(thread, scope) == scope:
-                primary.setdefault((tool, profile), set()).add(thread)
+                primary.setdefault(tool, set()).add(thread)
             else:
                 ledger['coverage'][sid] = {'status': 'local_profile_changed', 'role': e['role'], 'session': sid}
-    for (tool, profile), roots in primary.items():
-        collect_provider(data, tool, roots, Path(profile) if profile else None)
+    for tool, roots in primary.items():
+        collect_provider(data, tool, roots)
     meter.reconcile(data)
 
 
-def private_files(agent, thread, root):
-    """Files in a Worker's own provider folder, never following one of its links out of it."""
-    base = root.resolve()
-    return [p for p in agent.transcript_files(thread, root)[1] if p.is_file() and p.resolve().is_relative_to(base)]
-
-
-def collect_provider(data, tool, roots, private=None):
+def collect_provider(data, tool, roots):
     ledger = meter.state(data)
     agent = harnesses.get_agent(tool)
-    root = private or agent.transcripts_root()
+    root = agent.transcripts_root()
     scope = account_scope(tool, root)
     sources = {}
     for thread in sorted(roots):
-        paths = (private_files(agent, thread, private) if private
-                 else session_files.transcript_files(tool, thread)[1])
+        paths = session_files.transcript_files(tool, thread)[1]
         main = [p for p in paths if not agent.side_conversation(p)]
         sources[thread] = (main[0] if len(main) == 1 else None, {})
         if tool == 'claude':
@@ -154,10 +142,7 @@ def collect_provider(data, tool, roots, private=None):
                     child = f'{thread}/{p.stem}'
                     sources[child] = (p, {'parent': thread, 'born': None})
     if tool == 'codex':
-        found = codex_children(root, set(roots))
-        if private:
-            found = {k: v for k, v in found.items() if v[0] is None or v[0].resolve().is_relative_to(root.resolve())}
-        sources.update(found)
+        sources.update(codex_children(root, set(roots)))
     for thread, (path, meta) in sources.items():
         key = meter.identity(tool, scope, thread)
         existing = ledger['threads'].setdefault(key, {})

@@ -18,16 +18,12 @@ class AdmissionDenied(relay.Conflict):
 
 
 def config(value):
-    if not isinstance(value, dict) or not value or set(value) - {'mode', 'limit', 'reserve', 'stale_seconds'}:
-        raise ValueError('Budget requires limit and accepts mode, reserve and stale_seconds')
-    limit = value.get('limit')
-    reserve = value.get('reserve', limit)
-    seconds = value.get('stale_seconds', 30)
-    mode = value.get('mode', CONTROL)
-    if (type(limit) is not int or limit < 1 or type(reserve) is not int or not 1 <= reserve <= limit
-            or type(seconds) is not int or not 1 <= seconds <= 300 or mode not in MODES):
-        raise ValueError('Budget needs 0 < reserve <= limit, stale_seconds from 1 to 300, and a valid mode')
-    return {'limit': limit, 'reserve': reserve, 'stale_seconds': seconds, 'mode': mode}
+    if not isinstance(value, dict) or set(value) - {'mode', 'limit'}:
+        raise ValueError('Budget requires limit and accepts mode')
+    limit, mode = value.get('limit'), value.get('mode', CONTROL)
+    if type(limit) is not int or limit < 1 or mode not in MODES:
+        raise ValueError('Budget needs a positive token limit and a valid mode')
+    return {'limit': limit, 'mode': mode}
 
 
 def scope_key(plan, action=None):
@@ -60,23 +56,13 @@ def scopes(data, pid, aid):
         history = revisions.get(key, [])
         value = history[-1]['budget'] if history else obj.get('budget')
         if value:
-            yield key, config(value)
-
-
-def reservations(data):
-    """Per-round reservations recorded by earlier versions; kept as history."""
-    return data.get('budget_reservations', {})
-
-
-def legacy_rounds(data):
-    """Every round the removed headless runtime recorded, budgeted or not."""
-    return {**data.get('supervised', {}), **data.get('budget_reservations', {})}
+            yield key, {'limit': value['limit'], 'mode': value.get('mode', CONTROL)}
 
 
 def coverage(data, pid, aid=None):
     ledger = data.get('usage_v1', {})
     rows = []
-    for row in meter.effective_rows(data):
+    for row in meter.rows(data):
         a = row['assignment']
         if a and a['plan'] == pid and (aid is None or a['action'] == aid):
             rows.append(row)
@@ -94,9 +80,7 @@ def coverage(data, pid, aid=None):
         matching = [s for s in all_sources.values() if s.get('account_scope') in profile.values()]
         children = meter.descendants(matching, threads)
         incomplete = any(s.get('thread') in children and s['status'] != 'observed' for s in matching)
-        if e.get('controlled'):
-            unknown += int(incomplete)
-        elif (incomplete or e['session'] not in observed_rows or not sources
+        if (incomplete or e['session'] not in observed_rows or not sources
               or any(s['status'] != 'observed' for s in sources)
               or all_sources.get(e['session'], {}).get('status') == 'local_profile_changed'):
             unknown += 1
@@ -131,7 +115,7 @@ def to_stop(data):
     """Open Workers in an exhausted stop-after-observation scope which have not been stopped for it yet."""
     found = []
     for w in data['workers'].values():
-        if w['status'] != 'open' or w.get('budget_stop') or w.get('stopped') or w.get('controlled'):
+        if w['status'] != 'open' or w.get('budget_stop') or w.get('stopped'):
             continue
         if crossing := exhausted(data, w['plan'], w.get('action')):
             found.append((w, crossing))
@@ -160,8 +144,6 @@ def report(data):
             measured, unknown = coverage(data, pid, aid)
             result.append({'plan': pid, 'action': aid, **selected, 'measured': measured, 'unknown': unknown})
     return {'scopes': result, 'revisions': data.get('budget_revisions', {}),
-            'reservations': [{k: v for k, v in r.items() if k != 'credential'}
-                             for r in data.get('budget_reservations', {}).values()],
             'capabilities': capabilities()}
 
 

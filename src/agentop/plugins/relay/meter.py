@@ -136,9 +136,7 @@ def locate(data, tool, thread, meta, at, effect, turn, start=None, *, seen=()):
         return None
     worker = data['workers'].get(e['attempt'], {})
     round_number = None
-    if e.get('controlled'):
-        round_number = e.get('round')
-    elif worker:
+    if worker:
         rounds = worker['rounds']
         if (message.get('worker') == e['attempt'] and message.get('target') == e['session']
                 and (start is None or (message.get('sending_at') is not None and start >= message['sending_at']))):
@@ -158,8 +156,7 @@ def locate(data, tool, thread, meta, at, effect, turn, start=None, *, seen=()):
             'round': round_number, 'session': e['session']}
 
 
-def record(data, *, tool, scope, thread, request, at, turn, effect, values, source, start=None,
-           covers_turn=False, assignment=None, aliases=()):
+def record(data, *, tool, scope, thread, request, at, turn, effect, values, source, start=None):
     ledger = state(data)
     meta = ledger['threads'].get(identity(tool, scope, thread), {})
     if at is not None and not meta.get('parent'):
@@ -169,16 +166,14 @@ def record(data, *, tool, scope, thread, request, at, turn, effect, values, sour
             return
     key = identity(tool, scope, thread, request)
     previous = ledger['rows'].get(key)
-    assignment = assignment or locate(data, tool, thread, {**meta, 'scope': scope}, at, effect, turn, start)
+    assignment = locate(data, tool, thread, {**meta, 'scope': scope}, at, effect, turn, start)
     row = {'id': key, 'tool': tool, 'account_scope': scope, 'thread': thread, 'request': request, 'at': at,
            'interval_start': start, 'turn': turn, 'effect': effect, 'tokens': values, 'source': source,
-           'assignment': assignment, 'covers_turn': covers_turn, 'aliases': list(aliases)}
+           'assignment': assignment}
     if previous:
-        if previous['source'] == 'native' and source != 'native':
-            return
         row['assignment'] = previous['assignment'] or assignment
         row['at'] = previous['at'] if previous['at'] is not None else at
-    if previous != row:
+    if previous is None or any(previous.get(k) != v for k, v in row.items()):
         ledger['rows'][key] = row
         event(data, 'usage.reconciled' if previous else 'usage.observed', usage=key, **(row['assignment'] or {}))
 
@@ -343,21 +338,8 @@ def reconcile(data):
             event(data, 'usage.reconciled', usage=row['id'], **resolved)
 
 
-def effective_rows(data):
-    rows = list(data.get('usage_v1', {}).get('rows', {}).values())
-    # An exec total covers its thread up to when it was seen, not the rounds which resume it later.
-    native_until = {}
-    for r in rows:
-        if r['source'] == 'native' and r['covers_turn'] and r['request'].startswith('exec:'):
-            key = r['tool'], r['account_scope'], r['thread']
-            native_until[key] = max(native_until.get(key, 0), r['at'])
-    covered = {(r['tool'], r['account_scope'], r['thread'], r['turn']) for r in rows
-               if r['source'] == 'native' and r['covers_turn'] and r['turn']}
-    aliases = {identity(r['tool'], r['account_scope'], r['thread'], alias) for r in rows
-               if r['source'] == 'native' for alias in r['aliases']}
-    return [r for r in rows if r['source'] == 'native' or (r['id'] not in aliases
-            and (r['tool'], r['account_scope'], r['thread'], r['turn']) not in covered
-            and (r['at'] or 0) > native_until.get((r['tool'], r['account_scope'], r['thread']), -1))]
+def rows(data):
+    return data.get('usage_v1', {}).get('rows', {}).values()
 
 
 def descendants(sources, roots):
@@ -377,16 +359,16 @@ def summarize(rows):
 
 
 def report(data, *, provenance=False):
-    rows = effective_rows(data)
+    observed = list(rows(data))
     plans = list(data['plans'].values())
     dimensions = {'plans': ('plan',), 'actions': ('plan', 'action'), 'roles': ('plan', 'role'),
                   'attempts': ('plan', 'action', 'attempt'), 'rounds': ('plan', 'action', 'attempt', 'round')}
-    result = {'formula': FORMULA, 'total': summarize(rows), 'unallocated': [],
+    result = {'formula': FORMULA, 'total': summarize(observed), 'unallocated': [],
               'plan_only': [{'plan': p['id'], **summarize([
-                  r for r in rows if r['assignment'] and r['assignment']['plan'] == p['id'] and r['assignment']['action'] is None
+                  r for r in observed if r['assignment'] and r['assignment']['plan'] == p['id'] and r['assignment']['action'] is None
               ])} for p in plans],
               'sources': data.get('usage_v1', {}).get('coverage', {})}
-    for r in rows:
+    for r in observed:
         if not r['assignment'] or r['assignment']['plan'] is None or (
                 r['assignment']['attempt'] is not None and r['assignment']['round'] is None):
             result['unallocated'].append(r['id'])
@@ -400,13 +382,13 @@ def report(data, *, provenance=False):
     }
     for dimension, keys in dimensions.items():
         groups = defaultdict(list, {seed: [] for seed in seeds[dimension]})
-        for row in rows:
+        for row in observed:
             a = row['assignment']
             if a and all(a[k] is not None or (k == 'action' and dimension in ('attempts', 'rounds')) for k in keys):
                 groups[tuple(a[k] for k in keys)].append(row)
         result[dimension] = [{**dict(zip(keys, key)), **summarize(group)} for key, group in groups.items()]
-    result['provenance'] = {source: sum(r['source'] == source for r in rows)
-                            for source in ('native', 'rollout', 'transcript')}
+    result['provenance'] = {source: sum(r['source'] == source for r in observed)
+                            for source in ('rollout', 'transcript')}
     if provenance:
-        result['rows'] = rows
+        result['rows'] = observed
     return result

@@ -70,7 +70,7 @@ def test_usage_reconciles_roles_children_epochs_and_rounds(local, monkeypatch):
     root, claude = set_homes(monkeypatch, local)
     p = pilot(local)
     assert 'usage' in relay_command(local, 'status')
-    from agentop.plugins.relay import meter, telemetry
+    from agentop.plugins.relay import meter
 
     project = Projects.find('pilot')
     data = engine.load('pilot')
@@ -125,9 +125,6 @@ def test_usage_reconciles_roles_children_epochs_and_rounds(local, monkeypatch):
     append(wlog, codex_event(t + 2, 'task_started', turn_id='later-on-resumed-thread'),
            sample(t + 5, counts(96, 24, 13), counts(), turn_id='old'), missing_time)
     relay.collect_usage(project, data)
-    scope = telemetry.account_scope('codex', root)
-    meter.record(data, tool='codex', scope=scope, thread='worker-fresh', request='native-new', at=t + 3, turn='new',
-                 effect=effect2['id'], values=meter.tokens('codex', counts()), source='native', covers_turn=True)
     raw = meter.report(data, provenance=True)
     assert {row['role']: row['tokens']['noncached'] for row in raw['roles']} == {
         'paxton': 15, 'fox': 15, 'worker': 75, 'consult': 30,
@@ -135,11 +132,11 @@ def test_usage_reconciles_roles_children_epochs_and_rounds(local, monkeypatch):
     assert {row['round']: row['tokens']['noncached'] for row in raw['rounds']
             if row['attempt'] == w['id']} == {1: 60, 2: 15}
     assert raw['total']['tokens']['noncached'] == 135
-    assert raw['total']['coverage']['unknown']['noncached'] == 2
+    assert raw['total']['coverage']['unknown']['noncached'] == 3
     assert raw['unallocated'] == [r['id'] for r in raw['rows'] if r['at'] is None]
     assert raw['plan_only'][0]['tokens']['noncached'] == 60
     assert next(r for r in raw['roles'] if r['role'] == 'fox')['tokens']['cache_creation'] == 2
-    assert raw['provenance']['native'] == 1
+    assert raw['provenance']['rollout'] > 0
     assert {r['thread'] for r in raw['rows']} >= {'a', 'b', 'nested', 'consult/agent-child'}
     assert raw['formula'] == 'input-minus-cache-read-plus-output/v1'
     assert all(r['thread'] != 'worker-resumed' or r['at'] is None or r['at'] >= t for r in raw['rows'])

@@ -1,15 +1,13 @@
-import hashlib
 import io
 import json
 import os
-import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
 from agentop.core import Projects
-from agentop.plugins.relay import archive, delivery, engine, relay, upgrade
+from agentop.plugins.relay import delivery, engine, relay, upgrade
 from agentop.plugins.relay import role_instructions as instructions
 from tests.support.relay import local, pilot, relay_command, snapshot
 
@@ -55,16 +53,11 @@ def without(data, *keys):
     return data
 
 
-def stat_of(path):
-    info = path.stat()
-    return info.st_size, info.st_mtime_ns
-
-
 def upgrade_events(data):
-    return [e for e in data['events'] if e['kind'].startswith(('role.upgrade', 'archive.'))]
+    return [e for e in data['events'] if e['kind'].startswith('role.upgrade')]
 
 
-def test_in_place_upgrade_preserves_roles_and_legacy_archive_is_reversible(local, monkeypatch):
+def test_in_place_upgrade_preserves_roles_and_records(local, monkeypatch):
     p = running(local)
     before = engine.load('pilot')
     status_before = relay_command(local, 'status', '--project', 'pilot')
@@ -75,7 +68,6 @@ def test_in_place_upgrade_preserves_roles_and_legacy_archive_is_reversible(local
     plan = relay_command(local, 'upgrade', '--project', 'pilot')
     assert plan['apply'] is False and plan['instructions']['current'] is False
     assert plan['state_schema'] == 2 and 'migrate-storage' in plan['storage']
-    assert sorted(plan['legacy']) == sorted(LEGACY_BYTES)
     assert snapshot(p.folder) == files_before
 
     result = relay_command(local, 'upgrade', '--project', 'pilot', '--apply')
@@ -109,49 +101,6 @@ def test_in_place_upgrade_preserves_roles_and_legacy_archive_is_reversible(local
     assert roles['fox']['state'] == 'completed' and roles['fox']['via'] == 'next command'
     assert roles['paxton']['state'] == 'requested'
 
-    # Legacy archive: dry-run, apply twice, restore twice.
-    stats = {path: stat_of(p.folder / path) for path in LEGACY_BYTES}
-    unknown = (p.folder / UNKNOWN).read_bytes(), stat_of(p.folder / UNKNOWN)
-    dry = relay_command(local, 'archive-legacy', '--project', 'pilot')
-    entries = {e['path']: e for e in dry['manifest']['entries']}
-    assert set(entries) == set(LEGACY_BYTES)
-    for path, content in LEGACY_BYTES.items():
-        assert entries[path]['sha256'] == hashlib.sha256(content).hexdigest()
-        assert entries[path]['size'] == len(content) and entries[path]['mtime_ns'] == stats[path][1]
-        assert entries[path]['purpose']
-    kept = {k['path']: k['reason'] for k in dry['kept']}
-    assert kept[UNKNOWN] == 'unknown' and kept['.project/relay.json'] == 'required'
-    assert kept['.project/project.json'] == 'required'
-    assert all((p.folder / path).read_bytes() == content for path, content in LEGACY_BYTES.items())
-
-    applied = relay_command(local, 'archive-legacy', '--project', 'pilot', '--apply')
-    assert applied['archived'] == len(LEGACY_BYTES)
-    folder = p.folder.joinpath(*upgrade.ROOT, applied['archive'])
-    manifest = json.loads((folder / 'manifest.json').read_text())
-    for index, entry in enumerate(manifest['manifest']['entries']):
-        stored = (folder / f'{index}.file').read_bytes()
-        assert stored == LEGACY_BYTES[entry['path']]
-        assert hashlib.sha256(stored).hexdigest() == entry['sha256']
-        assert not (p.folder / entry['path']).exists()
-    events = upgrade_events(engine.load('pilot'))
-    assert events[-1]['kind'] == 'archive.created' and events[-1]['archive'] == applied['archive']
-
-    again = relay_command(local, 'archive-legacy', '--project', 'pilot', '--apply')
-    assert again['archived'] == 0 and again['resumed'] == []
-    assert upgrade_events(engine.load('pilot')) == events
-
-    restored = relay_command(local, 'archive-legacy', '--project', 'pilot', '--restore', applied['archive'])
-    assert restored['restored'] == len(LEGACY_BYTES)
-    for path, content in LEGACY_BYTES.items():
-        assert (p.folder / path).read_bytes() == content
-        assert stat_of(p.folder / path) == stats[path]
-    events = upgrade_events(engine.load('pilot'))
-    assert events[-1]['kind'] == 'archive.restored'
-    twice = relay_command(local, 'archive-legacy', '--project', 'pilot', '--restore', applied['archive'])
-    assert twice['restored'] == 0 and twice['already_restored'] is True
-    assert upgrade_events(engine.load('pilot')) == events
-    assert ((p.folder / UNKNOWN).read_bytes(), stat_of(p.folder / UNKNOWN)) == unknown
-
     final = engine.load('pilot')
     assert final['questions'][p.question] == before['questions'][p.question]
     assert final['workers'] == before['workers'] and final['roles'] == before['roles']
@@ -166,7 +115,7 @@ def test_future_schema_is_refused_without_mutation(local):
     data['schema_version'] = 4
     path.write_text(json.dumps(data))
     before = snapshot(p.folder)
-    for args in (('upgrade', '--apply'), ('upgrade',), ('archive-legacy', '--apply')):
+    for args in (('upgrade', '--apply'), ('upgrade',)):
         refused = relay_command(local, *args, '--project', 'pilot', code=3)
         assert 'newer agentop' in refused.err and 'nothing was changed' in refused.err
     assert snapshot(p.folder) == before
@@ -181,7 +130,7 @@ def test_pre_schema2_retirement_contract_is_unchanged(local, legacy):
     before = snapshot(p.folder)
     with pytest.raises(relay.UnsupportedState) as expected:
         relay.check_schema(legacy)
-    for args in (('upgrade', '--apply'), ('archive-legacy', '--apply'), ('status',)):
+    for args in (('upgrade', '--apply'), ('status',)):
         refused = relay_command(local, *args, '--project', 'pilot', code=3)
         assert refused.err.strip() == f'Error: {expected.value}'
     assert 'expected 2). The file was left unchanged.' in str(expected.value)
@@ -245,97 +194,6 @@ def test_mid_upgrade_interruption_retries_to_the_same_result(local, monkeypatch,
     assert not local.stops
 
 
-@pytest.mark.parametrize('crash_at', [0, 2, 4])
-def test_interrupted_archive_and_restore_converge(local, monkeypatch, crash_at):
-    p = running(local)
-    project = Projects.find('pilot')
-    real, moves = archive._transfer, []
-
-    def flaky(*args, **kwargs):
-        moves.append(args[1])
-        if len(moves) == crash_at + 1:
-            raise Crash()
-        return real(*args, **kwargs)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(archive, '_transfer', flaky)
-        with pytest.raises(Crash):
-            upgrade.archive_legacy(project, apply=True)
-    assert not upgrade_events(engine.load('pilot'))
-    retried = relay_command(local, 'archive-legacy', '--project', 'pilot', '--apply')
-    archive_id, = upgrade._archives(project)
-    assert retried['resumed'] == [archive_id] and retried['archived'] == 0
-    assert all(not (p.folder / path).exists() for path in LEGACY_BYTES)
-    created = upgrade_events(engine.load('pilot'))
-    assert [(e['kind'], e.get('recovered')) for e in created] == [('archive.created', True)]
-
-    moves.clear()
-    with monkeypatch.context() as patch:
-        patch.setattr(archive, '_transfer', flaky)
-        with pytest.raises(Crash):
-            upgrade.restore_legacy(project, archive_id)
-    blocked = relay_command(local, 'archive-legacy', '--project', 'pilot', '--apply', code=3)
-    assert 'interrupted' in blocked.err
-    relay_command(local, 'archive-legacy', '--project', 'pilot', '--restore', archive_id)
-    for path, content in LEGACY_BYTES.items():
-        assert (p.folder / path).read_bytes() == content
-    assert [e['kind'] for e in upgrade_events(engine.load('pilot'))] == ['archive.created', 'archive.restored']
-
-
-def test_restore_refuses_collisions_and_changed_archived_bytes(local):
-    p = running(local)
-    archive_id = relay_command(local, 'archive-legacy', '--project', 'pilot', '--apply')['archive']
-    folder = p.folder.joinpath(*upgrade.ROOT, archive_id)
-    (p.folder / '.project/tasks.json').write_bytes(b'new file in the way')
-    before = snapshot(p.folder)
-    refused = relay_command(local, 'archive-legacy', '--project', 'pilot', '--restore', archive_id, code=3)
-    assert 'collision' in refused.err
-    assert snapshot(p.folder) == before
-    (p.folder / '.project/tasks.json').unlink()
-    index = next(i for i, e in enumerate(json.loads((folder / 'manifest.json').read_text())['manifest']['entries'])
-                 if e['path'] == '.project/events.jsonl')
-    (folder / f'{index}.file').write_bytes(b'tampered')
-    before = snapshot(p.folder)
-    refused = relay_command(local, 'archive-legacy', '--project', 'pilot', '--restore', archive_id, code=3)
-    assert 'changed since manifest' in refused.err
-    assert snapshot(p.folder) == before
-    missing = relay_command(local, 'archive-legacy', '--project', 'pilot', '--restore', 'f' * 64, code=3)
-    assert 'No legacy archive' in missing.err
-
-
-def test_live_locks_references_symlinks_and_unknown_files_stay_in_place(local):
-    p = running(local)
-    lock = p.folder / '.project/pursuit.lock'
-    holder = subprocess.Popen([sys.executable, '-c', (
-        'import fcntl, sys, time\n'
-        f'f = open({str(lock)!r}, "a")\n'
-        'fcntl.flock(f, fcntl.LOCK_EX)\n'
-        'print("held", flush=True)\n'
-        'time.sleep(60)\n')], stdout=subprocess.PIPE, text=True)
-    try:
-        assert holder.stdout.readline().strip() == 'held'
-        with relay.locked('pilot'):
-            data = engine.load('pilot')
-            engine.event(data, 'fixture.note', evidence='.project/events.jsonl')
-            engine.save('pilot', data)
-        target = p.folder / 'track/tasks.jsonl'
-        target.rename(p.folder / 'track/real-tasks.jsonl')
-        target.symlink_to('real-tasks.jsonl')
-        result = relay_command(local, 'archive-legacy', '--project', 'pilot', '--apply')
-    finally:
-        holder.kill()
-        holder.wait()
-    kept = {k['path']: k['reason'] for k in result['kept']}
-    assert kept['.project/pursuit.lock'].startswith('held by live process') and str(holder.pid) in kept['.project/pursuit.lock']
-    assert kept['.project/events.jsonl'] == 'referenced by Relay records'
-    assert kept['track/tasks.jsonl'].startswith('symlink')
-    assert kept[UNKNOWN] == 'unknown'
-    assert result['archived'] == 2
-    assert lock.read_bytes() == b'' and target.is_symlink()
-    assert (p.folder / '.project/events.jsonl').read_bytes() == LEGACY_BYTES['.project/events.jsonl']
-    assert not (p.folder / '.project/tasks.json').exists()
-
-
 def typed(monkeypatch, text):
     stream = io.StringIO(text + '\n')
     stream.isatty = lambda: True
@@ -368,7 +226,7 @@ def test_role_restart_resumes_conversations_and_never_restarts_its_caller(local,
     assert Path(p.folder / 'AGENTS.md').read_text() == instructions.bundle()['AGENTS.md']
 
 
-def test_schema3_storage_upgrades_and_archives_in_place(local, monkeypatch):
+def test_schema3_storage_upgrades_in_place(local, monkeypatch):
     p = running(local)
     relay_command(local, 'migrate-storage', '--project', 'pilot', '--apply')
     before = engine.load('pilot')
@@ -376,12 +234,10 @@ def test_schema3_storage_upgrades_and_archives_in_place(local, monkeypatch):
     plan = relay_command(local, 'upgrade', '--project', 'pilot')
     assert plan['state_schema'] == 3 and plan['storage'] == 'schema-3 journal'
     relay_command(local, 'upgrade', '--project', 'pilot', '--apply')
-    archive_id = relay_command(local, 'archive-legacy', '--project', 'pilot', '--apply')['archive']
-    relay_command(local, 'archive-legacy', '--project', 'pilot', '--restore', archive_id)
     after = engine.load('pilot')
     assert json.loads((p.folder / '.project/relay.json').read_text())['schema_version'] == 3
     assert without(after, 'events', 'upgrade') == without(before, 'events')
     assert [e['kind'] for e in upgrade_events(after)] == [
-        'role.upgrade-requested', 'role.upgrade-requested', 'archive.created', 'archive.restored']
+        'role.upgrade-requested', 'role.upgrade-requested']
     for path, content in LEGACY_BYTES.items():
         assert (p.folder / path).read_bytes() == content

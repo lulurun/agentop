@@ -68,7 +68,7 @@ def create(record):
         return
     if os.path.lexists(path):
         raise gitops.GitError(f'{path} exists and is not this Worker\'s worktree; inspect it')
-    gitops.wait_for_locks([repo / '.git' / f'refs/heads/{branch}.lock', repo / '.git' / 'config.lock'], repo)
+    gitops.wait_for_locks([repo / '.git' / f'refs/heads/{branch}.lock', repo / '.git' / 'config.lock'])
     path.parent.mkdir(exist_ok=True)
     exists = git(repo, 'rev-parse', '--verify', '--quiet', f'refs/heads/{branch}', check=False)
     git(repo, 'worktree', 'add', '--quiet', *((str(path), branch) if exists else

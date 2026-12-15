@@ -10,7 +10,7 @@ import pytest
 
 from agentop import harnesses
 from agentop.core import Projects
-from agentop.plugins.relay import budget, delivery, engine, relay
+from agentop.plugins.relay import budget, delivery, engine, relay, storage
 from tests.support.fixtures import catalogue_from_path
 from tests.support.relay import local, pilot, relay_command
 
@@ -199,62 +199,34 @@ def test_strict_budgets_are_refused_at_admission(local):
     assert 'Strict budgets' in execute(local, p, code=3).err
 
 
-def legacy_state(p):
-    """Records the removed sandbox, grant broker and headless runtime left in a project."""
-    data = engine.load('pilot')
-    worker = data['workers']['W1']
-    worker.update(controlled=True, launch='controlled-queued',
-                  protection={'version': 2, 'platform': 'linux-bwrap', 'tool': 'codex'})
-    worker['rounds'][0].update(reservation='a' * 32, reported_at=2.0)
-    base = {'project': 'pilot', 'plan': 'P1', 'action': 'M1A1', 'worker': 'W1', 'round': 1, 'created_at': 1.0,
-            'amounts': {}, 'stale_seconds': 60}
-    data['supervised'] = {'a' * 32: {'id': 'a' * 32, **base, 'state': 'reserved'},
-                          'b' * 32: {'id': 'b' * 32, **base, 'state': 'settled'}}
-    grant = {'operation': 'git-push', 'argv': ['git', 'push'], 'digest': 'd' * 64, 'requested_at': 1.0}
-    data['grants'] = {'G1': {'id': 'G1', **grant, 'state': 'requested'},
-                      'G2': {'id': 'G2', **grant, 'state': 'issued', 'expires_at': 9e9, 'execution_id': 'e'},
-                      'G3': {'id': 'G3', **grant, 'state': 'used', 'used_at': 2.0}}
-    data['work_areas'] = [{'path': str(p.folder.parent), 'mode': 'ro', 'at': 1.0}]
-    engine.save('pilot', data)
-
-
-def test_legacy_sandbox_records_stay_readable_and_nothing_pending_runs(local, monkeypatch):
+@pytest.mark.parametrize('obsolete', ['worker', 'round', 'grant'])
+def test_obsolete_runtime_state_is_refused_without_effects(local, obsolete, monkeypatch):
     p = pilot(local)
     execute(local, p)
-    legacy_state(p)
-    launches = len(local.launches)
-    delivery.tick('pilot')
     data = engine.load('pilot')
-    assert len(local.launches) == launches and not local.stops
-    assert [data['grants'][g]['state'] for g in ('G1', 'G2', 'G3')] == ['retired', 'retired', 'used']
-    assert data['grants']['G2']['retired']['from'] == 'issued' and data['grants']['G2']['execution_id'] == 'e'
-    assert data['supervised']['a' * 32]['state'] == 'rejected'
-    assert data['supervised']['a' * 32]['retired']['from'] == 'reserved'
-    assert data['supervised']['b' * 32]['state'] == 'settled'
-    worker = data['workers']['W1']
-    assert worker['launch'] == 'legacy-retired' and worker['stopped'] and worker['protection']['platform'] == 'linux-bwrap'
-    kinds = [e['kind'] for e in data['events']]
-    assert kinds.count('grant.retired') == 2 and 'grant.executed' not in kinds and 'worker.legacy-retired' in kinds
-    delivery.tick('pilot')
-    assert engine.load('pilot')['events'] == data['events']
-
-    local.here.session = p.fox
-    history = relay_command(local, 'status', '--history')
-    assert [g['id'] for g in history['legacy']['grants']] == ['G1', 'G2', 'G3']
-    assert history['legacy']['work_areas'] == data['work_areas'] and history['legacy']['headless_workers'] == ['W1']
-    assert relay_command(local, 'status', 'G1')['record']['state'] == 'retired'
-    # Storage cutover and rollback keep these records as they are.
-    before = engine.load('pilot')
-    relay_command(local, 'migrate-storage', '--project', 'pilot', '--apply')
-    relay_command(local, 'migrate-storage', '--project', 'pilot', '--rollback')
-    after = engine.load('pilot')
-    for section in ('grants', 'work_areas', 'supervised'):
-        assert after[section] == before[section]
-    assert after['workers']['W1'] == before['workers']['W1']
-    refused = relay_command(local, 'fox', 'push-back', 'M1A1', '--gap', 'x', code=3)
-    assert 'removed headless runtime' in refused.err
-    relay_command(local, 'fox', 'give-up', 'M1A1', '--learned', 'legacy')
-    assert engine.load('pilot')['workers']['W1']['status'] == 'failed'
+    if obsolete == 'worker':
+        data['workers']['W1'].update(controlled=True, launch='queued')
+    elif obsolete == 'round':
+        data['supervised'] = {'r': {'worker': 'W1', 'state': 'running', 'identity': {'pid': 1}}}
+    else:
+        data['grants'] = {'G1': {'state': 'issued'}}
+    path = p.folder / '.project/relay.json'
+    original = json.dumps(data).encode()
+    path.write_bytes(original)
+    if obsolete == 'worker':
+        with monkeypatch.context() as patch:
+            patch.setattr(relay, 'check_optional_fields', lambda data: None)
+            patch.setattr(storage, 'VERSION', 1)
+            storage.rebuild(Projects.find('pilot'))
+    launches, deliveries = list(local.launches), dict(local.prompts)
+    with pytest.raises(relay.UnsupportedState, match='removed headless or sandbox runtime'):
+        delivery.tick('pilot')
+    for args in (('status',), ('status', '--history'), ('fox', 'stop-worker', 'W1', '--reason', 'fixture'),
+                 ('migrate-storage', '--apply'), ('upgrade', '--apply'), ('gc', '--dry-run')):
+        refused = relay_command(local, *args, '--project', 'pilot', code=3)
+        assert 'removed headless or sandbox runtime' in refused.err
+    assert local.launches == launches and local.prompts == deliveries and not local.stops
+    assert path.read_bytes() == original
 
 
 def test_run_script_runs_on_the_host_with_a_record(local, monkeypatch):

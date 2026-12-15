@@ -5,8 +5,6 @@ import signal
 import subprocess
 import tempfile
 
-import psutil
-
 GRACE_SECONDS = 5
 
 
@@ -46,16 +44,6 @@ def capture(argv, *, timeout, cwd=None, env=None):
         out.seek(0)
         err.seek(0)
         return code, out.read(), err.read()
-
-
-def describe(pid):
-    """What is knowable of a process: its pid, age and command."""
-    try:
-        process = psutil.Process(pid)
-        command = ' '.join(process.cmdline()) or process.name()
-        return {'pid': pid, 'started': process.create_time(), 'command': printable(command)[:160]}
-    except psutil.Error:
-        return {'pid': pid, 'started': None, 'command': None}
 
 
 def printable(text):

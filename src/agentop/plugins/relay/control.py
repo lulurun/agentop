@@ -1,18 +1,13 @@
 """Operator controls over a Worker session: a verified stop, and a read-only view of its native output."""
 
-import os
-import signal
 import time
-
-import psutil
 
 from agentop import ops
 from agentop.core import OpsError, SessionNotFound, Sessions, read_conversation
 
-from . import budget, hostos, meter, proc, relay
+from . import meter, proc, relay
 
 TAIL_CHARS = 500
-ESCALATE_SECONDS = proc.GRACE_SECONDS + 5
 POLL_SECONDS = 0.5
 
 
@@ -24,96 +19,15 @@ def request_stop(data, wid, reason, by):
     reason = relay.text(reason, 'reason')
     record = {'reason': reason, 'requested_at': time.time(), 'by': by, 'round': len(worker['rounds']),
               'outcome': None, 'target': None}
-    if not worker.get('controlled'):
-        if worker.get('launch') in ('queued', 'replacement-pending'):
-            worker.update(launch='operator-stopped', stopped=True)
-            record['outcome'] = 'not-started'
-        else:
-            record['target'] = {'session': worker['session'], **worker.get('launch_identity', {})}
+    if worker.get('launch') in ('queued', 'replacement-pending'):
+        worker.update(launch='operator-stopped', stopped=True)
+        record['outcome'] = 'not-started'
     else:
-        r = legacy_round(data, worker)
-        record['target'] = dict(r['identity']) if r else None
-        record['outcome'] = None if r else 'not-running'
+        record['target'] = {'session': worker['session'], **worker.get('launch_identity', {})}
     worker['operator_stop'] = record
     meter.event(data, 'worker.operator-stop', worker=wid, reason=reason, by=by, outcome=record['outcome'],
                 identity=record['target'])
     return record
-
-
-def legacy_round(data, worker):
-    """The running round of a Worker started by the removed headless runtime, if any."""
-    rounds = budget.legacy_rounds(data)
-    for item in reversed(worker['rounds']):
-        r = rounds.get(item.get('reservation'))
-        if r and r.get('identity') and (r['state'] == 'running' or r.get('termination_unknown')):
-            return r
-    return None
-
-
-def identity_of(pid):
-    return {'pid': pid, 'started': psutil.Process(pid).create_time(), 'boot': hostos.boot_id()}
-
-
-def group_alive(identity):
-    if hostos.boot_id() != identity['boot']:
-        return False
-    for process in psutil.process_iter(['pid', 'status']):
-        try:
-            if process.info['status'] != psutil.STATUS_ZOMBIE and os.getsid(process.pid) == identity['pid']:
-                return True
-        except (ProcessLookupError, PermissionError, psutil.NoSuchProcess):
-            continue
-    return False
-
-
-def ownership(identity):
-    """'ours', 'gone', or 'reused' when the recorded pid now names another process."""
-    if not identity or 'pid' not in identity:
-        return 'unknown'
-    try:
-        if identity_of(identity['pid']) != identity:
-            return 'reused'
-        return 'gone' if psutil.Process(identity['pid']).status() == psutil.STATUS_ZOMBIE else 'ours'
-    except (psutil.Error, OSError):
-        return 'gone'
-
-
-def stop_process(identity):
-    """TERM a recorded process group leader; KILL its group if it has not ended in time."""
-    owner = ownership(identity)
-    if owner in ('reused', 'unknown'):
-        return 'identity-mismatch' if owner == 'reused' else 'unknown'
-    if owner == 'ours':
-        try:
-            with hostos.held(identity['pid']) as send:
-                # On Linux the held descriptor cannot come to name another process; elsewhere this re-check
-                # narrows the reuse window to the signal itself.
-                if ownership(identity) == 'ours':
-                    send(signal.SIGTERM)
-        except ProcessLookupError:
-            pass
-    elif not group_alive(identity):
-        return 'not-running'
-    if _ended(identity, ESCALATE_SECONDS):
-        return 'terminated'
-    if ownership(identity) == 'reused':
-        return 'terminated'
-    try:
-        # Members of this session keep its ID from being reused.
-        os.killpg(identity['pid'], signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-    return 'killed' if _ended(identity, ESCALATE_SECONDS) else 'still-running'
-
-
-def _ended(identity, seconds):
-    deadline = time.monotonic() + seconds
-    while True:
-        if ownership(identity) != 'ours' and (ownership(identity) == 'reused' or not group_alive(identity)):
-            return True
-        if time.monotonic() >= deadline:
-            return False
-        time.sleep(0.05)
 
 
 def stop_session(project_name, target, tool):
@@ -134,8 +48,6 @@ def stop_session(project_name, target, tool):
 def stop(project_name, worker, record):
     if not record['target']:
         return record['outcome']
-    if worker.get('controlled'):
-        return stop_process(record['target'])
     return stop_session(project_name, record['target'], worker['tool'])
 
 
@@ -143,10 +55,8 @@ def finish_stop(data, wid, record, outcome):
     worker = data['workers'][wid]
     record.update(outcome=outcome, observed_at=time.time())
     worker['operator_stop'] = record
-    if outcome in ('terminated', 'killed', 'not-running', 'not-started'):
-        worker['stopped'] = True
-        if not worker.get('controlled') or worker.get('launch') != 'legacy-retired':
-            worker['launch'] = 'operator-stopped'
+    if outcome in ('terminated', 'not-running', 'not-started'):
+        worker.update(stopped=True, launch='operator-stopped')
     meter.event(data, 'worker.operator-stopped', worker=wid, outcome=outcome)
 
 
