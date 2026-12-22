@@ -581,3 +581,15 @@ def test_an_interrupted_submission_is_judged_by_the_session_as_it_is_now(world):
     world.live['one-paxton'] = type(scan[0])(**{**vars(scan[0]), 'conversation_id': 'moved-thread'})
     world.sweep()
     assert engine.load('one')['messages'][mid]['state'] == 'sending'
+
+
+def test_a_claude_conversation_that_kept_tool_results_is_metered(world):
+    world.project('one')
+    log = world.claude_log('one-fox-thread', said(time.time(), 'main', 7))
+    results = log.with_suffix('') / 'tool-results'
+    results.mkdir(parents=True)
+    (results / 'output.txt').write_text('long output')
+    world.subagent('one-fox-thread', 'a', said(time.time(), 'child', 2))
+    world.sweep()
+    assert world.status('one', 'one-fox-thread') == 'observed'
+    assert world.tokens('one') == {'one-fox-thread': 7, 'one-fox-thread/agent-a': 2}

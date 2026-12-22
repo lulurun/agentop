@@ -210,6 +210,9 @@ class Collection:
         agent = harnesses.get_agent(tool)
         paths = self.located[tool].get(thread, [])
         main = [p for p in paths if not agent.side_conversation(p)]
+        if tool == 'claude':
+            # Claude keeps long tool outputs beside the log, in the same folder as its subagents' logs.
+            main = [p for p in main if p.name == f'{thread}.jsonl']
         yield thread, main[0] if len(main) == 1 else None, {}
         if tool == 'claude':
             children = {f'{thread}/{p.stem}': p for p in paths
