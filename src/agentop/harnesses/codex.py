@@ -8,7 +8,8 @@ import re
 import sqlite3
 import time
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
+from contextlib import closing
 from pathlib import Path
 from typing import Optional
 
@@ -29,6 +30,7 @@ from agentop.harnesses.base import (
     tail_records,
 )
 from agentop.harnesses.models import SavedSession, saved_session
+from agentop.harnesses.transcript_index import CodexIndex
 
 LOG = logging.getLogger(__name__)
 
@@ -463,6 +465,26 @@ class CodexHarness(Harness):
         if not found:
             return None, []
         return (found[0].parent if len(found) == 1 else base), found
+
+    def transcript_index(self, folders, root: Path) -> CodexIndex:
+        return CodexIndex(folders, root, self.transcripts_root(), self._recorded_rollouts)
+
+    def _recorded_rollouts(self, thread_ids: Iterable[str]) -> dict[str, str]:
+        """Where the database says each of these threads' rollouts is, read over one connection."""
+        ids = list(thread_ids)
+        db_path = self.dir / "state_5.sqlite"
+        if not ids or not db_path.exists():
+            return {}
+        found = {}
+        try:
+            with closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2)) as conn:
+                for start in range(0, len(ids), 500):
+                    some = ids[start:start + 500]
+                    marks = ",".join("?" * len(some))
+                    found.update(conn.execute(f"SELECT id, rollout_path FROM threads WHERE id IN ({marks})", some))
+        except sqlite3.Error:
+            return {}
+        return {thread: path for thread, path in found.items() if path}
 
     builtin_models = (
         Model("GPT-6-Luna", "gpt-6-luna", "light"),

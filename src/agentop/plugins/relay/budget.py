@@ -111,12 +111,31 @@ def admit(data, w):
                               f'{crossing["limit"]} noncached tokens observed. Inspect metrics or revise the budget.')
 
 
+def stoppable(data):
+    return [w for w in data['workers'].values()
+            if w['status'] == 'open' and not w.get('budget_stop') and not w.get('stopped')]
+
+
+def deciding_sessions(data):
+    """Sessions, ended ones included, whose usage can count in a scope that would stop a Worker now."""
+    enforced = {(w['plan'], w.get('action') if '/' in key else None) for w in stoppable(data)
+                for key, policy in scopes(data, w['plan'], w.get('action')) if policy['mode'] == CONTROL}
+    if not enforced:
+        return set()
+    # Coordinators and consultations have no action of their own, but a message can assign their usage to one.
+    epochs = data.get('usage_v1', {}).get('epochs', {})
+    found = {sid for sid, e in epochs.items()
+             if any((p['plan'], action) in enforced for p in e['plans'] for action in (None, e['action']))
+             or (e['action'] is None and any(p['plan'] == pid for p in e['plans'] for pid, _ in enforced))}
+    plans = {pid for pid, _ in enforced}
+    return found | {m['session'] for m in data['messages'].values() if m.get('plan') in plans
+                    and epochs.get(m.get('session'), {}).get('action', '') is None}
+
+
 def to_stop(data):
     """Open Workers in an exhausted stop-after-observation scope which have not been stopped for it yet."""
     found = []
-    for w in data['workers'].values():
-        if w['status'] != 'open' or w.get('budget_stop') or w.get('stopped'):
-            continue
+    for w in stoppable(data):
         if crossing := exhausted(data, w['plan'], w.get('action')):
             found.append((w, crossing))
     return found

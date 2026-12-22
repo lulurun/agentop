@@ -20,7 +20,7 @@ from agentop.core.tmux import Session
 from agentop.harnesses import catalogue
 from agentop.plugin import read_flags
 
-from . import meter, role_instructions, telemetry
+from . import discovery, meter, role_instructions, telemetry
 from .names import OWNER
 
 LOG = logging.getLogger(__name__)
@@ -303,10 +303,10 @@ def lock_input(project: str, session: str) -> None:
     })
 
 
-def sync_input_policies(project: str, data: dict) -> None:
+def sync_input_policies(project: str, data: dict, records: dict | None = None) -> None:
     sessions = {w["session"] for w in data["workers"].values() if w["status"] == "open"}
     sessions.add(data["roles"].get("fox", {}).get("session"))
-    for session, record in registry.load()["sessions"].items():
+    for session, record in (registry.load()["sessions"] if records is None else records).items():
         if record["project"] != project or not record.get("managed"):
             continue
         # Earlier Fox sessions and their History resumes carry Relay's original notice.
@@ -393,5 +393,21 @@ def reopen_project(name: str) -> dict:
     return {'project': name, 'folder': str(project.dir), 'paxton_session': paxton['session']}
 
 
-def collect_usage(project, data):
-    telemetry.collect(project, data, registry.load(closed=True)['sessions'], Session.list_all())
+def revision(project: str) -> tuple | None:
+    """What names the stored state now: every write replaces the file."""
+    try:
+        stat = (Projects.meta_dir(project) / 'relay.json').stat()
+    except OSError:
+        return None
+    return stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def sweep(found: discovery.Discovery | None = None, *, projects: int = 1, complete: bool = False) -> discovery.Sweep:
+    """Start one round over `projects` projects, on what `found` kept from earlier rounds."""
+    return discovery.Sweep(lambda: registry.load(closed=True)['sessions'], lambda: Session.list_all(), found,
+                           projects=projects, complete=complete)
+
+
+def collect_usage(project, data, shared: discovery.Sweep | None = None, revision: tuple | None = None):
+    """Meter the project's sources: all of them, or in a shared sweep those which can change and a share of the rest."""
+    telemetry.collect(project, data, shared or sweep(complete=True), revision)

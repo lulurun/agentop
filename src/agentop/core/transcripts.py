@@ -117,9 +117,10 @@ def transcript_stats(tool: str | None, session_id: str | None) -> dict:
     }
 
 
-def read_conversation(tool: str | None, session_id: str | None) -> list[conversation.Message]:
-    """The session's prompts and replies, not a subagent's, oldest first across all its files."""
-    _base, found, _ = files(tool, session_id)
+def read_conversation(tool: str | None, session_id: str | None, found: list[Path] | None = None) -> list[conversation.Message]:
+    """The session's prompts and replies, not a subagent's, oldest first across all its files, already `found` or not."""
+    if found is None:
+        _base, found, _ = files(tool, session_id)
     agent = harnesses.get(tool) if tool else None
     messages: list[conversation.Message] = []
     for path in found[:MAX_FILES]:

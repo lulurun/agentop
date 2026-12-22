@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from functools import lru_cache
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from zstandard import ZstdError
 from agentop.core import conversation, transcripts
 from agentop.harnesses import get_agent
 from agentop.harnesses.base import Harness
+from agentop.harnesses.transcript_index import FolderCache, RolloutTree
 
 MAX_FILES = transcripts.MAX_FILES
 
@@ -46,6 +48,59 @@ def request_usage(tool: str | None, session_id: str | None) -> tuple[str, list[d
     except (OSError, ValueError, ZstdError):
         return "unreadable_transcript", []
     return ("unsupported_tool", []) if rows is None else ("observed", rows)
+
+
+class TranscriptFinder:
+    """`transcript_files` for many sessions, over folder listings kept between calls. For one thread at a time."""
+
+    UNUSED_ROUNDS = 1000
+
+    def __init__(self):
+        self.folders = FolderCache()
+        self._indexes: dict[tuple, tuple[int, object]] = {}
+
+    def begin(self) -> None:
+        """Start a round: a folder is checked for changes once in each."""
+        self.folders.begin()
+        oldest = self.folders.round - self.UNUSED_ROUNDS
+        self._indexes = {key: entry for key, entry in self._indexes.items() if entry[0] >= oldest}
+
+    def index(self, tool: str, root: Path | None = None):
+        """The tool's index under `root` (default its own transcripts root), or None where it has none."""
+        agent = get_agent(tool)
+        home = agent.transcripts_root() if agent else None
+        if home is None:
+            return None
+        key = (tool, home, root or home)
+        _, index = self._indexes.get(key, (0, None))
+        index = index or agent.transcript_index(self.folders, root or home)
+        if index is not None:
+            self._indexes[key] = (self.folders.round, index)
+        return index
+
+    def rollouts(self, root: Path) -> RolloutTree:
+        """The files of Codex's rollout folders, whichever thread they are for."""
+        tree = getattr(self.index("codex"), "tree", None)
+        if tree is not None and tree.root == root:
+            return tree
+        _, tree = self._indexes.get(("rollouts", root), (0, None))
+        tree = tree or RolloutTree(self.folders, root)
+        self._indexes["rollouts", root] = (self.folders.round, tree)
+        return tree
+
+    def find(self, tool: str, session_ids: Iterable[str]) -> dict[str, list[Path]]:
+        """Each session's files, its archived copy's when the tool's own are gone. Sessions without any are left out."""
+        wanted = [s for s in session_ids if isinstance(s, str) and transcripts.SESSION_ID.fullmatch(s)]
+        index = self.index(tool)
+        if index is None:
+            return {s: found for s in wanted if (found := transcripts.files(tool, s)[1])}
+        located = index.find(wanted)
+        for archive in transcripts.archive_roots():
+            missing = [s for s in wanted if s not in located]
+            if not missing:
+                break
+            located.update(self.index(tool, archive / tool).find(missing))
+        return located
 
 
 # Raw provider records are needed by incremental consumers, independently of displayed messages.

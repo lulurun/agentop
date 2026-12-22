@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Optional
 
 from agentop.core import harness as core
-from agentop.harnesses import catalogue, oneshot
+from agentop.harnesses import catalogue, oneshot, transcript_index
 from agentop.harnesses.models import (  # noqa: F401
     TIERS,
     Model,
@@ -82,6 +82,12 @@ class Harness(core.Harness):
 
     def context_tokens(self, path: Path) -> tuple[int, int] | None:
         """(tokens in the context now, the model's window) from the end of a transcript, or None."""
+        return None
+
+    def transcript_index(
+        self, folders: transcript_index.FolderCache, root: Path,
+    ) -> transcript_index.CodexIndex | transcript_index.ClaudeIndex | None:
+        """Finds many sessions' transcripts under `root` as `transcript_files` does one's, or None without a faster way."""
         return None
 
     def skills_dir(self) -> Optional[Path]:

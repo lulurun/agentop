@@ -19,7 +19,7 @@ from agentop.core import (
 )
 from agentop.core.status import hooks
 
-from . import budget, engine, relay, scripts, telemetry, worktrees
+from . import budget, discovery, engine, relay, scripts, telemetry, worktrees
 
 CONTINUE = 'Read FOX_SKILL.md completely, read PROJECT_GUIDE.md, run agentop relay status --json, read the current track DISCUSSION.md, and pursue the next eligible action. Do not wait for acknowledgement of clearing.'
 
@@ -165,24 +165,64 @@ def marked_prompt(m):
     return f'[relay message {m["id"]}]'
 
 
-def receipt(name, m, cache):
+def conversation_files(messages, shared):
+    """The transcripts to look for these messages in, for the tools whose files can be found together."""
+    wanted = {}
+    for m in messages:
+        if m.get('tool') and m.get('conversation') and shared.discovery.files.index(m['tool']):
+            wanted.setdefault(m['tool'], set()).add(m['conversation'])
+    return {(tool, conversation): found.get(conversation, []) for tool, conversations in wanted.items()
+            for found in [shared.discovery.files.find(tool, conversations)] for conversation in conversations}
+
+
+def awaiting_receipts(data, shared, progress):
+    """Messages to look for in transcripts now: the recent, the live sessions', and a share of the others."""
+    now = time.time()
+    chosen, others = set(), []
+    for m in data['messages'].values():
+        if m['state'] not in ('sending', 'uncertain') and m.get('submission') != 'submitted':
+            continue
+        if (m['state'] == 'sending' or m.get('submission') == 'prepared' or m.get('session') in (shared.live or {})
+                or now - (m.get('sent_at') or m.get('sending_at') or 0) < telemetry.RECENT_SECONDS):
+            chosen.add(m['id'])
+        else:
+            others.append(m['id'])
+    if turns := progress.after(sorted(others), 'receipts_cursor')[:shared.sources]:
+        progress.receipts_cursor = turns[-1]
+        chosen.update(turns)
+    waiting = chosen.union(others)
+    progress.receipts = {mid: seen for mid, seen in progress.receipts.items() if mid in waiting}
+    return [m for mid, m in data['messages'].items() if mid in chosen]
+
+
+def receipt(name, m, cache, shared, files):
     sid, conversation = m.get('session'), m.get('conversation')
     if not sid or not conversation:
         return None, False
     tool, pid, started = (m.get(key) for key in ('tool', 'session_pid', 'session_started'))
-    key = (sid, conversation, tool, pid, started)
+    interrupted = m['state'] == 'sending'
+    key = (sid, conversation, tool, pid, started, interrupted)
     if key not in cache:
         try:
-            session = Sessions.get(sid)
+            # A message caught mid-submission is judged by the session as it is now.
+            session = Sessions.get(sid) if interrupted else shared.session(sid)
         except (OpsError, OSError):
             session = None
         same = bool(session and session.project == name and session.conversation_id == conversation
                     and (pid is None or pid == session.pid)
                     and (started is None or started == session.started_at)
                     and (tool is None or tool == session.tool))
-        messages = session.messages() if same else read_conversation(tool, conversation)
-        cache[key] = messages, same
+        cache[key] = None, same
     messages, same = cache[key]
+    found = files.get((tool, conversation))
+    stamps = tuple((str(path), telemetry.file_stamp(path)) for path in found or ())
+    seen = shared.discovery.progress(name).receipts
+    if stamps and seen.get(m['id']) == stamps:
+        return None, same
+    if messages is None:
+        messages = (read_conversation(tool, conversation, found) if found is not None
+                    else session.messages() if same else read_conversation(tool, conversation)) or []
+        cache[key] = messages, same
     for msg in messages or ():
         if (msg.role != 'user' or msg.session not in (None, conversation)
                 or msg.text.partition('\n')[0] != marked_prompt(m)):
@@ -190,6 +230,8 @@ def receipt(name, m, cache):
         if m.get('payload_sha256') and hashlib.sha256(msg.text.encode()).hexdigest() != m['payload_sha256']:
             continue
         return {'kind': 'transcript', 'id': msg.record, 'session': sid, 'conversation': conversation}, same
+    if all(stamp and telemetry.settled(stamp) for _, stamp in stamps):
+        seen[m['id']] = stamps
     return None, same
 
 
@@ -202,14 +244,14 @@ def acknowledge(data, m, evidence):
         role['oriented'] = True
 
 
-def reconcile(name, data, m, cache):
+def reconcile(name, data, m, cache, shared, files):
     if m['state'] not in ('sending', 'uncertain') and m.get('submission') != 'submitted':
         return
     if m.get('submission') == 'prepared':
         m.update(state='dropped' if stale(data, m) else 'queued', submission='not_submitted')
         return
     try:
-        evidence, same = receipt(name, m, cache)
+        evidence, same = receipt(name, m, cache, shared, files)
     except (OpsError, OSError, ValueError):
         evidence, same = None, False
     if evidence:
@@ -337,21 +379,33 @@ def enforce_budgets(project, data):
                      'or revise the budget.', worker=w['id'], round=len(w['rounds']))
 
 
-def tick(name, *, timed=True):
+def collection_scope(data):
+    """What launches, stops, replacements and messages change that metering depends on."""
+    return (data['current_plan'], [(name, r.get('session')) for name, r in data['roles'].items()],
+            [(w['id'], w['status'], w.get('launch'), w.get('stopped'), w.get('conversation'), len(w['rounds']))
+             for w in data['workers'].values()],
+            [(mid, m['state'], m.get('submission'), m.get('session'), m.get('conversation'))
+             for mid, m in data['messages'].items()])
+
+
+def tick(name, *, timed=True, shared=None):
     project = Projects.find(name)
     if project is None:
         return
-    reconcile_records(project, timed)
+    reconcile_records(project, timed, shared or relay.sweep())
     # Git work runs outside the state lock.
     worktrees.cleanup(project, engine.attempt_stopped)
 
 
-def reconcile_records(project, timed):
+def reconcile_records(project, timed, shared):
     name = project.name
     with relay.locked(name, wait=False):
+        shared.fresh()
+        revision = relay.revision(name)
         data = engine.load(name)
-        relay.sync_input_policies(name, data)
-        relay.collect_usage(project, data)
+        relay.sync_input_policies(name, data, shared.sessions)
+        relay.collect_usage(project, data, shared, revision)
+        collected = collection_scope(data)
         scripts.reconcile(data)
         enforce_budgets(project, data)
         engine.save(name, data)
@@ -364,8 +418,10 @@ def reconcile_records(project, timed):
                     and time.time() >= q['created_at'] + cfg['decision_timeout']):
                 engine.answer(project, data, q['id'], q['recommend'], 'paxton', timeout=True)
         receipt_cache = {}
-        for m in data['messages'].values():
-            reconcile(name, data, m, receipt_cache)
+        awaiting = awaiting_receipts(data, shared, shared.discovery.progress(name))
+        files = conversation_files(awaiting, shared)
+        for m in awaiting:
+            reconcile(name, data, m, receipt_cache, shared, files)
         engine.save(name, data)
         for w in data['workers'].values():
             if w['status'] == 'open' and w.get('launch') == 'starting':
@@ -403,7 +459,11 @@ def reconcile_records(project, timed):
         for w in data['workers'].values():
             if w['status'] == 'open' and w.get('replacement') and w['launch'] == 'queued':
                 start_worker(project, data, w)
-        relay.collect_usage(project, data)
+        ending = data['run_state'] == 'closed' and any(not r.get('stopped') for r in data['roles'].values())
+        # A clear or a stop ends a conversation, so it is metered up to then.
+        if data.get('clear_requested') or ending or collection_scope(data) != collected:
+            shared.renew()
+            relay.collect_usage(project, data, shared)
         handle_clear(project, data)
         if data['run_state'] == 'closed':
             for entry in data['roles'].values():
@@ -429,9 +489,9 @@ def reconcile_records(project, timed):
             if w['launch'] != 'started' or w['rounds'][-1].get('reported_at'):
                 continue
             try:
-                session = Sessions.get(w['session'])
                 status = hooks.read_status(w['session'])
-                if status and status.state in ('idle', 'done') and time.time() - status.at >= 300:
+                if (status and status.state in ('idle', 'done') and time.time() - status.at >= 300
+                        and shared.session(w['session'])):
                     r = w['rounds'][-1]
                     if not r.get('reminded_at'):
                         engine.queue(data, w['session'], 'You are idle without reporting. Finish and run agentop relay worker report --summary TEXT, or report --blocked.', worker=w['id'], round=len(w['rounds']))
@@ -448,9 +508,10 @@ def reconcile_records(project, timed):
 def main():
     name = sys.argv[1]
     deadline = time.monotonic() + 120
+    found = discovery.Discovery()
     while time.monotonic() < deadline:
         try:
-            tick(name, timed=False)
+            tick(name, timed=False, shared=relay.sweep(found))
             data = engine.load(name)
             pending = any(m['state'] in ('queued', 'sending') for m in data['messages'].values())
             effects = data.get('clear_requested') or any(w.get('launch') in ('queued', 'starting')

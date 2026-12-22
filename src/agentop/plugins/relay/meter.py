@@ -279,7 +279,8 @@ def claude_row(data, scope, thread, meta, cursor, ordinal, item):
            turn=turn, effect=effect, values=tokens('claude', stream), source='transcript')
 
 
-def read_file(data, tool, scope, thread, path):
+def read_file(data, tool, scope, thread, path, *, limit=None):
+    """Take in what the file gained. `limit` ends an uncompressed read after about that many bytes, as `partial_transcript`."""
     ledger = state(data)
     key = identity(tool, scope, thread)
     meta = ledger['threads'][key]
@@ -306,6 +307,7 @@ def read_file(data, tool, scope, thread, path):
                 if hashlib.sha256(file.read(offset - start)).hexdigest() != cursor['tail']:
                     return 'transcript_replaced'
             file.seek(offset)
+            line, begin = b'', offset
             while (line := file.readline()).endswith(b'\n'):
                 ordinal += 1
                 try:
@@ -318,6 +320,9 @@ def read_file(data, tool, scope, thread, path):
                 cursor.update(offset=file.tell(), ordinal=ordinal, physical=physical, tail_offset=offset,
                               tail=hashlib.sha256(line).hexdigest())
                 offset = cursor['offset']
+                if limit is not None and offset - begin >= limit:
+                    line = file.read(1)
+                    break
     except (OSError, ValueError, ZstdError):
         return 'unreadable_transcript'
     if meta.get('malformed'):

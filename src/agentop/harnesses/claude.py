@@ -33,6 +33,7 @@ from agentop.harnesses.base import (
     tail_records,
 )
 from agentop.harnesses.models import SavedSession, saved_session
+from agentop.harnesses.transcript_index import ClaudeIndex
 
 # ---------------------------------------------------------------- transcripts as conversations
 
@@ -249,6 +250,9 @@ class ClaudeHarness(Harness):
             extra = sorted(p for p in folder.rglob("*") if p.is_file()) if folder.is_dir() else []
             return log.parent, [log, *extra]
         return None, []
+
+    def transcript_index(self, folders, root: Path) -> ClaudeIndex:
+        return ClaudeIndex(folders, root)
 
     def post_start_hook(self, tmux_session: str) -> None:
         """Accept Claude's trust / safety-check prompt, or stop as soon as Claude is ready.
