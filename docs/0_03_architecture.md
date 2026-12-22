@@ -42,7 +42,8 @@ src/agentop/
   cli.py                 CLI entry point (the `agentop` command)
   harnesses/             One module per agent tool: everything that differs between tools; catalogue.py, which tools
                          this host has and the models each lists, in ~/.agentop/harness_catalogue.json (docs/0_04_sessions.md 2)
-                         oneshot.py runs a tool's one-shot command (ask), with no tmux
+                         oneshot.py runs a tool's one-shot command (ask), with no tmux; transcript_index.py finds many
+                         sessions' transcripts, listing a folder again only when it changed
   core/                  The sessions' core (docs/0_02_core.md): agents in tmux, their status and records. Only its
                          interface, agentop.core, is for the rest of agentop
     models.py            Plain data: states, infos, results (StartResult, StopResult, Sent), errors (OpsError, StartFailed),
@@ -124,7 +125,7 @@ The interface, with the default for each thing that differs:
 | What it's doing | `get_session_meta()`: session ID, AI title, token usage, bridge URL, from one read of the tool's files |
 | One-shot prompts | `ask_cmd(system)`, `ask(prompt, system, cwd, model)` (run by `harnesses/oneshot.py`), `ask_model`: one prompt in, one answer out, no tools and no session saved; the Memory plugin's summaries, reception, the start probe. Claude (`claude --print`), Codex (`codex exec`) and Antigravity (`agy -p`, its conversation deleted after) have it |
 | Models and quota | `list_models(run)`, how the installed program says which models it supports without a prompt (Claude's `initialize` control request, `codex debug models`, `agy models`), and `configured_model()`; `listed_models()`, what it last listed (the catalogue), the only models Sessions and Relay offer; `models`, that or else the `builtin_models` roster, what older callers' `--model` takes; `find_model()`/`model_id()` match a label, ID or alias ignoring case and punctuation; `quota()`, the tool's own record of its usage limits, or None (Codex's rollouts have one). Relay's selection reads quota itself, with each tool's own commands (`plugins/relay/quota_readers.py`) |
-| Its transcripts | `transcripts_root()` (the tool's own folder), `archive_files(root)` (what the Memory archive copies), `transcript_files(session_id, root)` (one session's files), `conversation_reader(path)` (how to read one as prompts and replies), `side_conversation(path)` (a subagent's, left out of History's message counts), `token_usage(path)` (the tokens one file records), `searchable(relative)` (whether it goes in the Memory search table) |
+| Its transcripts | `transcripts_root()` (the tool's own folder), `archive_files(root)` (what the Memory archive copies), `transcript_files(session_id, root)` (one session's files), `transcript_index(folders, root)` (many sessions' files over kept folder listings, as `session_files.TranscriptFinder` looks for Relay's metering), `conversation_reader(path)` (how to read one as prompts and replies), `side_conversation(path)` (a subagent's, left out of History's message counts), `token_usage(path)` (the tokens one file records), `searchable(relative)` (whether it goes in the Memory search table) |
 
 ### 2.2 The tools
 
