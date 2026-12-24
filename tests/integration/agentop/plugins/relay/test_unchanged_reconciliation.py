@@ -229,6 +229,15 @@ def test_a_document_is_remembered_only_once_written(local, monkeypatch, failure)
     assert 'A new goal' in target.read_text()
 
 
+def test_what_was_rendered_is_remembered_apart_from_the_state(local):
+    p = pilot(local)
+    project, data, memory = Projects.find('pilot'), relay.load('pilot'), {}
+    engine.render(project, data, memory)
+    data['plans']['P1']['milestones'][0]['actions'][0]['acceptance'].append('More')
+    engine.render(project, data, memory)
+    assert '- More\n' in (p.folder / 'track/1/PLAN.md').read_text()
+
+
 def test_a_restarted_service_renders_again_and_forgets_removed_projects(local, monkeypatch):
     p = pilot(local)
     tick, found = service()
