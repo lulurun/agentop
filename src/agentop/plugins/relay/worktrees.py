@@ -100,8 +100,9 @@ def inspect(record):
     return None
 
 
-def cleanup(project, stopped):
-    for wid in pending_cleanup(relay.load(project.name), stopped):
+def cleanup(project, data, stopped):
+    """Remove the trees of ended Workers in `data`; each is read again before and after its Git work."""
+    for wid in pending_cleanup(data, stopped):
         record = relay.load(project.name)['worktrees'][wid]
         state, reason, head = 'removed', None, None
         try:

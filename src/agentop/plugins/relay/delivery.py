@@ -392,9 +392,9 @@ def tick(name, *, timed=True, shared=None):
     project = Projects.find(name)
     if project is None:
         return
-    reconcile_records(project, timed, shared or relay.sweep())
+    data = reconcile_records(project, timed, shared or relay.sweep())
     # Git work runs outside the state lock.
-    worktrees.cleanup(project, engine.attempt_stopped)
+    worktrees.cleanup(project, data, engine.attempt_stopped)
 
 
 def reconcile_records(project, timed, shared):
@@ -476,7 +476,7 @@ def reconcile_records(project, timed, shared):
                     except (OpsError, OSError):
                         pass
             engine.save(name, data)
-            return
+            return data
         for m in list(data['messages'].values()):
             before = m.copy()
             try:
@@ -502,7 +502,8 @@ def reconcile_records(project, timed, shared):
             except (OpsError, OSError):
                 pass
         engine.save(name, data)
-        engine.render(project, data)
+        engine.render(project, data, shared.discovery.progress(name).rendered)
+        return data
 
 
 def main():

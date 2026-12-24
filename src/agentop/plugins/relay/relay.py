@@ -21,7 +21,7 @@ from agentop.core.tmux import Session
 from agentop.harnesses import catalogue
 from agentop.plugin import read_flags
 
-from . import discovery, meter, role_instructions, telemetry
+from . import discovery, meter, role_instructions, snapshot, telemetry
 from .names import OWNER
 
 LOG = logging.getLogger(__name__)
@@ -41,6 +41,12 @@ class Conflict(ValueError):
 
 class UnsupportedState(Conflict):
     pass
+
+
+class Loaded(dict):
+    """State which, read under the project lock, carries `stored`: the file's stamp and a copy of what it holds."""
+
+    stored = None
 
 
 def enabled() -> bool:
@@ -104,6 +110,10 @@ def locked(project: str, *, wait: bool = True, bounded: bool = True):
             yield
         finally:
             _HELD_LOCK.reset(token)
+
+
+def _held(project: str) -> bool:
+    return _HELD_LOCK.get() == (project, os.getpid())
 
 
 def fresh(roles=None):
@@ -189,11 +199,20 @@ def load(project: str, *, view=None) -> dict:
     from . import journal
 
     path = Projects.meta_dir(project) / 'relay.json'
+    held = _held(project)
     try:
-        return _read_state(path, view=view, recover=_HELD_LOCK.get() == (project, os.getpid()))
+        with path.open() as file:
+            stamp = _stamp(os.fstat(file.fileno()))
+            raw = json.loads(file.read())
+        data = _read_state(path, raw, view=view, recover=held)
     except FileNotFoundError:
         journal.require_no_missing_pointer(path)
         return fresh()
+    if held and view is None and stamp == _stamp_at(path):
+        if not isinstance(data, Loaded):
+            data = Loaded(data)
+        data.stored = stamp, snapshot.copy(data)
+    return data
 
 
 def state(project: str) -> dict:
@@ -206,10 +225,33 @@ def state(project: str) -> dict:
 
 
 def save(project: str, data: dict) -> None:
+    """Replace relay.json unless it already holds `data`."""
     from . import journal
 
     path = Projects.meta_dir(project) / 'relay.json'
     check_schema(data)
+    held, stamp = _held(project), _stamp_at(path)
+    stored = data.stored if held and isinstance(data, Loaded) else None
+    # With another stamp the copy says nothing: the file was replaced, restored or removed.
+    if stored and stored[0] == stamp:
+        if snapshot.same(data, stored[1]):
+            return
+        check_optional_fields(data)
+        if isinstance(data, journal.State):
+            journal.commit(path, data)
+        else:
+            jsonfile.write_json_atomic(path, data)
+        stamp = _stamp_at(path)
+    elif _replace(project, path, data):
+        stamp = _stamp_at(path)
+    if held and isinstance(data, Loaded):
+        data.stored = stamp, snapshot.update(stored[1] if stored else {}, data)
+
+
+def _replace(project: str, path: Path, data: dict) -> bool:
+    """Save after reading what is stored now. Returns whether it may have been written."""
+    from . import journal
+
     check_optional_fields(data)
     try:
         previous = json.loads(path.read_text())
@@ -219,18 +261,19 @@ def save(project: str, data: dict) -> None:
         journal.require_no_missing_pointer(path)
         previous = None
     if isinstance(previous, dict) and previous.get('schema_version') == journal.SCHEMA and 'storage_generation' in previous:
-        if _HELD_LOCK.get() != (project, os.getpid()):
+        if not _held(project):
             raise Conflict('Relay schema-3 writes require the project lock')
         journal.save(path, previous, data)
-        return
+        return True
     if isinstance(data, journal.State):
         raise Conflict('Relay storage changed during this operation. Reload and retry.')
     if previous is not None:
         check_schema(previous)
         check_optional_fields(previous)
-        if previous == data:
-            return
+        if snapshot.same(data, previous):
+            return False
     jsonfile.write_json_atomic(path, data)
+    return True
 
 
 def selected(project: Project, role: str) -> dict:
@@ -368,6 +411,13 @@ def create_project(name: str, selections: dict) -> dict:
 
 def _stamp(info: os.stat_result) -> tuple:
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _stamp_at(path: Path) -> tuple | None:
+    try:
+        return _stamp(path.stat())
+    except FileNotFoundError:
+        return None
 
 
 def _summarize(data: dict) -> dict:

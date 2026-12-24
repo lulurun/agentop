@@ -180,6 +180,8 @@ class Progress:
         # Sources and messages whose last check read a file which hasn't changed since.
         self.read = {}
         self.receipts = {}
+        # What each generated document was last built from, and the file it left.
+        self.rendered = {}
         self.signatures = {}
         self.versions = {}
         self.due = {}

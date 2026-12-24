@@ -8,6 +8,7 @@ from tests.support.fixtures import (
     private_harness_catalogue,
     tmux_server,
 )
+from tests.support.relay_saves import verified_saves
 
 __all__ = [
     "fake_agents",
@@ -17,8 +18,10 @@ __all__ = [
     "private_agentop_home",
     "private_harness_catalogue",
     "tmux_server",
+    "verified_saves",
 ]
 
 
 def pytest_configure(config):
     use_checkout_src(config)
+    config.addinivalue_line("markers", "unverified_saves: skip the check of each Relay save against disk")

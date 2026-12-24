@@ -31,7 +31,7 @@ FILTERS = {
 POINTER_ROOT = ('roles', 'run_state', 'current_plan', 'queued_plan', 'next_direction_track', 'clear_requested')
 
 
-class State(dict):
+class State(relay.Loaded):
     """Full schema-2 API data tied to the exact on-disk generation and revision."""
 
     def __init__(self, data, pointer, baseline):
@@ -40,30 +40,38 @@ class State(dict):
         self.baseline = baseline
 
 
-def _record(rows, section, key, order, value, kind=None):
-    rows[section, str(key)] = (order, storage.encode(value), kind)
-
-
-def flatten(data):
-    rows = {}
+def _records(data):
+    """Each logical record as section, key, position, value and kind."""
     for order, (key, value) in enumerate(data.items()):
         is_map = key in MAPS and isinstance(value, dict)
         is_list = key == 'events' and isinstance(value, list)
-        _record(rows, '', key, order, {} if is_map else [] if is_list else value)
+        yield '', str(key), order, {} if is_map else [] if is_list else value, None
         if is_map or is_list:
             for position, (item_key, item) in enumerate(value.items() if is_map else enumerate(value)):
                 if key == 'workers' and isinstance(item.get('rounds'), list):
-                    _record(rows, key, item_key, position, {**item, 'rounds': []})
+                    yield key, str(item_key), position, {**item, 'rounds': []}, None
                     for i, entry in enumerate(item['rounds']):
-                        _record(rows, 'rounds/' + item_key, i, i, entry)
+                        yield 'rounds/' + item_key, str(i), i, entry, None
                 elif key == 'usage_v1' and item_key in USAGE and isinstance(item, dict):
-                    _record(rows, key, item_key, position, {})
+                    yield key, str(item_key), position, {}, None
                     for i, (subkey, entry) in enumerate(item.items()):
-                        _record(rows, 'usage/' + item_key, subkey, i, entry)
+                        yield 'usage/' + item_key, str(subkey), i, entry, None
                 else:
                     kind = item.get('kind') if key in ('events', 'messages') and isinstance(item, dict) else None
-                    _record(rows, key, item_key, position, item, kind if isinstance(kind, str) else None)
-    return rows
+                    yield key, str(item_key), position, item, kind if isinstance(kind, str) else None
+
+
+def flatten(data, stored=None, rows=None):
+    """Encode every record, but one still equal to its value in `stored` keeps the payload it has in `rows`."""
+    before = {(section, key): value for section, key, _, value, _ in _records(stored)} if stored else {}
+    result = {}
+    for section, key, order, value, kind in _records(data):
+        at = section, key
+        old = before.get(at)
+        unchanged = (at in before and type(old) is type(value) and old == value
+                     and (not isinstance(value, dict) or list(old) == list(value)))
+        result[at] = (order, rows[at][1] if unchanged else storage.encode(value), kind)
+    return result
 
 
 def expand(rows):
@@ -249,10 +257,16 @@ def publish(path, data):
 
 
 def save(path, pointer, data):
-    generation, revision = _generation(pointer)
-    if not isinstance(data, State) or data.pointer != (generation, revision):
+    """Commit `data` over the `pointer` now on disk."""
+    if not isinstance(data, State) or data.pointer != _generation(pointer):
         raise relay.Conflict('Relay storage changed during this operation. Reload and retry.')
-    rows = flatten(data)
+    commit(path, data)
+
+
+def commit(path, data):
+    """Stage the records which changed and publish their revision. The caller knows `data.pointer` is on disk."""
+    generation, revision = data.pointer
+    rows = flatten(data, data.stored and data.stored[1], data.baseline)
     if rows == data.baseline:
         return
     revision += 1
