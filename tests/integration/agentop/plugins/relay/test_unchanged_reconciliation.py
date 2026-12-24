@@ -198,10 +198,10 @@ def test_lost_and_edited_documents_come_back(local, schema):
     track = p.folder / 'track/1'
     wanted = {name: (track / name).read_bytes() for name in ('DIRECTION.md', 'PLAN.md', 'EXECUTIONS.md', 'DISCUSSION.md')}
     before = identity()
-    for name in wanted:
+    for name, content in wanted.items():
         (track / name).unlink()
         tick()
-        assert (track / name).read_bytes() == wanted[name]
+        assert (track / name).read_bytes() == content
     for name in ('DIRECTION.md', 'PLAN.md', 'EXECUTIONS.md'):
         (track / name).write_text('x' * len(wanted[name]))
         tick()
