@@ -462,6 +462,40 @@ def test_the_first_sweep_after_a_restart_meters_a_budgeted_scope_completely(worl
     assert stops == ['one-W41']
 
 
+@pytest.mark.parametrize('again', [False, True])
+def test_a_rollout_that_could_not_be_opened_once_still_counts(world, monkeypatch, again):
+    """An old file's header is not taken for damaged: at first sight, or when it is checked again."""
+    from agentop.plugins.relay import discovery
+
+    stops = stopped(monkeypatch)
+    _, open_, _ = budgeted(world)
+    world.sweep(3)
+    now = time.time()
+    child = world.rollout('child', *([] if again else [used(now, 1, 1)]), parent=open_, recorded=False, at=now)
+    if again:
+        world.sweep()
+    os.utime(child, (now - 7200, now - 7200))
+    child.chmod(0)
+    with monkeypatch.context() as patch:
+        if again:
+            patch.setattr(discovery.Headers, 'refresh', rechecking(discovery.Headers.refresh, str(child)))
+        world.sweep()
+    child.chmod(0o600)
+    if again:
+        write(child, used(now, 1, 1))
+    world.sweep()
+    assert stops == ['one-W41']
+
+
+def rechecking(refresh, path):
+    """`refresh` with one file's header due to be checked again, as after a routine relisting."""
+    def wrapped(self, every):
+        if path in self._known:
+            self._recheck[path] = self._known[path][0]
+        refresh(self, every)
+    return wrapped
+
+
 def test_an_action_scope_meters_its_own_workers_and_the_coordinators(world):
     from agentop.plugins.relay import budget
 

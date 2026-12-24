@@ -31,14 +31,16 @@ HEADER_WAIT_SECONDS = 3600
 
 
 def read_header(path):
-    """A rollout's (thread, metadata) or None, and whether that is final rather than not fully written yet."""
+    """A rollout's (thread, metadata) or None, and whether that is final: False if not fully written yet, None if unreadable."""
     try:
         with open(path, 'rb') as file:
             if session_files.transcript_compressed(Path(path)):
                 line = io.BufferedReader(ZstdDecompressor().stream_reader(file)).readline(HEADER_BYTES)
             else:
                 line = file.readline(HEADER_BYTES)
-    except (OSError, ZstdError):
+    except OSError:
+        return None, None
+    except ZstdError:
         return None, False
     try:
         first = json.loads(line)
@@ -77,7 +79,7 @@ class Headers:
         if not (first or every):
             return
         for path, (inode, stamp) in list(self._partial.items()) if first else ():
-            if self._stamp(path) != stamp or time.time() - stamp[1] / 1e9 >= HEADER_WAIT_SECONDS:
+            if stamp is None or self._stamp(path) != stamp or time.time() - stamp[1] / 1e9 >= HEADER_WAIT_SECONDS:
                 self._read(path, inode)
         chosen = list(self._unread) if every else heapq.nlargest(HEADERS, self._unread, key=os.path.basename)
         for path in chosen:
@@ -132,6 +134,10 @@ class Headers:
         parsed, final = read_header(path)
         if stamp is None:
             # Gone since it was listed: the next listing drops it, or finds it again.
+            return
+        if final is None:
+            # Nothing was learned, whatever the file's age: try again next round.
+            self._partial[path] = inode, None
             return
         if not final and time.time() - stamp[1] / 1e9 < HEADER_WAIT_SECONDS:
             self._partial[path] = inode, stamp
