@@ -389,6 +389,21 @@ describe("kept terminals", () => {
     expect(tickets.filter((s) => s === "a")).toHaveLength(2);
   });
 
+  it("keeps shown and parked terminals when a session's title and usage arrive after it", async () => {
+    const connection = connect([row("a"), row("b")]);
+    await mount();
+    await select("a");
+    const a = shown();
+    await select("b");
+    const b = shown();
+    const late = { ai_title: "Named", session_id: "c1", token_usage: { input_tokens: 5 } } as Partial<Session>;
+    list(connection.id, [row("a", late), row("b", late)]);
+    await flush();
+    expect([shown(), socketsOf("a").length, socketsOf("b").length]).toEqual([b, 1, 1]);
+    await select("a");
+    expect([shown(), tickets]).toEqual([a, ["a", "b"]]);
+  });
+
   it("forgets a session whose tab is closed, but keeps one its tab switched from", async () => {
     connect([row("a"), row("b")]);
     await mount();
@@ -662,6 +677,27 @@ describe("a terminal parked and shown again", () => {
     expect(typed()).toEqual(["y"]);
     expect(terminal.textarea.readOnly).toBe(false);
     expect(document.activeElement).toBe(terminal.textarea);
+  });
+
+  it.each<[string, Props]>([
+    ["is locked by its owner", { protectedInput: true, typing: false }],
+    ["is taken by a plugin", { typing: false }],
+    ["has exited", { locked: true }],
+  ])("takes no key once shown if its session %s while its pane is hidden, and types again if that ends there", async (_, props) => {
+    const { draw, terminal, press, typed } = await view();
+    await draw({ visible: false });
+    await draw({ visible: false, ...props });
+    await draw(props);
+    press("x");
+    expect(typed()).toEqual([]);
+    if (!props.locked) expect(terminal.textarea.readOnly).toBe(true);
+    await draw({ visible: false, ...props });
+    await draw({ visible: false });
+    await draw({});
+    press("y");
+    expect(typed()).toEqual(["y"]);
+    expect([terminal.textarea.readOnly, terminal.options.disableStdin]).toEqual([false, false]);
+    expect(world.terminals).toHaveLength(1);
   });
 
   it("keeps a draft, which refuses a plugin's input until it is sent", async () => {
