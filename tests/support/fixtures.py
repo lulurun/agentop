@@ -11,7 +11,7 @@ import pytest
 
 from agentop import harnesses
 from agentop.core import harness as core_harness
-from agentop.core import tmux
+from agentop.core import tmux, transcripts
 from agentop.harnesses.antigravity import AntigravityHarness
 from agentop.harnesses.base import Harness
 from agentop.harnesses.claude import ClaudeHarness
@@ -64,6 +64,12 @@ class SlowAgent(FakeAgent):
 def private_agentop_home(tmp_path_factory, monkeypatch):
     """No test reads or writes the machine's own ~/.agentop: a loaded plugin would act on real projects and sessions."""
     monkeypatch.setenv("AGENTOP_HOME", str(tmp_path_factory.mktemp("agentop-home")))
+
+
+@pytest.fixture(autouse=True)
+def private_transcript_archives(monkeypatch):
+    """A PluginHost sets where archived transcripts are looked for, for the whole process."""
+    monkeypatch.setattr(transcripts, "archive_roots", list)
 
 
 @pytest.fixture(autouse=True)
