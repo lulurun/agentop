@@ -6,6 +6,7 @@ import type { Connection } from "../connections";
 import { connectionClient, useApp } from "../store";
 import { MAX_TERMINALS, poolCounts } from "../terminal/pool";
 import { connectTerminal } from "../terminal/transport";
+import { platform } from "../platform";
 import { MainArea } from "./MainArea";
 import { SIGNED_OUT } from "../connections";
 import { saveSettings, loadSettings } from "../settings";
@@ -19,6 +20,7 @@ const world = vi.hoisted(() => ({
   observers: new Set<object>(),
   watching: 0,
   cols: 120,
+  clipboard: [] as { writeText(selection: string, text: string): Promise<void> }[],
 }));
 
 vi.mock("@xterm/xterm", () => ({
@@ -53,6 +55,7 @@ vi.mock("@xterm/xterm", () => ({
     refresh() {}
     clearTextureAtlas() {}
     hasSelection() { return this.selected; }
+    clearSelection() { this.selected = false; }
     getSelection() { return ""; }
     attachCustomKeyEventHandler() {}
     onData(listener: (data: string) => void) { this.data.push(listener); return { dispose: () => {} }; }
@@ -76,9 +79,21 @@ vi.mock("@xterm/addon-webgl", () => ({
   },
 }));
 vi.mock("@xterm/addon-search", () => ({
-  SearchAddon: class { onDidChangeResults() { return { dispose: () => {} }; } findNext() {} findPrevious() {} clearDecorations() {} },
+  SearchAddon: class {
+    terminal: any;
+    /** The text whose matches are marked. As the real one, a match is also selected. */
+    marked = "";
+    private report?: (matches: { resultIndex: number; resultCount: number }) => void;
+    activate(terminal: any) { this.terminal = terminal; terminal.search = this; }
+    onDidChangeResults(report: any) { this.report = report; return { dispose: () => {} }; }
+    findNext(query: string) { this.marked = query; this.terminal.selected = true; this.report?.({ resultIndex: 0, resultCount: 3 }); }
+    findPrevious(query: string) { this.findNext(query); }
+    clearDecorations() { this.marked = ""; }
+  },
 }));
-vi.mock("@xterm/addon-clipboard", () => ({ ClipboardAddon: class {} }));
+vi.mock("@xterm/addon-clipboard", () => ({
+  ClipboardAddon: class { constructor(_: unknown, provider: any) { world.clipboard.push(provider); } },
+}));
 vi.mock("@xterm/addon-unicode11", () => ({ Unicode11Addon: class {} }));
 vi.mock("@xterm/addon-web-links", () => ({ WebLinksAddon: class {} }));
 vi.mock("../theme/apply", async (original) => {
@@ -145,6 +160,7 @@ beforeEach(async () => {
   files.clear();
   held = null;
   world.terminals.length = 0;
+  world.clipboard.length = 0;
   vi.stubGlobal("WebSocket", Socket);
   vi.stubGlobal("ResizeObserver", class {
     observe(element: Element) { if (element.classList.contains("terminal-root")) world.observers.add(this); }
@@ -581,5 +597,182 @@ describe("kept terminals", () => {
     expect(before.readyState).toBe(3);
     expect(socketsOf("a")).toHaveLength(1);
     saveSettings(settings);
+  });
+});
+
+describe("a terminal parked and shown again", () => {
+  type Props = Partial<Parameters<typeof TerminalView>[0]>;
+  /** One view of session "a", or none: going to none parks its terminal. */
+  async function view() {
+    const client = connectionClient(connect([row("a")]));
+    const keyboard = { current: null as ((data: string) => boolean) | null };
+    const draw = async (props: Props | null) => {
+      await act(async () => root.render(props && createElement(TerminalView, { client, sessionId: "a", focusRequest: 0, keyboard, ...props })));
+      await flush();
+      act(() => open().filter((s) => s.readyState === 0).forEach((s) => s.open()));
+      await flush();
+    };
+    await draw({});
+    const terminal = world.terminals[0];
+    const press = (data: string) => act(() => terminal.data.forEach((send: (d: string) => void) => send(data)));
+    const typed = () => socketsOf("a").flatMap((s) => s.typed());
+    /** A plugin's input, which the service acknowledges if it was let through. */
+    const plugin = async () => {
+      const transport = await connectTerminal(client, "a");
+      const socket = transport.socket as unknown as Socket;
+      if (socket.readyState === 0) socket.open();
+      const frames = () => socket.sent.filter((d): d is string => typeof d === "string" && d.includes('"input"'));
+      const before = frames().length;
+      const sending = transport.input("hi", false, 0, () => {}, undefined, true).then(() => "accepted", (e) => String(e.message));
+      await flush();
+      if (frames().length > before) socket.text({ type: "input-ack", id: JSON.parse(frames().at(-1)!).id, status: "accepted" });
+      return sending;
+    };
+    /** Keys go nowhere while there is no view. */
+    const unreachable = async () => {
+      expect(terminal.element.isConnected).toBe(false);
+      expect(keyboard.current).toBeNull();
+      terminal.textarea.focus();
+      expect(document.activeElement).not.toBe(terminal.textarea);
+    };
+    return { draw, terminal, press, typed, plugin, keyboard, unreachable };
+  }
+
+  it.each<[string, Props]>([
+    ["locked by its owner", { protectedInput: true, typing: false }],
+    ["taken by a plugin", { typing: false }],
+    ["exited", { locked: true }],
+  ])("takes no key while %s, and types again once free", async (_, props) => {
+    const { draw, terminal, press, typed, keyboard, unreachable } = await view();
+    await draw(null);
+    await unreachable();
+    await draw(props);
+    expect(world.terminals).toHaveLength(1);
+    press("x");
+    press("\r");
+    expect(typed()).toEqual([]);
+    expect(document.activeElement).not.toBe(terminal.textarea);
+    // An input bar's keys go through `keyboard`, which only a lock refuses.
+    if (props.protectedInput || props.locked) expect(keyboard.current!("k")).toBe(false);
+    if (!props.locked) expect(terminal.textarea.readOnly).toBe(true);
+    expect(typed()).toEqual([]);
+    await draw(null);
+    await draw({});
+    press("y");
+    expect(typed()).toEqual(["y"]);
+    expect(terminal.textarea.readOnly).toBe(false);
+    expect(document.activeElement).toBe(terminal.textarea);
+  });
+
+  it("keeps a draft, which refuses a plugin's input until it is sent", async () => {
+    const { draw, press, typed, plugin } = await view();
+    press("dra");
+    await draw(null);
+    expect(await plugin()).toContain("draft");
+    await draw({});
+    expect(await plugin()).toContain("draft");
+    press("\r");
+    expect(typed()).toEqual(["dra", "\r"]);
+    expect(await plugin()).toBe("accepted");
+  });
+
+  it("keeps copy mode, which refuses a plugin's input until it is left", async () => {
+    const { draw, press, plugin } = await view();
+    press("\x1b[<64;1;1M");
+    await draw(null);
+    expect(await plugin()).toContain("copy mode");
+    await draw({});
+    expect(await plugin()).toContain("copy mode");
+    press("q");
+    expect(await plugin()).toBe("accepted");
+  });
+
+  it("lets a selection own input only while it can be seen", async () => {
+    const { draw, terminal, plugin } = await view();
+    terminal.selected = true;
+    expect(await plugin()).toContain("selection");
+    await draw({ visible: false });
+    expect(await plugin()).toBe("accepted");
+    // The same pane shown again keeps it, and it owns input again.
+    await draw({});
+    expect(terminal.selected).toBe(true);
+    expect(await plugin()).toContain("selection");
+    await draw(null);
+    expect(await plugin()).toBe("accepted");
+    // A new view starts with none.
+    await draw({});
+    expect(terminal.selected).toBe(false);
+    expect(await plugin()).toBe("accepted");
+  });
+
+  it("does the same for a pane hidden in its own project", async () => {
+    const connection = connect([row("a"), row("b")]);
+    await mount();
+    await select("a", "tab");
+    const a = shown();
+    a.selected = true;
+    await select("b", "tab");
+    const transport = await connectTerminal(connectionClient(connection), "a");
+    const sending = transport.input("hi", false, 0, () => {}, undefined, true).then(() => "accepted", (e) => String(e.message));
+    await flush();
+    const socket = socketsOf("a")[0];
+    socket.text({ type: "input-ack", id: JSON.parse(socket.sent.at(-1) as string).id, status: "accepted" });
+    expect(await sending).toBe("accepted");
+  });
+
+  it("does not let a hidden terminal replace the clipboard", async () => {
+    const copy = vi.spyOn(platform, "copyText").mockResolvedValue();
+    const { draw } = await view();
+    await draw(null);
+    await world.clipboard[0].writeText("", "hidden");
+    expect(copy).not.toHaveBeenCalled();
+    await draw({});
+    await world.clipboard[0].writeText("", "seen");
+    expect(copy.mock.calls).toEqual([["seen"]]);
+    copy.mockRestore();
+  });
+
+  const searchFor = async (query: string) => {
+    act(() => host.querySelector<HTMLButtonElement>(".terminal-search-open")!.click());
+    const input = shownInput();
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, query);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await flush();
+  };
+  const shownInput = () => host.querySelector<HTMLInputElement>('input[aria-label="Search terminal"]')!;
+  const count = () => host.querySelector('.pane-search [role="status"]')?.textContent;
+
+  it("shows nothing of an earlier view's search, nor lets its match own input", async () => {
+    const { draw, terminal, plugin, press, typed } = await view();
+    await searchFor("needle");
+    expect([terminal.search.marked, count()]).toEqual(["needle", "1 of 3"]);
+    await draw(null);
+    expect(terminal.search.marked).toBe("");
+    await draw({});
+    expect([terminal.search.marked, terminal.selected, shownInput(), count()]).toEqual(["", false, null, undefined]);
+    expect(await plugin()).toBe("accepted");
+    press("z");
+    expect(typed().at(-1)).toBe("z");
+  });
+
+  it.each(["open", "closed"])("comes back to its own pane with the search form %s as it was", async (form) => {
+    const connection = connect([row("a"), row("b")]);
+    await mount();
+    await select("a", "tab");
+    const a = shown();
+    await searchFor("needle");
+    if (form === "closed") {
+      act(() => host.querySelector<HTMLButtonElement>('[aria-label="Close search"]')!.click());
+      await flush();
+    }
+    await select("b", "tab");
+    expect(a.search.marked).toBe("");
+    await select("a");
+    const pane = shownPanes()[0];
+    expect(a.search.marked).toBe(form === "open" ? "needle" : "");
+    expect(pane.querySelector('.pane-search [role="status"]')?.textContent).toBe(form === "open" ? "1 of 3" : undefined);
+    expect(connection.id).toBe(useApp.getState().activeId);
   });
 });

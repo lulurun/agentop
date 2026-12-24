@@ -156,3 +156,80 @@ test("over the budget the least recently shown are let go, and closing tabs rele
   await expect.poll(() => clients(s).length).toBe(0);
   await expect.poll(count.webgl).toBe(0);
 });
+
+test("a kept terminal keeps selection and search marks to the pane that made them", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.addInitScript(() => {
+    localStorage.setItem("agentop.input.mode", "terminal");
+    localStorage.setItem("agentop.renderer", "dom");
+  });
+  const s = new Service("pool-search");
+  services.push(s);
+  await s.start();
+  await page.goto(s.signedInUrl);
+  for (const name of ["one", "two", "three", "four"]) await start(page, s, name);
+
+  const pane = page.locator(".workbench:not([hidden]) .tab-pane:not([hidden])");
+  const matches = pane.locator(".xterm-find-result-decoration");
+  const selection = pane.locator(".xterm-selection div");
+  const form = pane.getByRole("search");
+  // Marks and selection are drawn, and tmux's redraws land, a little after the pane shows.
+  const settle = () => page.waitForTimeout(500);
+  const to = async (name: string) => {
+    await select(page, name);
+    await settle();
+  };
+  /** Three others, and the first one's pane is gone: it comes back to a new one. */
+  const awayAndBack = async () => {
+    for (const name of ["two", "three", "four"]) await to(name);
+    await to("one");
+  };
+  const search = async () => {
+    await pane.getByRole("button", { name: "Search", exact: true }).click();
+    await form.getByLabel("Search terminal").fill("fake agent");
+    await expect(form.getByRole("status")).toHaveText(/1 of \d+/);
+    await expect(matches).not.toHaveCount(0);
+  };
+  const drag = async () => {
+    const line = (await pane.locator(".xterm-rows > div", { hasText: "fake agent ready" }).first().boundingBox())!;
+    await page.keyboard.down("Shift");
+    await page.mouse.move(line.x + 2, line.y + line.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(line.x + 90, line.y + line.height / 2, { steps: 5 });
+    await page.mouse.up();
+    await page.keyboard.up("Shift");
+    await expect(selection).not.toHaveCount(0);
+  };
+
+  await to("one");
+  await search();
+  await to("two");
+  await expect(matches).toHaveCount(0);
+  await to("one");
+  await expect(form.getByRole("status")).toHaveText(/1 of \d+/);
+  await expect(matches).not.toHaveCount(0);
+
+  await awayAndBack();
+  await expect(form).toHaveCount(0);
+  await expect(matches).toHaveCount(0);
+  await expect(selection).toHaveCount(0);
+
+  await search();
+  await form.getByRole("button", { name: "Close search" }).click();
+  await to("two");
+  await to("one");
+  await expect(matches).toHaveCount(0);
+
+  await drag();
+  await to("two");
+  await expect(selection).toHaveCount(0);
+  await to("one");
+  await expect(selection).not.toHaveCount(0);
+  await awayAndBack();
+  await expect(selection).toHaveCount(0);
+
+  await page.keyboard.type("after return\n");
+  await expect(shown(page)).toContainText("got: after return");
+  await to("two");
+  await expect(shown(page)).not.toContainText("after return");
+});

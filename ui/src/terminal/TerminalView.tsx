@@ -178,6 +178,7 @@ class Instance implements PooledTerminal {
   private webgl: WebglAddon | null = null;
   private opened = false;
   private connecting = false;
+  private releaseSelection = () => {};
   private doomed = false;
   private disposed = false;
   private retryDelay = RETRY_MS.first;
@@ -238,6 +239,8 @@ class Instance implements PooledTerminal {
     const first = !this.opened;
     if (first) this.open();
     this.webgl = loadRenderer(this.terminal);
+    // Only a selection someone can see owns input.
+    this.releaseSelection = terminalGuard(this.client, this.session, () => this.terminal.hasSelection() ? "Terminal selection owns input" : undefined);
     screen.setStatus(this.status);
     if (screen.keyboard) {
       screen.keyboard.current = (data) => {
@@ -268,6 +271,9 @@ class Instance implements PooledTerminal {
     const screen = this.screen;
     if (!screen || this.disposed) return;
     if (screen.keyboard) screen.keyboard.current = null;
+    this.releaseSelection();
+    // The addon would otherwise keep highlighting what a hidden terminal receives.
+    this.search.clearDecorations();
     this.screen = null;
     if (this.webgl) releaseRenderer(this.webgl, this.root);
     this.webgl = null;
@@ -282,6 +288,7 @@ class Instance implements PooledTerminal {
     this.disposed = true;
     unregister(this);
     clearTimeout(this.retryTimer);
+    this.releaseSelection();
     this.cleanup.forEach((clean) => clean());
     if (this.screen?.keyboard) this.screen.keyboard.current = null;
     this.screen = null;
@@ -321,7 +328,6 @@ class Instance implements PooledTerminal {
     reducedMotion.addEventListener("change", updateCursorMotion);
     const motionObserver = new MutationObserver(updateCursorMotion);
     motionObserver.observe(document.documentElement, { attributeFilter: ["data-hook-motion"] });
-    const releaseSelection = terminalGuard(this.client, this.session, () => terminal.hasSelection() ? "Terminal selection owns input" : undefined);
     // A read-only terminal shows the window at the size tmux keeps it (sent in a "size" frame),
     // with its font scaled to fit, instead of fitting its columns to the space.
     let windowSize: { cols: number; rows: number } | null = null;
@@ -336,7 +342,8 @@ class Instance implements PooledTerminal {
     terminal.loadAddon(this.search);
     terminal.loadAddon(new Unicode11Addon());
     terminal.unicode.activeVersion = "11";
-    terminal.loadAddon(new ClipboardAddon(undefined, terminalClipboard(platform.copyText)));
+    // A terminal nobody is looking at must not replace what the user has copied.
+    terminal.loadAddon(new ClipboardAddon(undefined, terminalClipboard(async (text) => { if (this.screen) await platform.copyText(text); })));
     terminal.loadAddon(new WebLinksAddon((_event, uri) => window.open(uri, "_blank", "noopener")));
     terminal.open(root);
 
@@ -436,7 +443,6 @@ class Instance implements PooledTerminal {
     const stopTouchScroll = touchScroll(root);
 
     this.cleanup = [
-      releaseSelection,
       () => cancelAnimationFrame(fitFrame),
       () => observer.disconnect(),
       unwatch,
@@ -554,7 +560,11 @@ export function TerminalView({ client, sessionId, focusRequest, visible = true, 
     if (activeSearch.current) shown.search.findNext(activeSearch.current, { ...searchOptions(), incremental: true });
     else shown.search.clearDecorations();
     if (!shownBefore.current) {
-      if (reused) shown.reclaimSize();
+      if (reused) {
+        // A new view starts unselected: the redraw asked for below would drop a selection anyway.
+        shown.terminal.clearSelection();
+        shown.reclaimSize();
+      }
       if (!shown.locked && typing && searchable) shown.terminal.focus();
     }
     shownBefore.current = true;
