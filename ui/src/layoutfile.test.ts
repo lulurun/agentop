@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { defaultView, fromFile, LayoutSync, toFile, type LayoutFile, type LayoutIO, type ProjectView } from "./layoutfile";
+import { describe, expect, it , vi } from "vitest";
+import { defaultView, fromFile, LayoutSync, READ_TIMEOUT_MS, toFile, type LayoutFile, type LayoutIO, type ProjectView } from "./layoutfile";
 
 const view: ProjectView = {
   layout: {
@@ -255,6 +255,67 @@ describe("loading and saving", () => {
     sync.edited("c", "b", file("right"));
     sync.discard("c", "b");
     expect((await sync.load("c", "b")).kind).toBe("loaded");
+  });
+});
+
+describe("reads", () => {
+  it("are shared while still queued, however often a project is returned to", async () => {
+    const service = fakeService();
+    const sync = new LayoutSync(service.io, 10_000);
+    service.hold();
+    const first = sync.load("c", "a");
+    await tick();
+    const rest = [sync.load("c", "a"), sync.load("c", "a"), sync.load("c", "a")];
+    await tick();
+    service.release();
+    await Promise.all([first, ...rest]);
+    expect(service.log).toEqual(["read c/a", "read c/a"]);
+  });
+
+  it("never come before a save queued before their load", async () => {
+    const service = fakeService();
+    const sync = new LayoutSync(service.io, 10_000);
+    sync.allowWrites("c", "a");
+    service.hold();
+    const first = sync.load("c", "a");
+    await tick();
+    const second = sync.load("c", "a");
+    await tick();
+    sync.edited("c", "a", file("right"));
+    const third = sync.load("c", "a");
+    await tick();
+    service.release();
+    await first;
+    expect(await second).toEqual({ kind: "stale" });
+    expect(await third).toEqual({ kind: "loaded", file: file("right") });
+    // Loads wait out the queue before reading, so the two waiting share the one after the save.
+    expect(service.log).toEqual(["read c/a", "write c/a right", "read c/a"]);
+  });
+
+  it("that never answer are given up, so a save behind them still goes", async () => {
+    vi.useFakeTimers();
+    try {
+      let aborted = false;
+      const written: unknown[] = [];
+      const sync = new LayoutSync({
+        read: (_c, _p, signal) => new Promise(() => signal!.addEventListener("abort", () => { aborted = true; })),
+        write: async (_c, _p, f) => { written.push(f); },
+      }, 0);
+      sync.allowWrites("c", "a");
+      const loading = sync.load("c", "a");
+      await vi.advanceTimersByTimeAsync(0);
+      sync.edited("c", "a", file("right"));
+      await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS - 1);
+      expect(written).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      // The edit made meanwhile is kept, and the read counts as failed.
+      expect((await loading).kind).toBe("failed");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(aborted).toBe(true);
+      expect(written).toEqual([file("right")]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

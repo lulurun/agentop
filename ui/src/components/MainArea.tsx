@@ -223,7 +223,7 @@ export function SessionBanner({ session }: { session: Session }) {
 }
 
 /** A session in a tab: its terminal, or why there isn't one. */
-function SessionPane({ session, focused, visible, client, onClose }: SessionPaneProps) {
+function SessionPane({ session, focused, visible, onScreen, client, onClose }: SessionPaneProps) {
   const inputGuard = useInputLock(session);
   const activeId = useApp((s) => s.activeId);
   const settings = useApp((s) => s.settings);
@@ -274,6 +274,7 @@ function SessionPane({ session, focused, visible, client, onClose }: SessionPane
           client={client}
           sessionId={session.id}
           focusRequest={focusRequest}
+          visible={onScreen}
           searchable={focused}
           locked={session.status === "exited"}
           typing={!inputGuard.locked && takers.length === 0}

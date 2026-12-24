@@ -765,11 +765,13 @@ test("E7 both interactive areas and a retained hidden pane settle at most one fr
   await expect(page.locator(".workbench[data-areas='2']")).toBeVisible();
   await startSessionFromForm(page, { cwd: project, name: "theme-visible" });
   await expect.poll(() => page.locator(".tab-pane[hidden] .terminal").count()).toBeGreaterThan(0);
-  const frameSnapshot = () => page.evaluate(() => window.__themeFixtureTerminal?.filter((term) => term.element?.isConnected).map(
+  // Every live xterm, the hidden pane's too, which is kept off the page.
+  const frameSnapshot = () => page.evaluate(() => window.__themeFixtureTerminal?.map(
     ({ cols, rows, options }) => ({ cols, rows, family: options.fontFamily }),
   ));
   await expect(page.getByRole("tab", { name: "theme-visible", selected: true })).toBeVisible();
   await expect.poll(frameSnapshot).toHaveLength(3);
+  await expect.poll(() => page.evaluate(() => window.__themeFixtureTerminal?.filter((term) => term.element?.isConnected).length)).toBe(2);
   await expect.poll(() => sent.sockets.length).toBeGreaterThanOrEqual(3);
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   const before = sent.counts();
@@ -780,6 +782,7 @@ test("E7 both interactive areas and a retained hidden pane settle at most one fr
     await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     const changes = sent.resizes.slice(index);
     expect(new Set(changes.map(({ socket }) => socket)).size).toBe(changes.length);
+    expect(changes.filter(({ socket }) => socket === sent.sockets[0])).toEqual([]);
     expect(sent.counts().slice(0, 2)).toEqual(before.slice(0, 2));
     expect(await frameSnapshot()).toHaveLength(3);
   }

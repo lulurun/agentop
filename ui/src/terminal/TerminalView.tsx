@@ -1,4 +1,5 @@
-import { connectTerminal, terminalGuard, type TerminalLease } from "./transport";
+import { displayTerminal, terminalGuard, type TerminalLease } from "./transport";
+import { register, takeParked, TerminalTab, hold, unregister, type PooledTerminal } from "./pool";
 import { ClipboardAddon } from "@xterm/addon-clipboard";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
@@ -7,7 +8,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { ApiError, type ServiceClient } from "../api/client";
 import { layoutAction } from "../hotkeys";
 import { SearchBar, usePaneSearch } from "../search/PaneSearch";
@@ -89,15 +90,24 @@ export function fittingFontSize(width: number, height: number, cols: number, row
   return Math.max(6, Math.floor(size * 2) / 2);
 }
 
-function loadRenderer(term: Terminal) {
-  const setting = loadSettings().renderer;
-  if (setting === "dom") return;
+function loadRenderer(term: Terminal): WebglAddon | null {
+  if (loadSettings().renderer === "dom") return null;
   try {
     const webgl = new WebglAddon();
     webgl.onContextLoss(() => webgl.dispose()); // falls back to the DOM renderer
     term.loadAddon(webgl);
+    return webgl;
   } catch {
-    // No WebGL here. The DOM renderer takes over.
+    return null; // No WebGL here. The DOM renderer takes over.
+  }
+}
+
+/** Disposing the addon leaves its context alive until garbage collection, and past about 16 the browser drops the oldest. */
+function releaseRenderer(webgl: WebglAddon, root: HTMLElement) {
+  const canvases = [...root.querySelectorAll("canvas")];
+  webgl.dispose();
+  for (const canvas of canvases) {
+    if (!canvas.isConnected) canvas.getContext("webgl2")?.getExtension("WEBGL_lose_context")?.loseContext();
   }
 }
 
@@ -114,6 +124,8 @@ interface Props {
   client: ServiceClient;
   sessionId: string;
   focusRequest: number;
+  /** False while kept out of sight: the terminal is then the pool's, and no part of it is on the page. */
+  visible?: boolean;
   /** Shown but not typed into: input is dropped and the overlay covers the screen. */
   locked?: boolean;
   overlay?: ReactNode;
@@ -139,90 +151,194 @@ interface Props {
   protectedInput?: boolean;
 }
 
-/** The only code that touches xterm, so the terminal library can be replaced in one place. */
-export function TerminalView({ client, sessionId, focusRequest, locked = false, overlay, searchable = true, readOnly = false, typing = true, keyboard, onWatchedClick, protectedInput = false }: Props) {
-  const host = useRef<HTMLDivElement>(null);
-  const lockedRef = useRef(locked || readOnly);
-  const searchableRef = useRef(searchable);
-  searchableRef.current = searchable;
-  const typingRef = useRef(typing);
-  // Set while drawing, so a lock holds from the first event after it.
-  const protectedRef = useRef(protectedInput);
-  protectedRef.current = protectedInput;
-  const term = useRef<Terminal | null>(null);
-  const search = useRef<SearchAddon | null>(null);
-  const reattach = useRef<() => void>(() => {});
-  const [status, setStatus] = useState<Status>("connecting");
-  const paneSearch = usePaneSearch(!locked, () => term.current?.focus());
-  const activeSearch = useRef("");
-  activeSearch.current = paneSearch.opened ? paneSearch.query : "";
-  const [matches, setMatches] = useState({ resultIndex: 0, resultCount: 0 });
-  const navigate = (previous: boolean) => {
-    if (!paneSearch.query) return;
-    if (previous) search.current?.findPrevious(paneSearch.query, searchOptions());
-    else search.current?.findNext(paneSearch.query, searchOptions());
-  };
-  useEffect(() => {
-    if (paneSearch.opened && paneSearch.query) search.current?.findNext(paneSearch.query, { ...searchOptions(), incremental: true });
-    else { search.current?.clearDecorations(); setMatches({ resultIndex: 0, resultCount: 0 }); }
-  }, [paneSearch.query, paneSearch.opened]);
+/** What the view showing a terminal gives it. */
+interface Screen {
+  setStatus(status: Status): void;
+  setMatches(matches: Matches): void;
+  /** The text being searched for, or "" with the search form shut. */
+  searching(): string;
+  keyboard?: MutableRefObject<((data: string) => boolean) | null>;
+}
 
-  useEffect(() => {
-    let disposed = false;
-    let ws: TerminalLease | null = null;
-    let retryDelay = RETRY_MS.first;
-    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+type Matches = { resultIndex: number; resultCount: number };
 
+/** One xterm and its lease, which outlive the view that shows them (pool.ts). */
+class Instance implements PooledTerminal {
+  readonly tags = new Set<string>();
+  readonly terminal: Terminal;
+  readonly search = new SearchAddon();
+  status: Status = "connecting";
+  locked: boolean;
+  typing = true;
+  protectedInput = false;
+  private readonly root = document.createElement("div");
+  private readonly fit = new FitAddon();
+  private screen: Screen | null = null;
+  private lease: TerminalLease | null = null;
+  private webgl: WebglAddon | null = null;
+  private opened = false;
+  private connecting = false;
+  private doomed = false;
+  private disposed = false;
+  private retryDelay = RETRY_MS.first;
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  private lastSent: { cols: number; rows: number } | undefined;
+  private fitBox = () => {};
+  private sendSize = () => {};
+  private cleanup: (() => void)[] = [];
+
+  constructor(readonly client: ServiceClient, readonly session: string, readonly readOnly: boolean, readonly variant: string) {
+    this.locked = readOnly;
+    this.root.className = "terminal-root";
     const token = terminalTokens();
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const cursorBlinks = () => !readOnly && !reducedMotion.matches && document.documentElement.dataset.hookMotion !== "none";
-    let terminalTheme = themeFromTokens(token);
-    let decorationOptions = searchOptions();
-    const terminal = new Terminal({
+    this.terminal = new Terminal({
       fontFamily: currentTheme() ? token("code") : defaultTheme.shared["code-stack"],
       fontSize: loadSettings().fontSize,
       lineHeight: 1.2,
-      cursorBlink: cursorBlinks(),
       allowProposedApi: true, // unicode11 needs it
       scrollback: 2000, // history lives in tmux
-      theme: terminalTheme,
+      theme: themeFromTokens(token),
       // tmux has the mouse, so a plain drag copies in tmux. Shift-drag, or Option-drag on
       // a Mac, selects in the page instead, for Ctrl+Shift+C.
       macOptionClickForcesSelection: true,
     });
+  }
+
+  get bound() {
+    return !!this.screen;
+  }
+
+  evictable() {
+    return !this.screen && (this.lease?.connection.idle ?? true);
+  }
+
+  evict() {
+    this.destroy();
+  }
+
+  forget() {
+    if (this.screen) this.doomed = true;
+    else this.destroy();
+  }
+
+  tag(tag: string | undefined) {
+    if (!tag) return;
+    this.tags.add(tag);
+    this.doomed = false;
+  }
+
+  private setStatus(status: Status) {
+    this.status = status;
+    this.screen?.setStatus(status);
+  }
+
+  show(host: HTMLElement, screen: Screen) {
+    this.screen = screen;
+    host.appendChild(this.root);
+    const first = !this.opened;
+    if (first) this.open();
+    this.webgl = loadRenderer(this.terminal);
+    screen.setStatus(this.status);
+    if (screen.keyboard) {
+      screen.keyboard.current = (data) => {
+        if (this.locked || this.protectedInput || this.readOnly || this.lease?.readyState !== WebSocket.OPEN) return false;
+        return this.lease.send(new TextEncoder().encode(data));
+      };
+    }
+    if (first) {
+      if (!this.readOnly) this.fit.fit();
+    } else {
+      this.fitBox();
+      this.terminal.refresh(0, this.terminal.rows - 1);
+    }
+    this.terminal.options.disableStdin = this.locked;
+    keyboardFor(this.terminal, this.typing);
+    hold(this);
+    if (first) this.start();
+  }
+
+  /** Make tmux size the window for this client again, as attaching would. */
+  reclaimSize() {
+    this.lastSent = undefined;
+    this.sendSize();
+  }
+
+  /** The view is gone or out of sight: keep what can be shown again as it is. */
+  park() {
+    const screen = this.screen;
+    if (!screen || this.disposed) return;
+    if (screen.keyboard) screen.keyboard.current = null;
+    this.screen = null;
+    if (this.webgl) releaseRenderer(this.webgl, this.root);
+    this.webgl = null;
+    this.root.remove();
+    // Nothing hidden retries: the next view attaches anew.
+    if (this.doomed || !this.connecting || this.status === "reconnecting") this.destroy();
+    else hold(this);
+  }
+
+  destroy() {
+    if (this.disposed) return;
+    this.disposed = true;
+    unregister(this);
+    clearTimeout(this.retryTimer);
+    this.cleanup.forEach((clean) => clean());
+    if (this.screen?.keyboard) this.screen.keyboard.current = null;
+    this.screen = null;
+    const connection = this.lease?.connection;
+    this.lease?.close();
+    // Also one kept after SDK input: nothing of a session left behind stays open.
+    if (connection && !connection.listeners.size && connection.idle) connection.dispose();
+    this.lease = null;
+    if (this.webgl) releaseRenderer(this.webgl, this.root);
+    this.webgl = null;
+    this.terminal.dispose();
+    this.root.remove();
+  }
+
+  reattach() {
+    this.setStatus("connecting");
+    void this.attach();
+  }
+
+  private send = (data: string | Uint8Array<ArrayBuffer>) => {
+    if (this.locked) return;
+    const text = typeof data === "string" ? data : String.fromCharCode(...data);
+    if (this.protectedInput ? !isWheelReport(text) : !this.typing && !isMouseReport(text)) return;
+    if (this.lease?.readyState === WebSocket.OPEN) this.lease.send(typeof data === "string" ? new TextEncoder().encode(data) : data);
+  };
+
+  private open() {
+    this.opened = true;
+    const { terminal, root, readOnly } = this;
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const cursorBlinks = () => !readOnly && !reducedMotion.matches && document.documentElement.dataset.hookMotion !== "none";
+    terminal.options.cursorBlink = cursorBlinks();
+    let terminalTheme = terminal.options.theme;
+    let decorationOptions = searchOptions();
     // The WebGL cursor blinks inside xterm, where CSS cannot stop it.
     const updateCursorMotion = () => { terminal.options.cursorBlink = cursorBlinks(); };
     reducedMotion.addEventListener("change", updateCursorMotion);
     const motionObserver = new MutationObserver(updateCursorMotion);
     motionObserver.observe(document.documentElement, { attributeFilter: ["data-hook-motion"] });
-    term.current = terminal;
-    const releaseSelection = terminalGuard(client, sessionId, () => terminal.hasSelection() ? "Terminal selection owns input" : undefined);
-    const fit = new FitAddon();
+    const releaseSelection = terminalGuard(this.client, this.session, () => terminal.hasSelection() ? "Terminal selection owns input" : undefined);
     // A read-only terminal shows the window at the size tmux keeps it (sent in a "size" frame),
     // with its font scaled to fit, instead of fitting its columns to the space.
     let windowSize: { cols: number; rows: number } | null = null;
     const fitWindow = () => {
-      const box = host.current;
-      if (!windowSize || !box?.offsetWidth) return;
-      const fontSize = fittingFontSize(box.clientWidth, box.clientHeight, windowSize.cols, windowSize.rows, loadSettings().fontSize, cellWidthRatio(terminal.options.fontFamily));
+      if (!windowSize || !root.offsetWidth) return;
+      const fontSize = fittingFontSize(root.clientWidth, root.clientHeight, windowSize.cols, windowSize.rows, loadSettings().fontSize, cellWidthRatio(terminal.options.fontFamily));
       if (terminal.options.fontSize !== fontSize) terminal.options.fontSize = fontSize;
       if (terminal.cols !== windowSize.cols || terminal.rows !== windowSize.rows) terminal.resize(windowSize.cols, windowSize.rows);
     };
-    const searchAddon = new SearchAddon();
-    search.current = searchAddon;
-    const results = searchAddon.onDidChangeResults(setMatches);
-    terminal.loadAddon(fit);
-    terminal.loadAddon(searchAddon);
+    const results = this.search.onDidChangeResults((matches) => this.screen?.setMatches(matches));
+    terminal.loadAddon(this.fit);
+    terminal.loadAddon(this.search);
     terminal.loadAddon(new Unicode11Addon());
     terminal.unicode.activeVersion = "11";
     terminal.loadAddon(new ClipboardAddon(undefined, terminalClipboard(platform.copyText)));
     terminal.loadAddon(new WebLinksAddon((_event, uri) => window.open(uri, "_blank", "noopener")));
-    terminal.open(host.current!);
-    loadRenderer(terminal);
-    if (!readOnly) fit.fit();
-    terminal.options.disableStdin = lockedRef.current;
-    keyboardFor(terminal, typingRef.current);
-    if (!lockedRef.current && typingRef.current && searchableRef.current) terminal.focus();
+    terminal.open(root);
 
     terminal.attachCustomKeyEventHandler((event) => {
       if (layoutAction(event)) return false;
@@ -235,91 +351,23 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
       return true;
     });
 
-    const send = (data: string | Uint8Array<ArrayBuffer>) => {
-      if (lockedRef.current) return;
-      const text = typeof data === "string" ? data : String.fromCharCode(...data);
-      if (protectedRef.current ? !isWheelReport(text) : !typingRef.current && !isMouseReport(text)) return;
-      if (ws?.readyState === WebSocket.OPEN) ws.send(typeof data === "string" ? new TextEncoder().encode(data) : data);
-    };
-    if (keyboard) {
-      keyboard.current = (data) => {
-        if (lockedRef.current || protectedRef.current || readOnly || ws?.readyState !== WebSocket.OPEN) return false;
-        return ws.send(new TextEncoder().encode(data));
-      };
-    }
     let held = false;
-    let lastSent: { cols: number; rows: number } | undefined;
-    function sendSize() {
+    this.sendSize = () => {
       const { cols, rows } = terminal;
-      if (held || readOnly || ws?.readyState !== WebSocket.OPEN ||
-          (lastSent?.cols === cols && lastSent.rows === rows)) return;
-      if (ws.send(JSON.stringify({ type: "resize", cols, rows }))) lastSent = { cols, rows };
-    }
+      if (held || readOnly || !this.screen || this.lease?.readyState !== WebSocket.OPEN ||
+          (this.lastSent?.cols === cols && this.lastSent.rows === rows)) return;
+      if (this.lease.send(JSON.stringify({ type: "resize", cols, rows }))) this.lastSent = { cols, rows };
+    };
 
     const inputs = [
-      terminal.onData(send),
-      terminal.onBinary((data) => send(Uint8Array.from(data, (c) => c.charCodeAt(0)))),
-      terminal.onResize(sendSize),
+      terminal.onData(this.send),
+      terminal.onBinary((data) => this.send(Uint8Array.from(data, (c) => c.charCodeAt(0)))),
+      terminal.onResize(() => this.sendSize()),
     ];
 
-    function scheduleRetry() {
-      if (disposed) return;
-      setStatus("reconnecting");
-      retryTimer = setTimeout(() => void attach(), retryDelay);
-      retryDelay = Math.min(retryDelay * 2, RETRY_MS.max);
-    }
-
-    async function attach() {
-      if (disposed) return;
-      let socket: TerminalLease;
-      try {
-        const connection = await connectTerminal(client, sessionId, terminal.cols, terminal.rows, readOnly);
-        if (disposed) { if (!connection.listeners.size) connection.dispose(); return; }
-        socket = connection.attach();
-      } catch (error) {
-        if (error instanceof ApiError && error.status === 401) return;
-        scheduleRetry();
-        return;
-      }
-      ws = socket;
-      let closing: Status | null = null;
-
-      socket.onopen = () => {
-        retryDelay = RETRY_MS.first;
-        terminal.reset(); // tmux repaints the whole screen on attach
-        lastSent = undefined;
-        if (ws === socket) sendSize();
-        setStatus("live");
-      };
-      socket.onmessage = (message) => {
-        if (typeof message.data === "string") {
-          const control = JSON.parse(message.data);
-          if (control.type === "closed") closing = control.reason === "detached" ? "detached" : "ended";
-          if (control.type === "size" && readOnly) {
-            windowSize = { cols: control.cols, rows: control.rows };
-            fitWindow();
-          }
-        } else {
-          terminal.write(new Uint8Array(message.data));
-        }
-      };
-      socket.onclose = (event) => {
-        if (disposed) return;
-        if (closing) setStatus(closing);
-        else if (event.code === WS_NO_SESSION) setStatus("ended");
-        else scheduleRetry(); // includes WS_INVALID_TICKET: the next try gets a new ticket
-      };
-    }
-
-    reattach.current = () => {
-      setStatus("connecting");
-      void attach();
-    };
-
     let remeasureWhenShown = false;
-    function fitBox() {
-      const box = host.current;
-      if (disposed || !box?.offsetWidth || !box.offsetHeight) return;
+    this.fitBox = () => {
+      if (this.disposed || !root.offsetWidth || !root.offsetHeight) return;
       if (remeasureWhenShown) {
         remeasureWhenShown = false;
         const family = terminal.options.fontFamily;
@@ -329,8 +377,12 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
         terminal.clearTextureAtlas();
       }
       if (readOnly) fitWindow();
-      else fit.fit();
-    }
+      else this.fit.fit();
+    };
+    this.onSize = (size) => {
+      windowSize = size;
+      fitWindow();
+    };
 
     let fitFrame = 0;
     const unwatch = watchTerminal({
@@ -343,12 +395,12 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
           if (terminal.cols !== cols || terminal.rows !== rows) terminal.resize(cols, rows);
         };
       },
-      update(geometryChanged) {
+      update: (geometryChanged) => {
         const token = terminalTokens();
         const fontFamily = token("code");
         if (geometryChanged) measuredFonts.delete(fontFamily);
         if (terminal.options.fontFamily !== fontFamily) {
-          remeasureWhenShown = !host.current?.offsetWidth || !host.current.offsetHeight;
+          remeasureWhenShown = !root.offsetWidth || !root.offsetHeight;
           terminal.options.fontFamily = fontFamily;
         }
         const colors = themeFromTokens(token);
@@ -362,72 +414,182 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
         if (geometryChanged || colorsChanged) terminal.clearTextureAtlas();
         updateCursorMotion();
         decorationOptions = options;
-        if ((colorsChanged || searchChanged) && activeSearch.current) {
-          searchAddon.clearDecorations();
-          searchAddon.findNext(activeSearch.current, { ...options, incremental: true });
+        const searching = this.screen?.searching();
+        if ((colorsChanged || searchChanged) && searching) {
+          this.search.clearDecorations();
+          this.search.findNext(searching, { ...options, incremental: true });
         }
       },
-      fit: fitBox,
-      release() {
+      fit: () => this.fitBox(),
+      release: () => {
         held = false;
-        sendSize();
+        this.sendSize();
       },
     });
     const observer = new ResizeObserver(() => {
       cancelAnimationFrame(fitFrame);
       fitFrame = requestAnimationFrame(() => {
-        if (!held) fitBox();
+        if (!held) this.fitBox();
       });
     });
-    observer.observe(host.current!);
-    const stopTouchScroll = touchScroll(host.current!);
+    observer.observe(root);
+    const stopTouchScroll = touchScroll(root);
 
+    this.cleanup = [
+      releaseSelection,
+      () => cancelAnimationFrame(fitFrame),
+      () => observer.disconnect(),
+      unwatch,
+      () => motionObserver.disconnect(),
+      () => reducedMotion.removeEventListener("change", updateCursorMotion),
+      stopTouchScroll,
+      () => inputs.forEach((input) => input.dispose()),
+      () => results.dispose(),
+    ];
+  }
+
+  private onSize: (size: { cols: number; rows: number }) => void = () => {};
+
+  private start() {
     void Promise.all([document.fonts.ready, themeRuntime.fontsReady()]).then(() => {
-      if (disposed) return;
-      fitBox();
-      void attach();
+      if (this.disposed) return;
+      this.fitBox();
+      void this.attach();
     });
+  }
 
-    return () => {
-      disposed = true;
-      releaseSelection();
-      if (keyboard) keyboard.current = null;
-      clearTimeout(retryTimer);
-      cancelAnimationFrame(fitFrame);
-      observer.disconnect();
-      unwatch();
-      motionObserver.disconnect();
-      reducedMotion.removeEventListener("change", updateCursorMotion);
-      stopTouchScroll();
-      inputs.forEach((input) => input.dispose());
-      ws?.close();
-      results.dispose();
-      search.current = null;
-      terminal.dispose();
-      term.current = null;
+  /** A retry or failure with no view to watch it drops the terminal instead. */
+  private scheduleRetry() {
+    if (this.disposed) return;
+    if (!this.screen) {
+      this.destroy();
+      return;
+    }
+    this.setStatus("reconnecting");
+    this.retryTimer = setTimeout(() => void this.attach(), this.retryDelay);
+    this.retryDelay = Math.min(this.retryDelay * 2, RETRY_MS.max);
+  }
+
+  private async attach() {
+    if (this.disposed) return;
+    this.connecting = true;
+    let socket: TerminalLease;
+    try {
+      const connection = await displayTerminal(this.client, this.session, this.terminal.cols, this.terminal.rows, this.readOnly);
+      if (this.disposed) { connection.release(); return; }
+      socket = connection.attach();
+      this.lease?.close();
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        if (!this.screen) this.destroy();
+        return;
+      }
+      this.scheduleRetry();
+      return;
+    }
+    this.lease = socket;
+    let closing: Status | null = null;
+
+    socket.onopen = () => {
+      this.retryDelay = RETRY_MS.first;
+      this.doomed = false;
+      this.terminal.reset(); // tmux repaints the whole screen on attach
+      this.lastSent = undefined;
+      if (this.lease === socket) this.sendSize();
+      this.setStatus("live");
     };
-  }, [client, sessionId, readOnly]);
+    socket.onmessage = (message) => {
+      if (typeof message.data === "string") {
+        const control = JSON.parse(message.data);
+        if (control.type === "closed") closing = control.reason === "detached" ? "detached" : "ended";
+        if (control.type === "size" && this.readOnly) this.onSize({ cols: control.cols, rows: control.rows });
+      } else {
+        this.terminal.write(new Uint8Array(message.data));
+      }
+    };
+    socket.onclose = (event) => {
+      if (this.disposed || this.lease !== socket) return;
+      if (closing) this.setStatus(closing);
+      else if (event.code === WS_NO_SESSION) this.setStatus("ended");
+      else this.scheduleRetry(); // includes WS_INVALID_TICKET: the next try gets a new ticket
+    };
+  }
+}
+
+/** The only code that touches xterm, so the terminal library can be replaced in one place. */
+export function TerminalView({ client, sessionId, focusRequest, visible = true, locked = false, overlay, searchable = true, readOnly = false, typing = true, keyboard, onWatchedClick, protectedInput = false }: Props) {
+  const host = useRef<HTMLDivElement>(null);
+  const instance = useRef<Instance | null>(null);
+  const tab = useContext(TerminalTab);
+  // Set while drawing, so a lock holds from the first event after it.
+  const protectedRef = useRef(protectedInput);
+  protectedRef.current = protectedInput;
+  if (instance.current) instance.current.protectedInput = protectedInput;
+  const [status, setStatus] = useState<Status>("connecting");
+  const paneSearch = usePaneSearch(!locked, () => instance.current?.terminal.focus());
+  const activeSearch = useRef("");
+  activeSearch.current = paneSearch.opened ? paneSearch.query : "";
+  const [matches, setMatches] = useState<Matches>({ resultIndex: 0, resultCount: 0 });
+  const navigate = (previous: boolean) => {
+    if (!paneSearch.query) return;
+    if (previous) instance.current?.search.findPrevious(paneSearch.query, searchOptions());
+    else instance.current?.search.findNext(paneSearch.query, searchOptions());
+  };
+  /** A terminal this view has shown before takes the keyboard only by `focusRequest`. */
+  const shownBefore = useRef(false);
 
   useLayoutEffect(() => {
-    if (focusRequest && !lockedRef.current) term.current?.focus();
+    if (!visible) return;
+    const variant = `${loadSettings().renderer}/${loadSettings().fontSize}`;
+    let found = takeParked(client, sessionId, readOnly, variant) as Instance | undefined;
+    const reused = !!found;
+    if (!found) register((found = new Instance(client, sessionId, readOnly, variant)));
+    const shown = found;
+    instance.current = shown;
+    shown.tag(tab);
+    shown.locked = locked || readOnly;
+    shown.typing = typing;
+    shown.protectedInput = protectedRef.current;
+    shown.show(host.current!, { setStatus, setMatches, searching: () => activeSearch.current, keyboard });
+    if (activeSearch.current) shown.search.findNext(activeSearch.current, { ...searchOptions(), incremental: true });
+    else shown.search.clearDecorations();
+    if (!shownBefore.current) {
+      if (reused) shown.reclaimSize();
+      if (!shown.locked && typing && searchable) shown.terminal.focus();
+    }
+    shownBefore.current = true;
+    return () => {
+      shown.park();
+      instance.current = null;
+    };
+  }, [client, sessionId, readOnly, visible]);
+
+  useLayoutEffect(() => instance.current?.tag(tab), [tab]);
+
+  useEffect(() => {
+    const shown = instance.current;
+    if (paneSearch.opened && paneSearch.query) shown?.search.findNext(paneSearch.query, { ...searchOptions(), incremental: true });
+    else { shown?.search.clearDecorations(); setMatches({ resultIndex: 0, resultCount: 0 }); }
+  }, [paneSearch.query, paneSearch.opened]);
+
+  useLayoutEffect(() => {
+    if (focusRequest && instance.current && !instance.current.locked) instance.current.terminal.focus();
   }, [focusRequest]);
 
   useEffect(() => {
-    lockedRef.current = locked || readOnly;
-    const terminal = term.current;
-    if (!terminal) return;
-    terminal.options.disableStdin = locked || readOnly;
-    if (locked) {
-      terminal.blur();
-    }
+    const shown = instance.current;
+    if (!shown) return;
+    shown.locked = locked || readOnly;
+    shown.terminal.options.disableStdin = locked || readOnly;
+    if (locked) shown.terminal.blur();
   }, [locked, readOnly]);
 
   useEffect(() => {
-    typingRef.current = typing;
-    const terminal = term.current;
-    if (!terminal) return;
-    keyboardFor(terminal, typing);
-    if (!typing) terminal.blur();
+    const shown = instance.current;
+    if (!shown) return;
+    shown.typing = typing;
+    keyboardFor(shown.terminal, typing);
+    if (!typing) shown.terminal.blur();
   }, [typing]);
 
   return (
@@ -440,7 +602,7 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
         onClick={(event) => {
           // A tap stays put, so it doesn't raise a phone's keyboard; a selection is kept for Ctrl+Shift+C.
           const pointer = (event.nativeEvent as PointerEvent).pointerType;
-          if (typing || locked || pointer === "touch" || term.current?.hasSelection()) return;
+          if (typing || locked || pointer === "touch" || instance.current?.terminal.hasSelection()) return;
           onWatchedClick?.();
         }}
       />
@@ -451,7 +613,7 @@ export function TerminalView({ client, sessionId, focusRequest, locked = false, 
       {status === "detached" && !locked && (
         <div className="terminal-note">
           Detached from tmux. The session is still running.
-          <button type="button" onClick={() => reattach.current()}>
+          <button type="button" onClick={() => instance.current?.reattach()}>
             Attach again
           </button>
         </div>

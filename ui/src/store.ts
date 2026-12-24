@@ -1,5 +1,6 @@
 import { createTerminalInput } from "./terminal/input";
-import { InputError, reconcileTerminals } from "./terminal/transport";
+import { closeTerminals, InputError, reconcileTerminals } from "./terminal/transport";
+import { forgetTabs, tabTag } from "./terminal/pool";
 import { useMemo } from "react";
 import { create } from "zustand";
 import { ApiError, ServiceClient, type ClientToken, type HistoryItem, type PluginInfo, type Session, type ServiceInfo } from "./api/client";
@@ -374,6 +375,19 @@ export function ownerOf(state: Pick<AppState, "scopes" | "activeId" | "features"
   return { connection: state.activeId, feature, project: projectOf(state, feature) };
 }
 
+/** What a view's tabs belong to: its project, or else its feature. */
+export function viewOf({ feature, project }: ViewOwner): string {
+  return project ? `project:${project}` : `feature:${feature}`;
+}
+
+/** The tabs of `before` that `after` no longer has, as their terminals know them. */
+function closedTabs(connection: string, view: string, before: Layout | undefined, after: Layout | undefined): string[] {
+  if (!before || before === after) return [];
+  const ids = (layout: Layout) => tabs.areasOf(layout).flatMap(([, group]) => group.tabs.map((tab) => tab.id));
+  const kept = new Set(after ? ids(after) : []);
+  return ids(before).filter((id) => !kept.has(id)).map((id) => tabTag(connection, view, id));
+}
+
 /** That view is the one on screen. */
 export function isShown(state: Pick<AppState, "scopes" | "activeId" | "features" | "plugins" | "pluginsLoaded">, owner: ViewOwner): boolean {
   return state.activeId === owner.connection && currentFeature(state) === owner.feature && projectOf(state, owner.feature) === owner.project;
@@ -704,7 +718,7 @@ export const useApp = create<AppState>((set, get) => {
   }
 
   const sync = new LayoutSync({
-    read: (connection, project) => clientFor(connection).projectLayout(project),
+    read: (connection, project, signal) => clientFor(connection).projectLayout(project, signal),
     write: async (connection, project, file, keepalive) => {
       const client = clientFor(connection);
       try {
@@ -720,8 +734,14 @@ export const useApp = create<AppState>((set, get) => {
   const firstLoads = new Map<string, Promise<void>>();
   /** Projects whose file was read at least once, so what is shown came from it. */
   const everLoaded = new Set<string>();
+  /** Each project's newest load: an earlier one that lands after it was asked for no longer decides anything. */
+  const latestLoads = new Map<string, object>();
+  /** Projects gone to whose file is still to be entered. */
+  const toEnter = new Map<string, ViewOwner>();
 
   function setView(connection: string, project: string, view: ProjectEntry, edited: boolean) {
+    const before = get().projectViews[connection]?.[project]?.layout;
+    forgetTabs(closedTabs(connection, `project:${project}`, before, view.layout));
     set((s) => ({ projectViews: { ...s.projectViews, [connection]: { ...s.projectViews[connection], [project]: view } } }));
     if (edited) sync.edited(connection, project, toFile(view));
   }
@@ -760,38 +780,60 @@ export const useApp = create<AppState>((set, get) => {
     const existing = get().projectViews[connection]?.[project];
     const client = clientFor(connection);
     const defaults = defaultView();
+    const request = {};
+    latestLoads.set(key, request);
     if (!existing) setView(connection, project, { ...defaults, ready: false }, false);
     const run = (async () => {
       // Edits made while the file couldn't be read were made on the defaults, not on it: the file wins.
       if (!everLoaded.has(key)) sync.discard(connection, project);
       const result = await sync.load(connection, project);
       if (clients.get(connection) !== client) return;
+      const latest = latestLoads.get(key) === request;
       const now = get().projectViews[connection]?.[project] ?? { ...defaults, ready: false };
+      /** Enter it, if the user is still in it: for good with what the newest load read, else only what is shown. */
+      const arrive = (read: boolean) => {
+        const owner = toEnter.get(key);
+        if (!owner) return;
+        if (latest) toEnter.delete(key);
+        if (get().activeId !== connection || projectOf(get(), owner.feature) !== project) return;
+        if (read && latest) enter(owner);
+        else showEntered(owner);
+      };
       if (result.kind === "failed") {
         // The service is away, or older and without the route: show what there is and save nothing.
-        if (!now.ready) setView(connection, project, { ...((project === DEFAULT_PROJECT && legacyView(connection)) || now), ready: true }, false);
+        if (latest && !now.ready) setView(connection, project, { ...((project === DEFAULT_PROJECT && legacyView(connection)) || now), ready: true }, false);
+        arrive(false);
         return;
       }
       everLoaded.add(key);
+      // A later load is on its way, so this one only fills a view that has nothing yet.
+      const superseded = !latest && now.ready;
       if (result.kind === "stale") {
         sync.allowWrites(connection, project);
-        if (!now.ready) setView(connection, project, { ...now, ready: true }, false);
+        if (!now.ready) {
+          setView(connection, project, { ...now, ready: true }, false);
+          arrive(true);
+        } else if (latest) toEnter.delete(key);
         return;
       }
       const parsed = fromFile(result.file);
       if (parsed === "newer") {
         sync.forbidWrites(connection, project);
+        if (superseded) return;
         setView(connection, project, { ...defaults, ready: true }, false);
+        arrive(false);
         return;
       }
       sync.allowWrites(connection, project);
+      if (superseded) return;
       const legacy = !parsed && result.file === null && project === DEFAULT_PROJECT ? legacyView(connection) : null;
       const read = parsed ?? legacy ?? defaults;
       const view = cleanView(read, connection);
-      const save = !!legacy || view !== read;
-      if (now.ready && !save && sameView(now, view)) return;
-      setView(connection, project, { ...view, ready: true }, save);
-      if (legacy) dropLegacy(connection);
+      // Only the latest load writes: a save now would make the one behind it drop its newer file.
+      const save = latest && (!!legacy || view !== read);
+      if (!now.ready || save || !sameView(now, view)) setView(connection, project, { ...view, ready: true }, save);
+      if (legacy && latest) dropLegacy(connection);
+      arrive(true);
     })();
     if (!existing?.ready) {
       firstLoads.set(key, run);
@@ -851,6 +893,23 @@ export const useApp = create<AppState>((set, get) => {
     followFocus(owner);
   }
 
+  /** The same on the cached view, unsaved: going there is no edit for the file, still to be read, to lose to. */
+  function showEntered(owner: ViewOwner) {
+    const { connection, feature, project } = owner;
+    const view = project ? get().projectViews[connection]?.[project] : undefined;
+    if (!project || !view?.ready || fixedTabs(feature, project).length === 0) return;
+    const layout = tabs.showAll(view.layout);
+    if (layout !== view.layout) setView(connection, project, { ...view, layout }, false);
+    followFocus(owner);
+  }
+
+  /** Go into a project: its cached view at once, then as its file has it. */
+  function goTo(owner: ViewOwner & { project: string }): Promise<void> {
+    toEnter.set(`${owner.connection}\n${owner.project}`, owner);
+    showEntered(owner);
+    return loadProject(owner.connection, owner.project);
+  }
+
   /** Read again the layouts on screen: Sessions' (always on the page) and the project feature's shown. */
   function loadVisible() {
     const state = get();
@@ -861,10 +920,8 @@ export const useApp = create<AppState>((set, get) => {
     if (!shown || shown === DEFAULT_PROJECT) return;
     const first = !entered.has(`${owner.connection}\n${feature}\n${shown}`);
     // Entered once per page: a reconnect leaves the areas as they are.
-    const client = clientFor(state.activeId);
-    void loadProject(state.activeId, shown).then(() => {
-      if (first && clients.get(state.activeId) === client) enter(owner);
-    });
+    if (first) void goTo({ ...owner, project: shown });
+    else void loadProject(state.activeId, shown);
   }
 
   function saveScopes(scopes: AppState["scopes"]) {
@@ -930,6 +987,11 @@ export const useApp = create<AppState>((set, get) => {
   }
 
   function saveLayouts(layouts: Layouts, selected = get().selected) {
+    for (const [connection, byFeature] of Object.entries(get().layouts)) {
+      for (const [feature, layout] of Object.entries(byFeature ?? {})) {
+        forgetTabs(closedTabs(connection, `feature:${feature}`, layout, layouts[connection]?.[feature as FeatureId]));
+      }
+    }
     set({ layouts, selected });
     try {
       // A project's tabs are in its layout.json; Sessions' old ones stay here until they have moved there.
@@ -1189,7 +1251,10 @@ export const useApp = create<AppState>((set, get) => {
       const after = byId.get(before.id);
       if (!after || before.url !== after.url || before.clientId !== after.clientId || !!before.token !== !!after.token
         || (!after.token && before.serviceToken !== after.serviceToken)) {
+        const client = clients.get(before.id);
+        if (client) closeTerminals(client);
         clients.delete(before.id);
+        for (const key of toEnter.keys()) if (key.startsWith(`${before.id}\n`)) toEnter.delete(key);
         if (before.id !== preserveRun) closeLink(before.id);
         if (!after) views.delete(before.id);
         else views.set(before.id, {
@@ -1451,9 +1516,7 @@ export const useApp = create<AppState>((set, get) => {
       const { [feature]: _old, ...rest } = state.scopes[connection] ?? {};
       saveScopes({ ...state.scopes, [connection]: project ? { ...rest, [feature]: project } : rest });
       if (!project) return;
-      const client = clientFor(connection);
-      await loadProject(connection, project);
-      if (clients.get(connection) === client) enter({ connection, feature, project });
+      await goTo({ connection, feature, project });
     },
 
     async setPluginEnabled(id, enabled) {

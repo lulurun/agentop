@@ -150,7 +150,7 @@ export function sameView(a: ProjectView, b: ProjectView): boolean {
 
 export interface LayoutIO {
   /** The file as the service has it, or null for none. Throws when it can't be read. */
-  read(connection: string, project: string): Promise<unknown>;
+  read(connection: string, project: string, signal?: AbortSignal): Promise<unknown>;
   write(connection: string, project: string, file: LayoutFile, keepalive?: boolean): Promise<void>;
 }
 
@@ -159,6 +159,9 @@ export type LoadResult =
   /** Edited here since the load began, or before it and not saved yet: what is shown is fresher than the file. */
   | { kind: "stale" }
   | { kind: "failed"; error: unknown };
+
+/** A read that never answers would hold back every later save of its project. */
+export const READ_TIMEOUT_MS = 30_000;
 
 /**
  * Loads and saves each project's file on its own queue, keyed by connection and project, so
@@ -172,6 +175,8 @@ export class LayoutSync {
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
   private chains = new Map<string, Promise<unknown>>();
   private writable = new Set<string>();
+  /** A read queued and not begun, with no save queued after it: a later load can share it. */
+  private waiting = new Map<string, Promise<unknown>>();
 
   constructor(
     private readonly io: LayoutIO,
@@ -230,6 +235,7 @@ export class LayoutSync {
     const file = this.pending.get(key);
     if (!file || !this.writable.has(key)) return (this.chains.get(key) ?? Promise.resolve()).then(() => undefined, () => undefined);
     this.pending.delete(key);
+    this.waiting.delete(key);
     return this.enqueue(key, () => this.io.write(connection, project, file, keepalive)).catch((error) => {
       if (!this.pending.has(key)) this.pending.set(key, file);
       console.warn(`Could not save the layout of ${project}`, error);
@@ -254,11 +260,31 @@ export class LayoutSync {
     await this.flush(connection, project);
     let file: unknown;
     try {
-      file = await this.enqueue(key, () => this.io.read(connection, project));
+      file = await this.read(connection, project);
     } catch (error) {
       return { kind: "failed", error };
     }
     if (unsaved || (this.edits.get(key) ?? 0) !== before) return { kind: "stale" };
     return { kind: "loaded", file };
+  }
+
+  private read(connection: string, project: string): Promise<unknown> {
+    const key = this.key(connection, project);
+    const queued = this.waiting.get(key);
+    if (queued) return queued;
+    const read: Promise<unknown> = this.enqueue(key, () => {
+      if (this.waiting.get(key) === read) this.waiting.delete(key);
+      const abort = new AbortController();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          abort.abort();
+          reject(new Error("The layout read timed out"));
+        }, READ_TIMEOUT_MS);
+      });
+      return Promise.race([this.io.read(connection, project, abort.signal), late]).finally(() => clearTimeout(timer));
+    });
+    this.waiting.set(key, read);
+    return read;
   }
 }

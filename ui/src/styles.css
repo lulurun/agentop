@@ -463,6 +463,7 @@ button.app-outdated:hover { background: var(--line); }
 
 .terminal { position: relative; flex: 1; min-height: 0; }
 .terminal-host { position: absolute; inset: 6px 4px 4px 8px; touch-action: none; }
+.terminal-root { position: absolute; inset: 0; }
 .terminal-host .xterm-viewport { background: transparent !important; }
 .terminal[data-status="reconnecting"] .terminal-host { opacity: 0.45; }
 .terminal[data-locked] .terminal-host { filter: grayscale(1); opacity: 0.55; }

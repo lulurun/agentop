@@ -304,7 +304,8 @@ export class ServiceClient {
   setPluginEnabled = async (id: string, enabled: boolean) =>
     pluginInfo(await this.request<Schemas["PluginState"]>("POST", `/plugin/${enc(id)}/${enabled ? "enable" : "disable"}`));
   /** The project's saved layout as written, or null for none. */
-  projectLayout = async (project: string) => (await this.get<unknown>(`/ui/layout/project/${enc(project)}`)) ?? null;
+  projectLayout = async (project: string, signal?: AbortSignal) =>
+    (await this.request<unknown>("GET", `/ui/layout/project/${enc(project)}`, undefined, false, signal)) ?? null;
   saveProjectLayout = (project: string, layout: unknown, keepalive = false) =>
     this.request<void>("POST", `/ui/layout/project/${enc(project)}`, layout, keepalive);
 

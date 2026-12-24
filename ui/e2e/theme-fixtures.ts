@@ -86,9 +86,9 @@ export function fixtureRuntime(): Plugin {
     enforce: "pre",
     transform(source, id) {
       if (id.endsWith("/src/terminal/TerminalView.tsx")) {
-        const assignment = "    term.current = terminal;";
+        const assignment = "      macOptionClickForcesSelection: true,\n    });";
         if (!source.includes(assignment)) throw new Error("Terminal fixture insertion point is missing.");
-        return source.replace(assignment, assignment + "\n    (window.__themeFixtureTerminal ??= []).push(terminal);");
+        return source.replace(assignment, assignment + "\n    (window.__themeFixtureTerminal ??= []).push(this.terminal);");
       }
       if (!id.endsWith("/src/main.tsx")) return;
       return source + `

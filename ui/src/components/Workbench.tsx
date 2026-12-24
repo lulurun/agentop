@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import type { ServiceClient, Session } from "../api/client";
 import { UI_PLUGINS } from "../plugins/registry";
 import { FileTab, PluginTab } from "../plugins/Slot";
-import { activeConnection, layoutOf, layoutReady, ownerOf, sessionTitle, splitOf, tabSession, useApp } from "../store";
+import { activeConnection, layoutOf, layoutReady, ownerOf, sessionTitle, splitOf, tabSession, useApp, viewOf } from "../store";
 import { DEFAULT_SPLIT, MAX_SPLIT, MIN_SPLIT, splitAt } from "../sizes";
 import { Splitter } from "./Splitter";
 import { shownAreas, type Area, type Group, type Tab } from "../tabs";
@@ -10,6 +10,7 @@ import { focusMenu, menuKeyDown, useDismiss, useFocusReturn } from "../popup";
 import type { FeatureId } from "../features";
 import { connectionName } from "../connections";
 import { PastSessionView } from "./HistoryView";
+import { tabTag, TerminalTab } from "../terminal/pool";
 import { NewSession } from "./NewSession";
 import { StatusView } from "./StatusView";
 
@@ -190,14 +191,15 @@ export interface SessionPaneProps {
   focused: boolean;
   /** Shown, not kept out of sight for a quick return. */
   visible: boolean;
+  /** Visible, in a Workbench that is too. */
+  onScreen: boolean;
   client: ServiceClient;
   onClose(): void;
 }
 
 /**
- * How many sessions each group keeps on the page, the shown one included. Going back to one
- * kept out of sight is instant; any other builds a new terminal and attaches it again.
- * Each kept terminal holds a WebGL context and a socket, and a browser allows about 16 contexts.
+ * How many sessions each group keeps on the page, the shown one included, with their search and
+ * input forms. Their terminals are the pool's (terminal/pool.ts), as every other's.
  */
 export const KEEP_SESSIONS = 3;
 
@@ -224,6 +226,8 @@ function FilePanes({ group }: { group: Group }) {
 
 /** A session kept on the page, and the tab that showed it last. */
 interface Kept {
+  /** The view it was shown in: tab IDs, a fixed tab's above all, repeat between projects. */
+  scope: string;
   sessionId: string;
   tabId: string;
 }
@@ -247,7 +251,9 @@ function GroupView({
   focused,
   renderSession,
   share,
+  hidden,
 }: {
+  hidden: boolean;
   feature: FeatureId;
   group: Group;
   area: Area;
@@ -261,23 +267,25 @@ function GroupView({
   const focusArea = useApp((s) => s.focusArea);
   const closeTab = useApp((s) => s.closeTab);
   const fileScope = useApp((s) => JSON.stringify(ownerOf(s, feature)));
+  const connection = useApp((s) => s.activeId);
+  const view = useApp((s) => viewOf(ownerOf(s, feature)));
   const tab = group.tabs.find((t) => t.id === group.active);
   // A plugin tab that stands for a session, as a Relay project's Paxton, shows that session's terminal while it has one.
   const standsFor = useApp((s) => (tab?.content.kind === "plugin" ? tabSession(s.sessions, tab.content) : undefined));
   const shownId = tab?.content.kind === "session" ? tab.content.sessionId : standsFor;
-  const shown = tab && shownId ? { sessionId: shownId, tabId: tab.id } : null;
+  const shown = tab && shownId ? { scope: fileScope, sessionId: shownId, tabId: tab.id } : null;
 
   // The sessions shown here last, most recent first. A session is in a group's tabs at most
   // once, so it is kept by its id: a tab that switched to another session keeps the one it
   // showed, and going back to it from the list is quick too.
   const [recent, setRecent] = useState<Kept[]>([]);
-  if (shown && (recent[0]?.sessionId !== shown.sessionId || recent[0].tabId !== shown.tabId)) {
-    setRecent([shown, ...recent.filter((k) => k.sessionId !== shown.sessionId)].slice(0, KEEP_SESSIONS));
+  if (shown && (recent[0]?.sessionId !== shown.sessionId || recent[0].tabId !== shown.tabId || recent[0].scope !== fileScope)) {
+    setRecent([shown, ...recent.filter((k) => k.scope === fileScope && k.sessionId !== shown.sessionId)].slice(0, KEEP_SESSIONS));
   }
   // A kept session goes once the tab that showed it is closed, or once the session is.
   const alive = useApp((s) => recent.filter((k) => s.sessions[k.sessionId]).map((k) => k.sessionId).join("\n")).split("\n");
   const kept = recent.filter(
-    (k) => k.sessionId === shown?.sessionId || (alive.includes(k.sessionId) && group.tabs.some((t) => t.id === k.tabId)),
+    (k) => k.scope === fileScope && (k.sessionId === shown?.sessionId || (alive.includes(k.sessionId) && group.tabs.some((t) => t.id === k.tabId))),
   );
 
   return (
@@ -300,15 +308,18 @@ function GroupView({
         {kept.map((k) => {
           const visible = k.sessionId === shown?.sessionId;
           return (
-            <div key={k.sessionId} className="tab-pane" hidden={!visible || undefined} aria-hidden={!visible || undefined}>
-              <SessionSlot
-                sessionId={k.sessionId}
-                tabKey={k.sessionId}
-                focused={focused && visible}
-                visible={visible}
-                onClose={() => closeTab(feature, area, k.tabId)}
-                renderSession={renderSession}
-              />
+            <div key={`${fileScope}/${k.sessionId}`} className="tab-pane" hidden={!visible || undefined} aria-hidden={!visible || undefined}>
+              <TerminalTab.Provider value={tabTag(connection, view, k.tabId)}>
+                <SessionSlot
+                  sessionId={k.sessionId}
+                  tabKey={k.sessionId}
+                  focused={focused && visible}
+                  visible={visible}
+                  onScreen={visible && !hidden}
+                  onClose={() => closeTab(feature, area, k.tabId)}
+                  renderSession={renderSession}
+                />
+              </TerminalTab.Provider>
             </div>
           );
         })}
@@ -319,7 +330,11 @@ function GroupView({
           : tab?.content.kind === "status" ? <StatusView key={tab.id} onClose={() => closeTab(feature, area, tab.id)} />
           : tab?.content.kind === "new-session" ? <NewSession key={tab.id} onClose={() => closeTab(feature, area, tab.id)} />
           : tab?.content.kind === "past" ? <PastSessionView key={tab.id} historyId={tab.content.historyId} onClose={() => closeTab(feature, area, tab.id)} />
-          : tab?.content.kind === "plugin" ? <PluginTab key={tab.id} pluginId={tab.content.plugin} view={tab.content.view} viewKey={tab.content.key} />
+          : tab?.content.kind === "plugin" ? (
+            <TerminalTab.Provider key={tab.id} value={tabTag(connection, view, tab.id)}>
+              <PluginTab pluginId={tab.content.plugin} view={tab.content.view} viewKey={tab.content.key} />
+            </TerminalTab.Provider>
+          )
           : null}
       </div>
       </AreaContext.Provider>
@@ -359,6 +374,7 @@ export function Workbench({
       alone={areas.length === 1}
       share={area === "left" ? split : 1 - split}
       focused={!hidden && area === layout.focused}
+      hidden={hidden}
       renderSession={renderSession}
     />
   ));

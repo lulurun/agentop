@@ -1,5 +1,6 @@
 import { isMouseReport } from "./mouse";
 import type { ServiceClient } from "../api/client";
+import { drop, forgetWhere, hold, trim } from "./pool";
 
 function randomId() { return crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join(""); }
 type Control = Record<string, unknown>;
@@ -26,14 +27,21 @@ export function retainTerminals(client: ServiceClient, retain: boolean) {
 
 export function reconcileTerminals(client: ServiceClient, ids: ReadonlySet<string>, versions?: ReadonlyMap<string, unknown>) {
   const previous = incarnations.get(client);
-  for (const connection of pools.get(client)?.values() ?? []) {
-    if (!ids.has(connection.session) || (versions && previous?.has(connection.session)
-      && versions.get(connection.session) !== previous.get(connection.session))) connection.dispose();
-  }
+  const gone = (id: string) => !ids.has(id) || !!(versions && previous?.has(id) && versions.get(id) !== previous.get(id));
+  for (const connection of pools.get(client)?.values() ?? []) if (gone(connection.session)) connection.dispose();
+  forgetWhere((terminal) => terminal.client === client && gone(terminal.session));
   if (versions) incarnations.set(client, versions);
   if (!ids.size) incarnations.delete(client);
   for (const map of [drafts, pastedDrafts, copyModes]) for (const id of map.get(client) ?? []) if (!ids.has(id)) map.get(client)!.delete(id);
 }
+
+/** The client is signed out or gone: nothing of it stays open, nor opens later. */
+export function closeTerminals(client: ServiceClient) {
+  closed.add(client);
+  for (const connection of pools.get(client)?.values() ?? []) connection.dispose();
+  forgetWhere((terminal) => terminal.client === client);
+}
+const closed = new WeakSet<ServiceClient>();
 
 export function terminalGuard(client: ServiceClient, session: string, guard: () => string | undefined): () => void {
   const key = {};
@@ -58,8 +66,7 @@ export class TerminalLease implements Listener {
   get readyState() { return this.connection.socket.readyState; }
   send(data: string | Uint8Array<ArrayBuffer>) { return this.connection.manual(data); }
   close() {
-    this.connection.listeners.delete(this);
-    if (!this.connection.listeners.size && !retained.has(this.connection.client) && !this.connection.busy && !this.connection.keepAfterInput) this.connection.dispose();
+    if (this.connection.listeners.delete(this)) this.connection.release();
   }
 }
 
@@ -73,6 +80,8 @@ export class SharedTerminal {
   busy = false;
   keepAfterInput = false;
   private ended = false;
+  private inputs = 0;
+  private drew = false;
 
   constructor(readonly client: ServiceClient, readonly session: string, readonly readonly: boolean, url: string) {
     this.socket = new WebSocket(url);
@@ -83,6 +92,7 @@ export class SharedTerminal {
       this.socket.onclose = (event) => {
         reject(new InputError("rejected", "Terminal disconnected"));
         this.ended = true;
+        drop(this);
         this.remove();
         for (const entry of this.pending.values()) { clearTimeout(entry.timer); entry.reject(new InputError("unknown", "Terminal input acknowledgement lost")); }
         this.pending.clear();
@@ -104,12 +114,28 @@ export class SharedTerminal {
           }
           return;
         }
-      }
+      } else this.drew = true;
       for (const listener of this.listeners) listener.onmessage?.(event);
     };
   }
 
+  /** No input of the SDK's is waiting or on its way. */
+  get idle() { return !this.inputs && !this.pending.size; }
+
+  /** It drew a screen that nothing now shows, so a new xterm would get no modes from it. */
+  get undisplayed() { return this.drew && !this.listeners.size && this.idle; }
+
+  evictable() { return !this.listeners.size && this.idle; }
+  evict() { this.dispose(); }
+
+  release() {
+    if (this.listeners.size || this.ended) return;
+    if (retained.has(this.client) || this.inputs || this.keepAfterInput) hold(this);
+    else this.dispose();
+  }
+
   attach(): TerminalLease {
+    drop(this);
     const lease = new TerminalLease(this);
     if (this.socket.readyState === WebSocket.OPEN) queueMicrotask(() => {
       if (!this.listeners.has(lease)) return;
@@ -196,7 +222,12 @@ export class SharedTerminal {
         throw error;
       } finally { this.busy = false; }
     };
-    const result = this.tail.then(run);
+    this.inputs++;
+    const result = this.tail.then(run).finally(() => {
+      this.inputs--;
+      if (!this.listeners.size && !this.ended) hold(this);
+      else trim();
+    });
     this.tail = result.catch(() => {});
     return result;
   }
@@ -207,7 +238,7 @@ export class SharedTerminal {
     if (pool?.get(key) === this) pool.delete(key);
     if (!pool?.size) pools.delete(this.client);
   }
-  dispose() { this.ended = true; this.remove(); this.socket.close(); }
+  dispose() { this.ended = true; drop(this); this.remove(); this.socket.close(); }
 }
 
 const openings = new WeakMap<ServiceClient, Map<string, Promise<SharedTerminal>>>();
@@ -221,6 +252,7 @@ export async function connectTerminal(client: ServiceClient, session: string, co
   if (current) return current;
   const opening = (async () => {
     const url = new URL(await client.terminalUrl(session, cols, rows, readonly, AbortSignal.timeout(10_000)));
+    if (closed.has(client)) throw new InputError("rejected", "Terminal disconnected");
     const connection = new SharedTerminal(client, session, readonly, url.href);
     let pool = pools.get(client);
     if (!pool) pools.set(client, pool = new Map());
@@ -229,4 +261,13 @@ export async function connectTerminal(client: ServiceClient, session: string, co
   })();
   pending.set(key, opening);
   try { return await opening; } finally { pending.delete(key); }
+}
+
+/** For an xterm to show: a socket already drawing with none attached is opened again instead. */
+export async function displayTerminal(client: ServiceClient, session: string, cols: number, rows: number, readonly: boolean): Promise<SharedTerminal> {
+  const connection = await connectTerminal(client, session, cols, rows, readonly);
+  // `refresh` repaints but never resends the mouse, paste and screen modes tmux set on attach.
+  if (!connection.undisplayed) return connection;
+  connection.dispose();
+  return connectTerminal(client, session, cols, rows, readonly);
 }
