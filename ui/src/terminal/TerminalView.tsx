@@ -115,7 +115,8 @@ function releaseRenderer(webgl: WebglAddon, root: HTMLElement) {
 function keyboardFor(terminal: Terminal, typing: boolean) {
   const textarea = terminal.textarea;
   if (!textarea) return;
-  textarea.readOnly = !typing;
+  // xterm sets readOnly from disableStdin alone, and only when that changes: call this after changing it.
+  textarea.readOnly = !typing || !!terminal.options.disableStdin;
   if (typing) textarea.removeAttribute("inputmode");
   else textarea.setAttribute("inputmode", "none");
 }
@@ -591,6 +592,7 @@ export function TerminalView({ client, sessionId, focusRequest, visible = true, 
     if (!shown) return;
     shown.locked = locked || readOnly;
     shown.terminal.options.disableStdin = locked || readOnly;
+    keyboardFor(shown.terminal, typing);
     if (locked) shown.terminal.blur();
   }, [locked, readOnly]);
 

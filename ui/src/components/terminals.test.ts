@@ -36,13 +36,22 @@ vi.mock("@xterm/xterm", () => ({
     data: ((data: string) => void)[] = [];
     resized: (() => void)[] = [];
     constructor(options: Record<string, unknown>) {
-      this.options = { ...options };
+      // As the real one: a change of disableStdin, and nothing else, sets the textarea's readOnly.
+      this.options = new Proxy<Record<string, unknown>>({ disableStdin: false, ...options }, {
+        set: (target, name, value) => {
+          const changed = target[name as string] !== value;
+          target[name as string] = value;
+          if (changed && name === "disableStdin" && this.textarea) this.textarea.readOnly = !!value;
+          return true;
+        },
+      });
       world.terminals.push(this);
       world.live++;
     }
     open(parent: HTMLElement) {
       this.element = document.createElement("div");
       this.textarea = document.createElement("textarea");
+      this.textarea.readOnly = !!this.options.disableStdin;
       this.element.append(this.textarea);
       parent.append(this.element);
     }
@@ -698,6 +707,36 @@ describe("a terminal parked and shown again", () => {
     expect(typed()).toEqual(["y"]);
     expect([terminal.textarea.readOnly, terminal.options.disableStdin]).toEqual([false, false]);
     expect(world.terminals).toHaveLength(1);
+  });
+
+  it.each<[string, Props]>([
+    ["locked by its owner", { protectedInput: true, typing: false }],
+    ["taken by a plugin", { typing: false }],
+  ])("stays closed to keys as the agent of a session %s is found running", async (_, props) => {
+    const { draw, terminal, press, typed } = await view();
+    // Until its agent is found, a session just started is listed as exited.
+    await draw({ ...props, locked: true });
+    expect(terminal.textarea.readOnly).toBe(true);
+    await draw(props);
+    expect([terminal.textarea.readOnly, terminal.textarea.getAttribute("inputmode")]).toEqual([true, "none"]);
+    press("x");
+    expect(typed()).toEqual([]);
+    await draw({});
+    expect([terminal.textarea.readOnly, terminal.textarea.getAttribute("inputmode")]).toEqual([false, null]);
+    press("y");
+    expect(typed()).toEqual(["y"]);
+  });
+
+  it("keeps an exited or watched terminal read-only, however its input is taken", async () => {
+    const { draw, terminal } = await view();
+    await draw({ locked: true, typing: false });
+    await draw({ locked: true });
+    expect(terminal.textarea.readOnly).toBe(true);
+    await draw({});
+    expect(terminal.textarea.readOnly).toBe(false);
+    await draw(null);
+    await draw({ readOnly: true });
+    expect(world.terminals.at(-1).textarea.readOnly).toBe(true);
   });
 
   it("keeps a draft, which refuses a plugin's input until it is sent", async () => {
