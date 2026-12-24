@@ -11,7 +11,15 @@ import pytest
 from agentop import jsonfile, ops
 from agentop.core import Projects, SessionNotFound, Sessions
 from agentop.core import records as registry
-from agentop.plugins.relay import delivery, discovery, engine, journal, relay, snapshot, storage
+from agentop.plugins.relay import (
+    delivery,
+    discovery,
+    engine,
+    journal,
+    relay,
+    snapshot,
+    storage,
+)
 from tests.support.relay import local, pilot, relay_command
 
 __all__ = ['local']
@@ -338,9 +346,7 @@ def test_any_change_at_any_depth_is_in_the_next_save(local, schema):
             done[kind] += 1
             assert identity() != before, (route, kind)
             assert order(relay.load('pilot')) == order(data), (route, kind)
-            mutate = None
-            for key in list(data):
-                data.pop(key)
+            data.clear()
             data.update(original)
             relay.save('pilot', data)
     assert min(done[kind] for kind in ('add', 'change', 'delete', 'reorder', 'append')) > 3, (done, refused)
@@ -537,7 +543,7 @@ def launch(local, p):
 
 
 def send(local, p):
-    wid, session = running(local, p)
+    _wid, session = running(local, p)
     mid = command(local, p, 'steer', 'M1A1', '--text', 'Use blue')['instruction']
 
     def judge():
@@ -716,7 +722,7 @@ def test_a_receipt_arriving_between_unchanged_passes_is_saved(local, schema):
     p = pilot(local)
     migrate(schema)
     tick, _ = service()
-    wid, session = running(local, p)
+    _wid, _session = running(local, p)
     command(local, p, 'steer', 'M1A1', '--text', 'Use blue')
     for _ in range(4):
         tick()
