@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import type { Plugin } from "vite";
 import type { ThemeRuntime } from "../src/theme/runtime";
 import type { ThemeStorage } from "../src/theme/storage";
+import type { ThemeCanvas } from "../src/theme/canvas";
 
 export const palette = {
   format: "agentop-theme", schema: 1, id: "e2e-palette-only", name: "E2E palette only",
@@ -42,6 +43,16 @@ export const effectTheme = {
     light: { glow: "soft", tabAccent: ["#4f46e5", "#9333ea"] },
   },
 };
+
+export function glassTheme() {
+  const guide = readFileSync(new URL("../../docs/0_10_01_ui-themes.md", import.meta.url), "utf8");
+  const example = [...guide.matchAll(/^```json theme-valid\n([\s\S]*?)^```$/gm)].find(([, body]) => body.includes('"glass-bloom"'));
+  if (!example) throw new Error("Glass bloom example is missing from the theme guide.");
+  return JSON.parse(example[1]) as {
+    format: string; schema: number; id: string; name: string; canvas: ThemeCanvas;
+    shared: Record<string, unknown>; dark: Record<string, string>; light: Record<string, string>;
+  };
+}
 
 export function fontTheme() {
   const font = (file: string) => readFileSync(new URL(`../node_modules/@fontsource/${file}`, import.meta.url)).toString("base64");

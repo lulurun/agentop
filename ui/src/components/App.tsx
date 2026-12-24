@@ -222,6 +222,7 @@ export function App() {
 
   return (
     <div ref={appRef} className="app" data-left={showLeft} data-right={showRight} data-feature={current.id} style={docked ? sizes : undefined}>
+      <div className="theme-glass" aria-hidden="true"><div data-cell="header" /><div data-cell="left" /><div data-cell="right" /></div>
       <header className="header">
         {/* Always in their places: a part this feature lacks, or no connection, leaves its toggle disabled. */}
         <button type="button" className="icon header-left" aria-label="Toggle left panel" aria-pressed={showLeft} disabled={!hasLeft} title={hasLeft ? "Toggle left panel (Ctrl+Shift+1)" : "No left panel here"} onClick={toggleLeft}>

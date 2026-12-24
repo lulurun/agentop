@@ -1,6 +1,6 @@
 # Writing a theme
 
-A theme restyles the viewer's colours, shape, shadows, type, terminal palette and a few named looks. It is **data**: one JSON file that the viewer validates and turns into styles itself. A theme can never carry CSS, a selector, `url()`, a script, HTML, SVG or a remote address. Anything of that kind is either rejected or ignored, and never reaches the page.
+A theme restyles the viewer's colours, shape, shadows, type, the terminal palette, the canvas and a few named looks. It is **data**: one JSON file that the viewer validates and turns into styles itself. A theme can never carry CSS, a selector, `url()`, a script, HTML, SVG or a remote address. Anything of that kind is either rejected or ignored, and never reaches the page.
 
 This page is for theme authors. For how the viewer is laid out, see [UI layout](0_10_ui.md). For how a user imports and removes themes, see [Using themes](#using-themes).
 
@@ -22,13 +22,14 @@ One UTF-8 JSON file, at most **6 MiB**. The viewer checks the file size before i
 | Field | Rule |
 |---|---|
 | `format` | required, exactly `"agentop-theme"` |
-| `schema` | required, integer `1` for a standard theme or `2` for a theme that requires effects |
+| `schema` | required, integer `1` for a standard theme, `2` for a theme that requires effects, or `3` for a theme that requires a canvas |
 | `id` | required, 1 to 64 characters of lowercase letters, digits and `-`, starting with a letter or digit. `default` is reserved |
 | `name` | required, 1 to 64 characters, no control characters. It is shown as plain text |
 | `shared` | optional, values for both schemes, and the only place for `hooks` |
 | `dark`, `light` | optional, values for one scheme only |
 | `fonts`, `images` | optional, embedded assets (see [Fonts and the image](#fonts-and-the-image)) |
-| `effects` | required for schema 2. Schema 1 ignores the field and reports a warning |
+| `effects` | required for schema 2 and optional for schema 3. Schema 1 ignores the field and reports a warning |
+| `canvas` | required for schema 3. Schemas 1 and 2 ignore the field and report a warning |
 
 Rules that apply everywhere in the file:
 
@@ -262,6 +263,124 @@ Colours also sit on tints of each other: `action` is mixed into the current-row 
 
 The check also refuses overridden `ansi-N` colours that are unreadable on `term-bg`.
 
+## Canvas and glass (schema 3)
+
+Use this build or later to import a theme with a canvas gradient. Older viewers refuse schema 3 with the newer-agentop notice. A schema-3 theme may also set [effects](#effects-schema-2).
+
+| Object or field | Rule |
+|---|---|
+| `canvas` | Required at the top level. Set `dark`, `light`, or both. |
+| `canvas.<scheme>.base` | Required opaque `#rrggbb` colour underneath the blooms. |
+| `canvas.<scheme>.blooms` | Optional array of 0–4 layers. The first is closest to the base. |
+| `canvas.<scheme>.glass` | Optional object with at least one of `header`, `left` and `right`. Each fill is `#rrggbb` or `#rrggbbaa` with an alpha byte from `66` to `ff` (40–100%). Optional `blur` is 0–24 px. Omit it or use 0 for an unblurred fill. |
+
+Every bloom requires these fields. Numbers must be JSON integers. Colour hex digits are case-insensitive, and unknown keys anywhere inside `canvas` are refused.
+
+| Field | Radial bloom | Linear bloom |
+|---|---|---|
+| `kind` | `"radial"` | `"linear"` |
+| `color` | Opaque `#rrggbb` | Opaque `#rrggbb` |
+| `opacity` | 5–100% at the centre | 5–100% at the start edge |
+| `x`, `y` | 0–100% of viewport width and height, for the centre | |
+| `width`, `height` | 10–150% of viewport width and height, for the ellipse radii | |
+| `angle` | | 0–359 CSS degrees. At 0 the colour starts at the bottom and fades upwards. |
+| `fade` | 30–100% of the radius to reach zero opacity | 10–100% of the gradient line to reach zero opacity |
+
+```json theme-valid
+{
+  "format": "agentop-theme",
+  "schema": 3,
+  "id": "glass-bloom",
+  "name": "Glass bloom",
+  "shared": {"hooks": {"panel-divider": "gap"}},
+  "dark": {
+    "ink": "#0c1220", "surface": "#161b26", "raised": "#1f2531", "line": "#2a3240",
+    "text": "#e7eaf0", "quiet": "#a3adbf", "action": "#7fb0ff", "action-ink": "#05070b",
+    "control-line": "#7d8594", "running": "#4cc6e8", "starting": "#d39a45", "failed": "#f58a80",
+    "exited": "#98a1b2", "tool-claude": "#eb9a7c", "tool-antigravity": "#b3a2ff"
+  },
+  "light": {
+    "ink": "#eef2f8", "surface": "#fbfdff", "raised": "#f1f2f4", "line": "#e3e6eb",
+    "text": "#121620", "quiet": "#4f5866", "action": "#1a4cad", "action-ink": "#ffffff",
+    "control-line": "#767b84", "running": "#0a6280", "failed": "#a02a22", "exited": "#545d6b",
+    "starting": "#875818", "tool-claude": "#8f3f22", "tool-codex": "#136039", "tool-antigravity": "#5a39c9"
+  },
+  "canvas": {
+    "dark": {
+      "base": "#07090d",
+      "blooms": [
+        {"kind": "radial", "color": "#1d4fa8", "opacity": 90, "x": 14, "y": 18, "width": 42, "height": 46, "fade": 70},
+        {"kind": "radial", "color": "#4b2c9a", "opacity": 90, "x": 86, "y": 12, "width": 38, "height": 44, "fade": 72},
+        {"kind": "radial", "color": "#0e6a6b", "opacity": 90, "x": 62, "y": 92, "width": 48, "height": 52, "fade": 70}
+      ],
+      "glass": {"header": "#161a22c0", "left": "#12151ccc", "right": "#161a22c0", "blur": 16}
+    },
+    "light": {
+      "base": "#eef2f8",
+      "blooms": [
+        {"kind": "radial", "color": "#9cc2ff", "opacity": 90, "x": 14, "y": 18, "width": 42, "height": 46, "fade": 70},
+        {"kind": "radial", "color": "#c7b5ff", "opacity": 90, "x": 86, "y": 12, "width": 38, "height": 44, "fade": 72},
+        {"kind": "linear", "color": "#9be6e0", "opacity": 60, "angle": 0, "fade": 45}
+      ],
+      "glass": {"header": "#ffffffb8", "left": "#fafbfdd1", "right": "#ffffffb8", "blur": 16}
+    }
+  }
+}
+```
+
+The viewer builds the gradient from those colours and integers. A URL in a colour field is refused with `Invalid theme canvas: canvas.dark.blooms.0.color must be an opaque #rrggbb colour.`
+
+```json theme-invalid
+{
+  "format": "agentop-theme",
+  "schema": 3,
+  "id": "image-bloom",
+  "name": "Image bloom",
+  "canvas": {
+    "dark": {
+      "base": "#07090d",
+      "blooms": [{"kind": "radial", "color": "url(https://example.com/a.png)", "opacity": 90, "x": 14, "y": 18, "width": 42, "height": 46, "fade": 70}]
+    }
+  }
+}
+```
+
+Glass fills apply to the header and docked side panels. The `surface` token stays opaque, as do terminal panes, tab bars, composers, inputs, menus, dialogs and Settings. Below 900 px, the side panels can open as drawers over the terminal.
+
+| Condition | Canvas and panels |
+|---|---|
+| Reduced transparency | The canvas is painted and covered by opaque `surface` fills. |
+| Forced colours or viewport below 900 px | The canvas and glass are off. |
+| Browser without backdrop-filter support | The glass fill stays translucent without blur. |
+| Reload before validation, recovery URL, reset chord or refused file | The viewer paints opaque panels. |
+| Scheme without a canvas, or panel without a glass fill | The panel uses opaque `surface`. |
+
+On reload, cached solid colours can appear while the viewer validates the installed file. If an older viewer restores Default, the installed file remains available for export or for use after upgrading.
+
+### Contrast over glass
+
+Import checks each glass panel against a range of possible backgrounds. It composites every combination of zero and maximum coverage for the blooms, in layer order, under the panel fill. The resulting per-channel minima and maxima bound the panel's luminance at any viewport or panel size. Blur averages colours within those same bounds.
+
+Text, status labels, project-row text, tool badges, and tinted error and note boxes must meet 4.5:1 across the whole range, including each tint. Field borders, focus rings, status marks and the project selection edge must meet 3:1. Every glass pair gets the full threshold.
+
+This Sunburst file passes the grammar check, but the bright bloom behind its header brings `quiet` down to 1.57:1. Import reports `dark quiet / glass header: 1.57 < 4.50`. Raising the glass alpha, lowering bloom opacity or darkening the bloom can restore contrast.
+
+```json theme-contrast-invalid
+{
+  "format": "agentop-theme",
+  "schema": 3,
+  "id": "sunburst",
+  "name": "Sunburst",
+  "canvas": {
+    "dark": {
+      "base": "#161b22",
+      "blooms": [{"kind": "radial", "color": "#ffd27a", "opacity": 100, "x": 80, "y": 10, "width": 60, "height": 60, "fade": 80}],
+      "glass": {"header": "#1c222b80"}
+    }
+  }
+}
+```
+
 ## What is refused
 
 ```json theme-invalid
@@ -302,13 +421,13 @@ Hooks are shared by both schemes, so they are refused inside `dark` or `light`.
 ```json theme-invalid
 {
   "format": "agentop-theme",
-  "schema": 3,
+  "schema": 4,
   "id": "from-the-future",
   "name": "From the future"
 }
 ```
 
-A viewer accepts the schema versions it implements. Schema `3` is refused as made for a newer agentop.
+A viewer accepts the schema versions it implements. Schema `4` is refused as made for a newer agentop.
 
 ```json theme-invalid
 {
@@ -370,3 +489,4 @@ If an app update changes Default so that an installed theme no longer passes the
 
 - Everything above was run on **Chromium on Linux** only. Firefox, WebKit, WebKitGTK, WebView2, real touch devices, the installed PWA, the desktop app and screen readers are unverified.
 - Default has a few contrast pairs of its own below the thresholds (for example muted text on a divider line, light-scheme status colours, the dark active search match, the viewer's line numbers). They are grandfathered for inheritance, not endorsed.
+- Reduced transparency depends on browser support for `prefers-reduced-transparency`. Engines that do not expose it keep the contrast-checked glass fill.

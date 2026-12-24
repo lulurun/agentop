@@ -52,6 +52,12 @@ export function opaqueColor(input: unknown): string | undefined {
   if (opaque.test(color)) return color;
 }
 
+export function alphaColor(input: unknown): string | undefined {
+  if (typeof input !== "string") return;
+  const color = input.toLowerCase();
+  if (alpha.test(color)) return color;
+}
+
 export function identity(value: Record<string, unknown>): Identity {
   const { id, rev, inst } = value;
   if (!validId(id) || typeof rev !== "string" || !revisionPattern.test(rev) ||
@@ -88,9 +94,8 @@ const lengths: Readonly<Record<string, readonly [number, number]>> = {
 
 function token(name: string, input: unknown): string | undefined | null {
   const value = typeof input === "string" ? input : "";
-  const color = value.toLowerCase();
   if (colorTokens.has(name) || /^ansi-(?:[0-9]|1[0-5])$(?![\s\S])/.test(name)) return opaqueColor(value);
-  if (alphaTokens.has(name)) return alpha.test(color) ? color : undefined;
+  if (alphaTokens.has(name)) return alphaColor(value);
   if (shadowTokens.has(name)) return shadow(value);
   if (radiusTokens.has(name)) return within(value, 0, 16) ? value : undefined;
   if (name === "weight-strong") return value === "500" || value === "600" ? value : undefined;
@@ -122,17 +127,41 @@ export function readHooks(value: unknown, unknown: (name: string) => void): Hook
   return result;
 }
 
+function recordSourceKeys(value: unknown, orders: Set<string>[], sourceKeys: WeakMap<object, Set<string>>) {
+  let next = 0;
+  const pending: object[] = [];
+  const push = (child: unknown) => {
+    if (child && typeof child === "object") pending.push(child);
+  };
+  push(value);
+  while (pending.length) {
+    const current = pending.pop()!;
+    if (Array.isArray(current)) {
+      for (let i = current.length - 1; i >= 0; i--) push(current[i]);
+    } else {
+      const keys = orders[next++];
+      sourceKeys.set(current, keys);
+      for (const key of [...keys].reverse()) push((current as Record<string, unknown>)[key]);
+    }
+  }
+}
+
 // JSON.parse validates syntax. Scan the original string for duplicate decoded keys,
 // including escaped spellings, without recursing into package-controlled nesting.
-export function parseJson(text: string): unknown {
+export function parseJson(text: string, sourceKeys?: WeakMap<object, Set<string>>): unknown {
   const value: unknown = JSON.parse(text);
+  // Object.keys reorders integer keys, including keys spelled with escapes.
+  const orders: Set<string>[] | undefined = sourceKeys && /"[\d\\]/.test(text) ? [] : undefined;
   const scopes: (Set<string> | null)[] = [];
   const lexeme = /"(?:[^"\\]|\\[\s\S])*"|[{}\[\]]/g;
   const colon = /[ \n\t\r]*:/y;
   for (const match of text.matchAll(lexeme)) {
     const word = match[0];
-    if (word === "{") scopes.push(new Set());
-    else if (word === "[") scopes.push(null);
+    if (word === "{") {
+      const keys = new Set<string>();
+      scopes.push(keys);
+      orders?.push(keys);
+    } else if (word === "[") scopes.push(null);
     else if (word === "}" || word === "]") scopes.pop();
     else {
       const keys = scopes.at(-1);
@@ -143,6 +172,7 @@ export function parseJson(text: string): unknown {
       keys.add(key);
     }
   }
+  if (orders && sourceKeys) recordSourceKeys(value, orders, sourceKeys);
   return value;
 }
 

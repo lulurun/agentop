@@ -27,6 +27,12 @@ These are the tests that need a real person at a real PC: a display, a keyboard,
 | A6 | With a terminal open, press Ctrl+W or close the tab | The browser asks before leaving | Not run |
 | A7 | Settings: switch theme, renderer, and font size, then reload | Each applies at once and is kept after reload | Not run |
 | A8 | Set the OS to light, then dark, with theme on System | The app follows the OS | Not run |
+| A9 | Import the schema-3 [Glass bloom](0_10_01_ui-themes.md#canvas-and-glass-schema-3) example at a desktop width. Enable DevTools Paint flashing and stream terminal output | Terminal updates leave the canvas and glass cells free of paint flashes | Not run |
+| A10 | With Glass bloom active in an engine that supports reduced transparency, enable the OS preference to reduce transparency | Header and side panels use opaque `surface` fills | Not run |
+| A11 | Open Glass bloom with a Windows contrast theme active | Canvas and glass are off and system colours apply | Not run |
+| A12 | Open Glass bloom in Safari or WebKit and inspect the panel backdrop filter, including `-webkit-backdrop-filter` where exposed | The translucent panel fills blur the canvas in engines that support either property. Menus and the switcher dismiss layer retain viewport positioning | Not run |
+| A13 | Resize Glass bloom down from 900 px to 899 px, open both side panels, then widen to 900 px again | Below 900 px the canvas is off and drawers are opaque. At 900 px the canvas and docked glass fills return | Not run |
+| A14 | Import Glass bloom in a viewer built at `2ff606b` | Import refuses the theme with “Theme package was made for a newer agentop.” | Not run |
 
 ## B. Connecting to services
 

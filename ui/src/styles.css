@@ -1691,6 +1691,43 @@ button.progress-result-name:hover { text-decoration: underline; }
   :root[data-theme-effects] .composer:is([data-reception="checking"], [data-reception="clearing"])::before { content: none; }
 }
 
+.theme-glass { display: none; }
+@media (forced-colors: none) and (min-width: 900px) {
+  :root[data-theme-canvas] body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background-color: var(--theme-canvas-base, var(--ink));
+    background-image: var(--theme-canvas-image, none);
+  }
+  :root[data-theme-canvas] .theme-glass {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    display: grid;
+    grid-template: inherit;
+    pointer-events: none;
+  }
+  :root[data-theme-canvas] .theme-glass > [data-cell="header"] { grid-area: header; background-color: var(--theme-glass-header, var(--surface)); }
+  :root[data-theme-canvas] .theme-glass > [data-cell="left"] { grid-area: left; background-color: var(--theme-glass-left, var(--surface)); }
+  :root[data-theme-canvas] .theme-glass > [data-cell="right"] { grid-area: right; background-color: var(--theme-glass-right, var(--surface)); }
+  :root[data-theme-canvas] :is(.header, .sidebar, .details) { background-color: var(--theme-canvas-clear, var(--surface)); }
+  :root[data-theme-canvas][data-hook-divider="gap"] :is(.sidebar, .details) { border-color: var(--theme-canvas-clear, var(--ink)); }
+  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    :root[data-theme-canvas] .theme-glass > * {
+      -webkit-backdrop-filter: var(--theme-glass-blur, none);
+      backdrop-filter: var(--theme-glass-blur, none);
+    }
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    :root[data-theme-canvas] .theme-glass { display: none; }
+    :root[data-theme-canvas] :is(.header, .sidebar, .details) { background-color: var(--surface); }
+    :root[data-theme-canvas][data-hook-divider="gap"] :is(.sidebar, .details) { border-color: var(--ink); }
+  }
+}
+
 :root[data-hook-divider="gap"] :is(.sidebar, .details) { border-color: var(--ink); }
 :root[data-hook-divider="gap"] .splitter-areas { background-color: var(--ink); }
 :root[data-hook-divider="none"] :is(.sidebar, .details) { border-color: transparent; }

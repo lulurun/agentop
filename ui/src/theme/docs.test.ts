@@ -47,6 +47,11 @@ describe("theme author documentation examples", () => {
     expect(failures.length).toBeGreaterThan(0);
   });
 
+  it("refuses the Sunburst glass example only on contrast", () => {
+    const fence = fences.find((item) => item.tag === "theme-contrast-invalid" && item.body.includes('"sunburst"'))!;
+    expect(contrastReport(parseTheme(encode(fence.body))).failures).toContain("dark quiet / glass header: 1.57 < 4.50");
+  });
+
   it("parses the font shape example", () => {
     const [fence] = fences.filter((item) => item.tag === "theme-shape");
     expect(parseTheme(encode(fence.body)).fonts).toHaveLength(1);

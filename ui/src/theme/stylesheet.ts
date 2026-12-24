@@ -1,3 +1,4 @@
+import { bloomAlpha, glassPanels, type Bloom, type SchemeCanvas, type ThemeCanvas } from "./canvas";
 import { glowAlpha, type SchemeEffects, type ThemeEffects } from "./effects";
 import { fontAlias, hooks, type ThemeCache } from "./grammar";
 
@@ -16,7 +17,27 @@ function effectDeclarations(effects?: SchemeEffects) {
   return result;
 }
 
-export function writeThemeStyle(theme?: ThemeCache, image?: string, effects?: ThemeEffects) {
+function bloomImage(bloom: Bloom): string {
+  const strength = bloomAlpha(bloom.opacity).toString(16).padStart(2, "0");
+  const stops = `${bloom.color}${strength} 0%,${bloom.color}00 ${bloom.fade}%`;
+  return bloom.kind === "radial"
+    ? `radial-gradient(${bloom.width}% ${bloom.height}% at ${bloom.x}% ${bloom.y}%,${stops})`
+    : `linear-gradient(${bloom.angle}deg,${stops})`;
+}
+
+export function canvasDeclarations(canvas?: SchemeCanvas): string {
+  if (!canvas) return "";
+  const image = canvas.blooms.length ? [...canvas.blooms].reverse().map(bloomImage).join(",") : "none";
+  let result = `--theme-canvas-base:${canvas.base};--theme-canvas-image:${image};--theme-canvas-clear:transparent;`;
+  for (const panel of glassPanels) {
+    const fill = canvas.glass?.[panel];
+    if (fill) result += `--theme-glass-${panel}:${fill};`;
+  }
+  if (canvas.glass?.blur) result += `--theme-glass-blur:blur(${canvas.glass.blur}px);`;
+  return result;
+}
+
+export function writeThemeStyle(theme?: ThemeCache, image?: string, effects?: ThemeEffects, canvas?: ThemeCanvas) {
   const doc = document.documentElement;
   for (const [name, { attribute }] of Object.entries(hooks)) {
     const attr = `data-hook-${attribute}`;
@@ -26,6 +47,7 @@ export function writeThemeStyle(theme?: ThemeCache, image?: string, effects?: Th
   }
   doc.toggleAttribute("data-theme-image", !!image);
   doc.toggleAttribute("data-theme-effects", !!effects);
+  doc.toggleAttribute("data-theme-canvas", !!canvas);
   doc.toggleAttribute("data-theme-busy-pulse", effects?.pulse === "gentle");
   let style = document.getElementById("agentop-theme");
   if (!theme) {
@@ -38,8 +60,8 @@ export function writeThemeStyle(theme?: ThemeCache, image?: string, effects?: Th
   let shared = declarations(theme.shared);
   for (const role of theme.fonts) shared += `--${role}:"${fontAlias(theme, role)}",var(--${role}-stack);`;
   if (image) shared += `--theme-backdrop-image:url("${image}");`;
-  const dark = declarations(theme.dark) + effectDeclarations(effects?.dark);
-  const light = declarations(theme.light) + effectDeclarations(effects?.light);
+  const dark = declarations(theme.dark) + effectDeclarations(effects?.dark) + canvasDeclarations(canvas?.dark);
+  const light = declarations(theme.light) + effectDeclarations(effects?.light) + canvasDeclarations(canvas?.light);
   const rules = [
     rule(root, shared),
     dark && `@media not all and ${schemeQuery}{${rule(root + ':not([data-theme="light"])', dark)}}`,

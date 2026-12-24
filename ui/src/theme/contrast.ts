@@ -1,9 +1,10 @@
+import { canvasCorners, glassPanels, hexRgb, type RGB, type SchemeCanvas, type ThemeCanvas } from "./canvas";
 import { defaultTheme } from "./default";
 import { glowAlpha, type ThemeEffects } from "./effects";
 import type { Overrides, Scheme, Tokens } from "./grammar";
 
 type Paint = string | readonly [fg: Paint, bg: Paint, coverage: number];
-type RGB = readonly [number, number, number];
+type Range = { lo: RGB; hi: RGB };
 type Pair = { fg: Paint; bg: Paint; threshold: number; hook?: boolean; ansi?: number };
 
 export const standardAnsi = [
@@ -85,7 +86,7 @@ function resolve(paint: Paint, tokens: Tokens): RGB {
   const rgba = /^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/.exec(value);
   const rgb: RGB = rgba
     ? [Number(rgba[1]) / 255, Number(rgba[2]) / 255, Number(rgba[3]) / 255]
-    : [1, 3, 5].map((at) => parseInt(value.slice(at, at + 2), 16) / 255) as unknown as RGB;
+    : hexRgb(value);
   if (paint === "term-selection") {
     const alpha = rgba ? Number(rgba[4]) : value.length === 9 ? parseInt(value.slice(7), 16) / 255 : 1;
     return mix(rgb, resolve("term-bg", tokens), alpha);
@@ -133,11 +134,71 @@ function checkEffects(effects: ThemeEffects, scheme: Scheme, tokens: Tokens, fai
   }
 }
 
-function describe(paint: Paint): string {
-  return typeof paint === "string" ? paint : `${describe(paint[0])} ${Math.round(paint[2] * 100)}% over ${describe(paint[1])}`;
+const glass = "glass";
+const glassTint = ["action", glass, .14] as const;
+const glassPairs: Pair[] = [
+  ...["text", "quiet", "action", ...statuses.slice(0, 3)].map((fg) => ({ fg, bg: glass, threshold: 4.5 })),
+  ...["text", "quiet"].map((fg) => ({ fg, bg: glassTint, threshold: 4.5 })),
+  ...["tool-claude", "tool-codex", "tool-antigravity", "quiet"].map((fg) => ({ fg, bg: [fg, glass, .16] as const, threshold: 4.5 })),
+  { fg: "failed", bg: ["failed", glass, .14], threshold: 4.5 },
+  { fg: "running", bg: ["running", glass, .13], threshold: 4.5 },
+  ...["control-line", "focus", ...statuses].map((fg) => ({ fg, bg: glass, threshold: 3 })),
+  { fg: "action", bg: glassTint, threshold: 3 },
+];
+
+export function glassRange(corners: readonly RGB[], fill: string): Range {
+  const rgb = hexRgb(fill);
+  const alpha = fill.length === 9 ? parseInt(fill.slice(7), 16) / 255 : 1;
+  const shown = corners.map((corner) => mix(rgb, corner, alpha));
+  return {
+    lo: [0, 1, 2].map((i) => Math.min(...shown.map((color) => color[i]))) as unknown as RGB,
+    hi: [0, 1, 2].map((i) => Math.max(...shown.map((color) => color[i]))) as unknown as RGB,
+  };
 }
 
-export function contrastReport(theme?: Overrides & { effects?: ThemeEffects }) {
+function resolveRange(paint: Paint, tokens: Tokens, panel: Range): Range {
+  if (paint === glass) return panel;
+  if (typeof paint === "string") {
+    const rgb = resolve(paint, tokens);
+    return { lo: rgb, hi: rgb };
+  }
+  const [front, back, coverage] = paint;
+  const fg = resolveRange(front, tokens, panel);
+  const bg = resolveRange(back, tokens, panel);
+  return { lo: mix(fg.lo, bg.lo, coverage), hi: mix(fg.hi, bg.hi, coverage) };
+}
+
+function rangeContrast(fg: Range, bg: Range): number {
+  const fl = luminance(fg.lo);
+  const fh = luminance(fg.hi);
+  const bl = luminance(bg.lo);
+  const bh = luminance(bg.hi);
+  if (fl > bh) return (fl + .05) / (bh + .05);
+  if (fh < bl) return (bl + .05) / (fh + .05);
+  return 1;
+}
+
+function describe(paint: Paint, panel?: string): string {
+  if (typeof paint === "string") return panel && paint === glass ? `glass ${panel}` : paint;
+  return `${describe(paint[0], panel)} ${Math.round(paint[2] * 100)}% over ${describe(paint[1], panel)}`;
+}
+
+function checkGlass(scheme: Scheme, tokens: Tokens, canvas: SchemeCanvas, failures: string[]) {
+  const corners = canvasCorners(canvas);
+  for (const panel of glassPanels) {
+    const fill = canvas.glass?.[panel];
+    if (!fill) continue;
+    const range = glassRange(corners, fill);
+    for (const { fg, bg, threshold } of glassPairs) {
+      const actual = rangeContrast(resolveRange(fg, tokens, range), resolveRange(bg, tokens, range));
+      if (actual + 1e-12 < threshold) {
+        failures.push(`${scheme} ${describe(fg, panel)} / ${describe(bg, panel)}: ${actual.toFixed(2)} < ${threshold.toFixed(2)}`);
+      }
+    }
+  }
+}
+
+export function contrastReport(theme?: Overrides & { effects?: ThemeEffects; canvas?: ThemeCanvas }) {
   const failures: string[] = [];
   const exceptions: string[] = [];
   const ansi: string[] = [];
@@ -165,6 +226,8 @@ export function contrastReport(theme?: Overrides & { effects?: ThemeEffects }) {
       }
     }
     if (theme?.effects) checkEffects(theme.effects, scheme, effective, failures);
+    const canvas = theme?.canvas?.[scheme];
+    if (canvas?.glass) checkGlass(scheme, effective, canvas, failures);
   }
   return { failures, exceptions, ansi, exempt: contrastExemptions };
 }

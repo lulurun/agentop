@@ -345,7 +345,7 @@ test("B a theme is data: every rejection is specific, writes nothing and leaves 
   const cases: [string, unknown, RegExp][] = [
     ["malformed JSON", "{ not json", /not valid JSON/],
     ["not UTF-8", Buffer.from([0x7b, 0xff, 0xfe, 0x7d]), /UTF-8/],
-    ["future schema", { ...header, schema: 3, id: "x", name: "X" }, /newer agentop/],
+    ["future schema", { ...header, schema: 4, id: "x", name: "X" }, /newer agentop/],
     ["wrong format", { format: "other", schema: 1, id: "x", name: "X" }, /Unrecognized theme format/],
     ["reserved id", { ...header, id: "default", name: "Mine" }, /Invalid theme ID/],
     ["path traversal id", { ...header, id: "../../evil", name: "Evil" }, /Invalid theme ID/],

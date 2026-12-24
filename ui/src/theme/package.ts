@@ -1,3 +1,4 @@
+import { readCanvas, type ThemeCanvas } from "./canvas";
 import { fnv1a64 } from "./default";
 import { readEffects, type ThemeEffects } from "./effects";
 import { object, parseJson, readHooks, readTokens, roles, validId, type FontRole, type Overrides } from "./grammar";
@@ -12,6 +13,7 @@ type Face = { role: FontRole; weight: number; bytes: Uint8Array<ArrayBuffer> };
 type Image = { url: string; bytes: Uint8Array<ArrayBuffer>; type: string };
 export type ThemePackage = Overrides & {
   id: string; rev: string; name: string; fonts: Face[]; image?: Image; warnings: string[]; effects?: ThemeEffects;
+  canvas?: ThemeCanvas;
 };
 
 function decode(input: unknown, what: string): Uint8Array<ArrayBuffer> {
@@ -113,20 +115,27 @@ export async function readThemeFile(file: File): Promise<Uint8Array<ArrayBuffer>
 
 export function parseTheme(bytes: Uint8Array<ArrayBuffer>): ThemePackage {
   if (bytes.byteLength > maxPackageBytes) throw new Error("Theme package exceeds 6 MiB.");
+  const sourceKeys = new WeakMap<object, Set<string>>();
   const { format, schema, id, name, shared = {}, dark = {}, light = {}, fonts = {}, images = {}, ...extra } =
-    object(parseJson(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
+    object(parseJson(new TextDecoder("utf-8", { fatal: true }).decode(bytes), sourceKeys));
   if (format !== "agentop-theme") throw new Error("Unrecognized theme format.");
-  if (schema !== 1 && schema !== 2) throw new Error("Theme package was made for a newer agentop.");
+  if (schema !== 1 && schema !== 2 && schema !== 3) throw new Error("Theme package was made for a newer agentop.");
+  if (schema === 3 && !Object.hasOwn(extra, "canvas")) throw new Error("A schema-3 theme requires a canvas object.");
   if (!validId(id) || typeof name !== "string" || [...name].length < 1 || [...name].length > 64 || /[\p{Cc}\p{Cs}]/u.test(name)) {
     throw new Error("Invalid theme ID or name. The ID is 1 to 64 lowercase letters, digits or hyphens (not \"default\"); the name is 1 to 64 characters without control characters.");
   }
   const { hooks = {}, ...sharedTokens } = object(shared);
   if (Object.hasOwn(object(dark), "hooks") || Object.hasOwn(object(light), "hooks")) throw new Error("Theme hooks must be shared.");
-  if (schema === 2 && [sharedTokens, object(dark), object(light), object(hooks)].some((scope) => Object.hasOwn(scope, "effects"))) {
+  const nested = (key: string) => [sharedTokens, object(dark), object(light), object(hooks)].some((scope) => Object.hasOwn(scope, key));
+  if (schema >= 2 && nested("effects")) {
     throw new Error("Theme effects must be in the top-level effects object.");
   }
-  const { effects: rawEffects, ...unknownFields } = extra;
-  const warnings = Object.keys(schema === 1 ? extra : unknownFields).map((key) => `Unknown theme field: ${key}`);
+  if (schema === 3 && nested("canvas")) throw new Error("Theme canvas must be in the top-level canvas object.");
+  const { effects: rawEffects, canvas: rawCanvas } = extra;
+  const canvas = schema === 3 ? readCanvas(rawCanvas, sourceKeys) : undefined;
+  const warnings = Object.keys(extra)
+    .filter((key) => !(key === "effects" && schema >= 2) && !(key === "canvas" && schema === 3))
+    .map((key) => `Unknown theme field: ${key}`);
   const warn = (scope: string) => (key: string) => warnings.push(`Unknown theme value: ${scope}.${key}`);
   const faces = readFaces(fonts);
   const image = readImage(images);
@@ -139,10 +148,11 @@ export function parseTheme(bytes: Uint8Array<ArrayBuffer>): ThemePackage {
     light: readTokens(light, warn("light")),
     hooks: readHooks(hooks, warn("shared.hooks")),
   };
-  const effects = schema === 2 ? readEffects(rawEffects, scopes.hooks) : undefined;
+  const effects = schema === 2 || (schema === 3 && Object.hasOwn(extra, "effects")) ? readEffects(rawEffects, scopes.hooks) : undefined;
   return {
     id, name, rev: fnv1a64(bytes), warnings, fonts: faces, image,
     ...scopes,
     ...(effects && { effects }),
+    ...(canvas && { canvas }),
   };
 }

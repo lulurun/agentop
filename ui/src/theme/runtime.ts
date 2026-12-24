@@ -253,7 +253,7 @@ export class ThemeRuntime {
         const serialized = JSON.stringify(cache);
         if (localStorage.getItem(keys.cache) !== serialized) localStorage.setItem(keys.cache, serialized);
         if (!canRestore()) return;
-        this.commit({ cache, assets, effects: theme.effects });
+        this.commit({ cache, assets, effects: theme.effects, canvas: theme.canvas });
         this.assetNotice(assets);
       } catch (error) {
         if (epoch() !== expectedEpoch) return;
@@ -330,7 +330,7 @@ export class ThemeRuntime {
           this.cancelReview(review);
           return false;
         }
-        this.commit({ cache, assets: prepared, effects: theme.effects });
+        this.commit({ cache, assets: prepared, effects: theme.effects, canvas: theme.canvas });
         review.ready = true;
         review.view.ready();
         this.assetNotice(prepared);
