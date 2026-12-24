@@ -7,11 +7,13 @@ import json
 import re
 import shutil
 from collections.abc import Callable, Iterator
+from functools import cached_property
 from pathlib import Path
 from typing import Optional
 
 from agentop.core import harness as core
 from agentop.harnesses import catalogue, oneshot, transcript_index
+from agentop.harnesses.live_log import LiveLogs
 from agentop.harnesses.models import (  # noqa: F401
     TIERS,
     Model,
@@ -203,4 +205,12 @@ class Harness(core.Harness):
     def get_session_meta(self, pid: int, cwd: str) -> dict:
         """What the live process is doing: any of session_id, ai_title, token_usage, and the tool's own extras."""
         return {}
+
+    @cached_property
+    def _live(self) -> LiveLogs:
+        return LiveLogs()
+
+    def forget_session_meta(self, live_pids: set[int]) -> None:
+        """Drop what get_session_meta kept for processes not in `live_pids`."""
+        self._live.keep(live_pids)
 

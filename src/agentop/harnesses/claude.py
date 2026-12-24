@@ -100,28 +100,52 @@ _UNCOLOURED_PLACEHOLDER = re.compile(r'^(❯\xa0)(?:\x1b\[7mT\x1b\[0m|T)ry "[^\n
 _COLOUR = re.compile(r"\x1b\[(?:\d+;)*(?:[349][0-7]|[34]8)[;m]")
 
 
-def _sum_usage(records) -> Optional[dict]:
-    """The usage of each assistant message, summed. A message written in several records counts once."""
-    seen: set = set()
-    totals = {
-        "input_tokens": 0,
-        "output_tokens": 0,
-        "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 0,
-    }
-    for obj in records:
-        if obj.get("type") != "assistant":
-            continue
-        msg = obj.get("message")
+_USAGE_KEYS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+
+
+class _Summary:
+    """The last title, and the usage of each assistant message, summed. A message written in several records counts once."""
+
+    def __init__(self):
+        self.title = None
+        self.seen: set = set()
+        self.totals = dict.fromkeys(_USAGE_KEYS, 0)
+
+    def add(self, record: dict) -> None:
+        if record.get("type") == "ai-title":
+            self.title = record.get("aiTitle")
+        else:
+            self._add_usage(record, self.seen, self.totals)
+
+    def _add_usage(self, record: dict, seen: set, totals: dict) -> None:
+        if record.get("type") != "assistant":
+            return
+        msg = record.get("message")
         msg_id = msg.get("id") if isinstance(msg, dict) else None
-        if not msg_id or msg_id in seen:
-            continue
-        seen.add(msg_id)
+        if not msg_id or msg_id in self.seen or msg_id in seen:
+            return
         usage = msg.get("usage") or {}
-        for k in totals:
-            value = usage.get(k)
-            totals[k] += value if isinstance(value, int) else 0
-    return totals if seen else None
+        counted = [(k, v) for k in _USAGE_KEYS if isinstance(v := usage.get(k), int)]
+        seen.add(msg_id)
+        for k, value in counted:
+            totals[k] += value
+
+    def result(self, pending: list[dict]) -> tuple[str | None, dict | None]:
+        """(title, usage) with `pending` counted too, without keeping them."""
+        title, seen, totals = self.title, set(), dict(self.totals)
+        for record in pending:
+            if record.get("type") == "ai-title":
+                title = record.get("aiTitle")
+            else:
+                self._add_usage(record, seen, totals)
+        return title, totals if self.seen or seen else None
+
+
+def _sum_usage(records) -> dict | None:
+    summary = _Summary()
+    for record in records:
+        summary.add(record)
+    return summary.result([])[1]
 
 
 def _selected(screen: str, option: str) -> bool:
@@ -458,7 +482,7 @@ class ClaudeHarness(Harness):
         return None
 
     def get_session_meta(self, pid: int, cwd: str) -> dict:
-        """From ~/.claude/sessions/<pid>.json (session ID, remote control) and one read of the transcript (title, usage)."""
+        """From ~/.claude/sessions/<pid>.json (session ID, remote control) and the transcript (title, usage)."""
         try:
             meta = json.loads((self.config_dir / "sessions" / f"{pid}.json").read_text())
         except (OSError, ValueError):
@@ -485,13 +509,11 @@ class ClaudeHarness(Harness):
         result["session_id"] = session_id
         path = self.transcripts_root() / cwd.replace("/", "-") / f"{session_id}.jsonl"
         try:
-            records = list(json_lines(path))
+            title, usage = self._live.read(pid, path, _Summary)
         except OSError:
             return result
-        titles = [r.get("aiTitle") for r in records if r.get("type") == "ai-title"]
-        if titles and titles[-1]:
-            result["ai_title"] = titles[-1]
-        usage = _sum_usage(records)
+        if title:
+            result["ai_title"] = title
         if usage:
             result["token_usage"] = usage
         return result

@@ -16,6 +16,7 @@ from contextlib import nullcontext
 from dataclasses import asdict
 from pathlib import Path
 
+from agentop import harnesses
 from agentop.core import (
     OpsError,
     PastSession,
@@ -51,19 +52,29 @@ def is_valid_short_name(name: str) -> bool:
 
 
 def get_sessions(with_meta: bool = True) -> list[dict]:
-    """Every running session agentop started, as a row with its record's fields and, `with_meta`, its tool's."""
+    """Every running session agentop started, as a row with its record's fields and, `with_meta`, its tool's.
+
+    A row whose tool's fields could not be read has `meta_failed` instead of them.
+    """
     rows = []
     for session in Sessions.list():
         row = dict(session.row)
         agent = get_agent(session.tool)
         if with_meta and agent and row["cwd"]:
-            row.update(agent.get_session_meta(row["pid"], row["cwd"]))
+            try:
+                row.update(agent.get_session_meta(row["pid"], row["cwd"]))
+            except Exception:
+                LOG.warning("Could not read what %s is doing", session.id, exc_info=True)
+                row["meta_failed"] = True
         if session.description:
             row["description"] = session.description
         row["project"] = session.project
         row["display_name"] = session.record.get("display_name") or _bare(session.id)
         row["readonly"] = session.readonly
         rows.append(row)
+    if with_meta:
+        for agent in harnesses.AGENTS:
+            agent.forget_session_meta({row["pid"] for row in rows if row["tool"] == agent.name})
     return rows
 
 def current_session() -> tuple[str, str, str] | None:
@@ -157,7 +168,7 @@ def stop(name: str, sessions: list[dict] | None = None, *, pane: StopPane | None
          agent_alive=None, guard=nullcontext) -> StopResult:
     """Gracefully stop a managed session. Raises OpsError."""
     if sessions is None:
-        sessions = get_sessions()
+        sessions = get_sessions(with_meta=False)
     s = next((s for s in sessions if s["name"] == name), None)
     if s is None:
         raise OpsError(f"Session not found: {name}")
@@ -173,7 +184,7 @@ def stop(name: str, sessions: list[dict] | None = None, *, pane: StopPane | None
 def stop_detached(name: str, sessions: list[dict] | None = None) -> None:
     """Stop a managed session from a process of its own, so stopping the session this runs in still finishes. Raises OpsError."""
     if sessions is None:
-        sessions = get_sessions()
+        sessions = get_sessions(with_meta=False)
     s = next((s for s in sessions if s["name"] == name), None)
     if s is None or not s.get("managed"):
         raise OpsError(f"{name} is not a managed session")

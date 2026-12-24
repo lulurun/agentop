@@ -12,6 +12,7 @@ import logging
 import re
 import threading
 import time
+from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -150,6 +151,19 @@ def upsert_session(name: str, fields: dict):
             else:
                 record[key] = value
         _save(data)
+
+
+def update_session(name: str, change: Callable[[dict], dict]):
+    """Merge what `change(record)` answers into a record that is there, read and written under one lock."""
+    with _exclusive():
+        data = _load_for_update()
+        record = data["sessions"].get(name)
+        if record is None:
+            return
+        fields = change(dict(record))
+        if fields:
+            record.update(fields)
+            _save(data)
 
 
 def move_session(name: str, project: str):

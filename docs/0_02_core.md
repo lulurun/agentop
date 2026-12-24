@@ -365,7 +365,7 @@ A collection of convenient operations. Each is a short series of `agentop.core` 
 
 | Today | After |
 |-------|-------|
-| `get_sessions(with_meta)` | `list_sessions` (token usage and titles stay the store's slow tick) |
+| `get_sessions(with_meta)` | `list_sessions` (token usage and titles stay the tracker's slow tick, 8.5) |
 | `current_session()` | `current_session()` |
 | `accepts_prompts(row)`, `is_valid_short_name()` | inside `send` and `clear`; `Projects.is_valid_name` |
 | `start(...)`, `_place`, `_launch_params`, `_record_start` | `start`; naming in `project.start_session`, the record in `Sessions.start` |
@@ -474,7 +474,7 @@ agentop read deploy --last       # the last reply, from the transcript or the sc
 
 ### 8.4 The API service (`/api/v3`)
 
-Every `/api/v3/core` route calls the same `ops` function as its CLI command, in a thread, and answers its dict ([0_09_api.md 4](0_09_api.md#4-projects-and-sessions-core)). `SessionStream` holds no actions: it is a view of the tracker's rows, each with its `state`, and its background tick keeps only the slow work: token usage and titles (`with_meta`), and idle closing (`ops.close_idle`). What only the app needs is under `/ui`; files, changes, transcripts and memory are plugins' (`api.work_dir_route`, 5.4).
+Every `/api/v3/core` route calls the same `ops` function as its CLI command, in a thread, and answers its dict ([0_09_api.md 4](0_09_api.md#4-projects-and-sessions-core)). `SessionStream` holds no actions: it is a view of the tracker's rows, each with its `state`, and its only background work is idle closing (`ops.close_idle`); the tick is the tracker's (8.5). What only the app needs is under `/ui`; files, changes, transcripts and memory are plugins' (`api.work_dir_route`, 5.4).
 
 Plugins keep their `PluginAPI`. `api.status_feed` is replaced by `api.core`, the same module, so a plugin writes `api.core.Sessions.on("change", ...)` and can be given a fake core in tests.
 
@@ -496,6 +496,14 @@ for name in ("start", "stop", "clear", "change", "send_message"):
 | `stop` | `session.removed`, and History's list changes | `session.exited` |
 
 Status no longer waits for a scan tick, so idle and non-idle reach the app as soon as the monitor sees them. The `scan` listener event stays for plugins that want the whole list, sent from the store's tick.
+
+**The slow tick and metadata.** Every fifth tick (about 10s) the rows' volatile fields (runtime, memory) are published and the tools are asked what each session is doing (`with_meta`: session ID, title, token usage, remote control). That read runs on a thread of its own, without the lock a publication holds, so ticks and `refresh()` go on publishing sessions that appear, change and end while it runs. The due tick waits up to 0.5s for it, so a quick read is published once; a slow one is published when it lands. One read runs at a time: a due tick that finds one running only publishes. A session whose read fails keeps what it had, and the others are unaffected; a read that never returns stops metadata for all until it does.
+
+A result is kept for a row only if the row is still the process it was read from (same PID, started before the read). It never brings back a row, and a record field written after the read began is left as it is. A session that ended during the read still gets its ID and title on its own record, so History can resume it. `start()` still awaits one whole read, so the first rows served have their metadata, and `stop()` doesn't wait for one in flight. `tracker.last_scan` is the fast scan, without the tools' fields.
+
+**Reading live transcripts** (`harnesses/live_log.py`). A live session's transcript is read once and then only what was appended, so the cost of a read follows what was written, not the length of the log. What is kept per agent process is a summary (Claude: the last title, the usage totals and the IDs of the messages counted, about 120 bytes each; Codex: the last running total), the file's identity, size and times, and the first and last 4 KiB of what was read; at most 64 logs, and those of ended processes are dropped. An unchanged file (same device, inode, size, mtime and ctime) isn't read. A file that grew is continued only if those two 4 KiB windows still match; anything else (another file, shorter, the same size with new times) is read from its start, as is a compressed rollout whenever it changes. A line without its newline counts, and is read again later. Session IDs and remote-control fields come from `sessions/<pid>.json` or Codex's database every time.
+
+Two rewrites would go unnoticed. One changes bytes in place, at the same length, between the two windows, and also leaves the file longer than before. The other changes a file without changing its size within the same filesystem timestamp tick as the last read. Claude Code and Codex write these logs by appending; a record removed or rewritten with another length moves every byte after it, so the end window no longer matches, and their lines carry their own IDs and timestamps.
 
 ### 8.6 The terminal WebSocket (`/core/sessions/{id}/terminal`)
 

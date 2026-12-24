@@ -134,6 +134,39 @@ def _latest_rate_limits(sessions: Path) -> Optional[dict]:
     return None
 
 
+class _Usage:
+    """The last running total of a rollout's records."""
+
+    def __init__(self):
+        self.last: dict | None = None
+
+    @staticmethod
+    def _total(record: dict) -> dict | None:
+        payload = record.get("payload") or {}
+        if record.get("type") == "event_msg" and isinstance(payload, dict) and payload.get("type") == "token_count":
+            return (payload.get("info") or {}).get("total_token_usage") or None
+        return None
+
+    def add(self, record: dict) -> None:
+        self.last = self._total(record) or self.last
+
+    def result(self, pending: list[dict]) -> dict | None:
+        """The usage with `pending` counted too, without keeping them."""
+        last = self.last
+        for record in pending:
+            last = self._total(record) or last
+        if not last:
+            return None
+        cached = last.get("cached_input_tokens", 0)
+        written = last.get("cache_write_input_tokens", 0)
+        return {
+            "input_tokens": max(last.get("input_tokens", 0) - cached - written, 0),
+            "output_tokens": last.get("output_tokens", 0),
+            "cache_read_input_tokens": cached,
+            "cache_creation_input_tokens": last.get("cache_write_input_tokens", 0),
+        }
+
+
 class CodexHarness(Harness):
     name = "codex"
     add_dir_flag = "--add-dir"
@@ -385,33 +418,24 @@ class CodexHarness(Harness):
             return None
         return dict(row)
 
+    @staticmethod
+    def _is_rollout(path: Path) -> bool:
+        return bool(TRANSCRIPT.search(path.name)) and path.name.startswith("rollout-")
+
     def token_usage(self, path: Path) -> Optional[dict]:
         """The last running total in a rollout (its last `token_count` event).
 
         Codex counts cache reads and writes inside `input_tokens`; they are taken out here, as the other tools report them.
         """
-        if not TRANSCRIPT.search(path.name) or not path.name.startswith("rollout-"):
+        if not self._is_rollout(path):
             return None
-        last: Optional[dict] = None
+        summary = _Usage()
         try:
-            for obj in json_lines(path):
-                payload = obj.get("payload") or {}
-                if obj.get("type") == "event_msg" and isinstance(payload, dict) and payload.get("type") == "token_count":
-                    total = (payload.get("info") or {}).get("total_token_usage")
-                    if total:
-                        last = total
+            for record in json_lines(path):
+                summary.add(record)
         except OSError:
             return None
-        if not last:
-            return None
-        cached = last.get("cached_input_tokens", 0)
-        written = last.get("cache_write_input_tokens", 0)
-        return {
-            "input_tokens": max(last.get("input_tokens", 0) - cached - written, 0),
-            "output_tokens": last.get("output_tokens", 0),
-            "cache_read_input_tokens": cached,
-            "cache_creation_input_tokens": last.get("cache_write_input_tokens", 0),
-        }
+        return summary.result([])
 
     def cleared(self, screen: str) -> bool:
         """Also, the footer names no thread: a new one has none until its first prompt."""
@@ -677,7 +701,12 @@ class CodexHarness(Harness):
             meta["ai_title"] = title
         if thread.get("rollout_path"):
             path = Path(thread["rollout_path"])
-            token_usage = self.token_usage(path) if path.is_file() else None
+            token_usage = None
+            if path.is_file() and self._is_rollout(path):
+                try:
+                    token_usage = self._live.read(pid, path, _Usage)
+                except OSError:
+                    pass
             if token_usage:
                 meta["token_usage"] = token_usage
         return meta

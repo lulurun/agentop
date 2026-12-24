@@ -3,6 +3,7 @@
 Core events are heard only in the process that emits them, so the service runs one tracker. On a tick it merges tmux,
 the live processes and the records into rows, runs the status monitor and its feed socket, and emits what changed:
 update, remove and scan for every row, start for a session this process didn't start itself, stop, and change (idle).
+What the tools' transcripts say (metadata) is read apart from the ticks, so a slow read holds nothing else up.
 """
 
 from __future__ import annotations
@@ -11,8 +12,11 @@ import asyncio
 import copy
 import logging
 import re
+import threading
 import time
 from collections.abc import Callable
+from functools import partial
+from typing import NamedTuple
 
 import psutil
 
@@ -32,6 +36,8 @@ LOG = logging.getLogger(__name__)
 TICK_SECONDS = 2.0
 META_EVERY_TICKS = 5
 PRUNE_EVERY_TICKS = 300
+# How long a due tick waits for the metadata read to publish, before it publishes without it.
+META_GRACE_SECONDS = 0.5
 
 META_KEYS = ("session_id", "ai_title", "token_usage", "bridge_url", "bridge_session_id", "remote_name", "claude_status")
 # Change on nearly every tick, so they are only published with metadata.
@@ -165,6 +171,19 @@ def agent_fields(rows: dict[str, dict], records: dict[str, dict]) -> dict[str, d
     return updates
 
 
+class _MetaRead(NamedTuple):
+    began: float
+    records: dict[str, dict]
+    scan: list[dict]
+
+
+def _still_wanted(fields: dict, before: dict | None, record: dict) -> dict:
+    """The fields of a metadata read that nothing newer replaced since it began; `before` is the record then."""
+    if before is not None and before.get("created_at") != record.get("created_at"):
+        return {}
+    return {k: v for k, v in fields.items() if record.get(k) == (before or {}).get(k) and record.get(k) != v}
+
+
 def _status_changed(session_id: str, old, new) -> None:
     events.emit("change", session_id, old=StateInfo.of(old) if old else None, new=StateInfo.of(new))
 
@@ -179,9 +198,14 @@ class SessionTracker:
         self.last_updated = 0.0
         self._rows: dict[str, dict] = {}
         self._meta: dict[str, dict] = {}
-        # Held for a whole refresh, so a finished start can never be overwritten
+        self._meta_pids: dict[str, int] = {}
+        # Held for a whole publication, so a finished start can never be overwritten
         # by a merge of data collected before it finished.
         self._lock = asyncio.Lock()
+        # One metadata pass at a time, published in the order read.
+        self._meta_lock = asyncio.Lock()
+        self._meta_reading: asyncio.Future | None = None
+        self._meta_task: asyncio.Task | None = None
         self._ticks = 0
         self._tick_task: asyncio.Task | None = None
         self._feed_task: asyncio.Task | None = None
@@ -200,7 +224,7 @@ class SessionTracker:
     async def stop(self) -> None:
         if Sessions.uses_feed(self.feed):
             Sessions.use_feed(None)
-        for task in (self._tick_task, self._feed_task):
+        for task in (self._tick_task, self._meta_task, self._feed_task):
             if task:
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
@@ -232,9 +256,27 @@ class SessionTracker:
             await asyncio.sleep(self.tick_seconds)
             self._ticks += 1
             try:
-                await self.refresh(with_meta=self._ticks % META_EVERY_TICKS == 0)
+                await self._tick()
             except Exception:
                 LOG.exception("Session refresh failed")
+
+    async def _tick(self) -> None:
+        due = self._ticks % META_EVERY_TICKS == 0
+        if due and (self._meta_task is None or self._meta_task.done()):
+            self._meta_task = asyncio.create_task(self._meta_pass())
+            done, _ = await asyncio.wait({self._meta_task}, timeout=META_GRACE_SECONDS)
+            if done and self._meta_task.result():
+                return
+        async with self._lock:
+            await self._refresh_locked(volatile=due)
+
+    async def _meta_pass(self) -> bool:
+        try:
+            await self.refresh(with_meta=True)
+        except Exception:
+            LOG.exception("Reading what the sessions are doing failed")
+            return False
+        return True
 
     # ------------------------------------------------------------------ reading
 
@@ -249,8 +291,10 @@ class SessionTracker:
         records = registry.load()["sessions"]
         scan = self._scan(with_meta)
         running = {s["name"] for s in scan}
-        # A tmux session ends with its agent, whoever ended that.
-        for name in [n for n in tmux_sessions or {} if n not in running and agent_gone(records.get(n, {}))]:
+        # A tmux session ends with its agent, whoever ended that. Not judged after a metadata
+        # read: it can take so long that the records it began with are out of date.
+        gone = [] if with_meta else [n for n in tmux_sessions or {} if n not in running and agent_gone(records.get(n, {}))]
+        for name in gone:
             TmuxSession.kill(name)
             del tmux_sessions[name]
         return tmux_sessions, records, scan
@@ -258,40 +302,111 @@ class SessionTracker:
     # ------------------------------------------------------------------ refreshing
 
     async def refresh(self, with_meta: bool = False) -> None:
-        async with self._lock:
-            await self._refresh_locked(with_meta)
+        """Look now and publish. `with_meta` first reads what the tools say, which can be slow, without the publication lock."""
+        if not with_meta:
+            async with self._lock:
+                await self._refresh_locked()
+            return
+        async with self._meta_lock:
+            read = await self._read_meta()
+            if read is None:
+                LOG.warning("Could not list tmux sessions; keeping the last known state")
+                return
+            async with self._lock:
+                await self._refresh_locked(volatile=True, read=read)
 
-    async def _refresh_locked(self, with_meta: bool) -> None:
-        tmux_sessions, records, scan = await asyncio.to_thread(self._collect, with_meta)
+    async def _read_meta(self) -> _MetaRead | None:
+        # A cancelled caller leaves its thread reading: wait for it rather than start another.
+        while self._meta_reading is not None and not self._meta_reading.done():
+            await asyncio.wait([self._meta_reading])
+        loop = asyncio.get_running_loop()
+        reading = self._meta_reading = loop.create_future()
+
+        def settle(result, error) -> None:
+            if not reading.done():
+                if error is None:
+                    reading.set_result(result)
+                else:
+                    reading.set_exception(error)
+                    reading.exception()
+
+        def run() -> None:
+            result = error = None
+            try:
+                began = time.time()
+                tmux_sessions, records, scan = self._collect(True)
+                if tmux_sessions is not None:
+                    result = _MetaRead(began, records, scan)
+            except BaseException as exc:  # noqa: BLE001  # handed to the awaiting task
+                error = exc
+            try:
+                loop.call_soon_threadsafe(settle, result, error)
+            except RuntimeError:
+                pass  # The loop has closed.
+
+        # A daemon, unlike the loop's own threads: a shutdown doesn't wait for a long read.
+        threading.Thread(target=run, name="agentop-session-meta", daemon=True).start()
+        return await asyncio.shield(reading)
+
+    def _apply_meta(self, read: _MetaRead, scan: list[dict], records: dict[str, dict]) -> None:
+        """Keep what a read found for the sessions that are still the processes it read."""
+        now = {s["name"]: s for s in scan}
+        for found in read.scan:
+            name, pid = found["name"], found.get("pid")
+            if found.get("meta_failed"):
+                continue
+            current = now.get(name)
+            if current is None:
+                # Exited, and not replaced.
+                if records.get(name, {}).get("agent_pid") != pid:
+                    continue
+            elif current.get("pid") != pid or (_process_started(pid) or 0) > read.began:
+                continue
+            # An exited session keeps the ID it can be resumed with.
+            self._meta[name] = {k: found[k] for k in META_KEYS if k in found}
+            self._meta_pids[name] = pid
+
+    def _record_meta(self, read: _MetaRead, rows: dict[str, dict], records: dict[str, dict]) -> None:
+        # A session that ended during the read still gets its ID on its own record, for History.
+        ended = {s["name"]: {**s, "managed": True} for s in read.scan
+                 if s["name"] not in rows and records.get(s["name"], {}).get("agent_pid") == s.get("pid")}
+        for name, fields in agent_fields({**ended, **rows}, records).items():
+            registry.update_session(name, partial(_still_wanted, fields, read.records.get(name)))
+
+    async def _refresh_locked(self, volatile: bool = False, read: _MetaRead | None = None) -> None:
+        tmux_sessions, records, scan = await asyncio.to_thread(self._collect, False)
         if tmux_sessions is None:
             LOG.warning("Could not list tmux sessions; keeping the last known state")
             return
 
-        if with_meta:
-            # Merged, not replaced: an exited session keeps the ID it can be resumed with.
-            self._meta.update({s["name"]: {k: s[k] for k in META_KEYS if k in s} for s in scan})
+        # Another process under the same name: what was read about the last one isn't its.
+        for found in scan:
+            if self._meta_pids.get(found["name"], found.get("pid")) != found.get("pid"):
+                del self._meta[found["name"]], self._meta_pids[found["name"]]
+        if read is not None:
+            self._apply_meta(read, scan, records)
         self.last_scan = scan
         self.last_updated = time.time()
 
         rows = merge_sessions(scan, tmux_sessions, records, self._meta, time.time())
         self._meta = {k: v for k, v in self._meta.items() if k in rows}
-        if with_meta:
-            for name, fields in agent_fields(rows, records).items():
-                await asyncio.to_thread(registry.upsert_session, name, fields)
+        self._meta_pids = {k: v for k, v in self._meta_pids.items() if k in self._meta}
+        if read is not None:
+            await asyncio.to_thread(self._record_meta, read, rows, records)
         old, self._rows = self._rows, rows
         await asyncio.to_thread(self.monitor.tick, self.list())
-        self._emit_changes(old, rows, with_meta, scan)
+        self._emit_changes(old, rows, volatile, scan)
 
         if self._ticks % PRUNE_EVERY_TICKS == 0:
             await asyncio.to_thread(registry.mark_ended_and_prune, set(tmux_sessions))
 
-    def _emit_changes(self, old: dict[str, dict], rows: dict[str, dict], with_meta: bool, scan: list[dict]) -> None:
+    def _emit_changes(self, old: dict[str, dict], rows: dict[str, dict], volatile: bool, scan: list[dict]) -> None:
         for session_id in old.keys() - rows.keys():
             events.emit("remove", session_id, row=copy.deepcopy(old[session_id]))
             if old[session_id].get("status") == "running":
                 events.forget_start(session_id)
                 events.emit("stop", session_id, row=copy.deepcopy(old[session_id]))
-        compare = (lambda r: r) if with_meta else visible
+        compare = (lambda r: r) if volatile else visible
         for session_id, row in rows.items():
             was = old.get(session_id)
             if was is None or compare(was) != compare(row):
@@ -301,4 +416,4 @@ class SessionTracker:
                 record = registry.load(closed=True)["sessions"].get(session_id)
                 if found and record:
                     events.emit("start", session_id, session=Session(record, found), row=copy.deepcopy(row))
-        events.emit("scan", "", rows=copy.deepcopy(rows), include_volatile=with_meta)
+        events.emit("scan", "", rows=copy.deepcopy(rows), include_volatile=volatile)
