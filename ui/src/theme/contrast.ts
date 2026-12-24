@@ -2,6 +2,7 @@ import { canvasCorners, glassPanels, hexRgb, type RGB, type SchemeCanvas, type T
 import { defaultTheme } from "./default";
 import { glowAlpha, type ThemeEffects } from "./effects";
 import type { Overrides, Scheme, Tokens } from "./grammar";
+import type { ThemePanels } from "./panels";
 
 type Paint = string | readonly [fg: Paint, bg: Paint, coverage: number];
 type Range = { lo: RGB; hi: RGB };
@@ -219,7 +220,19 @@ function checkGlass(scheme: Scheme, tokens: Tokens, canvas: SchemeCanvas, failur
   }
 }
 
-export function contrastReport(theme?: Overrides & { effects?: ThemeEffects; canvas?: ThemeCanvas }) {
+// The splitter highlight and focus line are drawn in the gaps, over the bare canvas.
+function checkGap(scheme: Scheme, tokens: Tokens, canvas: SchemeCanvas, failures: string[]) {
+  const corners = canvasCorners(canvas);
+  const range: Range = {
+    lo: [0, 1, 2].map((i) => Math.min(...corners.map((color) => color[i]))) as unknown as RGB,
+    hi: [0, 1, 2].map((i) => Math.max(...corners.map((color) => color[i]))) as unknown as RGB,
+  };
+  const action = resolve("action", tokens);
+  const actual = rangeContrast({ lo: action, hi: action }, range);
+  if (actual + 1e-12 < 3) failures.push(`${scheme} action / canvas gap: ${actual.toFixed(2)} < 3.00`);
+}
+
+export function contrastReport(theme?: Overrides & { effects?: ThemeEffects; canvas?: ThemeCanvas; panels?: ThemePanels }) {
   const failures: string[] = [];
   const exceptions: string[] = [];
   const ansi: string[] = [];
@@ -249,6 +262,7 @@ export function contrastReport(theme?: Overrides & { effects?: ThemeEffects; can
     if (theme?.effects) checkEffects(theme.effects, scheme, effective, failures);
     const canvas = theme?.canvas?.[scheme];
     if (canvas?.glass) checkGlass(scheme, effective, canvas, failures);
+    if (canvas && theme?.panels && (theme.panels.margin > 0 || theme.panels.gap > 0)) checkGap(scheme, effective, canvas, failures);
   }
   return { failures, exceptions, ansi, exempt: contrastExemptions };
 }

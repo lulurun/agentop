@@ -1750,6 +1750,53 @@ button.progress-result-name:hover { text-decoration: underline; }
   }
 }
 
+/* Floating panels (schema 5): the -set values stay inert outside this gate, so every calculation falls back to 0. */
+@media (forced-colors: none) and (min-width: 900px) {
+  :root[data-theme-panels] {
+    --theme-panel-margin: var(--theme-panel-margin-set);
+    --theme-panel-gap: var(--theme-panel-gap-set);
+    --theme-panel-radius: var(--theme-panel-radius-set);
+  }
+  :root[data-theme-panels] .app {
+    --gap-left: var(--theme-panel-gap);
+    --gap-right: var(--theme-panel-gap);
+    padding: var(--theme-panel-margin);
+    /* Explicit gap tracks, not column-gap: a closed side's 0px column would still get two gaps. */
+    grid-template:
+      "header header header header header" 44px
+      ". . . . ." var(--theme-panel-gap)
+      "left . main . right" minmax(0, 1fr)
+      / var(--left) var(--gap-left) minmax(0, 1fr) var(--gap-right) var(--right);
+  }
+  :root[data-theme-panels] .app[data-left="false"] { --gap-left: 0px; }
+  :root[data-theme-panels] .app[data-right="false"] { --gap-right: 0px; }
+  :root[data-theme-panels] .theme-glass { padding: inherit; }
+  :root[data-theme-panels] :is(.header, .sidebar, .main, .details),
+  :root[data-theme-panels] .theme-glass > * {
+    border-radius: var(--theme-panel-radius);
+  }
+  :root[data-theme-panels] :is(.header, .sidebar, .main, .details) {
+    box-shadow: 0 0 0 1px var(--theme-panel-rim, transparent), 0 12px 32px -12px var(--theme-panel-shadow, transparent);
+  }
+  /* Never the header: its switcher menu is absolutely positioned and must escape it. */
+  :root[data-theme-panels] :is(.sidebar, .main, .details) { overflow: clip; }
+  /* Doubled so it beats the divider hooks in any order: the gap is the divider. */
+  :root[data-theme-panels][data-theme-panels] :is(.header, .sidebar, .details) { border-color: transparent; }
+  :root[data-theme-panels] :is(.splitter-left, .splitter-right) {
+    top: calc(var(--theme-panel-margin) + 44px + var(--theme-panel-gap));
+    bottom: var(--theme-panel-margin);
+    width: max(8px, var(--theme-panel-gap));
+  }
+  :root[data-theme-panels] .splitter-left { left: calc(var(--theme-panel-margin) + var(--left) + var(--theme-panel-gap) / 2 - max(8px, var(--theme-panel-gap)) / 2); }
+  :root[data-theme-panels] .splitter-right { right: calc(var(--theme-panel-margin) + var(--right) + var(--theme-panel-gap) / 2 - max(8px, var(--theme-panel-gap)) / 2); }
+  :root[data-theme-panels] :is(.splitter-left, .splitter-right)::before { inset: 0 calc(50% - 1px); }
+  /* Keeps glyphs out of the rounded bottom corners, which clip within 0.293 of the radius. */
+  :root[data-theme-panels] .terminal-host {
+    inset: 6px max(4px, calc(var(--theme-panel-radius) * .3)) max(4px, calc(var(--theme-panel-radius) * .3)) 8px;
+  }
+  :root[data-theme-panels] .toast { bottom: calc(14px + var(--theme-panel-margin)); }
+}
+
 :root[data-hook-divider="gap"] :is(.sidebar, .details) { border-color: var(--ink); }
 :root[data-hook-divider="gap"] .splitter-areas { background-color: var(--ink); }
 :root[data-hook-divider="none"] :is(.sidebar, .details) { border-color: transparent; }

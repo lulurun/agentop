@@ -22,14 +22,15 @@ One UTF-8 JSON file, at most **6 MiB**. The viewer checks the file size before i
 | Field | Rule |
 |---|---|
 | `format` | required, exactly `"agentop-theme"` |
-| `schema` | required, integer `1` for a standard theme, `2` for a theme that requires effects, `3` for a canvas, or `4` for a canvas with workbench glass support |
+| `schema` | required, integer `1` for a standard theme, `2` for a theme that requires effects, `3` for a canvas, `4` for a canvas with workbench glass support, or `5` for floating panels |
 | `id` | required, 1 to 64 characters of lowercase letters, digits and `-`, starting with a letter or digit. `default` is reserved |
 | `name` | required, 1 to 64 characters, no control characters. It is shown as plain text |
 | `shared` | optional, values for both schemes, and the only place for `hooks` |
 | `dark`, `light` | optional, values for one scheme only |
 | `fonts`, `images` | optional, embedded assets (see [Fonts and the image](#fonts-and-the-image)) |
-| `effects` | required for schema 2 and optional for schemas 3 and 4. Schema 1 ignores the field and reports a warning |
-| `canvas` | required for schemas 3 and 4. Schemas 1 and 2 ignore the field and report a warning |
+| `effects` | required for schema 2 and optional for schemas 3 to 5. Schema 1 ignores the field and reports a warning |
+| `canvas` | required for schemas 3 to 5. Schemas 1 and 2 ignore the field and report a warning |
+| `panels` | required for schema 5 (see [Floating panels](#floating-panels-schema-5)). Schemas 1 to 4 ignore the field and report a warning |
 
 Rules that apply everywhere in the file:
 
@@ -265,7 +266,7 @@ The check also refuses overridden `ansi-N` colours that are unreadable on `term-
 
 ## Canvas and glass (schema 3)
 
-Use schema 3 for a canvas gradient with optional glass on the header and docked side panels. Use schema 4 to add [workbench glass](#workbench-glass-schema-4). A viewer that predates the package schema refuses it with the newer-agentop notice. Both schemas may also set [effects](#effects-schema-2).
+Use schema 3 for a canvas gradient with optional glass on the header and docked side panels. Use schema 4 to add [workbench glass](#workbench-glass-schema-4), and schema 5 to add [floating panels](#floating-panels-schema-5) on top of that. A viewer that predates the package schema refuses it with the newer-agentop notice. Schemas 3 to 5 may also set [effects](#effects-schema-2).
 
 | Object or field | Rule |
 |---|---|
@@ -416,6 +417,98 @@ This Sunburst file passes the grammar check, but the bright bloom behind its hea
 }
 ```
 
+## Floating panels (schema 5)
+
+Use schema 5 to show the header, the side panels and the middle panel as rounded panels that float over the canvas, with gaps between them. A schema-5 package is a schema-4 package plus a required top-level `panels` object. `canvas` stays required, because the gaps show it. A viewer that predates schema 5 refuses the file with the newer-agentop notice. Keep a schema-4 edition under a different ID for those viewers.
+
+| Field | Rule |
+|---|---|
+| `panels.margin` | Required integer, 0–24 px. The space between the window edge and the outer panels, on all four sides. |
+| `panels.gap` | Required integer, 0–32 px. The space below the header, and between each open side panel and the middle panel. The side splitters sit centred in it. |
+| `panels.radius` | Required integer, 0–24 px. The corner radius of the header, the side panels and the middle panel only. The `radius-*` tokens keep their 0–16 px range, so dialogs, menus and controls are unchanged. |
+| `panels.<scheme>.rim` | Optional `#rrggbb` or `#rrggbbaa`. A 1 px ring around each panel. |
+| `panels.<scheme>.shadow` | Optional `#rrggbbaa` with an alpha byte from `00` to `99` (0–60%). The colour of a fixed drop shadow under each panel. |
+
+`margin`, `gap` and `radius` are shared by both schemes, so switching Appearance never moves a panel or resizes the terminal. `dark` and `light` set at least one of `rim` and `shadow`, and apply even to a scheme without a canvas, whose gaps then show the regular background. Numbers must be JSON integers, and unknown keys anywhere inside `panels` are refused. Saved panel widths keep their meaning: a panel's own width. The margins and gaps come out of the window first. A gap of 0 with a large radius leaves small triangles of canvas between the corners, which is allowed.
+
+```json theme-valid
+{
+  "format": "agentop-theme",
+  "schema": 5,
+  "id": "floating-bloom",
+  "name": "Floating bloom",
+  "dark": {
+    "quiet": "#c6cfe0", "action": "#b0d0ff", "running": "#4cc6e8",
+    "starting": "#d39a45", "failed": "#fb9188", "control-line": "#8e9cb0"
+  },
+  "canvas": {
+    "dark": {
+      "base": "#05070b",
+      "blooms": [
+        {"kind": "radial", "color": "#1d4fa8", "opacity": 100, "x": 44, "y": 16, "width": 54, "height": 62, "fade": 100}
+      ],
+      "glass": {"tabs": "#12161f99", "main": "#12161f99", "dialog": "#12161f99"}
+    }
+  },
+  "panels": {
+    "margin": 12,
+    "gap": 12,
+    "radius": 20,
+    "dark": {"rim": "#ffffff1f", "shadow": "#00000073"},
+    "light": {"rim": "#0f172a14", "shadow": "#0f172a1a"}
+  }
+}
+```
+
+The shadow is a colour, never CSS. This file is refused with `Invalid theme panels: panels.dark.shadow must be #rrggbbaa with alpha 00 to 99.`
+
+```json theme-invalid
+{
+  "format": "agentop-theme",
+  "schema": 5,
+  "id": "sneaky-shadow",
+  "name": "Sneaky shadow",
+  "canvas": {"dark": {"base": "#05070b"}},
+  "panels": {
+    "margin": 12, "gap": 12, "radius": 22,
+    "dark": {"shadow": "0 0 40px red;}body{display:none"}
+  }
+}
+```
+
+A radius of `"22px"` or `28` is refused with `Invalid theme panels: panels.radius must be an integer from 0 to 24.`
+
+| Condition | Floating panels |
+|---|---|
+| Viewport below 900 px | Off: the standard layout, with the side panels as drawers over the terminal. |
+| Forced colours | Off: the standard bordered layout, which stays readable without shadows or backgrounds. |
+| Reduced transparency | The geometry stays. Panels use their regular opaque fills over the opaque canvas. |
+| Reduced motion | Unchanged: panels never animate. |
+| Browser without backdrop-filter or CSS `:has()` support | The panels still float, with the fills described for [workbench glass](#workbench-glass-schema-4). |
+| Reload before validation, recovery URL, reset chord or refused file | The standard square layout, until the installed file is validated. |
+
+### Contrast in the gaps
+
+The splitter highlight and the focus line are drawn in the gaps, over the bare canvas. When `margin` or `gap` is above 0, import checks `action` against the canvas range of every scheme with a canvas, computed as for [glass](#contrast-over-glass), and requires 3:1. Rims and shadows are decorative and are not checked. If a panel's fill and the canvas are close in luminance, set a rim: around 8% alpha of a dark colour in light themes, 10–14% of a light colour plus the shadow in dark themes.
+
+This file passes the grammar check, but the canvas behind the gaps runs from near black to near white, which spans the luminance of `action`, so the worst case is 1:1. Import reports `dark action / canvas gap: 1.00 < 3.00`.
+
+```json theme-contrast-invalid
+{
+  "format": "agentop-theme",
+  "schema": 5,
+  "id": "bright-gaps",
+  "name": "Bright gaps",
+  "canvas": {
+    "dark": {
+      "base": "#05070b",
+      "blooms": [{"kind": "radial", "color": "#f0f4ff", "opacity": 100, "x": 50, "y": 50, "width": 80, "height": 80, "fade": 100}]
+    }
+  },
+  "panels": {"margin": 12, "gap": 12, "radius": 20}
+}
+```
+
 ## What is refused
 
 ```json theme-invalid
@@ -456,13 +549,13 @@ Hooks are shared by both schemes, so they are refused inside `dark` or `light`.
 ```json theme-invalid
 {
   "format": "agentop-theme",
-  "schema": 5,
+  "schema": 6,
   "id": "from-the-future",
   "name": "From the future"
 }
 ```
 
-A viewer accepts the schema versions it implements. Schema `5` is refused as made for a newer agentop.
+A viewer accepts the schema versions it implements. Schema `6` is refused as made for a newer agentop.
 
 ```json theme-invalid
 {

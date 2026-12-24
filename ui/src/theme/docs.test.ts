@@ -52,6 +52,22 @@ describe("theme author documentation examples", () => {
     expect(contrastReport(parseTheme(encode(fence.body))).failures).toContain("dark quiet / glass header: 1.57 < 4.50");
   });
 
+  it("refuses the floating-panel examples with the messages the guide quotes", () => {
+    const body = (id: string) => fences.find((fence) => fence.body.includes(`"${id}"`))!.body;
+    expect(parseTheme(encode(body("floating-bloom"))).panels).toMatchObject({ margin: 12, gap: 12, radius: 20 });
+    const shadow = "Invalid theme panels: panels.dark.shadow must be #rrggbbaa with alpha 00 to 99.";
+    expect(text).toContain(shadow);
+    expect(() => parseTheme(encode(body("sneaky-shadow")))).toThrow(shadow);
+    const radius = "Invalid theme panels: panels.radius must be an integer from 0 to 24.";
+    expect(text).toContain(radius);
+    for (const value of ['"22px"', "28"]) {
+      expect(() => parseTheme(encode(body("floating-bloom").replace('"radius": 20', `"radius": ${value}`)))).toThrow(radius);
+    }
+    const gap = contrastReport(parseTheme(encode(body("bright-gaps")))).failures;
+    expect(gap).toEqual([expect.stringMatching(/^dark action \/ canvas gap: /)]);
+    expect(text).toContain(`\`${gap[0]}\``);
+  });
+
   it("parses the font shape example", () => {
     const [fence] = fences.filter((item) => item.tag === "theme-shape");
     expect(parseTheme(encode(fence.body)).fonts).toHaveLength(1);

@@ -38,12 +38,12 @@ export function readSplit(value: unknown): number | undefined {
 /**
  * The widths the open side panels get in a window this wide: as set, but narrowed (each in
  * proportion, not below MIN_SIDE) so the middle panel keeps MIN_MIDDLE. What is set stays as it
- * is, so the panels widen again with the window.
+ * is, so the panels widen again with the window. `chrome` is the width a floating theme's margins and gaps take.
  */
-export function fitSides(window: number, left: number | null, right: number | null): { left: number; right: number } {
+export function fitSides(window: number, left: number | null, right: number | null, chrome = 0): { left: number; right: number } {
   const l = left ?? 0;
   const r = right ?? 0;
-  const room = window - MIN_MIDDLE;
+  const room = window - chrome - MIN_MIDDLE;
   if (l + r <= room) return { left: l, right: r };
   const floor = (left === null ? 0 : MIN_SIDE) + (right === null ? 0 : MIN_SIDE);
   const spare = Math.max(0, room - floor);

@@ -1,6 +1,7 @@
 import { readCanvas, type ThemeCanvas } from "./canvas";
 import { fnv1a64 } from "./default";
 import { readEffects, type ThemeEffects } from "./effects";
+import { readPanels, type ThemePanels } from "./panels";
 import { object, parseJson, readHooks, readTokens, roles, validId, type FontRole, type Overrides } from "./grammar";
 
 const mib = 1024 * 1024;
@@ -13,7 +14,7 @@ type Face = { role: FontRole; weight: number; bytes: Uint8Array<ArrayBuffer> };
 type Image = { url: string; bytes: Uint8Array<ArrayBuffer>; type: string };
 export type ThemePackage = Overrides & {
   id: string; rev: string; name: string; fonts: Face[]; image?: Image; warnings: string[]; effects?: ThemeEffects;
-  canvas?: ThemeCanvas;
+  canvas?: ThemeCanvas; panels?: ThemePanels;
 };
 
 function decode(input: unknown, what: string): Uint8Array<ArrayBuffer> {
@@ -119,9 +120,10 @@ export function parseTheme(bytes: Uint8Array<ArrayBuffer>): ThemePackage {
   const { format, schema, id, name, shared = {}, dark = {}, light = {}, fonts = {}, images = {}, ...extra } =
     object(parseJson(new TextDecoder("utf-8", { fatal: true }).decode(bytes), sourceKeys));
   if (format !== "agentop-theme") throw new Error("Unrecognized theme format.");
-  if (schema !== 1 && schema !== 2 && schema !== 3 && schema !== 4) throw new Error("Theme package was made for a newer agentop.");
-  const requiresCanvas = schema === 3 || schema === 4;
+  if (schema !== 1 && schema !== 2 && schema !== 3 && schema !== 4 && schema !== 5) throw new Error("Theme package was made for a newer agentop.");
+  const requiresCanvas = schema === 3 || schema === 4 || schema === 5;
   if (requiresCanvas && !Object.hasOwn(extra, "canvas")) throw new Error(`A schema-${schema} theme requires a canvas object.`);
+  if (schema === 5 && !Object.hasOwn(extra, "panels")) throw new Error("A schema-5 theme requires a panels object.");
   if (!validId(id) || typeof name !== "string" || [...name].length < 1 || [...name].length > 64 || /[\p{Cc}\p{Cs}]/u.test(name)) {
     throw new Error("Invalid theme ID or name. The ID is 1 to 64 lowercase letters, digits or hyphens (not \"default\"); the name is 1 to 64 characters without control characters.");
   }
@@ -132,10 +134,12 @@ export function parseTheme(bytes: Uint8Array<ArrayBuffer>): ThemePackage {
     throw new Error("Theme effects must be in the top-level effects object.");
   }
   if (requiresCanvas && nested("canvas")) throw new Error("Theme canvas must be in the top-level canvas object.");
-  const { effects: rawEffects, canvas: rawCanvas } = extra;
+  if (schema === 5 && nested("panels")) throw new Error("Theme panels must be in the top-level panels object.");
+  const { effects: rawEffects, canvas: rawCanvas, panels: rawPanels } = extra;
   const canvas = requiresCanvas ? readCanvas(rawCanvas, schema, sourceKeys) : undefined;
+  const panels = schema === 5 ? readPanels(rawPanels, sourceKeys) : undefined;
   const warnings = Object.keys(extra)
-    .filter((key) => !(key === "effects" && schema >= 2) && !(key === "canvas" && requiresCanvas))
+    .filter((key) => !(key === "effects" && schema >= 2) && !(key === "canvas" && requiresCanvas) && !(key === "panels" && schema === 5))
     .map((key) => `Unknown theme field: ${key}`);
   const warn = (scope: string) => (key: string) => warnings.push(`Unknown theme value: ${scope}.${key}`);
   const faces = readFaces(fonts);
@@ -155,5 +159,6 @@ export function parseTheme(bytes: Uint8Array<ArrayBuffer>): ThemePackage {
     ...scopes,
     ...(effects && { effects }),
     ...(canvas && { canvas }),
+    ...(panels && { panels }),
   };
 }

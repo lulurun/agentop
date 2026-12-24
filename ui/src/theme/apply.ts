@@ -3,11 +3,12 @@ import { defaultTheme } from "./default";
 import type { ThemeAssets } from "./assets";
 import type { ThemeCanvas } from "./canvas";
 import type { ThemeEffects } from "./effects";
+import type { ThemePanels } from "./panels";
 import type { ThemeCache } from "./grammar";
 import type { Settings } from "../settings";
 import { writeAppearance, writeThemeColor, writeThemeStyle } from "./stylesheet";
 
-export type PreparedTheme = { cache: ThemeCache; assets: ThemeAssets; effects?: ThemeEffects; canvas?: ThemeCanvas };
+export type PreparedTheme = { cache: ThemeCache; assets: ThemeAssets; effects?: ThemeEffects; canvas?: ThemeCanvas; panels?: ThemePanels };
 export type TerminalParticipant = {
   suspend(): () => void;
   update(geometryChanged: boolean): void;
@@ -16,6 +17,7 @@ export type TerminalParticipant = {
 };
 const terminals = new Set<TerminalParticipant>();
 const composers = new Set<() => void>();
+const committed = new Set<() => void>();
 let generation = 0;
 let shown: PreparedTheme | undefined;
 let geometry = "";
@@ -25,6 +27,11 @@ export function currentTheme() { return shown; }
 export function watchTerminal(terminal: TerminalParticipant) {
   terminals.add(terminal);
   return () => { terminals.delete(terminal); };
+}
+
+export function watchThemeCommit(listener: () => void) {
+  committed.add(listener);
+  return () => { committed.delete(listener); };
 }
 
 export function watchComposer(measure: () => void) {
@@ -38,6 +45,7 @@ function layoutFingerprint(theme: PreparedTheme | undefined, appearance: Setting
   return JSON.stringify([
     tokens["font-size-base"], tokens["weight-strong"], tokens["border-width"],
     theme?.cache.hooks["heading-case"] ?? "none", theme?.assets.faces.map(({ face }) => face.family).join(",") ?? "",
+    ...(theme?.panels ? [theme.panels.margin, theme.panels.gap, theme.panels.radius] : []),
   ]);
 }
 
@@ -50,7 +58,7 @@ function setStyle(theme: PreparedTheme | undefined, appearance: Settings["theme"
     for (const { face } of theme.assets.faces) document.fonts.add(face);
   }
   writeAppearance(appearance);
-  writeThemeStyle(theme && { ...theme.cache, fonts: [...new Set(theme.assets.faces.map(({ role }) => role))] }, theme?.assets.image, theme?.effects, theme?.canvas);
+  writeThemeStyle(theme && { ...theme.cache, fonts: [...new Set(theme.assets.faces.map(({ role }) => role))] }, theme?.assets.image, theme?.effects, theme?.canvas, theme?.panels);
 }
 
 export function commitTheme(theme: PreparedTheme | undefined, appearance: Settings["theme"], prefersLight: boolean) {
@@ -94,6 +102,7 @@ export function commitTheme(theme: PreparedTheme | undefined, appearance: Settin
     throw error;
   } finally {
     for (const { terminal } of held) terminal.release();
+    for (const listener of committed) listener();
     for (const old of [previous, theme]) {
       if (old && old !== shown) for (const { face } of old.assets.faces) document.fonts.delete(face);
     }

@@ -1,6 +1,7 @@
 import { bloomAlpha, glassPanels, type Bloom, type SchemeCanvas, type ThemeCanvas } from "./canvas";
 import { glowAlpha, type SchemeEffects, type ThemeEffects } from "./effects";
 import { fontAlias, hooks, type ThemeCache } from "./grammar";
+import type { PanelEdges, ThemePanels } from "./panels";
 
 const root = ":root:root:root";
 export const schemeQuery = "(prefers-color-scheme: light)";
@@ -44,7 +45,16 @@ export function canvasDeclarations(canvas?: SchemeCanvas): string {
   return result;
 }
 
-export function writeThemeStyle(theme?: ThemeCache, image?: string, effects?: ThemeEffects, canvas?: ThemeCanvas) {
+export function panelDeclarations(panels?: ThemePanels): string {
+  if (!panels) return "";
+  return `--theme-panel-margin-set:${panels.margin}px;--theme-panel-gap-set:${panels.gap}px;--theme-panel-radius-set:${panels.radius}px;`;
+}
+
+export function edgeDeclarations(edges?: PanelEdges): string {
+  return (edges?.rim ? `--theme-panel-rim:${edges.rim};` : "") + (edges?.shadow ? `--theme-panel-shadow:${edges.shadow};` : "");
+}
+
+export function writeThemeStyle(theme?: ThemeCache, image?: string, effects?: ThemeEffects, canvas?: ThemeCanvas, panels?: ThemePanels) {
   const doc = document.documentElement;
   for (const [name, { attribute }] of Object.entries(hooks)) {
     const attr = `data-hook-${attribute}`;
@@ -55,6 +65,7 @@ export function writeThemeStyle(theme?: ThemeCache, image?: string, effects?: Th
   doc.toggleAttribute("data-theme-image", !!image);
   doc.toggleAttribute("data-theme-effects", !!effects);
   doc.toggleAttribute("data-theme-canvas", !!canvas);
+  doc.toggleAttribute("data-theme-panels", !!panels);
   doc.toggleAttribute("data-theme-busy-pulse", effects?.pulse === "gentle");
   let style = document.getElementById("agentop-theme");
   if (!theme) {
@@ -67,8 +78,9 @@ export function writeThemeStyle(theme?: ThemeCache, image?: string, effects?: Th
   let shared = declarations(theme.shared);
   for (const role of theme.fonts) shared += `--${role}:"${fontAlias(theme, role)}",var(--${role}-stack);`;
   if (image) shared += `--theme-backdrop-image:url("${image}");`;
-  const dark = declarations(theme.dark) + effectDeclarations(effects?.dark) + canvasDeclarations(canvas?.dark);
-  const light = declarations(theme.light) + effectDeclarations(effects?.light) + canvasDeclarations(canvas?.light);
+  shared += panelDeclarations(panels);
+  const dark = declarations(theme.dark) + effectDeclarations(effects?.dark) + canvasDeclarations(canvas?.dark) + edgeDeclarations(panels?.dark);
+  const light = declarations(theme.light) + effectDeclarations(effects?.light) + canvasDeclarations(canvas?.light) + edgeDeclarations(panels?.light);
   const rules = [
     rule(root, shared),
     dark && `@media not all and ${schemeQuery}{${rule(root + ':not([data-theme="light"])', dark)}}`,

@@ -6,6 +6,7 @@ import { currentFeature, layoutOf, layoutReady, panelsOf, useApp, widthsOf } fro
 import type { Area } from "../tabs";
 import { DEFAULT_LEFT, DEFAULT_RIGHT, fitSides, MAX_SIDE, MIN_MIDDLE, MIN_SIDE } from "../sizes";
 import { Splitter } from "./Splitter";
+import { watchThemeCommit } from "../theme/apply";
 import { pluginOf, featuresFor } from "../features";
 import { DetailsPanel } from "./DetailsPanel";
 import { AddServiceDialog } from "./ServiceDialogs";
@@ -115,6 +116,34 @@ export function useWindowWidth(): number {
 /** Below this the side panels are overlays, at a width of their own, and one area shows (styles.css). */
 const OVERLAYS = 900;
 
+const forcedColors = window.matchMedia?.("(forced-colors: active)");
+const readChrome = () => {
+  const style = getComputedStyle(document.documentElement);
+  return `${style.getPropertyValue("--theme-panel-margin")} ${style.getPropertyValue("--theme-panel-gap")}`;
+};
+let chromeKey = "";
+const onChrome = (notify: () => void) => {
+  const update = () => {
+    chromeKey = readChrome();
+    notify();
+  };
+  chromeKey = readChrome();
+  const unwatch = watchThemeCommit(update);
+  window.addEventListener("resize", update);
+  forcedColors?.addEventListener("change", update);
+  return () => {
+    unwatch();
+    window.removeEventListener("resize", update);
+    forcedColors?.removeEventListener("change", update);
+  };
+};
+
+/** A floating theme's margin and gap as drawn now: 0 outside its media gate (styles.css). */
+function usePanelChrome(): { margin: number; gap: number } {
+  const [margin, gap] = useSyncExternalStore(onChrome, () => chromeKey).split(" ").map((value) => parseFloat(value) || 0);
+  return { margin, gap };
+}
+
 type AreaState = "absent" | "hidden" | "shown";
 type Areas = { left: AreaState; right: AreaState; focused: Area };
 
@@ -200,7 +229,9 @@ export function App() {
   const windowWidth = useWindowWidth();
   const appRef = useRef<HTMLDivElement>(null);
   const docked = windowWidth >= OVERLAYS;
-  const fit = fitSides(windowWidth, showLeft ? leftWidth : null, showRight ? rightWidth : null);
+  const { margin, gap } = usePanelChrome();
+  const chrome = 2 * margin + (showLeft ? gap : 0) + (showRight ? gap : 0);
+  const fit = fitSides(windowWidth, showLeft ? leftWidth : null, showRight ? rightWidth : null, chrome);
 
   useEffect(() => {
     void useApp.getState().init();
@@ -216,8 +247,8 @@ export function App() {
   const plugin = pluginOf(current.id);
   const bounds = () => appRef.current?.getBoundingClientRect() ?? new DOMRect(0, 0, windowWidth, 0);
   // Each side may grow only as far as leaves the middle panel its room beside the other side as drawn.
-  const leftMax = Math.max(MIN_SIDE, Math.min(MAX_SIDE, windowWidth - MIN_MIDDLE - fit.right));
-  const rightMax = Math.max(MIN_SIDE, Math.min(MAX_SIDE, windowWidth - MIN_MIDDLE - fit.left));
+  const leftMax = Math.max(MIN_SIDE, Math.min(MAX_SIDE, windowWidth - chrome - MIN_MIDDLE - fit.right));
+  const rightMax = Math.max(MIN_SIDE, Math.min(MAX_SIDE, windowWidth - chrome - MIN_MIDDLE - fit.left));
   const sizes = { "--left": `${fit.left}px`, "--right": `${fit.right}px` } as CSSProperties;
 
   return (
@@ -257,7 +288,7 @@ export function App() {
           value={fit.left}
           min={MIN_SIDE}
           max={leftMax}
-          onMove={(x) => setPanelWidth("left", Math.min(leftMax, x - bounds().left))}
+          onMove={(x) => setPanelWidth("left", Math.min(leftMax, x - bounds().left - margin - gap / 2))}
           onNudge={(dx) => setPanelWidth("left", Math.min(leftMax, fit.left + dx))}
           onReset={() => setPanelWidth("left", Math.min(leftMax, DEFAULT_LEFT))}
         />
@@ -270,7 +301,7 @@ export function App() {
           value={fit.right}
           min={MIN_SIDE}
           max={rightMax}
-          onMove={(x) => setPanelWidth("right", Math.min(rightMax, bounds().right - x))}
+          onMove={(x) => setPanelWidth("right", Math.min(rightMax, bounds().right - x - margin - gap / 2))}
           onNudge={(dx) => setPanelWidth("right", Math.min(rightMax, fit.right - dx))}
           onReset={() => setPanelWidth("right", Math.min(rightMax, DEFAULT_RIGHT))}
         />

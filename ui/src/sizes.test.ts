@@ -15,6 +15,19 @@ describe("fitSides", () => {
     expect(fitSides(600, 500, 500)).toEqual({ left: MIN_SIDE, right: MIN_SIDE });
     expect(fitSides(700, 700, null)).toEqual({ left: 700 - MIN_MIDDLE, right: 0 });
   });
+
+  it("is unchanged without chrome, and keeps every minimum at the breakpoint with the widest chrome", () => {
+    for (const [w, l, r] of [[1600, 300, 400], [1000, 500, 300], [600, 500, 500], [700, 700, null], [900, null, null], [1440, 256, 312]] as const) {
+      expect(fitSides(w, l, r, 0)).toEqual(fitSides(w, l, r));
+    }
+    expect(fitSides(1000, 500, 300)).toEqual({ left: 413, right: 267 });
+    const { left, right } = fitSides(900, 800, 800, 112);
+    expect(left).toBeGreaterThanOrEqual(MIN_SIDE);
+    expect(right).toBeGreaterThanOrEqual(MIN_SIDE);
+    expect(900 - 112 - left - right).toBeGreaterThanOrEqual(MIN_MIDDLE);
+    expect(fitSides(1440, 256, 312, 48)).toEqual({ left: 256, right: 312 });
+    expect(fitSides(1000, 500, 300, 48).left + fitSides(1000, 500, 300, 48).right).toBe(1000 - 48 - MIN_MIDDLE);
+  });
 });
 
 describe("splitAt", () => {

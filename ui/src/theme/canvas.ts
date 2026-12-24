@@ -53,7 +53,7 @@ function readBloom(value: unknown, path: string, sourceKeys?: SourceKeys): Bloom
   };
 }
 
-function readGlass(value: unknown, path: string, schema: 3 | 4, sourceKeys?: SourceKeys): Glass {
+function readGlass(value: unknown, path: string, schema: 3 | 4 | 5, sourceKeys?: SourceKeys): Glass {
   const raw = object(value);
   const allowed = schema === 3 ? outerGlassPanels : glassPanels;
   fields(raw, path, [...allowed, "blur"], sourceKeys);
@@ -74,7 +74,7 @@ function readGlass(value: unknown, path: string, schema: 3 | 4, sourceKeys?: Sou
   return glass;
 }
 
-function readScheme(value: unknown, path: string, schema: 3 | 4, sourceKeys?: SourceKeys): SchemeCanvas {
+function readScheme(value: unknown, path: string, schema: 3 | 4 | 5, sourceKeys?: SourceKeys): SchemeCanvas {
   const raw = object(value);
   fields(raw, path, ["base", "blooms", "glass"], sourceKeys, ["base"]);
   const base = color(raw.base, `${path}.base`);
@@ -88,7 +88,7 @@ function readScheme(value: unknown, path: string, schema: 3 | 4, sourceKeys?: So
   };
 }
 
-export function readCanvas(value: unknown, schema: 3 | 4, sourceKeys?: SourceKeys): ThemeCanvas {
+export function readCanvas(value: unknown, schema: 3 | 4 | 5, sourceKeys?: SourceKeys): ThemeCanvas {
   const raw = object(value);
   fields(raw, "canvas", ["dark", "light"], sourceKeys);
   const schemes = Object.keys(raw) as Scheme[];

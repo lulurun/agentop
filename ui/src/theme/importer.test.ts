@@ -15,7 +15,7 @@ describe("theme import inspection", () => {
 
   it("names the reason for malformed, future and duplicate input", async () => {
     expect(await inspectFile(file("{ nope"))).toMatchObject({ ok: false, message: expect.stringContaining("not valid JSON") });
-    expect(await inspectFile(file({ ...header, schema: 5 }))).toMatchObject({ ok: false, message: expect.stringContaining("newer agentop") });
+    expect(await inspectFile(file({ ...header, schema: 6 }))).toMatchObject({ ok: false, message: expect.stringContaining("newer agentop") });
     expect(await inspectFile(file('{"format":"agentop-theme","schema":1,"id":"a","name":"A","name":"B"}'))).toMatchObject({
       ok: false, message: 'Duplicate JSON key: "name".',
     });
