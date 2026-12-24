@@ -38,7 +38,7 @@ describe("E15 theme package validation", () => {
     ["ID trailing newline", { id: "allowed\n" }],
     ["ID too long", { id: "a".repeat(65) }],
     ["name control code", { name: "x\u0000y" }],
-    ["future schema", { schema: 4 }],
+    ["future schema", { schema: 5 }],
     ["duplicate face", { fonts: { ui: [{ weight: 400, data: "d09GMg==" }, { weight: 400, data: "d09GMg==" }] } }],
     ["font lacks regular face", { fonts: { code: [{ weight: 700, data: "d09GMg==" }] } }],
     ["font magic", { fonts: { code: [{ weight: 400, data: "AAAAAAAA" }] } }],

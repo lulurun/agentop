@@ -136,15 +136,36 @@ function checkEffects(effects: ThemeEffects, scheme: Scheme, tokens: Tokens, fai
 
 const glass = "glass";
 const glassTint = ["action", glass, .14] as const;
+const glassText = ["text", "quiet", "action", ...statuses.slice(0, 3)]
+  .map((fg) => ({ fg, bg: glass, threshold: 4.5 }));
+const glassControls = ["control-line", "focus", ...statuses]
+  .map((fg) => ({ fg, bg: glass, threshold: 3 }));
+const glassError: Pair = { fg: "failed", bg: ["failed", glass, .14], threshold: 4.5 };
 const glassPairs: Pair[] = [
-  ...["text", "quiet", "action", ...statuses.slice(0, 3)].map((fg) => ({ fg, bg: glass, threshold: 4.5 })),
+  ...glassText,
   ...["text", "quiet"].map((fg) => ({ fg, bg: glassTint, threshold: 4.5 })),
   ...["tool-claude", "tool-codex", "tool-antigravity", "quiet"].map((fg) => ({ fg, bg: [fg, glass, .16] as const, threshold: 4.5 })),
-  { fg: "failed", bg: ["failed", glass, .14], threshold: 4.5 },
+  glassError,
   { fg: "running", bg: ["running", glass, .13], threshold: 4.5 },
-  ...["control-line", "focus", ...statuses].map((fg) => ({ fg, bg: glass, threshold: 3 })),
+  ...glassControls,
   { fg: "action", bg: glassTint, threshold: 3 },
 ];
+const workbenchPairs: Partial<Record<typeof glassPanels[number], Pair[]>> = {
+  tabs: [
+    ...["text", "quiet"].map((fg) => ({ fg, bg: glass, threshold: 4.5 })),
+    ...glassControls,
+    { fg: "action", bg: glass, threshold: 3 },
+  ],
+  main: [
+    ...glassText, ...glassControls, glassError,
+    { fg: "term-fg", bg: glass, threshold: 4.5 },
+    ...["text", "quiet", "action"].map((fg) => ({ fg, bg: ["starting", glass, .35] as const, threshold: 4.5 })),
+    ...["running", "failed"].flatMap((status) => ["term-fg", "quiet", status].map((fg) => ({
+      fg, bg: [status, glass, .16] as const, threshold: 4.5,
+    }))),
+  ],
+  dialog: [...glassText, ...glassControls, glassError],
+};
 
 export function glassRange(corners: readonly RGB[], fill: string): Range {
   const rgb = hexRgb(fill);
@@ -189,7 +210,7 @@ function checkGlass(scheme: Scheme, tokens: Tokens, canvas: SchemeCanvas, failur
     const fill = canvas.glass?.[panel];
     if (!fill) continue;
     const range = glassRange(corners, fill);
-    for (const { fg, bg, threshold } of glassPairs) {
+    for (const { fg, bg, threshold } of workbenchPairs[panel] ?? glassPairs) {
       const actual = rangeContrast(resolveRange(fg, tokens, range), resolveRange(bg, tokens, range));
       if (actual + 1e-12 < threshold) {
         failures.push(`${scheme} ${describe(fg, panel)} / ${describe(bg, panel)}: ${actual.toFixed(2)} < ${threshold.toFixed(2)}`);

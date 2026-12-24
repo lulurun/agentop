@@ -33,6 +33,13 @@ export function canvasDeclarations(canvas?: SchemeCanvas): string {
     const fill = canvas.glass?.[panel];
     if (fill) result += `--theme-glass-${panel}:${fill};`;
   }
+  if (canvas.glass?.tabs || canvas.glass?.main) {
+    result += "--theme-workbench-clear:transparent;--theme-pane-base:var(--term-bg);";
+  }
+  if (canvas.glass?.main) result += "--theme-memory-clear:transparent;--theme-memory-busy-opacity:1;";
+  if (canvas.glass?.dialog) {
+    result += `--theme-dialog-base:${canvas.base};--theme-dialog-image:linear-gradient(var(--theme-glass-dialog),var(--theme-glass-dialog)),${image};`;
+  }
   if (canvas.glass?.blur) result += `--theme-glass-blur:blur(${canvas.glass.blur}px);`;
   return result;
 }

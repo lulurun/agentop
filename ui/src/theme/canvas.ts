@@ -3,7 +3,8 @@ import { alphaColor, object, opaqueColor, type Scheme } from "./grammar";
 export type Bloom =
   | { kind: "radial"; color: string; opacity: number; x: number; y: number; width: number; height: number; fade: number }
   | { kind: "linear"; color: string; opacity: number; angle: number; fade: number };
-export const glassPanels = ["header", "left", "right"] as const;
+const outerGlassPanels = ["header", "left", "right"] as const;
+export const glassPanels = [...outerGlassPanels, "tabs", "main", "dialog"] as const;
 export type Glass = Partial<Record<typeof glassPanels[number], string>> & { blur?: number };
 export type SchemeCanvas = { base: string; blooms: Bloom[]; glass?: Glass };
 export type ThemeCanvas = Partial<Record<Scheme, SchemeCanvas>>;
@@ -52,11 +53,12 @@ function readBloom(value: unknown, path: string, sourceKeys?: SourceKeys): Bloom
   };
 }
 
-function readGlass(value: unknown, path: string, sourceKeys?: SourceKeys): Glass {
+function readGlass(value: unknown, path: string, schema: 3 | 4, sourceKeys?: SourceKeys): Glass {
   const raw = object(value);
-  fields(raw, path, [...glassPanels, "blur"], sourceKeys);
-  const panels = glassPanels.filter((panel) => Object.hasOwn(raw, panel));
-  if (!panels.length) throw new Error(`Invalid theme canvas: ${path} must set at least one of header, left, right.`);
+  const allowed = schema === 3 ? outerGlassPanels : glassPanels;
+  fields(raw, path, [...allowed, "blur"], sourceKeys);
+  const panels = allowed.filter((panel) => Object.hasOwn(raw, panel));
+  if (!panels.length) throw new Error(`Invalid theme canvas: ${path} must set at least one of ${allowed.join(", ")}.`);
   const glass: Glass = {};
   for (const panel of panels) {
     const fill = alphaColor(raw[panel]);
@@ -72,7 +74,7 @@ function readGlass(value: unknown, path: string, sourceKeys?: SourceKeys): Glass
   return glass;
 }
 
-function readScheme(value: unknown, path: string, sourceKeys?: SourceKeys): SchemeCanvas {
+function readScheme(value: unknown, path: string, schema: 3 | 4, sourceKeys?: SourceKeys): SchemeCanvas {
   const raw = object(value);
   fields(raw, path, ["base", "blooms", "glass"], sourceKeys, ["base"]);
   const base = color(raw.base, `${path}.base`);
@@ -82,17 +84,17 @@ function readScheme(value: unknown, path: string, sourceKeys?: SourceKeys): Sche
   }
   return {
     base, blooms: blooms.map((bloom, index) => readBloom(bloom, `${path}.blooms.${index}`, sourceKeys)),
-    ...(Object.hasOwn(raw, "glass") && { glass: readGlass(raw.glass, `${path}.glass`, sourceKeys) }),
+    ...(Object.hasOwn(raw, "glass") && { glass: readGlass(raw.glass, `${path}.glass`, schema, sourceKeys) }),
   };
 }
 
-export function readCanvas(value: unknown, sourceKeys?: SourceKeys): ThemeCanvas {
+export function readCanvas(value: unknown, schema: 3 | 4, sourceKeys?: SourceKeys): ThemeCanvas {
   const raw = object(value);
   fields(raw, "canvas", ["dark", "light"], sourceKeys);
   const schemes = Object.keys(raw) as Scheme[];
-  if (!schemes.length) throw new Error("A schema-3 theme requires a canvas for at least one scheme.");
+  if (!schemes.length) throw new Error(`A schema-${schema} theme requires a canvas for at least one scheme.`);
   const canvas: ThemeCanvas = {};
-  for (const scheme of schemes) canvas[scheme] = readScheme(raw[scheme], `canvas.${scheme}`, sourceKeys);
+  for (const scheme of schemes) canvas[scheme] = readScheme(raw[scheme], `canvas.${scheme}`, schema, sourceKeys);
   return canvas;
 }
 

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { join } from "node:path";
+import { twoAreasOpenNew } from "./areas";
 import { Service } from "./service";
 import { startSessionFromForm } from "./start";
 import { glassTheme } from "./theme-fixtures";
@@ -64,6 +65,120 @@ async function pixel(page: Page, x: number, y: number) {
     return [...context.getImageData(0, 0, 1, 1).data];
   }, png.toString("base64"));
 }
+
+test("paints bloom pixels under the workbench and dialogs with opaque fallbacks", async ({ page }, info) => {
+  const fixture = glassTheme();
+  const palettes = {
+    dark: { base: "#05070b", color: "#1d4fa8", fill: "#12161f99" },
+    light: { base: "#eaeef4", color: "#aaccfe", fill: "#ffffffb0" },
+  };
+  const schemes = ["dark", "light"] as const;
+  const bloom = { kind: "radial", opacity: 100, x: 55, y: 38, width: 100, height: 100, fade: 100 };
+  const canvas = Object.fromEntries(schemes.map((scheme) => {
+    const { base, color, fill } = palettes[scheme];
+    return [scheme, { base, blooms: [{ ...bloom, color }], glass: { ...fixture.canvas[scheme]?.glass, tabs: fill, main: fill, dialog: fill } }];
+  }));
+  await install(page, {
+    ...fixture, schema: 4, id: "workbench-bloom-pixels", name: "Workbench bloom pixels", canvas,
+    dark: { ...fixture.dark, quiet: "#c6cfe0", action: "#b0d0ff", failed: "#fb9188" },
+    light: { ...fixture.light, quiet: "#3c4552", action: "#163d8b" },
+  });
+  await twoAreasOpenNew(page);
+  const main = page.getByRole("main");
+  const tabs = page.locator(".workbench:visible .tab-bar");
+  const body = page.locator(".workbench:visible .tab-body");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  const cdp = await page.context().newCDPSession(page);
+  const reducedTransparency = (value: string) => cdp.send("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-reduced-transparency", value }],
+  });
+  const rgb = (hex: string) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
+  const point = async (selector: typeof tabs, edgeX: number, edgeY: number) => {
+    const { x, y, width, height } = (await selector.boundingBox())!;
+    return [Math.floor(edgeX < 0 ? x + width + edgeX : x + edgeX), Math.floor(edgeY < 0 ? y + height + edgeY : y + edgeY)] as const;
+  };
+  const shot = async (name: string) => {
+    const dir = process.env.AGENTOP_E2E_CANVAS_SHOTS;
+    await page.screenshot({ path: dir ? join(dir, name) : info.outputPath(name) });
+  };
+
+  for (const scheme of schemes) {
+    await page.emulateMedia({ colorScheme: scheme });
+    const { base, color, fill } = palettes[scheme];
+    await expect(tabs).toHaveCSS("background-color", /^rgba\(/);
+    await expect(body).toHaveCSS("background-color", /^rgba\(/);
+    const samples = [
+      { point: await point(tabs, -30, 16), fallback: "surface" },
+      { point: await point(body, -60, -85), fallback: "term-bg" },
+    ];
+    await shot(`workbench-glass-${scheme}.png`);
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect(settings).toBeVisible();
+    const dialog = { point: await point(settings, 10, 48), fallback: "surface" };
+    await shot(`workbench-dialog-${scheme}.png`);
+
+    const alpha = parseInt(fill.slice(7), 16) / 255;
+    const flat = rgb(base).map((channel, i) => channel * (1 - alpha) + rgb(fill)[i] * alpha);
+    const checkBloom = async ({ point: [x, y] }: typeof dialog) => {
+      const coverage = 1 - Math.hypot((x + .5) / viewport.width - bloom.x / 100, (y + .5) / viewport.height - bloom.y / 100);
+      const expected = flat.map((value, i) => value + (rgb(color)[i] - rgb(base)[i]) * coverage * (1 - alpha));
+      const shown = await pixel(page, x, y);
+      expect(shown[3]).toBe(255);
+      for (const [i, channel] of shown.slice(0, 3).entries()) {
+        expect(Math.abs(channel - expected[i]), `${scheme} pixel at (${x}, ${y}) was ${shown}`).toBeLessThanOrEqual(2);
+      }
+      expect(Math.abs(shown[0] - flat[0]) + Math.abs(shown[2] - flat[2])).toBeGreaterThan(8);
+    };
+    await checkBloom(dialog);
+    await page.keyboard.press("Escape");
+    await expect(settings).toHaveCount(0);
+    for (const sample of samples) await checkBloom(sample);
+
+    const checkOpaque = async ({ point: [x, y], fallback }: typeof dialog) => {
+      const token = await html(page).evaluate((root, name) => getComputedStyle(root).getPropertyValue(`--${name}`).trim(), fallback);
+      expect(await pixel(page, x, y)).toEqual([...rgb(token), 255]);
+    };
+    await reducedTransparency("reduce");
+    for (const sample of samples) await checkOpaque(sample);
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect(settings).toBeVisible();
+    await checkOpaque({ ...dialog, point: await point(settings, 10, 48) });
+    await page.keyboard.press("Escape");
+    await reducedTransparency("no-preference");
+  }
+  await cdp.detach();
+
+  await page.emulateMedia({ forcedColors: "active" });
+  await expect(tabs).toHaveCSS("background-color", /^rgb\(/);
+  await expect(body).toHaveCSS("background-color", /^rgba\(\d+, \d+, \d+, 0\)$/);
+  await expect(main).toHaveCSS("background-color", /^rgb\(/);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(settings).toHaveCSS("background-image", "none");
+  await expect(settings).toHaveCSS("background-color", /^rgb\(/);
+  await page.emulateMedia({ forcedColors: "none" });
+  await expect(settings).toHaveCSS("background-image", /radial-gradient/);
+
+  const simulatedUnsupported = await page.evaluate(() => {
+    for (const sheet of document.styleSheets) {
+      for (const media of sheet.cssRules) {
+        if (!(media instanceof CSSMediaRule)) continue;
+        for (const [index, rule] of Array.from(media.cssRules).entries()) {
+          if (!(rule instanceof CSSSupportsRule) || !rule.conditionText.includes("backdrop-filter") || !rule.cssText.includes(".tab-bar")) continue;
+          const styles = Array.from(rule.cssRules, (child) => child.cssText).join("");
+          media.deleteRule(index);
+          media.insertRule(`@supports (backdrop-filter: unsupported) {${styles}}`, index);
+          return true;
+        }
+      }
+    }
+    return false;
+  });
+  expect(simulatedUnsupported).toBe(true);
+  await expect(settings).toHaveCSS("background-image", "none");
+  await expect(settings).toHaveCSS("background-color", await surface(page));
+  await expect(tabs).toHaveCSS("background-color", await surface(page));
+  await expect(main).toHaveCSS("background-color", /^rgb\(/);
+});
 
 test("paints the canvas and composites the translucent fill over known pixels", async ({ page }) => {
   const fixture = glassTheme();

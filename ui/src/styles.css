@@ -1728,6 +1728,28 @@ button.progress-result-name:hover { text-decoration: underline; }
   }
 }
 
+@media (forced-colors: none) and (min-width: 900px) and (not (prefers-reduced-transparency: reduce)) {
+  @supports selector(:has(*)) and ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    :root[data-theme-canvas] .main { background-color: var(--theme-glass-main, var(--term-bg)); }
+    :root[data-theme-canvas] .main:has(> .workbench:not([hidden])) {
+      background-color: var(--theme-workbench-clear, var(--term-bg));
+    }
+    :root[data-theme-canvas] .tab-bar { background-color: var(--theme-glass-tabs, var(--surface)); }
+    :root[data-theme-canvas] .tab-body { background-color: var(--theme-glass-main, var(--theme-pane-base, transparent)); }
+    :root[data-theme-canvas] .main .memory-search { background-color: var(--theme-memory-clear, var(--ink)); }
+    :root[data-theme-canvas] .memory-results[aria-busy="true"] { opacity: var(--theme-memory-busy-opacity, .6); }
+    :root[data-theme-canvas] .main :is(.terminal:not([data-readonly]), .viewer-scroll) {
+      background-color: var(--theme-pane-base, transparent);
+    }
+    :root[data-theme-canvas] :is(.dialog, .status-confirm) {
+      /* Sample the viewport canvas without including the live UI behind a modal. */
+      background-color: var(--theme-dialog-base, var(--surface));
+      background-image: var(--theme-dialog-image, none);
+      background-attachment: fixed;
+    }
+  }
+}
+
 :root[data-hook-divider="gap"] :is(.sidebar, .details) { border-color: var(--ink); }
 :root[data-hook-divider="gap"] .splitter-areas { background-color: var(--ink); }
 :root[data-hook-divider="none"] :is(.sidebar, .details) { border-color: transparent; }

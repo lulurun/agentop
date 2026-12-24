@@ -10,6 +10,7 @@ const { readFileSync } = await vi.importActual<{ readFileSync(path: string, enco
 const guide = decodeURIComponent(new URL("../../../docs/0_10_01_ui-themes.md", import.meta.url).pathname).replace(/^\/@fs(?=\/)/, "");
 const examples = [...readFileSync(guide, "utf8").matchAll(/^```json theme-[\w-]+\n([\s\S]*?)^```$/gm)].map((match) => match[1]);
 const example = examples.find((body) => body.includes('"glass-bloom"'))!;
+const workbenchExample = examples.find((body) => body.includes('"workbench-bloom"'))!;
 const sunburst = examples.find((body) => body.includes('"sunburst"'))!;
 const header = { format: "agentop-theme", schema: 3, id: "canvas-test", name: "Canvas test" };
 const encode = (text: string) => new TextEncoder().encode(text);
@@ -127,6 +128,34 @@ describe("schema-3 import", () => {
     expect(parse({ canvas, effects: { dark: { glow: "soft" } } }).effects).toEqual({ dark: { glow: "soft" } });
     expect(() => parse({ canvas, effects: {} })).toThrow("requires at least one effect");
     expect(() => parse({ canvas, dark: { effects: {} } })).toThrow("Theme effects must be in the top-level effects object.");
+  });
+});
+
+describe("schema-4 workbench glass", () => {
+  const panels = ["tabs", "main", "dialog"] as const;
+
+  it.each(panels)("accepts %s independently and applies the existing fill bounds", (panel) => {
+    const glass = { [panel]: "#12161F66" };
+    expect(parse({ schema: 4, canvas: glassCanvas(glass) }).canvas?.dark?.glass).toEqual({ [panel]: "#12161f66" });
+    expect(() => parse({ canvas: glassCanvas(glass) })).toThrow(`Unknown theme canvas field: canvas.dark.glass.${panel}.`);
+    for (const fill of ["#12161f65", "url(example)"]) {
+      expect(() => parse({ schema: 4, canvas: glassCanvas({ [panel]: fill }) }))
+        .toThrow(`Invalid theme canvas: canvas.dark.glass.${panel} must be #rrggbb or #rrggbbaa with alpha 66 to ff.`);
+    }
+  });
+
+  it.each(panels)("refuses %s when a bloom pushes it below the contrast floor", async (panel) => {
+    const source = JSON.parse(workbenchExample);
+    const { dark } = source.canvas;
+    dark.glass = { [panel]: "#12161f99" };
+    const importSource = () => inspectFile(new File([JSON.stringify(source)], "workbench-bloom.json"));
+    expect(await importSource()).toMatchObject({ ok: true });
+    dark.blooms.push({ ...linear, color: "#ffffff", opacity: 100 });
+    const refused = await importSource();
+    expect(refused).toMatchObject({ ok: false, details: expect.arrayContaining([
+      expect.stringMatching(new RegExp(`^dark quiet / glass ${panel}: .* < 4\\.50$`)),
+      expect.stringMatching(new RegExp(`^dark control-line / glass ${panel}: .* < 3\\.00$`)),
+    ]) });
   });
 });
 

@@ -22,14 +22,14 @@ One UTF-8 JSON file, at most **6 MiB**. The viewer checks the file size before i
 | Field | Rule |
 |---|---|
 | `format` | required, exactly `"agentop-theme"` |
-| `schema` | required, integer `1` for a standard theme, `2` for a theme that requires effects, or `3` for a theme that requires a canvas |
+| `schema` | required, integer `1` for a standard theme, `2` for a theme that requires effects, `3` for a canvas, or `4` for a canvas with workbench glass support |
 | `id` | required, 1 to 64 characters of lowercase letters, digits and `-`, starting with a letter or digit. `default` is reserved |
 | `name` | required, 1 to 64 characters, no control characters. It is shown as plain text |
 | `shared` | optional, values for both schemes, and the only place for `hooks` |
 | `dark`, `light` | optional, values for one scheme only |
 | `fonts`, `images` | optional, embedded assets (see [Fonts and the image](#fonts-and-the-image)) |
-| `effects` | required for schema 2 and optional for schema 3. Schema 1 ignores the field and reports a warning |
-| `canvas` | required for schema 3. Schemas 1 and 2 ignore the field and report a warning |
+| `effects` | required for schema 2 and optional for schemas 3 and 4. Schema 1 ignores the field and reports a warning |
+| `canvas` | required for schemas 3 and 4. Schemas 1 and 2 ignore the field and report a warning |
 
 Rules that apply everywhere in the file:
 
@@ -265,14 +265,14 @@ The check also refuses overridden `ansi-N` colours that are unreadable on `term-
 
 ## Canvas and glass (schema 3)
 
-Use this build or later to import a theme with a canvas gradient. Older viewers refuse schema 3 with the newer-agentop notice. A schema-3 theme may also set [effects](#effects-schema-2).
+Use schema 3 for a canvas gradient with optional glass on the header and docked side panels. Use schema 4 to add [workbench glass](#workbench-glass-schema-4). A viewer that predates the package schema refuses it with the newer-agentop notice. Both schemas may also set [effects](#effects-schema-2).
 
 | Object or field | Rule |
 |---|---|
 | `canvas` | Required at the top level. Set `dark`, `light`, or both. |
 | `canvas.<scheme>.base` | Required opaque `#rrggbb` colour underneath the blooms. |
 | `canvas.<scheme>.blooms` | Optional array of 0–4 layers. The first is closest to the base. |
-| `canvas.<scheme>.glass` | Optional object with at least one of `header`, `left` and `right`. Each fill is `#rrggbb` or `#rrggbbaa` with an alpha byte from `66` to `ff` (40–100%). Optional `blur` is 0–24 px. Omit it or use 0 for an unblurred fill. |
+| `canvas.<scheme>.glass` | Optional object with at least one fill. Schema 3 accepts `header`, `left` and `right`. Schema 4 also accepts `tabs`, `main` and `dialog`. Each fill is `#rrggbb` or `#rrggbbaa` with an alpha byte from `66` to `ff` (40–100%). Optional `blur` is 0–24 px and applies to the header and docked side panels. Omit it or use 0 for an unblurred fill. |
 
 Every bloom requires these fields. Numbers must be JSON integers. Colour hex digits are case-insensitive, and unknown keys anywhere inside `canvas` are refused.
 
@@ -345,15 +345,50 @@ The viewer builds the gradient from those colours and integers. A URL in a colou
 }
 ```
 
-Glass fills apply to the header and docked side panels. The `surface` token stays opaque, as do terminal panes, tab bars, composers, inputs, menus, dialogs and Settings. Below 900 px, the side panels can open as drawers over the terminal.
+### Workbench glass (schema 4)
+
+Each fill is independently optional in each scheme.
+
+| Field | Surface |
+|---|---|
+| `tabs` | The workbench tab strips. Active tab fills continue to mark the selection. |
+| `main` | The workbench content, including the session form, Memory lists, Dialogues, Status and file diffs. |
+| `dialog` | App dialogs such as Settings and Connect to a service, and the inline Status confirmation. The fill composites over a viewport-aligned copy of the canvas, separate from the modal backdrop and live app content. |
+
+```json theme-valid
+{
+  "format": "agentop-theme",
+  "schema": 4,
+  "id": "workbench-bloom",
+  "name": "Workbench bloom",
+  "dark": {
+    "quiet": "#c6cfe0", "action": "#b0d0ff", "running": "#4cc6e8",
+    "starting": "#d39a45", "failed": "#fb9188", "control-line": "#8e9cb0"
+  },
+  "canvas": {
+    "dark": {
+      "base": "#05070b",
+      "blooms": [
+        {"kind": "radial", "color": "#1d4fa8", "opacity": 100, "x": 44, "y": 16, "width": 54, "height": 62, "fade": 100}
+      ],
+      "glass": {"tabs": "#12161f99", "main": "#12161f99", "dialog": "#12161f99"}
+    }
+  }
+}
+```
+
+The workbench fills use unblurred gradients to keep backdrop filtering limited to three docked panels. The terminal and source-code preview use their opaque palette backgrounds for ANSI and syntax colours. Inputs, composers and menus use solid tokens, which keeps field text and carets on the checked colours. The built-in theme confirmation and recovery controls keep their fixed opaque palette.
+
+Below 900 px, the side panels can open as drawers over the terminal.
 
 | Condition | Canvas and panels |
 |---|---|
-| Reduced transparency | The canvas is painted and covered by opaque `surface` fills. |
+| Reduced transparency | Panels and dialogs use their regular opaque fills. |
 | Forced colours or viewport below 900 px | The canvas and glass are off. |
-| Browser without backdrop-filter support | The glass fill stays translucent without blur. |
+| Browser without backdrop-filter support | Workbench and dialog fills are opaque. Header and docked side fills appear unblurred. |
+| Browser without CSS `:has()` support | Workbench and dialog fills are opaque. |
 | Reload before validation, recovery URL, reset chord or refused file | The viewer paints opaque panels. |
-| Scheme without a canvas, or panel without a glass fill | The panel uses opaque `surface`. |
+| Scheme without a canvas, or panel without a glass fill | The panel uses its regular opaque fill. |
 
 On reload, cached solid colours can appear while the viewer validates the installed file. If an older viewer restores Default, the installed file remains available for export or for use after upgrading.
 
@@ -361,7 +396,7 @@ On reload, cached solid colours can appear while the viewer validates the instal
 
 Import checks each glass panel against a range of possible backgrounds. It composites every combination of zero and maximum coverage for the blooms, in layer order, under the panel fill. The resulting per-channel minima and maxima bound the panel's luminance at any viewport or panel size. Blur averages colours within those same bounds.
 
-Text, status labels, project-row text, tool badges, and tinted error and note boxes must meet 4.5:1 across the whole range, including each tint. Field borders, focus rings, status marks and the project selection edge must meet 3:1. Every glass pair gets the full threshold.
+Text, muted labels, links, and tool badges must meet 4.5:1 across the relevant glass surfaces, including tints for errors, Memory highlights and added or removed diff lines. Field borders, focus rings, status marks and tab selection indicators must meet 3:1. Every glass pair gets the full threshold.
 
 This Sunburst file passes the grammar check, but the bright bloom behind its header brings `quiet` down to 1.57:1. Import reports `dark quiet / glass header: 1.57 < 4.50`. Raising the glass alpha, lowering bloom opacity or darkening the bloom can restore contrast.
 
@@ -421,13 +456,13 @@ Hooks are shared by both schemes, so they are refused inside `dark` or `light`.
 ```json theme-invalid
 {
   "format": "agentop-theme",
-  "schema": 4,
+  "schema": 5,
   "id": "from-the-future",
   "name": "From the future"
 }
 ```
 
-A viewer accepts the schema versions it implements. Schema `4` is refused as made for a newer agentop.
+A viewer accepts the schema versions it implements. Schema `5` is refused as made for a newer agentop.
 
 ```json theme-invalid
 {
