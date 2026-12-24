@@ -11,12 +11,13 @@ export function ClosedProjects({ plugin, busy }: { plugin: PluginContext; busy: 
 
   useEffect(() => {
     let live = true;
+    const controller = new AbortController();
     setResult(null);
-    void plugin.client.get<Project[]>("/projects/closed").then(
+    void plugin.client.get<Project[]>("/projects/closed", { signal: controller.signal }).then(
       (projects) => live && setResult({ service, projects }),
       (error: unknown) => live && setResult({ service, error: error instanceof Error ? error.message : String(error) }),
     );
-    return () => { live = false; };
+    return () => { live = false; controller.abort(); };
   }, [plugin, service, refresh]);
 
   async function reopen(project: Project) {

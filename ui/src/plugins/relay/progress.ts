@@ -134,16 +134,17 @@ export function pick(generation: number, current: number): Choice {
   return { follow: generation === current, generation };
 }
 
-/** Requests numbered so only the newest one's answer is used. */
+/** Requests of which only the newest one's answer is used; the ones before it are aborted. */
 export function latestOnly() {
-  let seq = 0;
+  let newest: AbortController | undefined;
   return {
     begin() {
-      const mine = ++seq;
-      return () => mine === seq;
+      newest?.abort();
+      const { signal } = (newest = new AbortController());
+      return Object.assign(() => !signal.aborted, { signal });
     },
     cancel() {
-      seq++;
+      newest?.abort();
     },
   };
 }

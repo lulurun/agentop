@@ -6,7 +6,9 @@ import { useApp } from "../../store";
 import type { PluginContext, UiPlugin } from "../types";
 import { NewProject } from "./NewProject";
 import { ProgressViewer } from "./ProgressViewer";
-import { FEATURE, listing, openCreator, openProject, paxtonOf, PLUGIN_ID, registerSessions, ROLE } from "./state";
+import {
+  FEATURE, listing, openCreator, openProject, paxtonOf, PLUGIN_ID, pollEvery, readStatus, registerSessions, ROLE,
+} from "./state";
 
 export { openProject } from "./state";
 
@@ -16,9 +18,7 @@ function useProjects(plugin: PluginContext) {
   const chosen = useApp((s) => s.scopes[s.activeId]?.[FEATURE]);
   const setProject = useApp((s) => s.setProject);
 
-  useEffect(() => {
-    void listing.load(plugin, service).catch(() => undefined);
-  }, [plugin, service]);
+  useEffect(() => listing.watch(plugin, service), [plugin, service]);
 
   // A project closed meanwhile is no longer shown, nor its tabs.
   const gone = !!projects && !!chosen && !projects.some((p) => p.name === chosen);
@@ -48,10 +48,7 @@ function Left({ plugin }: { plugin: PluginContext }) {
   const service = useApp((s) => s.activeId);
 
   // Paxton takes a closed project off the list; this notices.
-  useEffect(() => {
-    const timer = setInterval(() => void listing.load(plugin, service).catch(() => undefined), 5000);
-    return () => clearInterval(timer);
-  }, [plugin, service]);
+  useEffect(() => pollEvery(() => listing.poll(plugin, service)), [plugin, service]);
 
   return (
     <>
@@ -111,29 +108,19 @@ function NoPaxton({ viewKey }: { plugin: PluginContext; viewKey?: string }) {
   );
 }
 
-type Status = { run_state: string; decisions: { answer: string | null }[]; roles: Record<string, { tool: string; effective_model: string }> };
-
 function RelayStatus({ plugin, project }: { plugin: PluginContext; project: string }) {
-  const [status, setStatus] = useState<Status | null>(null);
+  const service = useApp((s) => s.activeId);
+  const [status, setStatus] = useState<Awaited<ReturnType<typeof readStatus>> | null>(null);
   const [error, setError] = useState("");
-  useEffect(() => {
-    let live = true;
-    async function load() {
-      try {
-        const found = await plugin.client.get<Status>(`/projects/${encodeURIComponent(project)}/status`);
-        if (live) { setStatus(found); setError(""); }
-      } catch (err) {
-        if (live) setError(err instanceof Error ? err.message : String(err));
-      }
-    }
-    void load();
-    const timer = setInterval(() => void load(), 5000);
-    return () => { live = false; clearInterval(timer); };
-  }, [plugin, project]);
+  useEffect(() => pollEvery(
+    (signal) => readStatus(plugin, service, project, signal),
+    (found) => { setStatus(found); setError(""); },
+    (err) => setError(err instanceof Error ? err.message : String(err)),
+  ), [plugin, service, project]);
   return <Section id="relay:status" title="Relay">
     {error && <p className="form-error" role="alert">{error}</p>}
     {status && <>
-      <p>Run: {status.run_state} · Open questions: {status.decisions.filter((q) => !q.answer).length}</p>
+      <p>Run: {status.run_state} · Open questions: {status.open_questions}</p>
       {Object.entries(status.roles).map(([role, pair]) => <p key={role}>{role === "paxton" ? "Paxton" : "Fox"}: {pair.tool} · {pair.effective_model}</p>)}
     </>}
   </Section>;

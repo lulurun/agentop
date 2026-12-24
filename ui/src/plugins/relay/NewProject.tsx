@@ -29,13 +29,14 @@ export function NewProject({ plugin }: { plugin: PluginContext }) {
   const core = useActiveClient();
   useEffect(() => {
     let live = true;
+    const controller = new AbortController();
     setCatalog(null);
     // The service's first model refresh since sign-in may still be running; its list is the one to show.
-    void core.catalogueReady().then(() => plugin.client.get<Agent[]>("/agents")).then(
+    void core.catalogueReady().then(() => plugin.client.get<Agent[]>("/agents", { signal: controller.signal })).then(
       (agents) => live && setCatalog({ service, agents: agents.filter((a) => a.installed) }),
       (error: unknown) => live && setCatalog({ service, error: error instanceof Error ? error.message : String(error) }),
     );
-    return () => { live = false; };
+    return () => { live = false; controller.abort(); };
   }, [core, plugin, service]);
   useEffect(() => { nameRef.current?.focus(); }, [focus, service]);
   const agents = catalog?.service === service ? catalog.agents : undefined;

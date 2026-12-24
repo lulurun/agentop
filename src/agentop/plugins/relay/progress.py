@@ -1,17 +1,14 @@
-"""Read-only Progress Viewer data from schema-2 Relay records and track documents."""
+"""Read-only Progress Viewer data from Relay records and track documents."""
 
 from __future__ import annotations
 
-import fcntl
 import json
-import os
 import re
-from contextlib import contextmanager
 from pathlib import Path
 
 from agentop.core import Projects
 
-from . import engine, relay, results, track
+from . import engine, journal, relay, results, track
 
 MAX_DOC_BYTES = 1_000_000
 MAX_STATE_BYTES = 64_000_000
@@ -77,43 +74,40 @@ def generations(reader: _Reader, project: str) -> list[int]:
                   reverse=True)
 
 
-@contextmanager
-def _relay_lock(project):
+def _snapshot(reader: _Reader, project: str, wanted: int | None):
+    """One committed revision of the state, and the directions it has.
+
+    Needs no lock: relay.json is replaced whole, and the schema-3 records of a published revision never change."""
+    path = Projects.meta_dir(project) / 'relay.json'
+    raw = reader.text(path, MAX_STATE_BYTES, metadata=True)
     try:
-        fd = os.open(Projects.meta_dir(project) / 'relay.lock', os.O_RDONLY)
-    except FileNotFoundError:
-        yield
-        return
+        data = json.loads(raw) if raw else None
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        if data.get('schema_version') == journal.SCHEMA and 'storage_generation' in data:
+            data, *shown = journal.read_progress(path, data, generations(reader, project), wanted)
+            relay.check_schema(data)
+            relay.check_optional_fields(data)
+            return data, *shown
+        relay.check_schema(data)
+        relay.check_optional_fields(data)
+    if not isinstance(data, dict) or not isinstance(data.get('plans'), dict) or not data['plans']:
+        return engine.fresh(), [], None, None
     try:
-        fcntl.flock(fd, fcntl.LOCK_SH)
-        yield
-    finally:
-        os.close(fd)
+        return data, *journal.directions(data['plans'], data.get('current_plan'), generations(reader, project), wanted)
+    except (ValueError, TypeError):
+        reader.issues.append('relay.json has unreadable records; skipped')
+        return engine.fresh(), [], None, None
 
 
 def read(project: str, wanted: int | None = None) -> dict:
     """The progress of one direction, the current one by default; a direction that isn't there falls back to it."""
-    with _relay_lock(project):
-        reader = _Reader(project)
-        path = Projects.meta_dir(project) / 'relay.json'
-        raw = reader.text(path, MAX_STATE_BYTES, metadata=True)
+    reader = _Reader(project)
+    data, found, current, n = _snapshot(reader, project, wanted)
+    if f'P{n}' in data['plans']:
         try:
-            data = json.loads(raw) if raw else None
-        except ValueError:
-            data = None
-        if isinstance(data, dict):
-            data = relay._read_state(path, data, view="progress")
-        if not isinstance(data, dict) or not isinstance(data.get('plans'), dict):
-            data = engine.fresh()
-        current = None
-        found = []
-        try:
-            if data['plans']:
-                found = sorted(set(generations(reader, project)) | {int(p[1:]) for p in data['plans']}, reverse=True)
-                current = int(data['current_plan'][1:]) if data.get('current_plan') in data['plans'] else found[0]
-                n = wanted if wanted in found else current
-                if f'P{n}' in data['plans']:
-                    return _current(project, data, n, found, wanted, reader, current)
+            return _current(project, data, n, found, wanted, reader, current)
         except (ValueError, KeyError, TypeError, AttributeError):
             reader.issues.append('relay.json has unreadable records; skipped')
     result = _read(project, wanted)
@@ -126,6 +120,9 @@ def read(project: str, wanted: int | None = None) -> dict:
 def _current(project, data, n, found, wanted, reader, current):
     p = data['plans'][f'P{n}']
     folder = track.gen_dir(project, n)
+    # Rendered after the state is saved, so each may be of a neighbouring revision; read before the slower scan.
+    direction = reader.text(folder / 'DIRECTION.md')
+    plan_text = reader.text(folder / 'PLAN.md')
     rows = []
     for w in data['workers'].values():
         if w['plan'] != p['id'] or not w['action']:
@@ -144,8 +141,6 @@ def _current(project, data, n, found, wanted, reader, current):
     by_ref = {r['ref']: r for r in files['actions']}
     action_rows = [{**a, 'ref': a['id'], 'results': by_ref.pop(a['id'], {}).get('results', [])}
                    for a in engine.actions(p).values()]
-    direction = reader.text(folder / 'DIRECTION.md')
-    plan_text = reader.text(folder / 'PLAN.md')
     return {'project': project, 'generation': n, 'generations': found, 'current': current,
             'fallback': wanted is not None and wanted != n,
             'direction': direction, 'plan': plan_text,

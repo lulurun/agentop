@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -29,6 +30,9 @@ ROLE_NAMES = {"paxton": "Paxton", "fox": "Fox"}
 INPUT_NOTICE = "For new requests, please talk to Paxton."
 LOCK_WAIT_SECONDS = 60
 _HELD_LOCK = ContextVar('relay_held_lock', default=None)
+_SUMMARY_CACHE_MAX = 1024
+_SUMMARY_LOCK = threading.Lock()
+_SUMMARY_CACHE: dict[str, tuple[tuple, dict]] = {}
 
 
 class Conflict(ValueError):
@@ -174,7 +178,10 @@ def _read_state(path: Path, data=None, *, view=None, recover=False) -> dict:
     if isinstance(data, dict) and data.get('schema_version') == journal.SCHEMA and 'storage_generation' in data:
         data = journal.read(path, data, view, recover=recover)
     check_schema(data)
-    check_optional_fields(data)
+    try:
+        check_optional_fields(data)
+    except (AttributeError, TypeError) as exc:
+        raise UnsupportedState(f'Unreadable records in .project/relay.json: {exc!r}') from exc
     return data
 
 
@@ -359,14 +366,100 @@ def create_project(name: str, selections: dict) -> dict:
     return {"project": name, "folder": str(project.dir), "selections": settings, "paxton_session": paxton["session"]}
 
 
+def _stamp(info: os.stat_result) -> tuple:
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _summarize(data: dict) -> dict:
+    from . import engine
+
+    try:
+        check_optional_fields(data)
+        if not isinstance(data['run_state'], str):
+            raise TypeError('run_state is not text')
+        return {
+            'run_state': data['run_state'],
+            'open_questions': sum(not q.get('answer') and not engine.cancelled(q) for q in data['questions'].values()),
+            'role_tools': {role: entry['tool'] for role, entry in data['roles'].items() if 'tool' in entry},
+        }
+    except (AttributeError, KeyError, TypeError) as exc:
+        raise UnsupportedState(f'Unreadable records in .project/relay.json: {exc!r}') from exc
+
+
+def _read_summary(path: Path) -> dict:
+    from . import journal
+
+    key = str(path)
+    cached = _SUMMARY_CACHE.get(key)
+    if cached and cached[0] == _stamp(path.stat()):
+        return cached[1]
+    # One decode at a time: json holds the GIL anyway, and callers waiting for the same file then find it cached.
+    with _SUMMARY_LOCK:
+        with path.open('rb') as file:
+            stamp = _stamp(os.fstat(file.fileno()))
+            cached = _SUMMARY_CACHE.get(key)
+            if cached and cached[0] == stamp:
+                return cached[1]
+            data = json.loads(file.read())
+            unchanged = _stamp(os.fstat(file.fileno())) == stamp
+        pointer = isinstance(data, dict) and data.get('schema_version') == journal.SCHEMA and 'storage_generation' in data
+        if not pointer:
+            check_schema(data)
+            entry = _summarize(data)
+            if unchanged:
+                _SUMMARY_CACHE.pop(key, None)
+                while len(_SUMMARY_CACHE) >= _SUMMARY_CACHE_MAX:
+                    del _SUMMARY_CACHE[next(iter(_SUMMARY_CACHE))]
+                _SUMMARY_CACHE[key] = stamp, entry
+            return entry
+    # Never cached: storage can go missing while the pointer stays the same.
+    journal.check_pointer(path, data)
+    return _summarize(data)
+
+
+def _summary(project: Project) -> dict:
+    from . import journal
+
+    path = project.meta_dir / 'relay.json'
+    try:
+        return _read_summary(path)
+    except FileNotFoundError:
+        journal.require_no_missing_pointer(path)
+        return _summarize(fresh())
+    except UnsupportedState:
+        raise
+    except ValueError as exc:
+        raise OSError(f"Cannot read {project.name} Relay state: {exc}") from exc
+
+
+def status_summary(project: Project) -> dict:
+    """What the app shows of a project's status, read without its history."""
+    found = _summary(project)
+    return {
+        'run_state': found['run_state'],
+        'open_questions': found['open_questions'],
+        'roles': {role: {'tool': found['role_tools'].get(role, project.settings[role]['tool']),
+                         'effective_model': project.settings[role].get('model') or 'Configured default'}
+                  for role in ROLE_NAMES},
+    }
+
+
+def _forget_summaries(live: set[str]) -> None:
+    with _SUMMARY_LOCK:
+        for key in _SUMMARY_CACHE.keys() - live:
+            del _SUMMARY_CACHE[key]
+
+
 def list_projects(*, closed: bool = False) -> list[Project]:
     """List this plugin's projects by open or closed state without waking sessions."""
+    found = Projects.list(owner=OWNER)
+    _forget_summaries({str(p.meta_dir / 'relay.json') for p in found})
     projects = []
-    for project in Projects.list(owner=OWNER):
+    for project in found:
         try:
-            if (state(project.name)["run_state"] == "closed") == closed:
+            if (_summary(project)["run_state"] == "closed") == closed:
                 projects.append(project)
-        except UnsupportedState as exc:
+        except (UnsupportedState, OSError) as exc:
             LOG.warning("Cannot list Relay %s: %s", project.name, exc)
     return projects
 

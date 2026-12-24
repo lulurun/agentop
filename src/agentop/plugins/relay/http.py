@@ -65,6 +65,10 @@ def register_routes(api) -> None:
     async def status(name: str):
         return await call(cli.project_status, own(name))
 
+    @api.routes.get("/projects/{name}/status/summary")
+    async def status_summary(name: str):
+        return await call(relay.status_summary, own(name))
+
     @api.routes.get("/projects/{name}/progress")
     async def project_progress(name: str, generation: int | None = Query(None, ge=1)):
         own(name)

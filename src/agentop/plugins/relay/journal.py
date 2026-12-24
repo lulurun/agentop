@@ -28,6 +28,7 @@ FILTERS = {
     'current': "AND section NOT IN ('events', 'fox_usage') AND (section != 'messages' OR kind = 'instruction')",
     'progress': "AND (section = '' OR section IN ('plans', 'workers') OR section LIKE 'rounds/%')",
 }
+POINTER_ROOT = ('roles', 'run_state', 'current_plan', 'queued_plan', 'next_direction_track', 'clear_requested')
 
 
 class State(dict):
@@ -83,8 +84,7 @@ def expand(rows):
 
 def projection(data, generation, revision):
     plans = {data.get('current_plan'), data.get('queued_plan')}
-    result = {key: data[key] for key in ('roles', 'run_state', 'current_plan', 'queued_plan',
-                                         'next_direction_track', 'clear_requested') if key in data}
+    result = {key: data[key] for key in POINTER_ROOT if key in data}
     return {**result, 'schema_version': SCHEMA, 'storage_generation': generation, 'storage_revision': revision,
             'plans': {key: data['plans'][key] for key in sorted(plans - {None})},
             'workers': {key: {**worker, 'rounds': worker['rounds'][-1:]}
@@ -112,19 +112,93 @@ def _connect(path, *, readonly=False):
     return closing(sqlite3.connect(address, uri=True, timeout=30))
 
 
-def _rows(db, generation, revision, view=None):
+def _visible(db, generation, revision):
     if db.execute('SELECT generation FROM commits WHERE revision = ?', (revision,)).fetchone() != (generation,):
         raise relay.UnsupportedState('Relay storage lacks the committed generation and revision')
     latest, = db.execute('SELECT max(revision) FROM commits').fetchone()
     if latest == revision:
-        visible, arguments = 'last IS NULL', ()
-    else:
-        visible, arguments = 'first <= ? AND (last IS NULL OR last > ?)', (revision, revision)
+        return 'last IS NULL', ()
+    return 'first <= ? AND (last IS NULL OR last > ?)', (revision, revision)
+
+
+def _rows(db, generation, revision, view=None):
+    visible, arguments = _visible(db, generation, revision)
     return {(s, k): (o, value, kind) for s, k, o, value, kind in db.execute(
         f'SELECT section, key, position, payload, kind FROM records WHERE {visible} '
         + FILTERS.get(view, '') +
         " ORDER BY (section != ''), (section LIKE 'rounds/%' OR section LIKE 'usage/%'), section, position",
         arguments)}
+
+
+def check_pointer(path, pointer):
+    """Check that a pointer is committed and agrees with its scalar records, without reading any history."""
+    generation, revision = _generation(pointer)
+    try:
+        with _connect(_directory(path, generation) / DB, readonly=True) as db:
+            db.execute('BEGIN')
+            visible, arguments = _visible(db, generation, revision)
+            keys = ('schema_version', *POINTER_ROOT)
+            stored = {key: json.loads(payload) for key, payload in db.execute(
+                f"SELECT key, payload FROM records WHERE {visible} AND section = '' "
+                f"AND key IN ({','.join('?' * len(keys))})", (*arguments, *keys))}
+        relay.check_schema(stored)
+        agrees = ({**stored, 'schema_version': SCHEMA} == {key: pointer[key] for key in keys if key in pointer}
+                  and not any(q.get('answer') or engine.cancelled(q) for q in pointer['questions'].values()))
+    except relay.UnsupportedState:
+        raise
+    except (sqlite3.Error, AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise relay.UnsupportedState(f'Cannot read committed Relay history: {exc}') from exc
+    if not agrees:
+        raise relay.UnsupportedState('Relay current-state projection does not match the committed history')
+
+
+def read_progress(path, pointer, folders, wanted):
+    """The state for one direction's progress: its Workers with every round, and what checking the pointer needs."""
+    generation, revision = _generation(pointer)
+    try:
+        with _connect(_directory(path, generation) / DB, readonly=True) as db:
+            db.execute('BEGIN')
+            visible, arguments = _visible(db, generation, revision)
+
+            def select(columns, where, *values, order='position'):
+                return db.execute(f'SELECT {columns} FROM records WHERE {visible} AND {where} ORDER BY {order}',
+                                  (*arguments, *values))
+
+            data = {key: json.loads(payload) for key, payload in select('key, payload', "section = ''")}
+            plans = [key for key, in select('key', "section = 'plans'")]
+            found, current, n = directions(plans, data.get('current_plan'), folders, wanted)
+            shown = f'P{n}'
+            needed = {data.get('current_plan'), data.get('queued_plan'), shown} & set(plans)
+            for key in (key for key in plans if key in needed):
+                data['plans'][key] = json.loads(*select('payload', "section = 'plans' AND key = ?", key).fetchone())
+            # No index covers these fields, so this parses every Worker record, but none of the others' rounds.
+            for key, payload in select(
+                    'key, payload', "section = 'workers' AND (json_extract(payload, '$.plan') = ? "
+                                    "OR json_extract(payload, '$.status') = 'open')", shown):
+                data['workers'][key] = json.loads(payload)
+            for key, worker in data['workers'].items():
+                if not isinstance(worker.get('rounds'), list):
+                    continue
+                rounds = select('payload', 'section = ?', 'rounds/' + key, order='position DESC')
+                worker['rounds'] = [json.loads(payload) for payload, in (
+                    rounds if worker['plan'] == shown else rounds.fetchmany(1))][::-1]
+    except (sqlite3.Error, KeyError, TypeError, ValueError) as exc:
+        if isinstance(exc, relay.UnsupportedState):
+            raise
+        raise relay.UnsupportedState(f'Cannot read committed Relay history: {exc}') from exc
+    expected = projection(data, generation, revision)
+    if expected != {**pointer, 'messages': expected['messages'], 'questions': expected['questions']}:
+        raise relay.UnsupportedState('Relay current-state projection does not match the committed history')
+    return data, found, current, n
+
+
+def directions(plans, current_plan, folders, wanted):
+    """Every direction newest first, the current one, and the one to show."""
+    if not plans:
+        return [], None, None
+    found = sorted({*folders, *(int(key[1:]) for key in plans)}, reverse=True)
+    current = int(current_plan[1:]) if current_plan in plans else found[0]
+    return found, current, wanted if wanted in found else current
 
 
 def read(path, pointer, view=None, *, recover=False):

@@ -1,6 +1,6 @@
-/** Relay's shared state: its listing, opening a project, and the creation buffer. */
+/** Relay's shared state: its listing, a project's status, opening a project, and the creation buffer. */
 import { create } from "zustand";
-import type { Session } from "../../api/client";
+import { ApiError, type Session } from "../../api/client";
 import { layoutIn, refreshSessionRegistry, useApp, type ViewOwner } from "../../store";
 import type { TabContent } from "../../tabs";
 import type { PluginContext } from "../types";
@@ -22,32 +22,135 @@ export const isCreator = (content: TabContent) => content.kind === "plugin" && c
 /** The project names the service takes (projects.py). */
 export const NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,95}$/;
 
-/** The plugin's projects, refreshed by every component that asks. */
+const POLL_MS = 5000;
+/** A request that never settles would otherwise end the polling that waits for it. */
+const ANSWER_MS = 30_000;
+
+function withDeadline<T>(controller: AbortController, request: Promise<T>): Promise<T> {
+  const timer = setTimeout(() => controller.abort(new Error("The service did not answer in time")), ANSWER_MS);
+  return request.finally(() => clearTimeout(timer));
+}
+
+/** Run `load` now and again 5 s after each run ends, until the returned function stops it. */
+export function pollEvery<T>(load: (signal: AbortSignal) => Promise<T>, show?: (found: T) => void, fail?: (error: unknown) => void) {
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let controller: AbortController;
+  const run = async () => {
+    controller = new AbortController();
+    try {
+      const found = await withDeadline(controller, load(controller.signal));
+      if (!stopped) show?.(found);
+    } catch (error) {
+      if (!stopped) fail?.(error);
+    }
+    if (!stopped) timer = setTimeout(() => void run(), POLL_MS);
+  };
+  void run();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    controller.abort();
+  };
+}
+
+/** The plugin's projects on each service, shared by every component that asks. */
 export const listing = (() => {
+  type Flight = { controller: AbortController; promise: Promise<Project[]>; poll: boolean };
   const listeners = new Set<() => void>();
   const byService = new Map<string, Project[]>();
-  const requests = new Map<string, number>();
+  const flights = new Map<string, Flight>();
+  const watchers = new Map<string, number>();
   const applied = new Map<string, number>();
-  return {
-    subscribe(listener: () => void) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    snapshot: (service: string) => byService.get(service) ?? null,
-    async load(plugin: PluginContext, service = useApp.getState().activeId) {
-      const request = (requests.get(service) ?? 0) + 1;
-      requests.set(service, request);
-      const projects = await plugin.client.get<Project[]>("/projects");
-      if (request > (applied.get(service) ?? 0)) {
+  let requests = 0;
+
+  function dropPoll(service: string) {
+    const flight = flights.get(service);
+    if (!flight?.poll) return;
+    flights.delete(service);
+    flight.controller.abort();
+  }
+
+  function start(plugin: PluginContext, service: string, poll: boolean): Promise<Project[]> {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const request = ++requests;
+    const promise = withDeadline(controller, plugin.client.get<Project[]>("/projects", { signal })).then((projects) => {
+      if (!signal.aborted && request > (applied.get(service) ?? 0)) {
         applied.set(service, request);
         byService.set(service, projects);
         listeners.forEach((l) => l());
         refreshSessionRegistry();
       }
       return projects;
+    }).finally(() => {
+      if (flights.get(service)?.controller === controller) flights.delete(service);
+    });
+    flights.set(service, { controller, promise, poll });
+    return promise;
+  }
+
+  return {
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    snapshot: (service: string) => byService.get(service) ?? null,
+    /** The list as it is after a change just made: never an answer to a request already out. */
+    load(plugin: PluginContext, service = useApp.getState().activeId): Promise<Project[]> {
+      dropPoll(service);
+      return start(plugin, service, false);
+    },
+    /** The list as a request already out will answer, or a new one. */
+    poll(plugin: PluginContext, service = useApp.getState().activeId): Promise<Project[]> {
+      return flights.get(service)?.promise ?? start(plugin, service, true);
+    },
+    /** Refresh for a component showing the list; a poll out when the last one leaves is dropped. */
+    watch(plugin: PluginContext, service = useApp.getState().activeId): () => void {
+      watchers.set(service, (watchers.get(service) ?? 0) + 1);
+      void this.poll(plugin, service).catch(() => undefined);
+      return () => {
+        const left = watchers.get(service)! - 1;
+        watchers.set(service, left);
+        if (!left) dropPoll(service);
+      };
     },
   };
 })();
+
+interface Status {
+  run_state: string;
+  open_questions: number;
+  roles: Record<string, { tool: string; effective_model: string }>;
+}
+
+/** Each service without `/status/summary`, and the run of it that lacked the route: an update restarts it. */
+const withoutSummary = new Map<string, string>();
+
+function runOf(service: string): string {
+  const { activeId, link } = useApp.getState();
+  if (activeId !== service || !("service" in link)) return "";
+  const { pid, started_at, commit, version } = link.service;
+  return [pid, started_at, commit, version].join("|");
+}
+
+/** A project's run state, open questions and roles, from the full status on a service older than the summary. */
+export async function readStatus(plugin: PluginContext, service: string, project: string, signal: AbortSignal): Promise<Status> {
+  const path = `/projects/${encodeURIComponent(project)}/status`;
+  const run = runOf(service);
+  if (withoutSummary.get(service) !== run) {
+    try {
+      return await plugin.client.get<Status>(`${path}/summary`, { signal });
+    } catch (error) {
+      // An unknown route, not Relay's own "No such project".
+      if (!(error instanceof ApiError && error.status === 404 && error.message === "Not Found")) throw error;
+    }
+  }
+  const full = await plugin.client.get<Omit<Status, "open_questions"> & { decisions: { answer: string | null }[] }>(path, { signal });
+  // Only now: a disabled plugin answers "Not Found" to both.
+  withoutSummary.set(service, run);
+  return { ...full, open_questions: full.decisions.filter((q) => !q.answer).length };
+}
 
 export function registerSessions(hostId: string, sessions: Record<string, Session>) {
   const projects = new Set(listing.snapshot(hostId)?.map((project) => project.name));

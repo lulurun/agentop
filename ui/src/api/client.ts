@@ -234,7 +234,8 @@ export class ServiceClient {
         keepalive,
         signal,
       });
-    } catch {
+    } catch (error) {
+      if (signal?.aborted) throw error;
       throw new NetworkError(`Could not reach ${this.baseUrl}`);
     }
     if (!response.ok) {
@@ -312,7 +313,7 @@ export class ServiceClient {
     const base = `/plugin/${enc(id)}`;
     const at = (path: string) => `${base}${path.startsWith("/") ? path : `/${path}`}`;
     return {
-      get: (path) => this.request("GET", at(path)),
+      get: (path, options) => this.request("GET", at(path), undefined, false, options?.signal),
       post: (path, body) => this.request("POST", at(path), body),
       patch: (path, body) => this.request("PATCH", at(path), body),
       delete: (path) => this.request("DELETE", at(path)),

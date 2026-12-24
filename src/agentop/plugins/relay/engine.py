@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import time
 import uuid
 from graphlib import CycleError, TopologicalSorter
+from pathlib import Path
 
 from agentop import harnesses
 
@@ -1443,5 +1445,18 @@ def render(project, data):
 
 
 def write_text(path, text):
-    if not path.exists() or path.read_text() != text:
-        path.write_text(text)
+    """Replace a generated document whole: the Progress Viewer reads it without the lock."""
+    if path.exists() and path.read_text() == text:
+        return
+    # A linked document stays a link.
+    target = Path(os.path.realpath(path))
+    # Not mkstemp, which would make the document private whatever the umask.
+    tmp = target.with_name(f'.{target.name}.{uuid.uuid4().hex}.tmp')
+    try:
+        with tmp.open('x') as stream:
+            stream.write(text)
+        if target.exists():
+            tmp.chmod(target.stat().st_mode & 0o7777)
+        os.replace(tmp, target)
+    finally:
+        tmp.unlink(missing_ok=True)

@@ -46,7 +46,7 @@ afterEach(() => { act(() => root.unmount()); container.remove(); });
 it("lists closed projects and reopens the selected one, refreshing and opening its Paxton", async () => {
   render();
   await flush();
-  expect(get).toHaveBeenCalledWith("/projects/closed");
+  expect(get).toHaveBeenCalledWith("/projects/closed", expect.objectContaining({ signal: expect.any(AbortSignal) }));
   expect(container.textContent).toContain("old");
   await click("Reopen old");
   expect(post).toHaveBeenCalledWith("/projects/old/reopen");

@@ -257,7 +257,10 @@ export function ProgressViewer({ plugin, project }: { plugin: PluginContext; pro
       const current = requests.begin();
       setLoad({ kind: "loading" });
       try {
-        const response = await plugin.client.get<Progress>(progressPath(project, wanted.follow ? null : wanted.generation));
+        const response = await plugin.client.get<Progress>(
+          progressPath(project, wanted.follow ? null : wanted.generation),
+          { signal: current.signal },
+        );
         if (!current() || response.project !== project) return;
         setData(response);
         setChoice(chosenAfter(wanted, response));
