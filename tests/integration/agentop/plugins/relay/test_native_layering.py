@@ -2,6 +2,7 @@
 
 import ast
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -147,3 +148,14 @@ def test_the_deferred_clear_guard_is_relays_and_counts_only_its_coordinators_ope
     assert not guard({'workers': {}, 'roles': roles, 'clear_requested': {**clear, 'generation': 'h'}},
                      role='fox', request='c1')
     assert not delivery.clear_guard('fox-1', file=str(tmp_path / 'missing.json'))
+
+
+def test_a_fresh_cli_process_loads_the_relay_commands(tmp_path):
+    """The CLI imports cli.py without the plugin's __init__.py, so in an order no in-process test has."""
+    (tmp_path / 'state').mkdir()
+    (tmp_path / 'state/plugins.json').write_text('{"relay": {"enabled": true}}')
+    ran = subprocess.run([sys.executable, '-m', 'agentop.cli', 'relay', 'status', '--project', 'none'],
+                         env={**os.environ, 'PYTHONPATH': os.pathsep.join(sys.path), 'HOME': str(tmp_path),
+                              'AGENTOP_HOME': str(tmp_path), 'AGENTOP_TMUX_SOCKET': 'agentop-test-no-server', 'TMUX': ''},
+                         capture_output=True, text=True, check=False)
+    assert 'none is not a Relay project' in ran.stdout + ran.stderr
