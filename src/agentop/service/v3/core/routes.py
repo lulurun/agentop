@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query, Request
 
 from agentop import ops
 from agentop.core import NotReady, OpsError, ProjectNotFound, SessionNotFound, StartFailed
@@ -34,6 +34,9 @@ from ..common.models import (
 )
 
 router = APIRouter(prefix="/core", dependencies=AUTHED)
+
+# The most a limited listing of past sessions answers with.
+PAST_SESSIONS_LIMIT = 20
 
 
 async def _run(op: Callable, *args, **kwargs):
@@ -114,9 +117,20 @@ async def rename_session(session: str, body: CoreRenameSession, project: str | N
 
 
 @router.get("/projects/{name}/past_sessions", response_model=list[CorePastSession])
-async def past_sessions(name: str):
-    """The project's ended sessions agentop started, newest first, whose conversation can still be resumed."""
-    return await _run(ops.list_past_sessions, name)
+async def past_sessions(name: str, request: Request, limit: int | None = Query(None, ge=1)):
+    """The project's ended sessions agentop started, newest first, whose conversation can still be resumed.
+
+    All of them, or the newest `limit`, at most 20.
+    """
+    state = request.app.state
+    if not hasattr(state, "past_sessions_turn"):
+        state.past_sessions_turn = asyncio.Lock()
+    # One listing at a time, so listings never fill the threads other requests need.
+    async with state.past_sessions_turn:
+        # Given up on while it waited for its turn.
+        if await request.is_disconnected():
+            return []
+        return await _run(ops.list_past_sessions, name, None if limit is None else min(limit, PAST_SESSIONS_LIMIT))
 
 
 @router.get("/past_sessions/{session}", response_model=CorePastSessionDetail)

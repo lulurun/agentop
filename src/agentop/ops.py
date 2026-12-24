@@ -645,11 +645,11 @@ def past_info(past: PastSession) -> dict:
 def _past(target: str, project: str | None = None) -> PastSession:
     """An ended session by its id, or by its name in `project` (`other/dev` names another). Raises SessionNotFound, OpsError."""
     named_project, bare = Projects.split_target(target.strip())
-    ended = Sessions.list_past()
-    found = [] if named_project else [p for p in ended if p.id == bare]
+    found = [] if named_project else Sessions.find_past(lambda id, _project, _name: id == bare)
     if not found:
         where = named_project or project
-        found = [p for p in ended if p.display_name.lower() == bare.lower() and (where is None or p.project == where)]
+        found = Sessions.find_past(
+            lambda _id, its_project, name: name.lower() == bare.lower() and (where is None or its_project == where))
     if len(found) == 1:
         return found[0]
     if not found:
@@ -658,9 +658,12 @@ def _past(target: str, project: str | None = None) -> PastSession:
     raise OpsError(f"Several past sessions are called '{target}': {', '.join(ids)}. Name one by its id", matches=ids)
 
 
-def list_past_sessions(project: str) -> list[dict]:
-    """A project's ended sessions agentop started, newest first, whose conversation can still be resumed."""
-    return [past_info(p) for p in Sessions.list_past(project=_project(project).name)]
+def list_past_sessions(project: str, limit: int | None = None) -> list[dict]:
+    """A project's ended sessions agentop started, newest first, whose conversation can still be resumed.
+
+    All of them, or the newest `limit`.
+    """
+    return [past_info(p) for p in Sessions.list_past(project=_project(project).name, limit=limit)]
 
 
 def get_past_session(target: str, project: str | None = None) -> dict:

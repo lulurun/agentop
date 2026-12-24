@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import itertools
 import os
+import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
@@ -235,3 +236,22 @@ class ClaudeIndex:
                            for name in listing.files) if beside else []
             found[thread] = [Path(folder, f"{thread}.jsonl"), *extra]
         return found
+
+
+class Lookup:
+    """One tool's index with its folder listings, kept between calls from any thread."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._key: object = None
+        self._folders = FolderCache()
+        self._index = None
+
+    def find(self, key: object, make: Callable[[FolderCache], object], threads: Iterable[str]) -> dict[str, list[Path]]:
+        """`make(folders)`'s index of `threads`; a changed `key` starts over."""
+        with self._lock:
+            if self._index is None or key != self._key:
+                self._folders = FolderCache()
+                self._index, self._key = make(self._folders), key
+            self._folders.begin()
+            return self._index.find(threads)

@@ -316,6 +316,8 @@ export interface paths {
         /**
          * Past Sessions
          * @description The project's ended sessions agentop started, newest first, whose conversation can still be resumed.
+         *
+         *     All of them, or the newest `limit`, at most 20.
          */
         get: operations["past_sessions_core_projects__name__past_sessions_get"];
         put?: never;
@@ -2015,7 +2017,9 @@ export interface operations {
     };
     past_sessions_core_projects__name__past_sessions_get: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number | null;
+            };
             header?: {
                 authorization?: string | null;
             };

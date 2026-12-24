@@ -2223,7 +2223,7 @@
   },
   "info": {
     "title": "agentop",
-    "version": "5.0.1"
+    "version": "5.1.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -3289,7 +3289,7 @@
     },
     "/core/projects/{name}/past_sessions": {
       "get": {
-        "description": "The project's ended sessions agentop started, newest first, whose conversation can still be resumed.",
+        "description": "The project's ended sessions agentop started, newest first, whose conversation can still be resumed.\n\nAll of them, or the newest `limit`, at most 20.",
         "operationId": "past_sessions_core_projects__name__past_sessions_get",
         "parameters": [
           {
@@ -3299,6 +3299,23 @@
             "schema": {
               "title": "Name",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
             }
           },
           {

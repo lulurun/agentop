@@ -342,6 +342,12 @@ class Harness:
         """
         return None
 
+    def find_transcripts(self, session_ids: list[str]) -> Optional[dict[str, list[Path]]]:
+        """Many sessions' `transcript_files` from one look at the tool's folders, those without any left out.
+        None where the tool has no such lookup, and each is asked for on its own.
+        """
+        return None
+
     def delete_session(self, session_id: str) -> None:
         """Permanently remove a saved session from its source storage."""
         raise NotImplementedError(f"{self.name} does not support session deletion")

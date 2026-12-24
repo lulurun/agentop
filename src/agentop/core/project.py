@@ -85,7 +85,8 @@ class Project:
 
     def get_past_session(self, id: str) -> PastSession:  # noqa: A002
         """An ended session of this project, by the id it had while it ran. Raises SessionNotFound."""
-        found = next((p for p in self.past_sessions if p.id == id), None)
+        matches = past_session.find(lambda its_id, project, _name: its_id == id and project == self.name)
+        found = next(iter(matches), None)
         if found is None:
             raise SessionNotFound(f"No ended session called '{id}' in {self.name}")
         return found

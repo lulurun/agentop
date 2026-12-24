@@ -650,7 +650,7 @@ def test_cli_history_resume_inherits_relay_input_before_launch(local, monkeypatc
     local.live.pop(source)
     prior = PastSession(source, 'pilot', record['tool'], local.conversations[source], str(p.folder),
                         record['display_name'], '', None, record['created_at'], 1.0, None)
-    monkeypatch.setattr(Sessions, 'list_past', lambda: [prior])
+    monkeypatch.setattr(Sessions, 'find_past', lambda wanted: [prior] if wanted(prior.id, prior.project, prior.display_name) else [])
     harness = type(harnesses.get_agent(prior.tool))
     original = harness._launch
     expected = None if role == 'paxton' else 'locked'

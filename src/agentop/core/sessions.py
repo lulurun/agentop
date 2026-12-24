@@ -51,13 +51,18 @@ class Sessions:
         return found
 
     @staticmethod
-    def list_past(*, project: str | None = None, tool: str | None = None) -> _list[PastSession]:
-        """The sessions agentop started that have ended, newest first."""
-        return past_session.ended(project=project, tool=tool)
+    def list_past(*, project: str | None = None, tool: str | None = None, limit: int | None = None) -> _list[PastSession]:
+        """The sessions agentop started that have ended, newest first, or the newest `limit` of them."""
+        return past_session.ended(project=project, tool=tool, limit=limit)
+
+    @staticmethod
+    def find_past(wanted: Callable[[str, str, str], bool]) -> _list[PastSession]:
+        """The ended sessions `wanted(id, project, display_name)` picks, without reading the others' transcripts."""
+        return past_session.find(wanted)
 
     @staticmethod
     def get_past(id: str) -> PastSession:  # noqa: A002
-        found = next((p for p in Sessions.list_past() if p.id == id), None)
+        found = next(iter(Sessions.find_past(lambda its_id, _project, _name: its_id == id)), None)
         if found is None:
             raise SessionNotFound(f"No ended session called {id}")
         return found

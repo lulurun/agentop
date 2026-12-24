@@ -33,7 +33,7 @@ from agentop.harnesses.base import (
     tail_records,
 )
 from agentop.harnesses.models import SavedSession, saved_session
-from agentop.harnesses.transcript_index import ClaudeIndex
+from agentop.harnesses.transcript_index import ClaudeIndex, Lookup
 
 # ---------------------------------------------------------------- transcripts as conversations
 
@@ -197,6 +197,10 @@ class ClaudeHarness(Harness):
     READY_MARKER = "shift+tab to cycle"
     clear_command = "/clear"
 
+    def __init__(self, home: Optional[Path] = None) -> None:
+        super().__init__(home)
+        self._lookup = Lookup()
+
     def input_problem(self, screen: str) -> str | None:
         # An empty input draws the cursor over the placeholder's first letter, which alone isn't dim.
         if not _COLOUR.search(screen):
@@ -274,6 +278,10 @@ class ClaudeHarness(Harness):
             extra = sorted(p for p in folder.rglob("*") if p.is_file()) if folder.is_dir() else []
             return log.parent, [log, *extra]
         return None, []
+
+    def find_transcripts(self, session_ids: list[str]) -> dict[str, list[Path]]:
+        root = self.transcripts_root()
+        return self._lookup.find(root, lambda folders: ClaudeIndex(folders, root), session_ids)
 
     def transcript_index(self, folders, root: Path) -> ClaudeIndex:
         return ClaudeIndex(folders, root)

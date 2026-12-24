@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import re
 import time
+from collections.abc import Callable
+from pathlib import Path
 
 from agentop.core import harness as harnesses
 from agentop.core import records as registry
@@ -49,10 +51,33 @@ def last_active(tool: str, agent_session_id: str) -> float | None:
         return None
     try:
         _base, found = agent.transcript_files(agent_session_id)
-        times = [f.stat().st_mtime for f in found if f.is_file()]
+    except OSError:
+        return None
+    return _newest(found)
+
+
+def _newest(files: list[Path]) -> float | None:
+    try:
+        times = [f.stat().st_mtime for f in files if f.is_file()]
     except OSError:
         return None
     return max(times) if times else None
+
+
+def _last_actives(items: list[dict]) -> list[float | None]:
+    """`last_active` of each item, a tool's sessions all looked up together where it can."""
+    wanted: dict[str, list[str]] = {}
+    for item in items:
+        wanted.setdefault(item["tool"], []).append(item["session_id"])
+    found: dict[str, dict[str, list[Path]] | None] = {}
+    for tool, ids in wanted.items():
+        agent = harnesses.get(tool)
+        try:
+            found[tool] = agent.find_transcripts(ids) if agent else None
+        except OSError:
+            found[tool] = None
+    return [last_active(tool, sid) if found[tool] is None else _newest(found[tool].get(sid, []))
+            for tool, sid in ((item["tool"], item["session_id"]) for item in items)]
 
 
 def base_name(name: str, record: dict) -> str:
@@ -67,6 +92,9 @@ def list_history(
     live_agent_ids: set[str],
     window_seconds: float,
     now: float | None = None,
+    *,
+    wanted: Callable[[str, str, str, str], bool] | None = None,
+    limit: int | None = None,
 ) -> list[dict]:
     """Past sessions agentop started, used within the window, newest first.
 
@@ -74,6 +102,7 @@ def list_history(
     `live_agent_ids` the agent session IDs running now: neither is history,
     nor is an agent session one of the listed sessions resumed.
     A session resumed more than once has several records; it is listed once.
+    `wanted(id, project, name, tool)` picks among those, before any transcript is looked for.
     """
     now = time.time() if now is None else now
     in_use = set(live_agent_ids) | {records[n].get("agent_session_id") for n in listed if n in records}
@@ -100,15 +129,15 @@ def list_history(
             "created_at": record.get("created_at"),
             "ended_at": record.get("ended_at"),
         }
+    chosen = [i for i in found.values() if wanted is None or wanted(i["id"], i["project"], i["name"], i["tool"])]
     items = []
-    for item in found.values():
-        updated = last_active(item["tool"], item["session_id"])
+    for item, updated in zip(chosen, _last_actives(chosen)):
         if updated is None or now - updated > window_seconds:
             continue
         item["last_active"] = updated
         items.append(item)
     items.sort(key=lambda i: i["last_active"], reverse=True)
-    return items
+    return items if limit is None else items[:limit]
 
 
 def record(name: str) -> dict | None:
@@ -119,11 +148,25 @@ def record(name: str) -> dict | None:
     return {"id": name, "tool": found["tool"], "session_id": found["agent_session_id"], "cwd": found.get("work_dir") or ""}
 
 
-def past_sessions(rows: list[dict], window_seconds: float) -> list[dict]:
-    """History's items, given the store's live rows. Agent IDs found on the way are saved, so each is looked up once."""
+def past_sessions(
+    rows: list[dict],
+    window_seconds: float,
+    *,
+    wanted: Callable[[str, str, str, str], bool] | None = None,
+    limit: int | None = None,
+) -> list[dict]:
+    """History's items, given the store's live rows. Agent IDs found on the way are saved, so each is looked up once.
+
+    `wanted` also limits whose missing agent IDs are looked up (`list_history`).
+    """
     records = registry.load()["sessions"]
     listed = {row["id"] for row in rows}
-    for name, fields in resolve_agent_ids(records, listed).items():
+    scope = records if wanted is None else {
+        name: r for name, r in records.items()
+        if wanted(name, r.get("project") or "default", base_name(name, r), r.get("tool") or "")
+    }
+    for name, fields in resolve_agent_ids(scope, listed).items():
         registry.upsert_session(name, fields)
         records[name] = {**records[name], **fields}
-    return list_history(records, listed, {row["session_id"] for row in rows if row.get("session_id")}, window_seconds)
+    live = {row["session_id"] for row in rows if row.get("session_id")}
+    return list_history(records, listed, live, window_seconds, wanted=wanted, limit=limit)

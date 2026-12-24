@@ -30,7 +30,7 @@ from agentop.harnesses.base import (
     tail_records,
 )
 from agentop.harnesses.models import SavedSession, saved_session
-from agentop.harnesses.transcript_index import CodexIndex
+from agentop.harnesses.transcript_index import CodexIndex, Lookup
 
 LOG = logging.getLogger(__name__)
 
@@ -193,6 +193,7 @@ class CodexHarness(Harness):
         super().__init__(home)
         # The last thread seen for each process, keyed by (pid, start time), since codex trims its log.
         self._threads: dict[tuple[int, float], str] = {}
+        self._lookup = Lookup()
 
     def matches(self, proc_name: str, cmdline: str) -> bool:
         if not super().matches(proc_name, cmdline):
@@ -489,6 +490,10 @@ class CodexHarness(Harness):
         if not found:
             return None, []
         return (found[0].parent if len(found) == 1 else base), found
+
+    def find_transcripts(self, session_ids: list[str]) -> dict[str, list[Path]]:
+        root = self.transcripts_root()
+        return self._lookup.find(root, lambda folders: CodexIndex(folders, root, root, self._recorded_rollouts), session_ids)
 
     def transcript_index(self, folders, root: Path) -> CodexIndex:
         return CodexIndex(folders, root, self.transcripts_root(), self._recorded_rollouts)

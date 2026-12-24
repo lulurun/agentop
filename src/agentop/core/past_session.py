@@ -57,9 +57,19 @@ class PastSession:
         records.remove_agent_session(self.tool, self.conversation_id)
 
 
-def ended(*, project: str | None = None, tool: str | None = None) -> list[PastSession]:
-    """The sessions agentop started that have ended, newest first."""
+def ended(*, project: str | None = None, tool: str | None = None, limit: int | None = None) -> list[PastSession]:
+    """The sessions agentop started that have ended, newest first, or the newest `limit` of them."""
+    if project is None and tool is None:
+        return _ended(limit=limit)
+    return _ended(lambda _id, its_project, _name, its_tool:
+                  (project is None or its_project == project) and (tool is None or its_tool == tool), limit=limit)
+
+
+def find(wanted: Callable[[str, str, str], bool]) -> list[PastSession]:
+    """The ended sessions `wanted(id, project, display_name)` picks. Only their transcripts are looked for."""
+    return _ended(lambda id, project, name, _tool: wanted(id, project, name))  # noqa: A006
+
+
+def _ended(wanted: Callable[[str, str, str, str], bool] | None = None, *, limit: int | None = None) -> list[PastSession]:
     running = [{"id": s.id, "session_id": s.row.get("session_id")} for s in session.running()]
-    items = history.past_sessions(running, math.inf)
-    return [PastSession.of(i) for i in items
-            if (project is None or i["project"] == project) and (tool is None or i["tool"] == tool)]
+    return [PastSession.of(i) for i in history.past_sessions(running, math.inf, wanted=wanted, limit=limit)]
