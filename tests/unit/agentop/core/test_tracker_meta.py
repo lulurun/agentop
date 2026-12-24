@@ -15,6 +15,10 @@ from agentop.core.tmux import Session as TmuxSession
 PIDS = {"a-1": 101, "b-2": 102, "c-3": 103}
 
 
+def finish(work):
+    asyncio.run(asyncio.wait_for(work, 20))
+
+
 class World:
     """The sessions that run, and a metadata read that a test can hold back."""
 
@@ -107,7 +111,7 @@ def test_sessions_are_published_while_a_metadata_read_is_held_back(world):
         # The late result neither brings the ended session back nor knows the new one.
         assert world.row("b-2") is None and world.row("c-3").get("ai_title") is None
 
-    asyncio.run(run())
+    finish(run())
     assert record("a-1")["agent_session_id"] == "id-101"
     # History still gets the ID of the session that ended during the read.
     assert record("b-2")["agent_session_id"] == "id-102"
@@ -124,7 +128,7 @@ def test_a_late_result_is_not_applied_to_a_session_replaced_under_its_name(world
         await reading
         assert world.row("a-1").get("ai_title") is None and world.row("a-1").get("session_id") is None
 
-    asyncio.run(run())
+    finish(run())
     assert "agent_session_id" not in record("a-1") and "ai_title" not in record("a-1")
 
 
@@ -137,7 +141,7 @@ def test_a_reused_pid_started_after_the_read_is_another_process(world, monkeypat
         await reading
         assert world.row("a-1").get("ai_title") is None
 
-    asyncio.run(run())
+    finish(run())
 
 
 def test_the_last_process_s_metadata_goes_with_it(world):
@@ -148,7 +152,7 @@ def test_the_last_process_s_metadata_goes_with_it(world):
         await world.tracker.refresh()
         assert world.row("a-1").get("session_id") is None
 
-    asyncio.run(run())
+    finish(run())
 
 
 def test_what_was_written_during_a_read_is_not_overwritten(world):
@@ -159,7 +163,7 @@ def test_what_was_written_during_a_read_is_not_overwritten(world):
         world.release.set()
         await reading
 
-    asyncio.run(run())
+    finish(run())
     assert record("a-1")["agent_session_id"] == "newer"
     assert record("a-1")["ai_title"] == "title of a-1"
 
@@ -173,7 +177,7 @@ def test_a_dismissed_record_is_not_made_again(world):
         world.release.set()
         await reading
 
-    asyncio.run(run())
+    finish(run())
     assert record("a-1") is None
 
 
@@ -188,7 +192,7 @@ def test_an_exited_session_keeps_its_id_and_a_failed_read_keeps_the_last_one(wor
         assert world.row("a-1")["status"] == "exited" and world.row("a-1")["session_id"] == "id-101"
         assert world.row("b-2")["ai_title"] == "title of b-2"
 
-    asyncio.run(run())
+    finish(run())
 
 
 def test_only_one_read_runs_and_slow_ones_do_not_pile_up(world, monkeypatch):
@@ -212,7 +216,7 @@ def test_only_one_read_runs_and_slow_ones_do_not_pile_up(world, monkeypatch):
             await asyncio.sleep(0.02)
         await world.tracker.stop()
 
-    asyncio.run(asyncio.wait_for(run(), 20))
+    finish(run())
 
 
 def test_a_cancelled_read_is_waited_for_before_another(world):
@@ -228,7 +232,7 @@ def test_a_cancelled_read_is_waited_for_before_another(world):
         await again
         assert world.reads == 2
 
-    asyncio.run(run())
+    finish(run())
 
 
 def test_stop_does_not_wait_for_a_read(world, monkeypatch):
@@ -242,5 +246,5 @@ def test_stop_does_not_wait_for_a_read(world, monkeypatch):
         await asyncio.wait_for(world.tracker.stop(), 1)
 
     began = time.monotonic()
-    asyncio.run(run())
+    finish(run())
     assert time.monotonic() - began < 3
