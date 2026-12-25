@@ -53,7 +53,7 @@ async function setUp(page: Page) {
   const listings: string[] = [];
   page.on("request", (request) => {
     const url = request.url().replace(/^.*\/api\/v3/, "");
-    if (url.includes("past_sessions?") || url.endsWith("/past_sessions") || url === "/core/projects") listings.push(url);
+    if (url.includes("past_sessions?") || url.includes("past_sessions/page?") || url.endsWith("/past_sessions") || url === "/core/projects") listings.push(url);
   });
   return { s, listings };
 }
@@ -115,7 +115,7 @@ test("while past sessions don't answer, everything else does, and only the shown
   const { s, listings } = await setUp(page);
   const held: Route[] = [];
   let hold = true;
-  await page.route("**/past_sessions?*", (route) => (hold ? void held.push(route) : route.continue()));
+  await page.route("**/past_sessions/page?*", (route) => (hold ? void held.push(route) : route.continue()));
   await page.goto(s.signedInUrl);
   await expect(history(page)).toContainText("Loading…");
   await expect.poll(() => held.length).toBe(1);
@@ -123,7 +123,7 @@ test("while past sessions don't answer, everything else does, and only the shown
   await useEverything(page);
   await expect(history(page)).toContainText("Loading…");
   await expect(page.getByRole("alert")).toHaveCount(0);
-  for (const url of listings) expect(url).toMatch(/^\/core\/projects\/(default|red|blue)\/past_sessions\?limit=20$/);
+  for (const url of listings) expect(url).toMatch(/^\/core\/projects\/(default|red|blue)\/past_sessions\/page\?limit=20$/);
   // Once for each project whose list came into view and stayed, never again while it waited.
   expect(listings.filter((url) => url.includes("/default/")).length).toBeLessThanOrEqual(2);
 
@@ -134,14 +134,14 @@ test("while past sessions don't answer, everything else does, and only the shown
   await expect(rows(page).first()).toHaveText("default0");
   await expect(rows(page).last()).toHaveText("default19");
   await expect(history(page)).toContainText("latest 20");
-  await expect(history(page)).toContainText("agentop past-session list --project default");
+  await expect(history(page).getByRole("button", { name: "Older sessions" })).toBeVisible();
 });
 
 test("when past sessions fail, the failure stays in their list, and a retry loads them", async ({ page }) => {
   test.setTimeout(120_000);
   const { s } = await setUp(page);
   let fail = true;
-  await page.route("**/past_sessions?*", (route) =>
+  await page.route("**/past_sessions/page?*", (route) =>
     fail ? route.fulfill({ status: 500, json: { detail: "history broke" } }) : route.continue());
   await page.goto(s.signedInUrl);
   await expect(history(page).getByRole("alert")).toContainText("history broke");
@@ -176,7 +176,7 @@ test("a tab of a session older than the latest 20 works after a reload, without 
   await expect(history(page).getByRole("button", { name: /default19\b/ })).toHaveCount(0);
   await expect(page.getByRole("complementary", { name: "Right panel" })).toContainText("default-thread-19");
   await expect(view.getByRole("button", { name: "Resume" })).toBeEnabled();
-  expect(listings.every((url) => url === "/core/projects/default/past_sessions?limit=20")).toBe(true);
+  expect(listings.every((url) => url === "/core/projects/default/past_sessions/page?limit=20")).toBe(true);
   await view.getByRole("button", { name: "Delete" }).click();
   await view.getByRole("button", { name: "Delete for good" }).click();
   await expect(page.getByRole("main").getByRole("tab")).toHaveCount(0);
@@ -250,7 +250,7 @@ test("hidden areas stay hidden through reload and project switching while histor
   await expect(hidden).toBeVisible();
   await expect(history(page)).toContainText("Loading…");
   await page.waitForTimeout(1500);
-  expect(asked.filter((url) => !url.includes("past_sessions?"))).toEqual([]);
+  expect(asked.filter((url) => !url.includes("past_sessions/page?"))).toEqual([]);
 
   await feature(page, "Relay");
   for (const name of ["red", "blue", "red"]) {
@@ -261,7 +261,7 @@ test("hidden areas stay hidden through reload and project switching while histor
   await expect(toggle("left")).toHaveAttribute("aria-pressed", "false");
   await feature(page, "Sessions");
   await expect(hidden).toBeVisible();
-  expect(asked.filter((url) => !url.includes("past_sessions?"))).toEqual([]);
+  expect(asked.filter((url) => !url.includes("past_sessions/page?"))).toEqual([]);
 
   // The left area back: a live terminal, with the past session beside it still hidden and unread.
   await toggle("left").click();
@@ -272,4 +272,71 @@ test("hidden areas stay hidden through reload and project switching while histor
   await toggle("right").click();
   await expect.poll(() => asked.filter((url) => url.includes("/core/past_sessions/default-past-2")).length).toBeGreaterThan(0);
   await echo(page);
+});
+
+test("older sessions and a search of everything are asked for, found past the latest 20, and resumed or deleted like the rest", async ({ page }) => {
+  test.setTimeout(120_000);
+  const { s, listings } = await setUp(page);
+  await page.goto(s.signedInUrl);
+  await expect(rows(page)).toHaveCount(20);
+  await page.waitForTimeout(1500);
+  expect(listings.filter((url) => url.includes("/default/"))).toEqual(["/core/projects/default/past_sessions/page?limit=20"]);
+  await expect(history(page)).not.toContainText("agentop past-session list");
+
+  await history(page).getByRole("button", { name: "Older sessions" }).click();
+  await expect(rows(page)).toHaveCount(23);
+  await expect(rows(page).last()).toHaveText("default22");
+  await expect(history(page).getByRole("button", { name: "Older sessions" })).toHaveCount(0);
+
+  await history(page).getByRole("searchbox", { name: "Search all past sessions" }).fill("default22");
+  await history(page).getByRole("button", { name: "Search", exact: true }).click();
+  await expect(history(page)).toContainText("Searching all past sessions for “default22”");
+  await expect(rows(page)).toHaveText(["default22"]);
+  await history(page).getByRole("searchbox", { name: "Search all past sessions" }).fill("%[(*");
+  await history(page).getByRole("button", { name: "Search", exact: true }).click();
+  await expect(history(page)).toContainText("No past session matches");
+  await history(page).getByRole("button", { name: "Show the latest again" }).click();
+  await expect(rows(page)).toHaveCount(23);
+
+  await history(page).getByRole("button", { name: /default22\b/ }).click();
+  const view = page.getByRole("region", { name: "Past session default22" });
+  await view.getByRole("button", { name: "Delete" }).click();
+  await view.getByRole("button", { name: "Delete for good" }).click();
+  await expect(rows(page)).toHaveCount(22);
+  await expect(history(page).getByRole("button", { name: /default22\b/ })).toHaveCount(0);
+});
+
+test("with older pages and a search unanswered, switching and typing stay quick, and leaving cancels them", async ({ page }) => {
+  test.setTimeout(120_000);
+  const { s, listings } = await setUp(page);
+  await page.goto(s.signedInUrl);
+  await expect(rows(page)).toHaveCount(20);
+  const held: Route[] = [];
+  await page.route(/past_sessions\/page\?.*(cursor|q)=/, (route) => void held.push(route));
+  await history(page).getByRole("button", { name: "Older sessions" }).click();
+  await history(page).getByRole("searchbox", { name: "Search all past sessions" }).fill("default");
+  await history(page).getByRole("button", { name: "Search", exact: true }).click();
+  await expect.poll(() => held.length).toBe(2);
+  await expect(history(page)).toContainText("Searching…");
+
+  listings.length = 0;
+  await useEverything(page);
+  await expect(history(page)).not.toContainText("Searching all past sessions for");
+  // Only ever the visible project's latest 20; nothing else came of the switching.
+  for (const url of listings) expect(url).toMatch(/^\/core\/projects\/(default|red|blue)\/past_sessions\/page\?limit=20$/);
+  expect(listings.length).toBeLessThanOrEqual(6);
+  await expect(rows(page)).toHaveCount(20);
+  await expect(history(page).getByRole("button", { name: "Older sessions" })).toBeEnabled();
+});
+
+test("an older service without pages keeps today's list, and offers no older or search controls", async ({ page }) => {
+  const { s, listings } = await setUp(page);
+  await page.route("**/past_sessions/page?*", (route) => route.fulfill({ status: 404, json: { detail: "Not Found" } }));
+  await page.goto(s.signedInUrl);
+  await expect(rows(page)).toHaveCount(20);
+  await expect(history(page)).toContainText("agentop past-session list --project default");
+  await expect(history(page).getByRole("button", { name: "Older sessions" })).toHaveCount(0);
+  await expect(history(page).getByRole("searchbox", { name: "Search all past sessions" })).toHaveCount(0);
+  await useEverything(page);
+  expect(listings.filter((url) => url.includes("/page?")).length).toBe(1);
 });

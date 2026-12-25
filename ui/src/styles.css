@@ -1276,6 +1276,9 @@ button.icon.section-action:hover { background: var(--raised); color: var(--text)
 .history-row { grid-template-columns: minmax(0, 1fr); --row-edge: var(--action); }
 .history-row .session-meta { grid-column: 1; }
 .history-error { padding: 4px 18px; overflow-wrap: anywhere; }
+.history-older, .history-results > button { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 4px 18px; }
+.history-results > button { margin: 4px 18px; padding: 4px 8px; }
+.history-more .link-button { background: none; border: 0; padding: 0; color: var(--action); text-decoration: underline; cursor: pointer; font: inherit; }
 .history-more { padding: 6px 18px; color: var(--quiet); font-size: calc(var(--font-size-base) - 2px); overflow-wrap: anywhere; }
 .viewer-confirm { flex: none; color: var(--starting); font-size: calc(var(--font-size-base) - 2px); }
 

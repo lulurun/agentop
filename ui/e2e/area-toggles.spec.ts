@@ -470,7 +470,7 @@ test("on another service and back, each keeps its own areas", async ({ page }) =
 });
 
 test("with past sessions still unanswered the toggles work", async ({ page }) => {
-  await page.route("**/past_sessions?*", () => {});
+  await page.route("**/past_sessions/page?*", () => {});
   await open(page, "held-history");
   await twoAreas(page);
   await toggle(page, "left").click();
