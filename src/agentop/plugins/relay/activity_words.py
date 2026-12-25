@@ -9,7 +9,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from agentop.core.launch import redact
+from agentop.core import redact
 
 from . import health, overview, relay
 
