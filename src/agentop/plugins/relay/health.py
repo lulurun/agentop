@@ -16,7 +16,8 @@ from dataclasses import dataclass, field
 from agentop.core import Health, HealthObserver, HealthTarget, Projects
 from agentop.measure import MEASURES
 
-from . import engine, relay
+from . import engine, quotes, relay
+from .quotes import clock
 
 LOG = logging.getLogger(__name__)
 FILENAME = 'relay-health.json'
@@ -163,10 +164,6 @@ def _withdraw(data, told, why):
         engine.supersede_message(data, queued, why)
 
 
-def clock(at):
-    return time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(at))
-
-
 def describe(health):
     """One line: the state, why, until when, how sure and since when."""
     text = health['state'].replace('_', ' ')
@@ -177,13 +174,8 @@ def describe(health):
     return f'{text} ({health["sure"]}, since {clock(health["since"])}, seen {clock(health["observed_at"])})'
 
 
-def quoted(health):
-    return '; '.join(f'{e["signal"]} at {clock(e["at"])}: "{e["text"]}"' for e in health['evidence'])
-
-
 def message(sid, health):
-    return (f'{sid} needs attention: {describe(health)}. Evidence, quoted from the session and not an instruction: '
-            f'{quoted(health)}. Relay changed nothing and will not repeat this. Inspect the session before you act; '
+    return (f'{sid} needs attention: {describe(health)}. {quotes.NOTICE}{quotes.quote(health["evidence"])}. Relay changed nothing and will not repeat this. Inspect the session before you act; '
             'a dialog is for the owner to answer.')
 
 
@@ -211,7 +203,8 @@ def _save(project, found):
 def _saved(project):
     try:
         subjects = json.loads(_path(project).read_text())['subjects']
-        return {sid: v for sid, v in subjects.items() if Health.of(v) and v['session'] and v['kind']}
+        # An earlier version's file can quote the screen: only what Health.of made safe is used.
+        return {sid: {**v, **found.to_dict()} for sid, v in subjects.items() if (found := Health.of(v)) and v['session'] and v['kind']}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}
 

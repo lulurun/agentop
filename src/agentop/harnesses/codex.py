@@ -220,17 +220,17 @@ class CodexHarness(Harness):
         body = lines[:top]
         for line in body[-4:]:
             if _WORKING.match(line):
-                return ScreenReading(working=True, timer=True, input=True, excerpt=screens.excerpt([line]))
+                return ScreenReading(working=True, timer=True, input=True)
         entry = screens.last_entry(body, lambda line: re.match(r"[›•■⚠] |\s*▸ ", line) is not None,
                                    lambda line: _BACKGROUND.search(line) is not None)
         said = " ".join(" ".join(entry).split())
         if _LIMIT.match(said):
             resets = _RESETS.search(said)
-            return ScreenReading(limit="entry", resets=resets and resets[1], input=True, excerpt=screens.excerpt([said]))
+            return ScreenReading(limit="entry", resets=resets and resets[1], input=True, wording=screens.wording(said))
         if _SIGNED_OUT.match(said):
-            return ScreenReading(dialog="sign_in", input=True, excerpt=screens.excerpt([said]))
+            return ScreenReading(dialog="sign_in", input=True, wording=screens.wording(said))
         waits = [line for line in body[-3:] if _BACKGROUND.search(line)]
-        return ScreenReading(background=bool(waits), input=True, excerpt=screens.excerpt(waits or ["›"]))
+        return ScreenReading(background=bool(waits), input=True)
 
     @staticmethod
     def _input_line(lines: list[str]) -> int | None:

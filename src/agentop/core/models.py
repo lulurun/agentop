@@ -71,7 +71,7 @@ class ScreenReading:
     timer: bool = False  # and the screen counts its time, so it redraws while the tool lives
     background: bool = False  # work goes on outside a turn: a shell, a subagent
     input: bool = False  # the input line is there
-    excerpt: str = ""  # the lines that say so
+    wording: str = ""  # the tool's own fixed words for it, one of status.health.WORDINGS; never other text of the screen
 
 
 @dataclass(frozen=True)

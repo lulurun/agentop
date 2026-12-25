@@ -9,6 +9,7 @@ import re
 from collections.abc import Callable, Iterable, Sequence
 
 from agentop.core import ScreenReading
+from agentop.core.status.health import wording
 
 _ESCAPES = re.compile(r"\x1b(?:\[[0-9;:?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[()][0-9A-Za-z]|[=>])")
 RULE = re.compile(r"\s*[─━▔]{8,}\s*")
@@ -28,7 +29,7 @@ def is_rule(line: str) -> bool:
     return RULE.fullmatch(line) is not None
 
 
-def excerpt(lines: Iterable[str]) -> str:
+def joined(lines: Iterable[str]) -> str:
     return " ".join(" ".join(lines).split())
 
 
@@ -59,13 +60,13 @@ def last_entry(lines: Sequence[str], starts: Callable[[str], bool], skip: Callab
 
 def dialog(kinds: Sequence[tuple[str, re.Pattern[str]]], shown: Sequence[str]) -> ScreenReading:
     """The reading of an open dialog, from its own lines: the first kind whose pattern matches, else `other`."""
-    text = excerpt(shown)
+    text = joined(shown)
     kind = next((kind for kind, pattern in kinds if pattern.search(text)), "other")
-    return ScreenReading(dialog=kind, excerpt=excerpt(_question(shown)))
+    return ScreenReading(dialog=kind, wording=wording(joined(_question(shown))))
 
 
 def _question(shown: Sequence[str]) -> list[str]:
-    """What a dialog asks and the choice it stands on, without the command or file it previews or a sign-in link."""
+    """The lines above its choices in which a dialog asks, without the command or file it previews or a sign-in link."""
     chosen = next((at for at, line in enumerate(shown) if _CHOSEN.match(line)), len(shown))
     asked, fenced = [], False
     for line in shown[:chosen]:
@@ -75,4 +76,4 @@ def _question(shown: Sequence[str]) -> list[str]:
             asked.append(line)
             if "?" in line:
                 break
-    return [*asked[-3:], *shown[chosen:chosen + 1]]
+    return asked[-3:]

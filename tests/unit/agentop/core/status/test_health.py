@@ -11,10 +11,10 @@ from agentop.core.status import health
 from agentop.core.status.health import Health, Hook, Observation, classify, reset_time
 
 NOW = 1_800_000_000.0
-IDLE = ScreenReading(input=True, excerpt="❯")
-TURN = ScreenReading(working=True, timer=True, input=True, excerpt="✶ Brewing… (17s)")
-TRUST = ScreenReading(dialog="trust", excerpt="Trust this folder? ❯ No, exit")
-LIMIT = ScreenReading(limit="entry", resets="7pm (UTC)", input=True, excerpt="You've hit your limit · resets 7pm (UTC)")
+IDLE = ScreenReading(input=True)
+TURN = ScreenReading(working=True, timer=True, input=True)
+TRUST = ScreenReading(dialog="trust", wording="Trust this folder?")
+LIMIT = ScreenReading(limit="entry", resets="7pm (UTC)", input=True, wording="You've hit your usage limit")
 
 
 def seen(screen=IDLE, quiet=5, hook=None, hook_age=5, event="", **more):
@@ -94,7 +94,7 @@ def test_a_stall_needs_a_clock_that_stopped():
 def test_or_an_end_nobody_reported():
     assert judged(IDLE, quiet=600, hook="working", hook_age=600) == ("possibly_stalled", "turn_end_unreported", "possible")
     assert judged(IDLE, quiet=60, hook="working", hook_age=600)[0] == "active"
-    background = ScreenReading(background=True, input=True, excerpt="1 shell")
+    background = ScreenReading(background=True, input=True)
     assert judged(background, quiet=6000, hook="working", hook_age=6000) == ("active", "background", "certain")
 
 
@@ -146,3 +146,38 @@ def test_reset_time_zones_and_nonsense():
         assert reset_time(text, shown) is None
     # Without a readable time the limit stands for as long as it shows.
     assert judged(replace(LIMIT, resets=None))[0] == "quota_exhausted"
+
+
+def test_reset_words_keep_only_a_time():
+    for text in ("7pm (Asia/Tokyo)", "Dec 31 at 8:21 AM", "Dec 31st, 2026 7:05 PM", "11:30 AM"):
+        assert health.reset_words(text) == text and health.reset_words(f"hunter2 {text} hunter2") == text
+    assert health.reset_words("Dechunter 31, 7pm") == "Dec 31, 7pm" and health.reset_words("September 3, 7pm") == "Sep 3, 7pm"
+    # What reset_time cannot read has no words either, so nothing is decided otherwise.
+    for text in ("soon", "Foo 3, 7pm", "7pm (hunter/2)", "7pm (Asia)"):
+        assert health.reset_words(text) is None
+
+
+def test_every_text_the_classifier_writes_is_one_it_knows():
+    for screen in (IDLE, TURN, TRUST, LIMIT, ScreenReading(), ScreenReading(background=True), ScreenReading(dialog="other"), None):
+        for hook in (None, "working", "done", "input"):
+            for more in ({}, {"quiet": 600}, {"tmux": "dead"}, {"tmux": "no_answer"}, {"process": "gone"}, {"now": NOW + 99}):
+                now = more.pop("now", NOW)
+                found = classify(seen(screen, hook=hook, event="Stop", **more), None, now)
+                assert health.NOT_SHOWN not in [e["text"] for e in found.evidence]
+                assert Health.of(found.to_dict()) == found
+
+
+@pytest.mark.parametrize("signal,text,shown", [
+    ("screen", "Bash command echo hunter2 Do you want to proceed? ❯ 1. Yes", "Do you want to proceed?"),
+    ("screen", "echo hunter2", health.NOT_SHOWN), ("screen", "✶ Trying hunter2… (17s)", health.NOT_SHOWN),
+    ("screen", "■ You’ve hit your usage limit. hunter2 try again at 7pm", "You've hit your usage limit"),
+    ("screen", "You've hit your weekly limit · resets hunter2 7pm (UTC)", "You've hit your weekly limit"),
+    ("screen", "You've hit your weekly limit · resets 7pm (UTC)", "You've hit your weekly limit · resets 7pm (UTC)"),
+    ("screen", "no output for 5 min", "no output for 5 min"), ("hook", "Stop: done", "Stop: done"),
+    ("hook", "hunter2: done", health.NOT_SHOWN), ("other", "hunter2", health.NOT_SHOWN)])
+def test_a_health_saved_by_an_earlier_version_is_made_safe(signal, text, shown):
+    old = {"state": "waiting_permission", "detail": "permission", "sure": "certain", "observed_at": NOW, "since": NOW - 60,
+           "evidence": [{"signal": signal, "text": text, "at": NOW}, "hunter2"], "resets": "hunter2 7pm", "resets_at": NOW + 5}
+    found = Health.of(old)
+    assert found.evidence == [{"signal": signal, "text": shown, "at": NOW}]
+    assert (found.resets, found.resets_at, found.since, found.detail) == ("7pm", NOW + 5, NOW - 60, "permission")

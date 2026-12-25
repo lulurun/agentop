@@ -23,6 +23,7 @@ from . import (
     meter,
     providers,
     quota,
+    quotes,
     recommend,
     recovery,
     relay,
@@ -268,6 +269,10 @@ def project_status(project):
 
 
 def status_of(project, here, identity=None, history=False):
+    return quotes.record(_status_of(project, here, identity, history))
+
+
+def _status_of(project, here, identity, history):
     if identity is None and not history:
         cached = storage.current(project, here)
         if cached is not None:
@@ -319,7 +324,7 @@ def invoke(args):
         data = engine.load(project.name)
         return usage.new_report(project, data, current_role=engine.current_role(project, data, here))
     if args.operation == 'inspect':
-        return recovery.inspect(project, engine.load(project.name), args.worker)
+        return quotes.record(recovery.inspect(project, engine.load(project.name), args.worker))
     if args.operation == 'tail':
         return tail_command(project, here, args)
     if args.operation == 'stop-worker':
@@ -363,7 +368,7 @@ def invoke(args):
         engine.review_questions(data)
         engine.save(project.name, data)
         engine.render(project, data)
-        result = {**result, 'status': health.attach(project, engine.overview(project, data, here))}
+        result = {**result, 'status': health.attach(project, quotes.record(engine.overview(project, data, here)))}
     try:
         delivery.kick(project.name)
     except (OpsError, OSError) as exc:

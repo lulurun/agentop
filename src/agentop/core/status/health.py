@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from agentop.core.models import ScreenReading
+from agentop.core.status.hooks import EVENTS, TOOL_EVENTS
 
 ACTIVE = "active"
 WAITING = "waiting_permission"
@@ -34,8 +35,40 @@ STALL_SECONDS = 180
 DIALOGS = {
     "trust": "whether to trust the folder", "imports": "whether to allow external imports",
     "permission": "approval of a tool call", "plan": "approval of a plan", "question": "an answer to a question",
-    "sign_in": "a sign-in", "startup": "a choice at startup", "other": "a choice in an open dialog",
+    "sign_in": "a sign-in", "startup": "a choice at startup", "other": "a choice",
 }
+_LIMITS = ("5-hour", "session", "daily", "weekly", "monthly", "usage", "quota", "Opus", "Sonnet", "Haiku", "Fable")
+# The tools' own fixed words that evidence may repeat ("…" where theirs go on). Nothing else of a screen is kept, not
+# even redacted: a secret in it can be wrapped, cut at either end, or of a form no pattern knows.
+WORDINGS = (
+    "Do you want to proceed?", "Do you want to create …", "Do you want to overwrite …", "Do you want to make this edit …",
+    "Do you want to allow …", "Do you want to use this API key?", "Would you like to proceed?",
+    "Would you like to run the following command?", "Would you like to make the following edits?", "Would you like to grant …",
+    "Implement this plan?", "Run this command?", "Allow access to …", "Allow calling …", "Allow creation of …",
+    "Requesting permission", "Trust this folder?", "Trust this repository?", "Do you trust the contents of …",
+    "Is this a project you created or one you trust?", "Allow external CLAUDE.md file imports?",
+    "Select login method", "Paste code here", "Sign in with ChatGPT", "Login reached its time limit", "Not logged in",
+    "OAuth token has expired", "Invalid API key", "sign in again", "Authentication expired",
+    *(f"You've {verb} your {name} limit" for name in _LIMITS for verb in ("hit", "reached")),
+    "You're out of usage credits", "Your org is out of usage", "Quota limit reached",
+)
+# Everything else evidence can say, by its signal.
+_LIMITED, _RESETS = "a usage limit is reached", " · resets "
+_TURN, _TIMED = "a turn under way", "a turn under way, with a running clock"
+_BACKGROUND, _IDLE = "work outside a turn: a shell, a subagent or another task", "an idle input line"
+_QUIET = "an idle input line, no work shown"
+NOT_SHOWN = "words from the screen, not shown as a secret could be among them"
+_AGO = r"\d+ (?:s|min)"
+_FACTS = {
+    "observer": re.compile(f"last looked {_AGO} ago"),
+    "process": re.compile("the agent process Relay knows is (?:verified|gone|replaced|unverifiable)"),
+    "tmux": re.compile("tmux did not answer|the tmux session is gone|the pane's process has ended"),
+    "hook": re.compile(f"(?:{'|'.join((*EVENTS, *TOOL_EVENTS, 'event'))}): (?:idle|working|input|done)"),
+    "screen": re.compile(f"(?:{_QUIET}, )?no output for {_AGO}"),
+}
+_SHOWN = frozenset((
+    _TURN, _TIMED, _BACKGROUND, _IDLE, _LIMITED, NOT_SHOWN, "the screen could not be read", "nothing recognised on it", *WORDINGS,
+    *(f"open dialog, {asked}{end}" for asked in DIALOGS.values() for end in ("", *(f": {w}" for w in WORDINGS)))))
 
 
 @dataclass(frozen=True)
@@ -78,11 +111,14 @@ class Health:
 
     @classmethod
     def of(cls, value: dict) -> Health | None:
-        """A saved health, or None if it is not one this version can read."""
+        """A saved health with its texts made safe, or None if it is not one this version can read."""
         try:
             found = cls(**{k: value[k] for k in cls.__dataclass_fields__ if k in value})
             numbers = all(isinstance(n, (int, float)) for n in (found.observed_at, found.since))
-            return found if found.state in STATES and numbers and isinstance(found.evidence, list) else None
+            if found.state not in STATES or not numbers or not isinstance(found.evidence, list):
+                return None
+            return replace(found, evidence=safe_evidence(found.evidence),
+                           resets=reset_words(found.resets) if isinstance(found.resets, str) else None)
         except (TypeError, KeyError):
             return None
 
@@ -91,6 +127,19 @@ _RESET = re.compile(
     r"(?:(?P<month>[a-z]{3})[a-z]* (?P<day>\d{1,2})(?:st|nd|rd|th)?,?(?: (?P<year>\d{4}),?)?(?: at)? )?"
     r"(?P<hour>\d{1,2})(?::(?P<minute>\d\d))? ?(?P<half>[ap]m)(?: \((?P<zone>[\w/+-]+)\))?", re.IGNORECASE)
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+
+
+def reset_words(text: str) -> str | None:
+    """The time in `text`, as shown there and nothing else of it; None if it is not one reset_time can read."""
+    found = _RESET.search(text)
+    if not found or found["month"] and found["month"].lower() not in _MONTHS:
+        return None
+    try:
+        found["zone"] and ZoneInfo(found["zone"])
+    except (KeyError, ValueError, OSError):
+        return None
+    # A month's name is cut to its first letters: what follows them could be any word.
+    return re.sub(r"^([a-z]{3})[a-z]*", r"\1", found[0], flags=re.IGNORECASE)
 
 
 def reset_time(text: str, shown_at: float) -> float | None:
@@ -154,7 +203,8 @@ def _judge(seen: Observation, before: Health | None, now: float) -> Health:
     if screen is None:
         return _hook_alone(result, hook, told, now) or result(
             UNKNOWN, "no_screen", CERTAIN, seen.at, says("screen", "the screen could not be read", seen.at), told)
-    shown = screen.excerpt and says("screen", screen.excerpt, seen.screen_at)
+    resets = screen.resets and reset_words(screen.resets)
+    shown = (text := shown_text(screen, resets)) and says("screen", text, seen.screen_at)
 
     if screen.dialog:
         asked = hook is not None and hook.state == "input"
@@ -175,10 +225,10 @@ def _judge(seen: Observation, before: Health | None, now: float) -> Health:
     if limited:
         failed = hook is not None and hook.event == "StopFailure"
         shown_at = hook.at if failed else drawn
-        if screen.resets:
+        if resets:
             # Seen again after a restart or a redraw, "7pm" is still the 7pm first meant.
-            kept = not failed and before and before.resets == screen.resets and before.resets_at
-            ended = {"resets": screen.resets, "resets_at": kept or reset_time(screen.resets, shown_at)}
+            kept = not failed and before and before.resets == resets and before.resets_at
+            ended = {"resets": resets, "resets_at": kept or reset_time(resets, shown_at)}
         if not (ended.get("resets_at") and now >= ended["resets_at"]):
             return result(QUOTA, "usage_limit", CERTAIN if failed or screen.limit == "banner" else LIKELY, shown_at,
                           shown, told if failed else None, **ended)
@@ -191,7 +241,7 @@ def _judge(seen: Observation, before: Health | None, now: float) -> Health:
             quiet = now - max(hook.at, drawn)
             if quiet >= STALL_SECONDS:
                 return result(STALLED, "turn_end_unreported", POSSIBLE, max(hook.at, drawn), told,
-                              says("screen", f"an idle input line, no work shown, no output for {_ago(quiet)}", seen.screen_at))
+                              says("screen", f"{_QUIET}, no output for {_ago(quiet)}", seen.screen_at))
             return result(ACTIVE, "working", LIKELY, hook.at, told)
         return result(ACTIVE, "limit_over" if limited else "idle", CERTAIN, hook.at if hook else drawn, shown, told, **ended)
     return _hook_alone(result, hook, told, now) or result(
@@ -209,8 +259,41 @@ def _hook_alone(result, hook: Hook | None, told: dict | None, now: float) -> Hea
     return result(ACTIVE, "idle", LIKELY, hook.at, told)
 
 
+def shown_text(screen: ScreenReading, resets: str | None) -> str:
+    """What a screen was recognised as, in fixed words. Empty for one on which nothing was."""
+    if screen.dialog:
+        return f"open dialog, {DIALOGS[screen.dialog]}" + (f": {screen.wording}" if screen.wording else "")
+    if screen.limit:
+        return (screen.wording or _LIMITED) + (f"{_RESETS}{resets}" if resets else "")
+    return (_TIMED if screen.timer else _TURN) if screen.working else _BACKGROUND if screen.background else _IDLE if screen.input else ""
+
+
+def safe_text(signal: str, text: str) -> str:
+    """`text` if it is one this module writes, else only the fixed words found in it: an earlier version quoted the screen."""
+    if signal in _FACTS and _FACTS[signal].fullmatch(text):
+        return text
+    if signal != "screen":
+        return NOT_SHOWN
+    said, _, resets = text.partition(_RESETS)
+    if said in _SHOWN and (not resets or reset_words(resets) == resets):
+        return text
+    return wording(text) or NOT_SHOWN
+
+
+def safe_evidence(evidence: list) -> list[dict]:
+    return [says(e["signal"], e["text"], e.get("at")) for e in evidence
+            if isinstance(e, dict) and isinstance(e.get("signal"), str) and isinstance(e.get("text"), str)]
+
+
+def wording(text: str) -> str:
+    """The last of the tools' fixed words in `text`, as WORDINGS has them; empty if there are none."""
+    text = " ".join(text.split()).replace("’", "'").casefold()
+    at, found = max((text.rfind(w.removesuffix(" …").casefold()), w) for w in WORDINGS)
+    return found if at >= 0 else ""
+
+
 def says(signal: str, text: str, at: float) -> dict:
-    return {"signal": signal, "text": text, "at": at}
+    return {"signal": signal, "text": safe_text(signal, text), "at": at}
 
 
 def _ago(seconds: float) -> str:

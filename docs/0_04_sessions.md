@@ -125,7 +125,7 @@ Section 6 ends when a start succeeds, fails or stays uncertain. From then on, he
 | `disconnected` | The agent cannot be reached any more | `agent_gone`, `session_gone`, `pane_dead` |
 | `unknown` | The signals do not say | `not_observed`, `tmux_no_answer`, `no_screen`, `quiet_turn`, `unrecognised_screen` |
 
-A health also has `evidence` (the signal, a short redacted excerpt or fact, and its time; the deciding one first), `observed_at`, `since` (when the state began, kept across restarts), and `sure`: `certain`, `likely` or `possible`.
+A health also has `evidence` (the signal, what it showed in fixed words ([7.4](#74-what-evidence-says)), and its time; the deciding one first), `observed_at`, `since` (when the state began, kept across restarts), and `sure`: `certain`, `likely` or `possible`.
 
 ### 7.1 Which signal wins
 
@@ -162,3 +162,19 @@ Agents quote prompts and limit messages, so words count only where the tool puts
 - A limit is the tool's banner by the input line, or the conversation's **last** entry in the form the tool gives its errors.
 
 A reset time without a date is the first such time after the message appeared, so yesterday's "11:30 AM" is over. The layouts come from real captures of Claude Code 2.1.327 and 2.1.358, Codex 0.180 and Antigravity 1.6.4; `tests/support/agent_screens/README.md` says how they were made, and the tests mark the synthetic ones. Antigravity's trust, approval and expired sign-in screens, Codex's plan question and Claude Code's "Trust this repository?" are synthetic. A new layout a tool brings reads as `other` or `unknown`, not as a wrong state.
+
+### 7.4 What evidence says
+
+Health is written to files, sent to other agents and shown in the app, and a screen can hold a secret: in a command to approve, a file name, a task's title, an error. So evidence **never quotes a screen**. `Harness.read_screen` gives what it recognised, without the text, and `core/status/health.py` puts it in words of its own:
+
+- **A dialog**: its kind, and the tool's question if it is one of `WORDINGS`, a fixed list: `open dialog, approval of a tool call: Do you want to proceed?`. Where a question goes on with a name, `…` stands for it: `Do you want to overwrite …`.
+- **A limit**: the tool's words from the same list and the reset time, which must read as a time: `You've hit your weekly limit · resets 7pm (UTC)`.
+- **Anything else**: a turn under way, work outside a turn, or an idle input line. Which command, task or subagent is not said.
+
+Redacting the text instead was tried first and leaked. The tools draw their own line breaks, so only the first line of a long key looks like one; a key cut by the pane's edge or by `…`, and a password with no known form, look like nothing at all.
+
+`says` lets only such texts through, whatever a reader hands it. `Health.of` applies the same to a saved health, as earlier versions did quote the screen: the fixed words found in an old text are kept, else it reads `words from the screen, not shown as a secret could be among them`. State, `detail`, certainty and times never depended on the text.
+
+What it costs: health does not say which command or file waits for approval. Look at the session for that. A question a new version of a tool words differently shows only its kind until `WORDINGS` has it.
+
+A failed **start** is different: its evidence still quotes the pane, redacted (6.3).

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from agentop.core import Projects
 
-from . import engine, journal, relay, results, track
+from . import engine, journal, quotes, relay, results, track
 from .role_instructions import DISCUSSION
 
 MAX_DOC_BYTES = 1_000_000
@@ -132,7 +132,7 @@ def _current(project, data, n, found, wanted, reader, current):
             continue
         try:
             reported = bool(w['rounds'][-1].get('reported_at'))
-            rows.append({**w, 'generation': n, 'unlinked': False,
+            rows.append({**quotes.record(w), 'generation': n, 'unlinked': False,
                          'state': ('awaiting review' if reported else 'awaiting report') if w['status'] == 'open' else w['status'],
                          'blocked': bool(w['rounds'][-1].get('blocked')), 'closed_at': w.get('closed_at'),
                          'opened_approx': False, 'closed_approx': False, 'checked': w.get('checked'), 'note': w.get('note'),

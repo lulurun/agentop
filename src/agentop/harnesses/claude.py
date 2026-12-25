@@ -244,22 +244,20 @@ class ClaudeHarness(Harness):
         spinner = next((found for line in body[-6:] if (found := _SPINNER.match(line))), None)
         interrupt = next((line for line in foot if _INTERRUPT.search(line)), None)
         if interrupt or (spinner and spinner["timer"]):
-            shown = [spinner[0].rstrip() + (")" if spinner["timer"] else "")] if spinner else [interrupt]
-            return ScreenReading(working=True, timer=bool(spinner and spinner["timer"]), input=True,
-                                 excerpt=screens.excerpt(shown))
+            return ScreenReading(working=True, timer=bool(spinner and spinner["timer"]), input=True)
         entry = screens.last_entry(body, lambda line: re.match(r"❯ |● |⏺ |\s*⎿ ", line) is not None,
                                    lambda line: _LIMIT_NOTE.match(line) is not None)
         said = " ".join(" ".join(entry).split()).removeprefix("⎿ ")
         limited, banner = _LIMIT.match(said), [line for line in foot if _BANNER.match(line)]
         if limited or banner:
             resets = _RESETS.search(said if limited else " ".join(" ".join(foot).split()))
-            shown = said[:resets.end() if resets else limited.end()] if limited else screens.excerpt(banner)
-            return ScreenReading(limit="banner" if banner else "entry", resets=resets and resets[1], input=True, excerpt=shown)
+            return ScreenReading(limit="banner" if banner else "entry", resets=resets and resets[1], input=True,
+                                 wording=screens.wording(limited[0] if limited else ""))
         if _SIGNED_OUT.match(said):
-            return ScreenReading(dialog="sign_in", input=True, excerpt=_SIGNED_OUT.match(said)[0])
+            return ScreenReading(dialog="sign_in", input=True, wording=screens.wording(said))
         waits = [line for line in foot if _BACKGROUND.search(line)] + [
             line for line in body[-4:] if _BACKGROUND_NOTE.match(line)]
-        return ScreenReading(background=bool(waits), input=True, excerpt=screens.excerpt(waits[:1] or foot[:1] or ["❯"]))
+        return ScreenReading(background=bool(waits), input=True)
 
     def input_problem(self, screen: str) -> str | None:
         # An empty input draws the cursor over the placeholder's first letter, which alone isn't dim.

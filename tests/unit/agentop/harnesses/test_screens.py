@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from agentop import harnesses
+from agentop.core.status.health import safe_text, shown_text
 
 SCREENS = Path(__file__).parents[3] / "support/agent_screens"
 RULE = "─" * 60
@@ -41,7 +42,8 @@ REAL_DIALOGS = [
 def test_real_dialogs(name, kind):
     reading = read(re.match("[a-z]+", name)[0], real(name))
     assert (reading.dialog, shown(reading)) == (kind, {"dialog"})
-    assert reading.excerpt and "\x1b" not in reading.excerpt
+    text = shown_text(reading, None)
+    assert text.startswith("open dialog, ") and safe_text("screen", text) == text
 
 
 @pytest.mark.parametrize("name,limit,resets", [

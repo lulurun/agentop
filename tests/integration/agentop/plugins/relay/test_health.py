@@ -27,12 +27,12 @@ from tests.support.relay import local, pilot, relay_command
 
 __all__ = ["local"]
 
-IDLE = ScreenReading(input=True, excerpt="❯")
+IDLE = ScreenReading(input=True)
 SCREENS = {
     "active": IDLE,
-    "waiting_permission": ScreenReading(dialog="trust", excerpt="Trust this folder? ❯ No, exit"),
-    "quota_exhausted": ScreenReading(limit="banner", input=True, excerpt="You've hit your weekly limit"),
-    "possibly_stalled": ScreenReading(working=True, timer=True, input=True, excerpt="• Working (5s)"),
+    "waiting_permission": ScreenReading(dialog="trust", wording="Trust this folder?"),
+    "quota_exhausted": ScreenReading(limit="banner", input=True, wording="You've hit your weekly limit"),
+    "possibly_stalled": ScreenReading(working=True, timer=True, input=True),
     "disconnected": IDLE,
     "unknown": ScreenReading(),
 }
@@ -146,7 +146,7 @@ def test_another_dialog_is_told_and_replaces_an_undelivered_notice(world):
     world.local.drafts[world.p.fox] = "typing"
     world.state(world.worker, "waiting_permission")
     world.service(passes=3)
-    world.screens[world.worker] = ScreenReading(dialog="imports", excerpt="Allow external imports?")
+    world.screens[world.worker] = ScreenReading(dialog="imports", wording="Allow external CLAUDE.md file imports?")
     world.printed[world.worker] = world.now + 1
     world.service(passes=3)
     first, second = sorted(world.told(), key=lambda m: m["created_at"])
@@ -209,11 +209,11 @@ def test_status_shows_state_evidence_and_times(world):
     found = world.status()
     mine = found["subjects"]["W1"]
     assert found["attention"] == ["W1"] and mine["detail"] == "trust" and mine["sure"] == "certain"
-    assert mine["evidence"][0] == {"signal": "screen", "text": "Trust this folder? ❯ No, exit", "at": mine["observed_at"]}
+    assert mine["evidence"][0] == {"signal": "screen", "text": "open dialog, whether to trust the folder: Trust this folder?", "at": mine["observed_at"]}
     assert mine["since"] == int(mine["since"]) < mine["observed_at"] == world.now
     text = world.local.run("relay", "status", "--project", "pilot", "--text").out
     assert "waiting permission: it asks whether to trust the folder (certain, since " in text
-    assert 'screen at ' in text and '"Trust this folder? ❯ No, exit"' in text and "Paxton" in text
+    assert 'screen at ' in text and '"open dialog, whether to trust the folder: Trust this folder?"' in text and "Paxton" in text
     summary = relay.status_summary(Projects.find("pilot"))
     assert summary["health"] == found
     assert cli.project_status(Projects.find("pilot"))["health"] == found
