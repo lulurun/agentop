@@ -424,6 +424,8 @@ def test_reset_reads_matching_skill_and_guide_with_targeted_workarounds(local):
         startup = relay.orientation(project, role)
         assert 'WORKAROUNDS' not in startup and '/clear or context compaction' in startup
         skill = ' '.join((p.folder / instructions.FILES[role]).read_text().split())
+        assert '`$project_folder/code/` as the code root' in skill
+        assert 'clone or initialize Git repositories there' in skill
         assert 'search `WORKAROUNDS.md`' in skill and 'do not read it at startup or after a reset' in skill
     assert 'FOX_SKILL.md' in delivery.CONTINUE and 'PROJECT_GUIDE.md' in delivery.CONTINUE
     assert 'PAXTON_SKILL' not in delivery.CONTINUE and 'WORKAROUNDS' not in delivery.CONTINUE

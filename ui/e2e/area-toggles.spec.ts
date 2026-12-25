@@ -370,6 +370,26 @@ test("a Relay project keeps a hidden area hidden through late and failed layout 
   await page.reload();
   await both("red");
   await expectAreas(page, "shown", "shown");
+
+  // Opened on while its layout can't be read, and hidden then: the reconnect that reads it doesn't show every area over it.
+  await toggle(page, "right").click();
+  await expect.poll(() => savedOpen(s, "red")).toEqual([true, false]);
+  let fail = true;
+  await page.route("**/ui/layout/project/red", (route) =>
+    fail && route.request().method() === "GET" ? route.fulfill({ status: 500, body: "no" }) : route.fallback());
+  await page.reload();
+  await both("red");
+  await toggle(page, "left").click();
+  await expectAreas(page, "hidden", "shown");
+  fail = false;
+  await s.stop();
+  await page.waitForTimeout(1000);
+  await s.start();
+  // The file wins over what was done on the defaults, as for any edit, and is shown as saved.
+  await expectAreas(page, "shown", "hidden");
+  await page.waitForTimeout(1500);
+  await expectAreas(page, "shown", "hidden");
+  expect(savedOpen(s, "red")).toEqual([true, false]);
 });
 
 test("on another service and back, each keeps its own areas", async ({ page }) => {
@@ -415,4 +435,46 @@ test("with past sessions still unanswered the toggles work", async ({ page }) =>
   await expect(page.getByRole("region", { name: "Past sessions" })).toContainText("Loading…");
   await toggle(page, "left").click();
   await expectAreas(page, "shown", "hidden");
+});
+
+/** The theme guide's examples, floating panels and drawn canvases among them. */
+const THEMES = [...readFileSync(new URL("../../docs/0_10_01_ui-themes.md", import.meta.url), "utf8").matchAll(/^```json theme-valid\n([\s\S]*?)^```$/gm)]
+  .map(([, body]) => body);
+
+async function install(page: Page, body: string) {
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByLabel("Theme file").setInputFiles({ name: "theme.json", mimeType: "application/json", buffer: Buffer.from(body) });
+  const review = page.getByRole("dialog", { name: "Keep this theme?" });
+  await review.getByRole("button", { name: "Confirm" }).click();
+  await expect(review).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(settings).toHaveCount(0);
+}
+
+test("every theme that changes the panels hides and restores the areas, leaving the middle panel where it was", async ({ page }, info) => {
+  test.setTimeout(180_000);
+  await open(page, "themed");
+  await twoAreas(page);
+  expect(THEMES.length).toBeGreaterThan(5);
+  const main = page.locator(".main");
+  for (const body of THEMES) {
+    const { id } = JSON.parse(body);
+    await install(page, body);
+    await expectAreas(page, "shown", "shown");
+    const box = await main.boundingBox();
+    await toggle(page, "left").click();
+    await expectAreas(page, "hidden", "shown");
+    expect(await main.boundingBox(), id).toEqual(box);
+    const alone = (await area(page, "right").boundingBox())!;
+    expect(alone.width, id).toBeGreaterThanOrEqual(box!.width - 4);
+    await toggle(page, "right").click();
+    await expectAreas(page, "hidden", "hidden");
+    expect(await main.boundingBox(), id).toEqual(box);
+    await expect(page.getByRole("button", { name: /^Show the left area/ })).toBeInViewport();
+    await shot(page, info, `theme-${id}-both-hidden`);
+    await toggle(page, "right").click();
+    await toggle(page, "left").click();
+    await expectAreas(page, "shown", "shown");
+  }
 });

@@ -4,6 +4,8 @@ You coordinate execution for this Relay project. Paxton owns its direction and d
 
 Before every request, and after initialization, reopening, /clear or compaction, read this entire file and PROJECT_GUIDE.md. Run `agentop relay status --json`. Confirm current_role is fox; use the registered identity, never your title or folder. Read the running plan's DISCUSSION.md at `discussion.current` when present. Recover the current plan, open Workers, waiting reports, questions and eligible actions from these records.
 
+For all development work, use `$project_folder/code/` as the code root. Set `project_folder` to the `folder` returned by `agentop relay status --json`. Create `code/` if needed. Reuse, clone or initialize Git repositories there, one per subdirectory (for example, `code/my-app/`). Include the repository path in every development Worker brief.
+
 When an operation is about to be done or failed with a symptom, search `WORKAROUNDS.md` in the project root for it if the file exists; do not read it at startup or after a reset, and do not create an empty one.
 
 Use the project settings shown by status. The defaults are decision_timeout 3600 seconds, decision_score 70, and push_backs 5; the saved settings govern when they differ.
