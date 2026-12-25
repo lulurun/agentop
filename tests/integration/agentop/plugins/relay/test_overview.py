@@ -326,7 +326,7 @@ def test_concurrent_requests_share_one_read(board, monkeypatch):
 
 
 @pytest.mark.parametrize('schema', [2, 3])
-def test_no_transcript_and_no_closed_projects_history_is_read(local, board, client, schema):
+def test_no_transcript_and_no_closed_projects_history_is_read(local, board, client, caplog, schema):
     """By the files opened, whatever they are opened with, and by the closed state being unreadable past its head."""
     stores = [local.root / '.claude', local.root / '.codex']
     for store in stores:
@@ -352,6 +352,8 @@ def test_no_transcript_and_no_closed_projects_history_is_read(local, board, clie
         again = client.get('/relay/overview', params={'since': answer['cursor']}).json()
     assert answer['projects'] == ['active'] == [p['name'] for p in listed]
     assert answer['closed'] == 1 and again['changed'] == []
+    # The list leaves out what it can't read, so only its log tells that it tried.
+    assert 'Cannot list' not in caplog.text
     assert answer['changed'][0]['usage']['noncached'] == 7
     read = {p for p in paths if p.startswith(str(local.root))}
     assert {p for p in read if f'/{journal.ROOT}/' not in p} <= set(map(str, allowed))
