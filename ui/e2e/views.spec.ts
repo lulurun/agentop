@@ -99,7 +99,7 @@ function seedHistory(
 
 const pastRows = (page: Page) => page.getByRole("navigation", { name: "Past sessions" }).locator(".session-name");
 
-async function historyFlow(page: Page, withOverAge: boolean) {
+test("history is under the active sessions: filtered, opened, deleted, and resumed under its name", async ({ page }) => {
   const s = await new Service("box").start();
   cleanup.push(() => s.dispose());
   seedHistory(s, [
@@ -117,8 +117,8 @@ async function historyFlow(page: Page, withOverAge: boolean) {
     },
     { id: "docs-2", name: "docs", tool: "codex", agent: "bbb", ago: 3600 },
     { id: "scratch-3", name: "scratch", tool: "claude", agent: "ccc", ago: 10_800 },
-    // Last used longer ago than the 30-day window.
-    ...(withOverAge ? [{ id: "old-4", name: "old", tool: "claude" as const, agent: "ddd", ago: 40 * 86400 }] : []),
+    // History has no age limit.
+    { id: "old-4", name: "old", tool: "claude", agent: "ddd", ago: 40 * 86400 },
   ]);
   await page.goto(s.signedInUrl);
   await expect(page.locator(".link-connected")).toBeVisible();
@@ -126,7 +126,7 @@ async function historyFlow(page: Page, withOverAge: boolean) {
   // History is no feature of its own.
   await expect(features(page).getByRole("button", { name: "History" })).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Active sessions" })).toContainText("0/20");
-  await expect(pastRows(page)).toHaveText(["docs", "fix-login", "scratch"]);
+  await expect(pastRows(page)).toHaveText(["docs", "fix-login", "scratch", "old"]);
   await expect.poll(() => page.evaluate(() => {
     const host = window.agentop.getHosts().find((host) => host.connected)!;
     return window.agentop.getSessions(host.id).state;
@@ -149,7 +149,7 @@ async function historyFlow(page: Page, withOverAge: boolean) {
   await page.reload();
   await expect(page.getByRole("region", { name: "Past sessions" }).getByRole("button", { name: /^Past sessions/ })).toHaveAttribute("aria-expanded", "false");
   await history.getByRole("button", { name: /^Past sessions/ }).click();
-  await expect(pastRows(page)).toHaveText(["docs", "fix-login", "scratch"]);
+  await expect(pastRows(page)).toHaveText(["docs", "fix-login", "scratch", "old"]);
 
   // A past session opens in the main area as its conversation; the right panel has what it was.
   const view = page.getByRole("region", { name: /^Past session / });
@@ -177,7 +177,7 @@ async function historyFlow(page: Page, withOverAge: boolean) {
   await view.getByRole("button", { name: "Keep" }).click();
   await view.getByRole("button", { name: "Delete" }).click();
   await view.getByRole("button", { name: "Delete for good" }).click();
-  await expect(pastRows(page)).toHaveText(["docs", "fix-login"]);
+  await expect(pastRows(page)).toHaveText(["docs", "fix-login", "old"]);
   await expect(page.getByRole("main").getByRole("tab")).toHaveCount(0);
   expect(existsSync(join(s.root, ".claude/projects/-project/ccc.jsonl"))).toBe(false);
 
@@ -187,18 +187,8 @@ async function historyFlow(page: Page, withOverAge: boolean) {
   // Under its own name, and no longer in Past sessions.
   await expect(page.getByRole("main").getByRole("tab")).toHaveText(["fix-login"]);
   await expect(page.getByRole("navigation", { name: "Sessions", exact: true }).getByText(/^fix-login$/)).toBeVisible();
-  await expect(pastRows(page)).toHaveText(["docs"]);
+  await expect(pastRows(page)).toHaveText(["docs", "old"]);
   await expect(page.getByRole("region", { name: "Active sessions" })).toContainText("1/20");
-}
-
-test("history is under the active sessions: filtered, opened, deleted, and resumed under its name", async ({ page }) => {
-  await historyFlow(page, true);
-});
-
-// Companion: the same flow without the over-age session, so the CLI filter, open, delete and resume run to their end
-// while the original above stays raw on the history_window defect (P1).
-test("history flow without an over-age session: filtered, opened, deleted, and resumed under its name", async ({ page }) => {
-  await historyFlow(page, false);
 });
 
 test("resuming waits for a session to close once the active sessions are at the limit", async ({ page }) => {
@@ -231,7 +221,7 @@ test("resuming waits for a session to close once the active sessions are at the 
 
 test("an empty history says so", async ({ page }) => {
   await open(page);
-  await expect(page.getByRole("region", { name: "Past sessions" })).toContainText("No sessions ended in the last 30 days.");
+  await expect(page.getByRole("region", { name: "Past sessions" })).toContainText("No past sessions.");
 });
 
 test("each feature keeps its tabs, and Sessions keeps its terminal connected", async ({ page }) => {
@@ -300,7 +290,7 @@ test("a finished dialogue shows each agent's messages side by side, its stats an
   await expect(page.getByRole("region", { name: "Right area" })).toHaveCount(0);
 });
 
-async function dialogueWizardFlow(page: Page, closeTimeout?: number) {
+test("the New dialogue wizard asks for every field, then starts two agents watched read-only and kept out of the session list", async ({ page }) => {
   const s = await open(page);
   await features(page).getByRole("button", { name: "Dialogues" }).click();
   await page.locator(".sidebar").getByRole("button", { name: "New dialogue", exact: true }).click();
@@ -321,7 +311,7 @@ async function dialogueWizardFlow(page: Page, closeTimeout?: number) {
   await expect(start).toBeEnabled();
   await start.click();
 
-  await expect(wizard).toHaveCount(0, closeTimeout ? { timeout: closeTimeout } : undefined);
+  await expect(wizard).toHaveCount(0);
   const details = page.locator(".details");
   await expect(details).toContainText("Ship the widget");
   const left = page.getByRole("region", { name: "Left area" });
@@ -344,17 +334,6 @@ async function dialogueWizardFlow(page: Page, closeTimeout?: number) {
   await features(page).getByRole("button", { name: "Sessions" }).click();
   await expect(page.getByRole("navigation", { name: "Sessions", exact: true })).toBeVisible();
   await expect(page.locator(".session-row", { hasText: /dia[0-9a-f]{4}[ab]/ })).toHaveCount(0);
-}
-
-test("the New dialogue wizard asks for every field, then starts two agents watched read-only and kept out of the session list", async ({ page }) => {
-  await dialogueWizardFlow(page);
-});
-
-// Companion for the P2 defect: starting a dialogue blocks for the first agent's boot (about 21s with the fake Codex), so the
-// original above stays raw at its 5s close check. This one waits for the demonstrated close only, then runs the rest of the flow.
-test("the New dialogue wizard flow, waiting for the 21s start to finish", async ({ page }) => {
-  test.setTimeout(100_000);
-  await dialogueWizardFlow(page, 45_000);
 });
 
 test("a session in a dialogue is labelled in the list", async ({ page }) => {

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+from collections.abc import Callable
 from pathlib import Path
 
 from agentop import harnesses, ops
@@ -11,6 +13,7 @@ from .texts import INSTRUCTIONS, WELCOME
 
 HOST = "Host"
 PREFERRED = ("codex", "claude")
+_starting: dict[str, threading.Lock] = {}
 
 
 def _write_instructions(folder: Path) -> None:
@@ -37,8 +40,14 @@ def running(project: str, rows: list[dict]) -> dict | None:
                  and r.get("status") in ("starting", "running")), None)
 
 
-def ensure(project: str, rows: list[dict]) -> str | None:
+def ensure(project: str, rows: Callable[[], list[dict]]) -> str | None:
     """The id of the dialogue's running Host, or of one started now; None when no tool is installed. Raises OpsError."""
+    # A dialogue's creation and "Open the Host" may ask together: the second waits, then finds the first's.
+    with _starting.setdefault(project, threading.Lock()):
+        return _ensure(project, rows())
+
+
+def _ensure(project: str, rows: list[dict]) -> str | None:
     if found := running(project, rows):
         return found["id"]
     found = Projects.find(project)

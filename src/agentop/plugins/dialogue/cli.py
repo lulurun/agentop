@@ -91,7 +91,7 @@ def start(args) -> None:
     from . import host
 
     try:
-        host.ensure(Path(result["cwd"]).name, [])
+        host.ensure(Path(result["cwd"]).name, list)
     except OpsError as exc:
         print(f"Its Host didn't start: {exc}", file=sys.stderr)
     did = result["id"]
