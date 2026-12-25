@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ServiceInfo } from "../api/client";
-import { FONT_SIZES, type Settings } from "../settings";
+import { keyHint } from "../hotkeys";
+import { FONT_SIZES, PALETTE_KEYS, type Settings } from "../settings";
 import { activeConnection, useActiveClient, useApp } from "../store";
 import { connectionName } from "../connections";
 import { Dialog } from "./Dialog";
@@ -60,6 +61,13 @@ export function SettingsDialog() {
           { value: "dom", label: "Compatible" },
         ]}
         onChange={(v) => update({ renderer: v as Settings["renderer"] })}
+      />
+      <SelectField
+        className="settings-field"
+        label="Command palette key"
+        value={settings.paletteKey}
+        options={PALETTE_KEYS.map((key) => ({ value: key, label: key === "none" ? "None, its button only" : keyHint(key.slice(3)) }))}
+        onChange={(v) => update({ paletteKey: v as Settings["paletteKey"] })}
       />
       <dl className="settings-version">
         <div><dt>This app</dt><dd>{__UI_VERSION__}</dd></div>

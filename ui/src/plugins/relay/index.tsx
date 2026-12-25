@@ -8,6 +8,7 @@ import { HealthList } from "./Health";
 import { NewProject } from "./NewProject";
 import { Overview } from "./OverviewPage";
 import { openOverview, useOverview } from "./overview";
+import { palette } from "./palette";
 import { ProgressViewer } from "./ProgressViewer";
 import { ProviderPolicy } from "./ProviderPolicy";
 import {
@@ -153,6 +154,7 @@ function Right({ plugin }: { plugin: PluginContext }) {
 
 export const plugin: UiPlugin = {
   registerSessions,
+  palette,
   feature: {
     label: "Relay",
     views: {

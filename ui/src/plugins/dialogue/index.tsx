@@ -9,6 +9,7 @@ import { PluginWarning } from "../../components/PluginWarning";
 import { TerminalView } from "../../terminal/TerminalView";
 import type { PluginClient, PluginContext, UiPlugin } from "../types";
 import { NewDialogue } from "./NewDialogue";
+import { palette } from "./palette";
 import {
   dialoguePath,
   dialogueKey,
@@ -521,6 +522,7 @@ function fileLabel(viewKey: string): string {
 
 export const plugin: UiPlugin = {
   registerSessions,
+  palette,
   feature: {
     label: "Dialogues",
     projects: true,

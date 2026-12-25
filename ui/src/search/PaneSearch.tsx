@@ -6,6 +6,7 @@ export function searchKey(event: KeyboardEvent): boolean {
 
 export function searchTarget(target: EventTarget | null): HTMLElement | null {
   const element = target instanceof Element ? target : null;
+  if (element?.closest("dialog")) return null;
   const direct = element?.closest<HTMLElement>("[data-search-scope]");
   if (direct && !direct.closest("[hidden], [aria-hidden='true']")) return direct;
   const area = element?.closest(".tab-group") ?? document.querySelector('.tab-group[data-focused="true"]');
