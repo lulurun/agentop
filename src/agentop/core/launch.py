@@ -12,7 +12,9 @@ import shlex
 import shutil
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -34,12 +36,36 @@ _SAMPLE_EVERY = 0.5
 _SCREEN_LINES = 15
 _LINE_CHARS = 200
 _INTERPRETERS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "python", "python3", "perl", "ruby", "node"}
-_SECRETS = [
-    re.compile(r"(?i)\b((?:api[_-]?)?(?:key|token|secret|password|passwd|auth)[\w-]*\s*[=:]\s*)\S+"),
+# A value is hidden when its name looks like a secret's, or it looks like a credential itself. When unsure, hide it.
+# A secret printed with no name and no known form (`echo hunter2`) cannot be told from other output.
+_SECRET_WORDS = ("token", "secret", "passw", "passphrase", "credential", "apikey", "auth", "cookie", "private",
+                 "session_id", "sessionid")
+_SECRET_PARTS = {"key", "pass", "pwd", "pat", "sig", "signature"}
+_VALUE = r"""(?:"[^"]*"|'[^']*'|[^\s,;"'{}()\[\]]+)"""
+_ASSIGNED = re.compile(r"""(?P<name>[A-Za-z_][\w.-]*)(?P<close>["']?)(?P<sep>\s*[=:]\s*)(?P<value>""" + _VALUE + ")")
+_FLAG = re.compile(r"(?P<name>--?[A-Za-z][\w-]*)(?P<close>)(?P<sep>=|\s+)(?P<value>(?!-)" + _VALUE + ")")
+_HEADER = re.compile(r"(?i)\b((?:proxy-)?authorization|(?:set-)?cookie|x-[\w-]*(?:key|token|auth)[\w-]*)(\s*:\s*).*$")
+_CREDENTIALS = [
     re.compile(r"(?i)\b(bearer\s+)\S+"),
-    re.compile(r"\b(sk-|ghp_|gho_|github_pat_|xox[abpr]-|AKIA)[\w-]{8,}"),
-    re.compile(r"\b[A-Za-z0-9+_-]{40,}={0,2}"),
+    re.compile(r"(?i)\b(basic\s+)(?=\S*[0-9+/=])[A-Za-z0-9+/=]{6,}"),
+    re.compile(r"(\b[a-z][a-z0-9+.-]*://[^/\s:@]*:)[^@\s/]+(?=@)"),
+    re.compile(r"()\beyJ[\w-]*\.[\w-]+\.[\w-]*"),
+    re.compile(r"()\b(?:sk-|ghp_|gho_|ghs_|ghu_|github_pat_|glpat-|xox[abprs]-|AKIA|ASIA|AIza)[\w-]{6,}"),
+    re.compile(r"()\b[A-Za-z0-9+/_-]{40,}={0,2}"),
 ]
+
+
+_WITHIN: ContextVar[float | None] = ContextVar("start_within", default=None)
+
+
+@contextmanager
+def start_within(seconds: float) -> Iterator[None]:
+    """Starts in this block take at most `seconds` in all: their shell and agent stages share it."""
+    token = _WITHIN.set(seconds)
+    try:
+        yield
+    finally:
+        _WITHIN.reset(token)
 
 
 def launch_dir(name: str) -> Path:
@@ -69,7 +95,7 @@ class Offer:
         self.dir.mkdir(mode=0o700)
         fish = shell == "fish"
         q = _fish_quote if fish else shlex.quote
-        d = lambda leaf: q(str(self.dir / leaf))  # noqa: E731
+        d = lambda leaf: q(str(self.dir / leaf))
         if fish:
             body = (f"command rm -f -- {d('run')}\n"
                     f"type -q {q(binary)}; or begin; true > {d('missing')}; end 2>/dev/null\n"
@@ -182,10 +208,25 @@ def pane_processes(pane_pid: int) -> list[str]:
     return names
 
 
+def _secret_name(name: str) -> bool:
+    lowered = name.lstrip("-").lower()
+    parts = {part.lower() for part in re.split(r"[_.\-]+|(?<=[a-z])(?=[A-Z])", name.lstrip("-")) if part}
+    return any(word in lowered for word in _SECRET_WORDS) or bool(parts & _SECRET_PARTS)
+
+
+def _hide_named(match: re.Match) -> str:
+    if not _secret_name(match["name"]):
+        return match[0]
+    return f"{match['name']}{match['close']}{match['sep']}[redacted]"
+
+
 def redact(line: str) -> str:
-    for pattern in _SECRETS:
-        line = pattern.sub(lambda m: (m.group(1) if m.lastindex else "") + "[redacted]", line)
-    return line
+    """The line with secret values replaced by [redacted]; what stays readable is in docs/0_04_sessions.md 6.3."""
+    line = _HEADER.sub(lambda m: f"{m[1]}{m[2]}[redacted]", line)
+    for pattern in _CREDENTIALS:
+        line = pattern.sub(lambda m: f"{m[1]}[redacted]", line)
+    line = _FLAG.sub(_hide_named, line)
+    return _ASSIGNED.sub(_hide_named, line)
 
 
 def screen_tail(session: str) -> list[str]:
@@ -253,6 +294,8 @@ def launch(
                 cmd += f" {flag}"
     binary = cmd.split()[0]
     stages = _Stages()
+    total = _WITHIN.get()
+    shell_limit = agent.shell_timeout if total is None else min(agent.shell_timeout, total)
     progress("creating")
     if not Session.new(name, cwd):
         raise StartFailed("tmux new-session failed", reason=StartFailure.NOT_PREPARED,
@@ -264,7 +307,7 @@ def launch(
 
     def failed(message: str, reason: str, confirmed: bool, why: str, **extra) -> StartFailed:
         evidence = {"stage": stages.stage, "seconds": stages.spent(),
-                    "limits": {"shell": agent.shell_timeout, "agent": agent.start_timeout},
+                    "limits": {"shell": shell_limit, "agent": agent.start_timeout, **({"total": total} if total else {})},
                     "shell": shell_of(pane_pid) or None, **extra}
         evidence["screen"] = screen_tail(name)
         evidence["remedies"] = remedies(reason, binary, evidence)
@@ -282,8 +325,12 @@ def launch(
     progress("launching")
     Session.send_keys(name, line, "Enter")
     watch = _Watch(pane_pid)
-    deadline = time.monotonic() + agent.shell_timeout
+    deadline = time.monotonic() + shell_limit
     while not offer.taken():
+        if (offer.dir / "withdrawn").exists():
+            raise failed("The start was ended before the shell was ready", StartFailure.WITHDRAWN, True,
+                         "Its launch was withdrawn before any shell read it, so nothing can start from it.",
+                         slow=watch.slow())
         if not _alive(pane_pid):
             if offer.withdraw():
                 raise failed("The shell ended before it was ready", StartFailure.SHELL_EXITED, True,
@@ -293,7 +340,7 @@ def launch(
             running = watch.sample(force=True)
             if offer.withdraw():
                 busy = f"; it was still running {', '.join(running[:3])}" if running else ""
-                raise failed(f"The shell was not ready within {agent.shell_timeout:g}s{busy}",
+                raise failed(f"The shell was not ready within {shell_limit:g}s{busy}",
                              StartFailure.SHELL_NOT_READY, True,
                              "The launch was withdrawn before the shell read it, so a shell that becomes ready "
                              "later finds nothing to start.", slow=watch.slow(), running=running)
@@ -304,7 +351,10 @@ def launch(
     stages.enter("agent")
     progress("waiting")
     tool_pid = None
-    deadline = time.monotonic() + agent.start_timeout
+    agent_limit = agent.start_timeout
+    if total is not None:
+        agent_limit = round(max(0.0, min(agent_limit, total - (time.monotonic() - stages.began))), 1)
+    deadline = time.monotonic() + agent_limit
     while True:
         tool_pid = _find_agent_pid(agent, pane_pid) if pane_pid else None
         if tool_pid:
@@ -326,7 +376,7 @@ def launch(
             raise failed(f"The session ended while {agent.name} was starting", StartFailure.SESSION_ENDED, False,
                          "The shell took the launch; whether the tool outlived its session was not seen.")
         if time.monotonic() >= deadline:
-            raise failed(f"{agent.name} did not start within {agent.start_timeout:g}s of the shell taking the launch",
+            raise failed(f"{agent.name} did not start within {agent_limit:g}s of the shell taking the launch",
                          StartFailure.AGENT_NOT_SEEN, False,
                          "The shell took the launch, so the tool may still appear in this session. Inspect it "
                          "before starting another.", running=pane_processes(pane_pid))

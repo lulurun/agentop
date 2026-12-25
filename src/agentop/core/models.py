@@ -37,6 +37,7 @@ class StartFailure:
     AGENT_NOT_SEEN = "agent_not_seen"
     SESSION_ENDED = "session_ended"
     INTERRUPTED = "interrupted"
+    WITHDRAWN = "withdrawn"  # ended by its owner before the shell took the launch
 
 
 class StartFailed(OpsError):

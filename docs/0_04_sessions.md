@@ -85,6 +85,7 @@ A failed start raises `StartFailed` with a stable `reason`, `confirmed`, and `wh
 | `agent_not_seen` | no | The shell took the launch, so the tool may still appear |
 | `session_ended` | no | The tmux session went away while the tool was starting |
 | `interrupted` | either | The starter was killed (a service restart); see 6.4 |
+| `withdrawn` | yes | Another process (Relay, when a Worker is ended) withdrew the launch before the shell took it; the starter sees it at once rather than at the limit |
 | `session_exists` | no | A tmux session of that name is in the way, and may run the tool |
 | `not_prepared`, `refused` | yes | Nothing was typed |
 
@@ -92,9 +93,13 @@ A failed start raises `StartFailed` with a stable `reason`, `confirmed`, and `wh
 
 ### 6.3 Evidence
 
-A failure keeps, in `failure.evidence`: the stage reached, seconds spent in each stage, both limits, the shell, the processes seen under the shell during the shell stage and for how long (`slow`, a script by its own name, such as `pyenv-rehash`), what still ran at the limit (`running`), the exit status, and the pane's last 15 lines (wrapped lines joined, the launch folder shortened to `<launch>`, at most 200 characters each with both ends kept, and anything that looks like a key, token, password or bearer value redacted). `remedies` names a known fix only where the evidence shows its cause: `pyenv-rehash` in a slow shell, or the pyenv message on screen, names the leftover lock `~/.pyenv/shims/.pyenv-shim`; a missing tool names where to put it on `PATH`.
+A failure keeps, in `failure.evidence`: the stage reached, seconds spent in each stage, both limits, the shell, the processes seen under the shell during the shell stage and for how long (`slow`, a script by its own name, such as `pyenv-rehash`), what still ran at the limit (`running`), the exit status, and the pane's last 15 lines (wrapped lines joined, the launch folder shortened to `<launch>`, at most 200 characters each with both ends kept, and secrets redacted, below). `remedies` names a known fix only where the evidence shows its cause: `pyenv-rehash` in a slow shell, or the pyenv message on screen, names the leftover lock `~/.pyenv/shims/.pyenv-shim`; a missing tool names where to put it on `PATH`.
 
 The CLI prints the reason, certainty, stages, slow processes, fixes and last lines; the app's failed-session banner has them under a Details line, and offers Try again only for a confirmed failure. Relay shows them in status (`launch_failures`).
+
+**Redaction.** A value is hidden (`[redacted]`, its name kept) when its name looks like a secret's: an assignment, a `name: value` pair, a JSON field or a `--flag value`, quoted values with spaces included, whose name contains `token`, `secret`, `passw`, `credential`, `auth`, `cookie`, `private`, `apikey`, or the part `key`, `pass` or `pat` (`OPENAI_API_KEY`, `MY_SERVICE_TOKEN`, `apiKey`, `db_pass`). Also hidden: everything after an `Authorization`, `Cookie` or `X-…-Key` header, a `Bearer` value, a `Basic` value, the password in `scheme://user:password@host`, a JWT (`eyJ….….…`), known token prefixes (`sk-`, `ghp_`, `ghs_`, `github_pat_`, `glpat-`, `xox?-`, `AKIA`, `AIza`) and any run of 40 or more token characters. When unsure it hides: `author: Ann` loses its value too. Ordinary startup lines stay readable: `command not found`, pyenv and nvm messages, `PATH=…`, paths and prompts. It cannot recognise a secret printed with no name and no known form, such as `echo hunter2`, or one under a name with none of those words (`DB_PW=…`).
+
+**A total budget.** Starts inside `start_within(seconds)` share that budget between the shell and agent stages: the shell gets the smaller of its limit and the budget, the tool what is left. Relay's Paxton and Fox start that way, within 30 s, because they start under Relay's state lock ([0_13_01_relay.md 7.7](0_13_01_relay.md#77-launches-that-do-not-start)).
 
 ### 6.4 Restarts
 

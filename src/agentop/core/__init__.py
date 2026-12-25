@@ -18,6 +18,7 @@ _EXPORTS = {
     ),
     "agentop.core.harness": ("Harness", "TypingBusy"),
     "agentop.core.events": ("Event",),
+    "agentop.core.launch": ("start_within",),
     "agentop.core.tracker": ("SessionTracker",),
     "agentop.core.conversation": ("Message",),
     "agentop.core.transcripts": ("read_conversation",),

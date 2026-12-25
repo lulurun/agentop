@@ -1,11 +1,12 @@
 """Launch stages on real login shells: a slow shell, a missing tool, a late shell, an interrupted start."""
 
 import json
+import threading
 import time
 
 import pytest
 
-from agentop.core import StartFailed, records
+from agentop.core import Sessions, StartFailed, records
 from agentop.core import harness as core_harness
 from agentop.core import launch as launcher
 from agentop.core.session import settle_interrupted
@@ -74,6 +75,52 @@ def test_a_shell_ready_around_the_limit_starts_one_agent_or_none(shell, tmp_path
         assert started, "a shell ready before the limit starts the agent"
     if offset > 0:
         assert not started, "a shell ready after the limit starts nothing"
+
+
+def test_a_launch_withdrawn_by_another_process_during_the_shell_stage_starts_nothing(shell, tmp_path):
+    """As Relay does when a Worker is ended while its shell is slow: the end need not wait for the shell limit."""
+    if shell.name not in ("bash", "zsh"):
+        pytest.skip("bash and zsh")
+    outcome = {}
+
+    def run():
+        try:
+            outcome["started"] = launcher.launch(Agent(shell_timeout=30.0), "fakeagent", str(tmp_path), name="ended")
+        except StartFailed as exc:
+            outcome["failed"], outcome["at"] = exc, time.monotonic()
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    assert wait_until(lambda: (launcher.launch_dir("ended") / "cmd").exists())
+    asked = time.monotonic()
+    assert Sessions.withdraw_start("ended")
+    thread.join(10)
+    assert "started" not in outcome and outcome["at"] - asked < 2.0
+    error = outcome["failed"]
+    assert (error.reason, error.confirmed) == ("withdrawn", True)
+    assert error.evidence["stage"] == "shell"
+    shell.open_gate()
+    screen = settle("ended", "ENDED")
+    time.sleep(0.5)
+    assert agents_in("ended") == [], screen
+    assert not any(word in screen for word in STALE), screen
+    assert not Sessions.start_pending("ended")
+
+
+def test_a_start_within_a_budget_gives_the_shell_and_agent_no_more_than_it(shell, tmp_path):
+    """Relay's roles start under its state lock: their start keeps a total budget whatever the shell limit is."""
+    if shell.name not in ("bash", "zsh"):
+        pytest.skip("bash and zsh")
+    began = time.monotonic()
+    with launcher.start_within(1.5), pytest.raises(StartFailed) as failed:
+        launcher.launch(Agent(shell_timeout=90.0, start_timeout=30.0), "fakeagent", str(tmp_path), name="budget")
+    assert time.monotonic() - began < 4.0
+    assert (failed.value.reason, failed.value.confirmed) == ("shell_not_ready", True)
+    assert failed.value.evidence["limits"] == {"shell": 1.5, "agent": 30.0, "total": 1.5}
+    shell.open_gate()
+    settle("budget", "BUDGET")
+    time.sleep(0.5)
+    assert agents_in("budget") == []
 
 
 def test_a_missing_tool_is_a_confirmed_failure_with_the_shells_own_error(shell, tmp_path):
