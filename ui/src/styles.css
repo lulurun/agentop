@@ -1122,6 +1122,14 @@ body[data-resizing] iframe { pointer-events: none; }
 }
 .status-confirm-title { margin: 0 0 6px; font-size: 15px; font-weight: var(--weight-strong); }
 .status-columns .settings-plugins { margin-top: 0; padding-top: 0; border-top: 0; }
+.diagnostics { margin-top: 24px; }
+.diagnostics h4 { margin: 16px 0 4px; font-size: calc(var(--font-size-base) - 1px); font-weight: var(--weight-strong); }
+.diagnostics dl { margin: 0; }
+/* Side by side where both fit, one above the other in a narrow area. */
+.diagnostics .detail-row { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 0 12px; }
+.diagnostics .detail-row dt { overflow-wrap: anywhere; }
+.diagnostics .field-hint { margin: 8px 0 0; }
+.diagnostics-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .memory-switch input { flex: none; width: auto; }
 
 /* The Dialogues feature */

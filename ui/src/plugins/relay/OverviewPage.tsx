@@ -1,8 +1,8 @@
-import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { formatDuration, formatTokens } from "../../components/format";
 import { hasLiveToken, type Connection } from "../../connections";
 import { connectionClient, useApp } from "../../store";
-import { AreaHidden } from "../../terminal/areaHidden";
+import { useOnScreen } from "../../components/onScreen";
 import {
   forgetServices, openProjectFrom, openWorker, rowKey, serviceNames, setExpanded, useOverview, watchService,
   type ActionRow, type Attempt, type Loaded, type OpenWorker, type ProjectBody, type SeenHealth, type ServiceData, type Wait,
@@ -63,25 +63,6 @@ function Age({ times, time, before = "", left }: { times: Times | null; time: nu
   };
   const text = useSyncExternalStore(clock, read);
   return <span className="ov-age">{before}{text}</span>;
-}
-
-/** Its area shown, in view and in a visible window. */
-function useOnScreen(ref: React.RefObject<HTMLElement | null>): boolean {
-  const areaHidden = useContext(AreaHidden);
-  const [inView, setInView] = useState(true);
-  const [visible, setVisible] = useState(() => document.visibilityState !== "hidden");
-  useEffect(() => {
-    const changed = () => setVisible(document.visibilityState !== "hidden");
-    document.addEventListener("visibilitychange", changed);
-    return () => document.removeEventListener("visibilitychange", changed);
-  }, []);
-  useEffect(() => {
-    if (!ref.current || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver((entries) => setInView(entries[entries.length - 1].isIntersecting));
-    observer.observe(ref.current);
-    return () => observer.disconnect();
-  }, [ref]);
-  return !areaHidden && inView && visible;
 }
 
 export function healthWords(health: SeenHealth | null): string {

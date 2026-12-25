@@ -4,6 +4,7 @@ import { ApiError } from "../api/client";
 import { connectionName, isEncrypted, isLoopback, type Connection } from "../connections";
 import { activeConnection, connectionClient, useApp } from "../store";
 import { ClientsSection } from "./ClientsSection";
+import { DiagnosticsSection } from "./DiagnosticsSection";
 import { formatDuration } from "./format";
 import { KeyValueList, KeyValueRow } from "./KeyValue";
 import { ModelDefaults } from "./ModelDefaults";
@@ -255,6 +256,7 @@ function ConnectionStatus({ connection, onClose }: { connection: Connection; onC
           <PluginsSection />
         </div>
       </div>
+      <DiagnosticsSection client={client} />
     </section>
   );
 }
