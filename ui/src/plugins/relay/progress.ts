@@ -15,6 +15,22 @@ export interface TaskInput {
   brief: string | null;
 }
 
+/** A past-outcome record of one tool and model; a number Relay does not know is null, never 0. */
+export interface Outcomes {
+  counted: number;
+  needed: number;
+  first_round: number;
+}
+
+export interface Considered {
+  provider: string;
+  model: string | null;
+  outcome: string;
+  detail?: string | null;
+  quota?: { used_percent: number | null; age_seconds: number | null };
+  outcomes?: Outcomes | null;
+}
+
 export interface TaskRow {
   id: string;
   generation: number;
@@ -36,6 +52,18 @@ export interface TaskRow {
   note: string | null;
   sources: string[];
   raw: string | null;
+  /** Why this tool and model: one line, and since outcomes are counted, the record behind it. */
+  selection?: string | null;
+  selection_basis?: { choice?: { sentence: string; considered: Considered[] } } | null;
+}
+
+/** What one considered tool's line says after its name. */
+export function consideredText(c: Considered): string {
+  const age = c.quota?.age_seconds;
+  const past = c.outcomes?.counted
+    ? `${c.outcomes.first_round} of ${c.outcomes.counted} past Workers signed off first time${c.outcomes.counted < c.outcomes.needed ? ` (too few to count: ${c.outcomes.needed} needed)` : ""}`
+    : c.outcomes !== undefined && "no comparable past Workers";
+  return [c.outcome.replace("-", " "), c.detail, age != null && `quota read ${age} s before`, past].filter(Boolean).join(" · ");
 }
 
 export interface NoteRow {

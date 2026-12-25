@@ -9,7 +9,7 @@ import { Workbench } from "../../components/Workbench";
 import { useApp, layoutOf } from "../../store";
 import { plugin as relayPlugin } from "./index";
 import { ProgressViewer } from "./ProgressViewer";
-import { actionCompletion, when, byAction, byLatestClosure, canOpen, chosenAfter, latestOnly, pick, progressPath, resultMeta, type Progress, type ResultFile, type TaskRow } from "./progress";
+import { actionCompletion, when, byAction, byLatestClosure, canOpen, chosenAfter, consideredText, latestOnly, pick, progressPath, resultMeta, type Progress, type ResultFile, type TaskRow } from "./progress";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -220,6 +220,31 @@ describe("Progress Viewer", () => {
     calls[1].resolve(progress());
     await settle();
     expect(row().getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("shows why a Worker's tool and model were chosen, and an older Worker's one line", async () => {
+    render();
+    const considered = [{ provider: "claude", model: "opus", outcome: "chosen", detail: "at 12%",
+      quota: { used_percent: 12, age_seconds: 4 }, outcomes: { counted: 9, needed: 8, first_round: 8 } },
+    { provider: "codex", model: null, outcome: "ruled-out", detail: "not installed" }];
+    calls[0].resolve(progress({ active: [], notes: [], completed: [
+      task("W2", { selection: "the long line", selection_basis: { choice: { sentence: "claude (opus): its turn", considered } } }),
+      task("W1", { selection: "an older line", selection_basis: {} }), task("W0")] }));
+    await settle();
+    for (const row of container.querySelectorAll(".progress-row")) click(row as HTMLElement);
+    const fields = [...container.querySelectorAll(".progress-field")].filter((f) => f.querySelector("h5")?.textContent === "Model choice");
+    expect(fields.map((f) => f.querySelector("p")?.textContent).sort()).toEqual(["an older line", "claude (opus): its turn"]);
+    expect(container.textContent).toContain("claude (opus): chosen · at 12% · quota read 4 s before · 8 of 9 past Workers signed off first time");
+    expect(container.textContent).toContain("codex: ruled out · not installed");
+    expect(container.textContent).not.toContain("the long line");
+  });
+
+  it("keeps no past Workers apart from too few and from bad ones", () => {
+    const base = { provider: "codex", model: null, outcome: "not-needed" };
+    expect(consideredText({ ...base, outcomes: null })).toBe("not needed · no comparable past Workers");
+    expect(consideredText({ ...base, outcomes: { counted: 3, needed: 8, first_round: 0 } }))
+      .toBe("not needed · 0 of 3 past Workers signed off first time (too few to count: 8 needed)");
+    expect(consideredText({ ...base, quota: { used_percent: null, age_seconds: null } })).toBe("not needed");
   });
 
   it("keeps a picked direction on refresh and ignores an older request's late answer", async () => {

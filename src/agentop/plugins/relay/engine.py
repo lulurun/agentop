@@ -19,8 +19,10 @@ from . import (
     chooser,
     meter,
     metrics,
+    outcomes,
     providers,
     quota,
+    recommend,
     relay,
     role_instructions,
     snapshot,
@@ -400,31 +402,54 @@ def worker_for(data, action):
     return found[0]
 
 
-def choose(data, tool=None, model=None, tier='standard', evidence=None, *, policy=providers.NONE, approval=None, by=None):
+def choose(data, tool=None, model=None, tier=None, evidence=None, *, policy=providers.NONE, approval=None, by=None,
+           no_subagents=False):
     """`evidence` is quota.gather's, read before the state lock; without a named tool it decides availability.
 
-    `policy` is providers.current's; `approval` is the owner's for a named provider it excludes.
+    `policy` is providers.current's; `approval` is the owner's for a named provider it excludes. No `tier` means
+    standard, and is kept as not given.
     """
-    installed = [h.name for h in harnesses.installed()]
+    installed = recommend.ordered(h.name for h in harnesses.installed())
     if not installed:
         raise relay.Conflict('No agent CLI installed')
     evidence = evidence or {}
     now = time.time()
     unavailable = {n: v['unavailable'] for n, v in evidence.items() if 'unavailable' in v}
+    if no_subagents:
+        unavailable.update({n: NO_SUBAGENTS_OPTION for n in installed if not harnesses.get_agent(n).can_disable_subagents})
+    named, wanted, fixed = tool, model, None
+    if model and not tool and not policy.problem:
+        fixed = recommend.offering(policy, model, installed)
+        if len(fixed) == 1:
+            named, wanted = next((name, found.id) for name, found in fixed.items())
+        unavailable.update({n: f'does not list {model}' for n in installed if n not in fixed})
+    records = outcomes.gather(data, tier or 'standard', now) if not named and (tier or not model) else {}
     try:
         selection = providers.choose(
-            policy, tier, installed, {n: v.get('reading') for n, v in evidence.items()}, named_tool=tool,
-            named_model=model, approval=approval, by=by, unavailable=unavailable, accounts={n: v.get('account') for n, v in evidence.items()},
-            history=quota.history(data, installed, now), now=now)
+            policy, tier or 'standard', installed, {n: v.get('reading') for n, v in evidence.items()}, named_tool=named,
+            named_model=wanted, approval=approval, by=by, unavailable=unavailable, accounts={n: v.get('account') for n, v in evidence.items()},
+            history=quota.history(data, installed, now), outcomes=records, fixed=fixed, now=now)
     except chooser.NoProvider as exc:
         raise relay.Conflict(str(exc)) from None
+    if named and not tool:
+        selection['trace']['decided_by'] = 'model'
+        selection['why'] = f'{named} is {recommend.DECIDED["model"]}, {model}'
     if selection['basis']['mode'] == 'auto':
         selection['basis']['history_seconds'] = quota.HISTORY_SECONDS
         for name in harnesses.names():
             if name not in installed and name not in policy.exclude:
                 selection['basis']['providers'][name] = {'state': 'unavailable', 'reason': 'not installed'}
+    recommend.explain(selection, policy, records, now, tool=tool, model=model, tier=tier)
     relay.pair(selection['tool'], selection['model'])
     return selection
+
+
+NO_SUBAGENTS_OPTION = 'has no option to turn off subagents'
+
+
+def require_launch(tool, no_subagents):
+    if no_subagents and not harnesses.get_agent(tool).can_disable_subagents:
+        raise relay.Conflict(f'{tool} {NO_SUBAGENTS_OPTION}. Dispatch without --no-subagents, or choose a tool which has one')
 
 
 def new_worker(project, data, coordinator, brief, selection, *, action=None, question=None, lineage=None,
@@ -434,9 +459,7 @@ def new_worker(project, data, coordinator, brief, selection, *, action=None, que
     pid = data['current_plan']
     override = selection.get('override')
     providers.require(project, data, selection['tool'], override=override)
-    if no_subagents and not harnesses.get_agent(selection['tool']).can_disable_subagents:
-        raise relay.Conflict(f'{selection["tool"]} has no option to turn off subagents. Dispatch without '
-                             '--no-subagents, or choose a tool which has one')
+    require_launch(selection['tool'], no_subagents)
     prefix = f'{pid}_{action}' if action else f'consult_{question or wid}'
     folder = artifacts.worker_dir(pid, wid)
     artifact = (folder / f'{prefix}_{wid}.md').as_posix()
@@ -509,13 +532,15 @@ def hire(project, data, coordinator, brief, selection, *, action=None, question=
     queue(data, worker['session'], prompt, **scope)
     event(data, f'{coordinator}.hire', worker=wid, action=action, plan=pid)
     record_basis(data, worker, selection.get('basis'))
-    return {'worker': wid, 'session': worker['session'], 'artifact': worker['artifact']}
+    return {'worker': wid, 'session': worker['session'], 'artifact': worker['artifact'],
+            'selection': recommend.answer(selection)}
 
 
 def record_basis(data, worker, basis):
     """Keep why this Worker's provider was taken, and what each provider's quota surface showed."""
     if not basis:
         return
+    recommend.with_budget(basis, data, worker['plan'], worker.get('action'))
     worker['selection_basis'] = basis
     for tool, found in basis['providers'].items():
         event(data, 'provider.quota-observed', worker=worker['id'], tool=tool,
@@ -1060,10 +1085,12 @@ def replacement_selection(project, data, old, evidence=None):
         return {'tool': old['tool'], 'model': old['model'], 'why': f'fresh replacement of {old["id"]}'}
     if policy.problem:
         raise refused
-    tier = (old.get('selection_basis') or {}).get('tier') or 'standard'
-    selection = choose(data, tier=tier, evidence=evidence, policy=policy)
-    selection['why'] = (f'fresh replacement of {old["id"]}, whose {old["tool"]} is excluded by the project policy; '
-                        + selection['why'])
+    asked = recommend.asked(data, old)
+    selection = choose(data, model=asked['model'], tier=asked['tier'], evidence=evidence, policy=policy,
+                       no_subagents=old.get('no_subagents'))
+    why = f'fresh replacement of {old["id"]}, whose {old["tool"]} is excluded by the project policy; '
+    selection['why'] = why + selection['why']
+    selection['basis']['choice']['sentence'] = why + selection['basis']['choice']['sentence']
     return selection
 
 

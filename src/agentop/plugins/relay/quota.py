@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from agentop import harnesses
 
 from . import chooser, meter, quota_probe, quota_readers
+from .outcomes import when
 from .quota_readers import QuotaReading
 
 HISTORY_SECONDS = 24 * 3600
@@ -53,34 +54,41 @@ def history(data, names, now) -> dict:
     since = now - HISTORY_SECONDS
     found = {name: dict(chooser.NO_HISTORY) for name in names}
 
+    def record(entry, key):
+        name = entry.get(key) if isinstance(entry, dict) else None
+        return found.get(name) if isinstance(name, str) else None
+
     def outcome(h, key, at):
         h[key] += 1
         h[f"last_{key}"] = max(h[f"last_{key}"] or 0, at)
 
     for w in data.get("workers", {}).values():
-        h = found.get(w.get("tool"))
-        at = w.get("opened_at")
-        if h is None or not at or at < since:
+        h = record(w, "tool")
+        at = when(w.get("opened_at"), now) if h else None
+        if at is None or at < since:
             continue
         h["admissions"] += 1
         h["last_chosen"] = max(h["last_chosen"] or 0, at)
-        if any(r.get("reported_at") for r in w.get("rounds", [])):
+        rounds, failure = w.get("rounds"), w.get("launch_failure")
+        if any(isinstance(r, dict) and r.get("reported_at") for r in (rounds if isinstance(rounds, list) else ())):
             outcome(h, "succeeded", at)
-        elif w.get("launch") in FAILED_LAUNCHES and (w.get("launch_failure") or {}).get("reason") not in NOT_THE_TOOL:
+        elif w.get("launch") in FAILED_LAUNCHES and not (isinstance(failure, dict)
+                                                         and failure.get("reason") in NOT_THE_TOOL):
             outcome(h, "failed", at)
     for e in data.get("events", []):
         # A launch refused before any Worker was recorded.
-        if e.get("kind") == "worker.launch-denied" and not e.get("worker"):
-            h = found.get(e.get("tool"))
-            if h is not None and e.get("at", 0) >= since:
-                outcome(h, "failed", e["at"])
+        if isinstance(e, dict) and e.get("kind") == "worker.launch-denied" and not e.get("worker"):
+            h, at = record(e, "tool"), when(e.get("at"), now)
+            if h is not None and at is not None and at >= since:
+                outcome(h, "failed", at)
     for row in meter.rows(data):
-        h = found.get(row.get("tool"))
-        if h is None or (row.get("at") or 0) < since:
+        h = record(row, "tool")
+        at = when(row.get("at"), now) if h else None
+        if at is None or at < since:
             continue
         h["usage_samples"] += 1
-        tokens = row["tokens"].get("noncached")
-        if tokens is None:
+        tokens = row["tokens"].get("noncached") if isinstance(row.get("tokens"), dict) else None
+        if type(tokens) is not int:
             h["usage_unknown"] += 1
         else:
             h["noncached_tokens"] = (h["noncached_tokens"] or 0) + tokens
