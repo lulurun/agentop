@@ -431,6 +431,18 @@ def test_a_limit_without_a_reset_time_is_asked_about_and_its_end_is_still_told(r
     assert any('Go on with your assignment' in t for t in r.local.messages[r.worker])
 
 
+def test_a_turn_cut_off_without_a_stop_hook_does_not_keep_the_message_back(r):
+    """Codex: its last hook still says working, and the notice stays on the screen after the limit has ended."""
+    r.local.signal(r.worker, 'UserPromptSubmit')
+    r.limit(r.now + 600)
+    r.service(passes=4)
+    assert r.status()['subjects']['W1']['state'] == 'quota_exhausted'
+    r.now += 600
+    r.service(passes=12)
+    assert r.status()['subjects']['W1']['detail'] in ('limit_over', 'working', 'idle')
+    assert sum('Go on with your assignment' in t for t in r.local.messages[r.worker]) == 1
+
+
 def test_nothing_is_typed_while_a_dialog_or_a_draft_is_open(r):
     r.limit(r.now + 60)
     r.service(passes=4)
