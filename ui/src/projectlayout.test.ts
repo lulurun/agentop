@@ -727,6 +727,29 @@ describe("Relay's permanent Paxton and Progress tabs", () => {
     expect([layoutOf(app()).left!.hidden, layoutOf(app()).right!.hidden]).toEqual([undefined, undefined]);
   });
 
+  it("folds a session into the fixed tab of a hidden area without showing it; asking for the session does", async () => {
+    const { id } = connect(RELAY);
+    const app = useApp.getState;
+    useApp.setState({ sessionsLoaded: true });
+    await openProject(id, "alpha");
+    // Opened before the sessions list it as Paxton's.
+    app().openTabIn(owner(id), { kind: "session", sessionId: "pax-1" }, "left", "tab");
+    const left = () => layoutOf(app()).left!;
+    const kinds = () => left().tabs.map((t) => t.content.kind);
+    expect(kinds()).toEqual(["plugin", "session"]);
+    // Both hidden, the left one last, so the session's tab stays the active one.
+    app().toggleArea("right");
+    app().toggleArea("left");
+    useApp.setState({ sessions: { "pax-1": paxton("pax-1") } });
+    app().tidyIn(owner(id));
+    expect(kinds()).toEqual(["plugin"]);
+    expect(left().active).toBe(left().tabs[0].id);
+    expect([left().hidden, layoutOf(app()).right!.hidden]).toEqual([true, true]);
+    // Opened from the session list.
+    app().openTab({ kind: "session", sessionId: "pax-1" }, "left");
+    expect([left().hidden, layoutOf(app()).right!.hidden]).toEqual([undefined, true]);
+  });
+
   it("keeps the New project buffer usable with no project chosen, without fixed tabs", async () => {
     const { id } = connect(RELAY);
     const app = useApp.getState;

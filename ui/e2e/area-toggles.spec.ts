@@ -258,7 +258,6 @@ test("terminals, drafts, locks, file scroll and the split come back as they were
     await page.setViewportSize({ width: 1360, height: 820 });
     await page.waitForTimeout(300);
     expect(seen.sizes.length, "no size from a hidden terminal").toBe(sent);
-    await page.keyboard.type("typed unseen\n");
     await toggle(page, "right").click();
     await toggle(page, "left").click();
     await expectAreas(page, "shown", "shown");
@@ -269,7 +268,6 @@ test("terminals, drafts, locks, file scroll and the split come back as they were
     expect((await area(page, "left").boundingBox())!.width).toBeCloseTo(width, 0);
   }
   expect({ tickets: seen.tickets, sockets: seen.sockets }).toEqual(before);
-  await expect(terminal).not.toContainText("typed unseen");
 
   // Resized while hidden: it takes the new size on return.
   await toggle(page, "left").click();
@@ -286,6 +284,52 @@ test("terminals, drafts, locks, file scroll and the split come back as they were
   await toggle(page, "left").click();
   await expect(area(page, "left").getByText("Locked here.")).toBeVisible();
   await expect(area(page, "left").locator(".tab-pane:not([hidden]) .xterm-helper-textarea")).toHaveAttribute("readonly", "");
+});
+
+test("nothing typed or pasted reaches a hidden terminal, and typing works on return", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  // Typed into the terminal itself: with the input bar, nothing typed would reach it even when shown.
+  await page.addInitScript(() => localStorage.setItem("agentop.input.mode", "terminal"));
+  const sent: string[] = [];
+  page.on("websocket", (socket) => {
+    if (/terminal/.test(socket.url())) socket.on("framesent", ({ payload }) => sent.push(payload.toString()));
+  });
+  const s = await open(page, "hidden-input");
+  const cwd = join(s.root, "work");
+  mkdirSync(cwd);
+  writeFileSync(join(cwd, "beside.txt"), "beside");
+  await startSessionFromForm(page, { cwd, name: "agent" });
+  // A second area stays shown, so the middle panel itself is still there while the terminal's area is hidden.
+  await page.getByRole("complementary", { name: "Right panel" }).getByText("beside.txt").click();
+  await expect(area(page, "right")).toBeVisible();
+  const terminal = area(page, "left").locator("[data-testid=terminal] .xterm-rows").first();
+  const keys = area(page, "left").locator(".xterm-helper-textarea").first();
+  await expect(terminal).toContainText("fake agent ready");
+  await keys.focus();
+  await page.keyboard.type("typed seen\n");
+  await expect(terminal).toContainText("typed seen");
+  // The control for the count below: what is typed into a shown terminal is seen leaving.
+  expect(sent.join("")).toContain("s");
+  await page.evaluate(() => navigator.clipboard.writeText("PASTED"));
+
+  for (const hide of [() => toggle(page, "left").click(), () => page.keyboard.press(KEY.left)]) {
+    await keys.focus();
+    await hide();
+    await expect(area(page, "left")).toBeHidden();
+    await page.waitForTimeout(300);
+    sent.length = 0;
+    await page.keyboard.type("unseen");
+    for (const key of ["Control+Shift+KeyV", "Control+KeyV"]) await page.keyboard.press(key);
+    await page.waitForTimeout(500);
+    expect(sent.join("")).toBe("");
+    await toggle(page, "left").click();
+    await expect(terminal).toBeVisible();
+  }
+  await expect(terminal).not.toContainText("unseen");
+  await expect(terminal).not.toContainText("PASTED");
+  await keys.focus();
+  await page.keyboard.type("live again\n");
+  await expect(terminal).toContainText("live again");
 });
 
 async function relayProjects(page: Page, s: Service, names: string[]) {
