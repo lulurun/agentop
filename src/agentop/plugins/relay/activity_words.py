@@ -185,6 +185,13 @@ def _pair(value):
     return f'{tool} {model}'.strip()
 
 
+def _how(s):
+    how = s.event.get('how')
+    known = {'relaunched': 'launched again', 'replaced': f'replaced by {PARTS["replacement"](s)}', 'resumed': 'it went on by itself'
+             if s.event.get('by') == 'itself' else 'told to go on'}
+    return known.get(how) if isinstance(how, str) and how in known else words(how)
+
+
 PARTS: dict[str, Callable[[Step], str | None]] = {
     'subject': _subject, 'health': _health, 'edited': _edited, 'budget': _budget, 'scope': _scope,
     'reasoned': lambda s: _reason(s) or words(s.event.get('reason')),
@@ -194,6 +201,7 @@ PARTS: dict[str, Callable[[Step], str | None]] = {
     'replaces': lambda s: identity('worker', s.event.get('replaces')) or UNRECORDED['worker'],
     'pair': lambda s: _pair(s.event.get('selection')),
     'other': lambda s: words(s.event.get('to')),
+    'how': _how,
     'number': lambda s: str(s.number('number') or '') and f'{s.number("number")} of {s.number("limit") or "?"}',
 }
 
@@ -418,7 +426,7 @@ KINDS: dict[str, Kind] = {
     'budget.reserved': Kind('Tokens were set aside for {worker}', R),
     'budget.settled': Kind('Tokens set aside for a round were counted', R),
     'usage.late-after-stop': Kind('Usage of {worker} was read after its stop', R),
-    **{f'grant.{state}': Kind(f'A permission for {{worker}} was {state}', D if state in ('issued', 'denied') else '', why=why)
+    **{f'grant.{state}': Kind(f'A permission for {{worker}} {"" if state == "expired" else "was "}{state}', D if state in ('issued', 'denied') else '', why=why)
        for state, why in (('requested', ()), ('issued', WHY), ('denied', WHY), ('used', ()), ('executed', ()),
                           ('expired', ()), ('retired', ()))},
     **{f'work-area.{verb}ed': Kind(f'A folder was {said}', D, 'the owner', WHY)
