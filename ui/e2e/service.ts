@@ -62,7 +62,7 @@ const SYSTEMD_RUN = (root: string) => `#!/bin/sh
 touch ${root}/updating
 `;
 
-const PYTHON = process.env.AGENTOP_E2E_PYTHON ?? `${process.env.HOME}/.pyenv/versions/3.13.9/bin/python`;
+export const PYTHON = process.env.AGENTOP_E2E_PYTHON ?? `${process.env.HOME}/.pyenv/versions/3.13.9/bin/python`;
 
 const RECORDING_AGENT = `#!${PYTHON}
 import base64, json, os, sys, tty
@@ -144,8 +144,8 @@ export class Service {
       AGENTOP_TMUX_SOCKET: this.socket,
       // Never the real updater, which would act on this checkout.
       AGENTOP_UPDATE_SCRIPT: join(bin, "update.sh"),
-      // No asking the checkout's real remote what's newer: that takes seconds, from every service.
-      GIT_ALLOW_PROTOCOL: "file",
+      // No asking the checkout's remote what's newer: it takes seconds, and a newer commit adds a button to the header.
+      GIT_ALLOW_PROTOCOL: "none",
       PYTHONPATH: resolve("../src"),
     };
   }

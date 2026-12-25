@@ -232,7 +232,8 @@ def stand_in(tmp_path: Path, body: str) -> Path:
 def test_an_update_restarts_it_and_ends(by_hand, tmp_path):
     marker = tmp_path / "restarted"
     script = stand_in(tmp_path, f'eval "$AGENTOP_RESTART_CMD" && touch {marker}')
-    s = by_hand(AGENTOP_UPDATE_SCRIPT=str(script))
+    # A narrow terminal's COLUMNS, which ps would cut the service's command line to.
+    s = by_hand(AGENTOP_UPDATE_SCRIPT=str(script), COLUMNS="20")
     before = s.http.get("/conn/info").json()["started_at"]
     assert s.http.post("/ops/update").status_code == 202
     deadline = time.monotonic() + 20
