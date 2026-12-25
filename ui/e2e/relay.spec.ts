@@ -247,3 +247,42 @@ test("Relay Progress Viewer displays new records and read-only old history", asy
   expect(JSON.parse(readFileSync(join(project, ".project/relay.json"), "utf8"))).toEqual(state);
   expect(readFileSync(join(project, "track/1/PLAN.md"), "utf8")).toBe("# Historical plan\n");
 });
+
+test("Relay provider preferences are set, refused, kept and read back", async ({ page }, info) => {
+  const s = new Service("relay-providers");
+  services.push(s);
+  const meta = join(s.root, "state/projects/pilot/.project");
+  mkdirSync(meta, { recursive: true });
+  mkdirSync(join(s.root, "state/state"), { recursive: true });
+  writeFileSync(join(s.root, "state/state/plugins.json"), JSON.stringify({ relay: { enabled: true } }));
+  const roles = { paxton: { tool: "claude", model: null }, fox: { tool: "claude", model: null } };
+  writeFileSync(join(meta, "project.json"), JSON.stringify({ owner: "relay", settings: roles }));
+  const saved = () => JSON.parse(readFileSync(join(meta, "project.json"), "utf8")).settings;
+  await s.start();
+  await page.goto(s.signedInUrl);
+  await expect(page.locator(".link-connected")).toBeVisible();
+  await feature(page, "Relay");
+  await left(page).getByRole("button", { name: "pilot", exact: true }).click();
+  const policy = page.getByRole("complementary", { name: "Right panel" }).getByRole("group", { name: "Provider preferences" });
+  await expect(policy).toContainText("Relay chooses among every installed tool");
+  await policy.getByRole("button", { name: "Edit provider preferences" }).click();
+  await pick(policy.getByLabel("claude", { exact: true }), "excluded");
+  await policy.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(policy.getByRole("alert")).toContainText("Paxton is set to claude");
+  expect(saved()).toEqual(roles);
+  await pick(policy.getByLabel("claude", { exact: true }), "preferred");
+  await pick(policy.getByLabel("codex", { exact: true }), "fallback");
+  await pick(policy.getByLabel("antigravity", { exact: true }), "excluded");
+  await page.screenshot({ path: info.outputPath("relay-providers-edit.png") });
+  await policy.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(policy).toContainText("antigravity: Excluded");
+  const wanted = { prefer: ["claude"], fallback: ["codex"], exclude: ["antigravity"] };
+  expect(saved()).toEqual({ ...roles, providers: wanted });
+  expect(JSON.parse(s.cli(["relay", "providers", "--project", "pilot", "--json"]))).toMatchObject(wanted);
+  // A change made elsewhere shows without a reload; a reload shows the same.
+  s.cli(["relay", "providers", "--fallback", "none", "--project", "pilot", "--json"]);
+  await expect(policy).toContainText("codex: No preference", { timeout: 15_000 });
+  await page.reload();
+  await expect(policy).toContainText("claude: Preferred");
+  await page.screenshot({ path: info.outputPath("relay-providers.png") });
+});

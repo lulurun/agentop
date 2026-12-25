@@ -6,6 +6,7 @@ import { useApp } from "../../store";
 import type { PluginContext, UiPlugin } from "../types";
 import { NewProject } from "./NewProject";
 import { ProgressViewer } from "./ProgressViewer";
+import { ProviderPolicy } from "./ProviderPolicy";
 import {
   FEATURE, listing, openCreator, openProject, paxtonOf, PLUGIN_ID, pollEvery, readStatus, registerSessions, ROLE,
 } from "./state";
@@ -122,6 +123,7 @@ function RelayStatus({ plugin, project }: { plugin: PluginContext; project: stri
     {status && <>
       <p>Run: {status.run_state} · Open questions: {status.open_questions}</p>
       {Object.entries(status.roles).map(([role, pair]) => <p key={role}>{role === "paxton" ? "Paxton" : "Fox"}: {pair.tool} · {pair.effective_model}</p>)}
+      <ProviderPolicy plugin={plugin} project={project} token={status.provider_policy} />
     </>}
   </Section>;
 }
