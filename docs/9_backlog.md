@@ -102,6 +102,7 @@ From [0_10_ui.md](0_10_ui.md) and [0_12_03_memory.md 6](0_12_03_memory.md#6-the-
 ### Features
 
 - **Relay**: the open questions in [0_13_01_relay.md 13](0_13_01_relay.md#13-open-questions): judging transcripts beyond the counted metrics and a trend for them, the blind comparison, and further project types. Give `plugins/relay/progress.py`'s reading of old track layouts direct tests again.
+- **Phone header overflows while an update is offered**: at 430 px, with a long service name and "New commits on main" shown, the header controls overlap and the area toggles can't be used (`header.spec.ts` and `area-toggles.spec.ts` phone cases fail if the service is let see a newer commit). *Proven* in the browser tests.
 - **`history_window` does nothing**: History has no age limit, but the setting is still read into `Config` (`service/v3/common/instance.py`) and tested. Remove it.
 - **An agent out of quota looks busy**: Codex sends no Stop hook when it hits its usage limit, so the session's state stays `working`. Relay then neither reminds nor reports that Worker, and holds messages to such a Fox or Paxton until someone prompts it.
 - A merged session list across services, and a window per service (client-only; a non-goal in [design 2.2](0_00_design.md#22-non-goals) for now).
