@@ -102,6 +102,7 @@ class DialogueMeta:
     start_time: str
     status: str
     pid: int | None = None
+    pid_started: float | None = None
     error: str | None = None
     scenario_name: str = ""
     brief_name: str = ""
@@ -144,6 +145,7 @@ class DialogueMeta:
                     "start_time": self.start_time,
                     "status": self.status,
                     "pid": self.pid,
+                    "pid_started": self.pid_started,
                     "error": self.error,
                     "scenario_name": self.scenario_name,
                     "brief_name": self.brief_name,
@@ -211,6 +213,7 @@ class DialogueMeta:
                 start_time=data["start_time"],
                 status=data["status"],
                 pid=data.get("pid"),
+                pid_started=data.get("pid_started"),
                 error=data.get("error"),
                 scenario_name=data.get("scenario_name", ""),
                 brief_name=data.get("brief_name", ""),

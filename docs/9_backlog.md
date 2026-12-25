@@ -22,14 +22,6 @@ Nothing runs the tests: `.github/workflows/desktop.yml` only builds and releases
 - Idea: a scheduled job that starts each installed CLI in tmux and checks its ready marker and a paste, to catch CLI updates.
 - Then the missing tests, first from screens captured from each CLI: `scanner.py`, `actor.py`, the session-meta parsing in `claude.py` and `antigravity.py`, the dialogue `parser.py`, `ClientStore` concurrency. vitest covers pure modules only; the Rust start/stop/adoption test is `#[ignore]` (`desktop/src-tauri/src/service.rs`); the `tmux_server` fixture is opt-in, not autouse.
 
-### Check a saved PID before signalling it
-
-Two places signal a PID read from a file, with no check that it is still the process that was started. After a crash or reboot the PID can be reused, and Stop, Remove, or quitting the app would kill an unrelated process.
-
-- **Dialogue** (*proven live*): the runner's PID in `meta.json` (`plugins/dialogue/ops.py:125`) gets SIGTERM on Stop (`ops.py:525`) and through `_close_open_sessions` (`ops.py:294`) on Remove and when the plugin is turned off.
-- **Desktop app** (*read in code*): adopts the PID in `desktop-serve.pid` if `kill(pid, 0)` succeeds, and on exit sends SIGTERM, then SIGKILL (`desktop/src-tauri/src/service.rs`).
-- Fix: save the process start time and command line beside the PID, compare before signalling, skip on a mismatch.
-
 ### An app-level error boundary
 
 *Read in code.* There is none (`ui/src/main.tsx`). A plugin's `tabLabel` runs outside any boundary (`components/Workbench.tsx`), and `PluginBoundary` renders nothing and never resets (`plugins/Slot.tsx:9`). One render error blanks the one window everything runs in.

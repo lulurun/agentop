@@ -123,19 +123,21 @@ def register(api) -> None:
     async def stop_dialogue(dialogue_id: str):
         result = await asyncio.to_thread(ops.stop_dialogue, exact_name(dialogue_id))
         if not result.get("ok"):
-            raise HTTPException(404, result.get("error"))
+            raise HTTPException(409 if result.get("unverified") else 404, result.get("error"))
         return result
 
     @api.routes.delete("/dialogues/{dialogue_id}")
     async def remove_dialogue(dialogue_id: str):
         result = await asyncio.to_thread(ops.remove_dialogue, exact_name(dialogue_id))
         if not result.get("ok"):
-            raise HTTPException(404, result.get("error"))
+            raise HTTPException(409 if result.get("unverified") else 404, result.get("error"))
         return result
 
     def stop_all() -> None:
-        stopped = ops.stop_running()
+        stopped, left = ops.stop_running()
         if stopped:
             api.log.info("Turned off: stopped dialogues %s", ", ".join(stopped))
+        for error in left.values():
+            api.log.warning("Turned off: %s", error)
 
     api.on_disable(stop_all)

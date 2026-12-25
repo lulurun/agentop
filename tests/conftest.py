@@ -1,4 +1,5 @@
 from tests.support.checkout import use_checkout_src
+from tests.support.children import child
 from tests.support.fixtures import (
     fake_agents,
     harnesses_follow_agents,
@@ -12,6 +13,7 @@ from tests.support.fixtures import (
 from tests.support.relay_saves import verified_saves
 
 __all__ = [
+    "child",
     "fake_agents",
     "harnesses_follow_agents",
     "listed",
