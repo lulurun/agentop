@@ -294,8 +294,14 @@ def launch(
                 cmd += f" {flag}"
     binary = cmd.split()[0]
     stages = _Stages()
+    began = time.monotonic()
     total = _WITHIN.get()
-    shell_limit = agent.shell_timeout if total is None else min(agent.shell_timeout, total)
+
+    def within(limit: float) -> float:
+        """A stage's limit, cut to what is left of the total, counted from before the session was made."""
+        return limit if total is None else round(max(0.0, min(limit, total - (time.monotonic() - began))), 1)
+
+    limits = {"shell": within(agent.shell_timeout), "agent": agent.start_timeout, **({"total": total} if total else {})}
     progress("creating")
     if not Session.new(name, cwd):
         raise StartFailed("tmux new-session failed", reason=StartFailure.NOT_PREPARED,
@@ -307,7 +313,7 @@ def launch(
 
     def failed(message: str, reason: str, confirmed: bool, why: str, **extra) -> StartFailed:
         evidence = {"stage": stages.stage, "seconds": stages.spent(),
-                    "limits": {"shell": shell_limit, "agent": agent.start_timeout, **({"total": total} if total else {})},
+                    "limits": dict(limits),
                     "shell": shell_of(pane_pid) or None, **extra}
         evidence["screen"] = screen_tail(name)
         evidence["remedies"] = remedies(reason, binary, evidence)
@@ -325,6 +331,7 @@ def launch(
     progress("launching")
     Session.send_keys(name, line, "Enter")
     watch = _Watch(pane_pid)
+    shell_limit = limits["shell"] = within(agent.shell_timeout)
     deadline = time.monotonic() + shell_limit
     while not offer.taken():
         if (offer.dir / "withdrawn").exists():
@@ -351,9 +358,7 @@ def launch(
     stages.enter("agent")
     progress("waiting")
     tool_pid = None
-    agent_limit = agent.start_timeout
-    if total is not None:
-        agent_limit = round(max(0.0, min(agent_limit, total - (time.monotonic() - stages.began))), 1)
+    agent_limit = limits["agent"] = within(agent.start_timeout)
     deadline = time.monotonic() + agent_limit
     while True:
         tool_pid = _find_agent_pid(agent, pane_pid) if pane_pid else None

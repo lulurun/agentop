@@ -51,7 +51,10 @@ def test_a_role_whose_start_failed_for_certain_is_started_again_after_a_while(lo
     real = agent.resume_session
     failing = [True]
 
+    budgets_seen = []
+
     def resume(*args, name, **kwargs):
+        budgets_seen.append(launcher._WITHIN.get())
         if failing[0]:
             failing[0] = False
             local.live[name] = 0
@@ -75,6 +78,8 @@ def test_a_role_whose_start_failed_for_certain_is_started_again_after_a_while(lo
     with relay.locked('pilot'):
         entry = relay.ensure_role(Projects.get('pilot'), engine.load('pilot'), 'fox')
     assert killed == [failed['session']] and entry['ready'] and entry['session'] != failed['session']
+    # The retry, after closing the kept session, starts within the same budget as the first try.
+    assert budgets_seen == [relay.ROLE_START_SECONDS, relay.ROLE_START_SECONDS]
 
 
 def test_an_uncertain_role_start_still_waits_for_the_owner(local, monkeypatch):

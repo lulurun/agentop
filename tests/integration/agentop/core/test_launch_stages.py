@@ -116,11 +116,35 @@ def test_a_start_within_a_budget_gives_the_shell_and_agent_no_more_than_it(shell
         launcher.launch(Agent(shell_timeout=90.0, start_timeout=30.0), "fakeagent", str(tmp_path), name="budget")
     assert time.monotonic() - began < 4.0
     assert (failed.value.reason, failed.value.confirmed) == ("shell_not_ready", True)
-    assert failed.value.evidence["limits"] == {"shell": 1.5, "agent": 30.0, "total": 1.5}
+    limits = failed.value.evidence["limits"]
+    assert 1.0 <= limits["shell"] <= 1.5 and limits["total"] == 1.5
     shell.open_gate()
     settle("budget", "BUDGET")
     time.sleep(0.5)
     assert agents_in("budget") == []
+
+
+def test_a_budget_covers_the_shell_and_agent_stages_together(shell, tmp_path):
+    """The shell takes part of the budget; the agent, never seen, gets only what is left, not the budget again."""
+    if shell.name not in ("bash", "zsh"):
+        pytest.skip("bash and zsh")
+    timer = shell.open_gate(after=2.0)
+    began = time.monotonic()
+    try:
+        with launcher.start_within(3.0), pytest.raises(StartFailed) as failed:
+            launcher.launch(Agent(launch="sleep 30", shell_timeout=90.0, start_timeout=30.0), "sleep 30",
+                            str(tmp_path), name="cap")
+    finally:
+        timer.join()
+    took = time.monotonic() - began
+    assert failed.value.reason == "agent_not_seen"
+    assert took < 3.5, f"the start took {took:.2f}s of a 3 s budget"
+    evidence = failed.value.evidence
+    assert evidence["seconds"]["shell"] >= 1.9
+    # The agent limit recorded is the one that applied: what the shell left of the budget.
+    assert evidence["limits"]["agent"] <= 1.1 and evidence["limits"]["total"] == 3.0
+    assert f"within {evidence['limits']['agent']:g}s" in str(failed.value)
+    assert sum(evidence["seconds"].values()) < 3.5
 
 
 def test_a_missing_tool_is_a_confirmed_failure_with_the_shells_own_error(shell, tmp_path):
