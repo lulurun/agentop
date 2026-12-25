@@ -53,6 +53,22 @@ class Sessions:
         return session.agent_running(session_id)
 
     @staticmethod
+    def panes() -> dict[str, dict[str, int]] | None:
+        """{session: {pane ID: PID}} of every tmux pane there is, a person's own included; None if tmux did not answer."""
+        return _tmux.panes()
+
+    @staticmethod
+    def agent_identity(session_id: str, pid: int) -> str | float | None:
+        """The recorded identity (procid) of the agent `pid` of a session, running or ended."""
+        record = records.load(closed=True)["sessions"].get(session_id) or {}
+        return record.get("agent_identity") if record.get("agent_pid") == pid else None
+
+    @staticmethod
+    def stop_asked(session_id: str) -> float | None:
+        """When agentop was asked to stop this session, which tells a session someone closed from an agent that died."""
+        return (records.load(closed=True)["sessions"].get(session_id) or {}).get("stop_asked")
+
+    @staticmethod
     def start_pending(session_id: str) -> bool:
         """Whether a launch is still offered to, or was taken by, the session's shell without being settled."""
         return session.launcher.Offer(session_id).dir.exists()
