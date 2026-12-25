@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict
 
 from agentop.core import OpsError, Project, ProjectError, Projects
 
-from . import cli, engine, overview, progress, providers, relay
+from . import cli, decisions, engine, overview, progress, providers, relay
 
 
 def register_routes(api) -> None:
@@ -31,6 +31,25 @@ def register_routes(api) -> None:
         exclude: list[str]
         token: str | None = None
 
+    class Seen(BaseModel):
+        model_config = ConfigDict(extra="forbid", strict=True)
+        revision: int
+        recommendation: int
+        answers: int
+        stale: bool
+
+    class OwnerAnswer(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        # Which question this answers, as the app was shown it: all of it is checked again under the project's lock.
+        service: str | None
+        created_at: float | None
+        asked_at: float
+        seen: Seen
+        # The same for each try of one answer, so a retry never records a second one.
+        request: str
+        answer: str | None = None
+        accept: bool = False
+
     def own(name: str) -> Project:
         found = Projects.find(name)
         if found is None or found.owner != api.id:
@@ -40,6 +59,8 @@ def register_routes(api) -> None:
     async def call(operation, *args):
         try:
             return await asyncio.to_thread(operation, *args)
+        except decisions.Refused as exc:
+            raise HTTPException(409, exc.detail) from None
         except (relay.Conflict, ProjectError) as exc:
             raise HTTPException(409, str(exc)) from None
         except ValueError as exc:
@@ -64,6 +85,21 @@ def register_routes(api) -> None:
     @api.routes.get("/projects/{name}/workers/{worker}/session")
     async def worker_session(name: str, worker: str):
         return await call(board.session, own(name), worker)
+
+    @api.routes.get("/projects/{name}/questions/settled")
+    async def settled_questions(name: str):
+        return await call(decisions.settled, own(name))
+
+    @api.routes.get("/projects/{name}/questions/{question}")
+    async def read_question(name: str, question: str, request: str | None = Query(None, max_length=64)):
+        return await call(decisions.read, own(name), question, request)
+
+    @api.routes.post("/projects/{name}/questions/{question}/answer")
+    async def answer_question(name: str, question: str, body: OwnerAnswer):
+        own(name)
+        found = await call(decisions.record, name, question, body.model_dump())
+        await asyncio.to_thread(board.changed, name)
+        return found
 
     @api.routes.get("/projects")
     async def listing():
