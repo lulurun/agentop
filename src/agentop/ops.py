@@ -480,6 +480,12 @@ def _kill_tmux(name: str) -> None:
     TmuxSession.kill(name)
 
 
+def _check_policy(project: Project, tool: str) -> None:
+    """Raises OpsError for a tool the project's Relay provider policy excludes."""
+    if project.owner == "relay":
+        importlib.import_module("agentop.plugins.relay.providers").require_plain(project, tool)
+
+
 def start_session(project: str, tool: str, name: str, *, work_dir: str | None = None, model: str | None = None,
                   prompt: str | None = None, remote_control: bool = True) -> dict:
     """Start a session called `name` in a project, working in `work_dir` (default: the project's folder).
@@ -492,6 +498,7 @@ def start_session(project: str, tool: str, name: str, *, work_dir: str | None = 
         raise OpsError("A session's name is 1-32 letters, digits, '-' or '_', starting with a letter or digit")
     if any(s.display_name.lower() == name.lower() for s in found.sessions):
         raise OpsError(f"A session called {name} is already in {found.name}. Pick another name")
+    _check_policy(found, tool)
     params = {}
     if model:
         try:
@@ -712,6 +719,7 @@ def resume_past_session(target: str, project: str | None = None, *, name: str | 
         while name.lower() in taken:
             suffix = f"-{n}"
             name, n = f"{base[: 32 - len(suffix)]}{suffix}", n + 1
+    _check_policy(_project(past.project), past.tool)
     if _project(past.project).owner == "relay":
         importlib.import_module("agentop.plugins.relay.relay").reconcile_input_before_resume(past.project)
     session = past.resume(display_name=name, params=_launch_params(None, past.work_dir, past.project))

@@ -19,6 +19,7 @@ from . import (
     chooser,
     meter,
     metrics,
+    providers,
     quota,
     relay,
     role_instructions,
@@ -399,8 +400,11 @@ def worker_for(data, action):
     return found[0]
 
 
-def choose(data, tool=None, model=None, tier='standard', evidence=None):
-    """`evidence` is quota.gather's, read before the state lock; without a named tool it decides availability."""
+def choose(data, tool=None, model=None, tier='standard', evidence=None, *, policy=providers.NONE, approval=None, by=None):
+    """`evidence` is quota.gather's, read before the state lock; without a named tool it decides availability.
+
+    `policy` is providers.current's; `approval` is the owner's for a named provider it excludes.
+    """
     installed = [h.name for h in harnesses.installed()]
     if not installed:
         raise relay.Conflict('No agent CLI installed')
@@ -408,16 +412,16 @@ def choose(data, tool=None, model=None, tier='standard', evidence=None):
     now = time.time()
     unavailable = {n: v['unavailable'] for n, v in evidence.items() if 'unavailable' in v}
     try:
-        selection = chooser.choose(
-            tier, installed, {n: v.get('reading') for n, v in evidence.items()}, named_tool=tool, named_model=model,
-            unavailable=unavailable, accounts={n: v.get('account') for n, v in evidence.items()},
+        selection = providers.choose(
+            policy, tier, installed, {n: v.get('reading') for n, v in evidence.items()}, named_tool=tool,
+            named_model=model, approval=approval, by=by, unavailable=unavailable, accounts={n: v.get('account') for n, v in evidence.items()},
             history=quota.history(data, installed, now), now=now)
     except chooser.NoProvider as exc:
         raise relay.Conflict(str(exc)) from None
     if selection['basis']['mode'] == 'auto':
         selection['basis']['history_seconds'] = quota.HISTORY_SECONDS
         for name in harnesses.names():
-            if name not in installed:
+            if name not in installed and name not in policy.exclude:
                 selection['basis']['providers'][name] = {'state': 'unavailable', 'reason': 'not installed'}
     relay.pair(selection['tool'], selection['model'])
     return selection
@@ -428,6 +432,8 @@ def new_worker(project, data, coordinator, brief, selection, *, action=None, que
     """Record one Worker attempt and its first round. Returns it with its assignment prompt."""
     wid = f'W{len(data["workers"]) + 1}'
     pid = data['current_plan']
+    override = selection.get('override')
+    providers.require(project, data, selection['tool'], override=override)
     if no_subagents and not harnesses.get_agent(selection['tool']).can_disable_subagents:
         raise relay.Conflict(f'{selection["tool"]} has no option to turn off subagents. Dispatch without '
                              '--no-subagents, or choose a tool which has one')
@@ -441,6 +447,9 @@ def new_worker(project, data, coordinator, brief, selection, *, action=None, que
               'status': 'open', 'project': project.name,
               'opened_at': time.time(), 'rounds': [{'round': 1, 'sent_at': time.time()}],
               'launch': 'replacement-pending' if lineage else 'queued', **(lineage or {})}
+    if override:
+        worker['provider_override'] = override
+        event(data, 'provider.exclusion-overridden', worker=wid, action=action, question=question, **override)
     budget.admit(data, worker)
     meter.anchor(data, worker['session'], worker['tool'], 'worker' if coordinator == 'fox' else 'consult',
                  pid, at=worker['opened_at'], action=action, attempt=wid)
@@ -946,7 +955,7 @@ def charge_push_back(data, action, limit):
         event(data, 'fox.push-back-limit', action=action)
 
 
-def push_back(project, data, action, text, kind, *, fresh=False):
+def push_back(project, data, action, text, kind, *, fresh=False, evidence=None):
     if data['run_state'] in ('closing', 'closed'):
         raise relay.Conflict('During close, sign off or give up; do not push back')
     w = worker_for(data, action)
@@ -962,7 +971,7 @@ def push_back(project, data, action, text, kind, *, fresh=False):
         raise relay.Conflict(f'{action} reached {limit} push-backs. Ask Paxton with fox confirm --action {action} whether continuing is worth it')
     text = relay.text(text, kind or 'gap or better')
     if fresh:
-        return replace_worker(project, data, w, text, kind, limit)
+        return replace_worker(project, data, w, text, kind, limit, evidence)
     budget.admit(data, w)
     r.update(feedback=text, feedback_kind=kind)
     charge_push_back(data, action, limit)
@@ -1040,18 +1049,37 @@ def handoff_text(data, chain):
     return '\n'.join(lines)
 
 
-def replace_worker(project, data, old, feedback, kind, limit):
+def replacement_selection(project, data, old, evidence=None):
+    """The provider which carries `old`'s work on: the same one, unless the policy excludes it now.
+
+    An approval to use an excluded provider was for `old` alone. Automatic replacement can ask it too.
+    """
+    policy = providers.current(project, data)
+    refused = providers.refusal(policy, old['tool'])
+    if not refused:
+        return {'tool': old['tool'], 'model': old['model'], 'why': f'fresh replacement of {old["id"]}'}
+    if policy.problem:
+        raise refused
+    tier = (old.get('selection_basis') or {}).get('tier') or 'standard'
+    selection = choose(data, tier=tier, evidence=evidence, policy=policy)
+    selection['why'] = (f'fresh replacement of {old["id"]}, whose {old["tool"]} is excluded by the project policy; '
+                        + selection['why'])
+    return selection
+
+
+def replace_worker(project, data, old, feedback, kind, limit, evidence=None):
     """Seal the reviewed round, close its attempt and record one linked replacement to launch."""
     r = old['rounds'][-1]
     action = old['action']
     sealed = seal_round(project, data, old, feedback, kind)
     r.update(feedback=feedback, feedback_kind=kind, sealed=sealed)
     chain = lineage_of(data, old)
-    selection = {'tool': old['tool'], 'model': old['model'], 'why': f'fresh replacement of {old["id"]}'}
+    selection = replacement_selection(project, data, old, evidence)
     lineage = {'replaces': old['id'], 'generation': len(chain) + 1}
     old.update(status='replaced', closed_at=time.time(), note='Replaced by a fresh attempt')
     worker, prompt = new_worker(project, data, 'fox', old['brief'], selection, action=action, lineage=lineage,
                                 no_subagents=old.get('no_subagents', False), inherit=old.get('worktree'))
+    record_basis(data, worker, selection.get('basis'))
     old['replaced_by'] = worker['id']
     worker['replacement'] = {'state': 'pending', 'of': old['id'], 'requested_at': time.time(),
                              'prompt': prompt + handoff_text(data, chain)}
@@ -1137,6 +1165,7 @@ def retry_launch(project, data, action, settled=None):
     w = worker_for(data, action)
     if why := retryable(data, w):
         raise relay.Conflict(why)
+    providers.require_worker(project, data, w)
     budget.admit(data, w)
     previous = w.get('launch')
     if settled(project, w) == 'adopted':
@@ -1432,6 +1461,7 @@ def overview(project, data, here=None, identity=None, history=False):
               'roles': {r: {**project.settings[r], **data['roles'].get(r, {}), 'effective_model': project.settings[r].get('model') or 'Configured default'} for r in relay.ROLE_NAMES},
               'decision_clock': {'runs_during_pause': True, 'runs_during_plan_drain': True,
                                  'owner_only_exempt': True, 'infers_owner_availability': False},
+              'provider_policy': providers.view(project, data),
               'run_state': data['run_state'], 'settings': settings(project), 'plan': plan(data), 'queued_plan': data.get('queued_plan'),
               'open_workers': len(open_workers(data, 'fox')), 'open_consultations': len(open_workers(data, 'paxton')), 'tasks': workers, 'decisions': questions,
               'waiting_reports': [w['id'] for w in open_workers(data) if w['rounds'][-1].get('reported_at')],

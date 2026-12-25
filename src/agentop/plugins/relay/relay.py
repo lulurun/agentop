@@ -322,6 +322,11 @@ def ensure_role(project: Project, data: dict, role: str, *, defer_prompt: bool =
         else:
             return previous
 
+    from . import providers
+
+    # The caller's copy may be from before the owner chose another tool.
+    project = Projects.find(name) or project
+    providers.require_role(project, data, role)
     selection = selected(project, role)
     pair(**selection)
     role_instructions.write(project)
@@ -330,7 +335,8 @@ def ensure_role(project: Project, data: dict, role: str, *, defer_prompt: bool =
     label = ROLE_NAMES[role]
     session = agent.new_session_name(label)
     resume = record.get("agent_session_id") if record.get("tool") == tool else None
-    resume = resume or previous.get("resume_from")
+    if record.get("tool") in (None, tool):
+        resume = resume or previous.get("resume_from")
     can_resume = bool(resume and agent.get_resume_cmd(resume))
     entry = {"session": session, "generation": session, "ready": False, "resume_from": resume,
              "oriented": not defer_prompt and can_resume and previous.get("oriented", False)}
@@ -450,6 +456,7 @@ def _summarize(data: dict) -> dict:
         return {
             'run_state': data['run_state'],
             'open_questions': sum(not q.get('answer') and not engine.cancelled(q) for q in data['questions'].values()),
+            'policy_record': data.get('provider_policy'),
             'role_tools': {role: entry['tool'] for role, entry in data['roles'].items() if 'tool' in entry},
         }
     except (AttributeError, KeyError, TypeError) as exc:
@@ -504,8 +511,14 @@ def _summary(project: Project) -> dict:
 
 def status_summary(project: Project) -> dict:
     """What the app shows of a project's status, read without its history."""
+    from . import providers
+
     found = _summary(project)
+    read = providers.read(project.settings, {providers.RECORD: found['policy_record']})
+    policy = 'lost' if read.problem and read.token == 'none' else read.token
     return {
+        # Present only with a policy; when it changes, the app reads the policy again.
+        **({'provider_policy': policy} if policy != 'none' else {}),
         'run_state': found['run_state'],
         'open_questions': found['open_questions'],
         'roles': {role: {'tool': found['role_tools'].get(role, project.settings[role]['tool']),
@@ -535,6 +548,7 @@ def list_projects(*, closed: bool = False) -> list[Project]:
 
 
 def reopen_project(name: str) -> dict:
+    from . import providers
     from .engine import supersede_message
 
     project = Projects.find(name)
@@ -546,6 +560,7 @@ def reopen_project(name: str) -> dict:
             raise Conflict(f'{name} is not closed')
         for role in ROLE_NAMES:
             pair(**project.settings[role])
+            providers.require_role(project, data, role)
         for mid, message in data.get('messages', {}).items():
             if message['state'] not in ('sent', 'dropped'):
                 message.setdefault('id', mid)

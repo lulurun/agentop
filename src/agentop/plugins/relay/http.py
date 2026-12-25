@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict
 
 from agentop.core import OpsError, Project, ProjectError, Projects
 
-from . import cli, progress, relay
+from . import cli, engine, progress, providers, relay
 
 
 def register_routes(api) -> None:
@@ -22,6 +22,14 @@ def register_routes(api) -> None:
         name: str
         paxton: Selection
         fox: Selection
+
+    class ProviderPolicy(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        # All three: one left out must not quietly drop an exclusion.
+        prefer: list[str]
+        fallback: list[str]
+        exclude: list[str]
+        token: str | None = None
 
     def own(name: str) -> Project:
         found = Projects.find(name)
@@ -68,6 +76,21 @@ def register_routes(api) -> None:
     @api.routes.get("/projects/{name}/status/summary")
     async def status_summary(name: str):
         return await call(relay.status_summary, own(name))
+
+    @api.routes.get("/projects/{name}/providers")
+    async def read_providers(name: str):
+        project = own(name)
+        return await call(lambda: providers.report(project, engine.load(name)))
+
+    @api.routes.post("/projects/{name}/providers")
+    async def set_providers(name: str, body: ProviderPolicy):
+        project, lists = own(name), body.model_dump(include=set(providers.LISTS))
+        return await call(lambda: providers.change(project, lists, token=body.token))
+
+    @api.routes.delete("/projects/{name}/providers")
+    async def clear_providers(name: str, token: str | None = None):
+        project = own(name)
+        return await call(lambda: providers.clear(project, token=token))
 
     @api.routes.get("/projects/{name}/progress")
     async def project_progress(name: str, generation: int | None = Query(None, ge=1)):

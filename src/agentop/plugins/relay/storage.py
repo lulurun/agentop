@@ -14,7 +14,7 @@ from pathlib import Path
 from . import budget, engine, relay
 
 FILENAME = 'relay-index.sqlite3'
-VERSION = 2
+VERSION = 3
 SECTIONS = ('events', 'messages', 'fox_usage', 'usage_v1')
 
 

@@ -988,6 +988,14 @@ body[data-resizing] iframe { pointer-events: none; }
 .view-row .view-row-meta { margin: 0; }
 .dialogue-text { margin: 0 0 16px; padding: 10px 12px; max-height: 280px; overflow: auto; background: var(--surface); white-space: pre-wrap; overflow-wrap: anywhere; font: calc(var(--font-size-base) - 2px)/1.5 var(--code); }
 .view h3 { margin: 0 0 6px; font-size: calc(var(--font-size-base) - 1px); font-weight: var(--weight-strong); }
+.provider-policy h4 { margin: 12px 0 6px; font-size: calc(var(--font-size-base) - 1px); font-weight: var(--weight-strong); color: var(--quiet); }
+.provider-policy ul { margin: 0 0 8px; padding: 0; list-style: none; }
+.provider-policy .form-error, .provider-policy li { overflow-wrap: anywhere; }
+.provider-policy > .field-hint { margin-top: 0; }
+.provider-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 0 6px; margin-bottom: 12px; }
+.provider-row .field { margin-bottom: 0; }
+.provider-row .field-hint { grid-column: 1 / -1; margin: 4px 0 0; }
+.provider-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .settings-field { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
 .model-defaults .field-hint { margin: 0 0 12px; }
 .settings-note { margin: -6px 0 12px; color: var(--starting); font-size: calc(var(--font-size-base) - 1.5px); overflow-wrap: anywhere; }
