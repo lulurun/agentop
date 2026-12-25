@@ -144,7 +144,7 @@ def catalogue_from_path(agents=None):
 def tmux_server(tmp_path, monkeypatch):
     """A private tmux server, with fakeagent on PATH, and agentop state in tmp_path."""
     bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
+    bin_dir.mkdir(exist_ok=True)
     script = bin_dir / "fakeagent"
     script.write_text('#!/bin/sh\necho "fake agent ready"\nwhile read line; do echo "got: $line"; [ "$line" = /exit ] && exit 0; done\n')
     script.chmod(script.stat().st_mode | stat.S_IEXEC)

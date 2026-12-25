@@ -22,6 +22,9 @@ def request_stop(data, wid, reason, by):
     if worker.get('launch') in ('queued', 'replacement-pending'):
         worker.update(launch='operator-stopped', stopped=True)
         record['outcome'] = 'not-started'
+    elif worker.get('launch') == 'starting':
+        # Its launcher stops what it starts, or starts nothing; until then the Worker is not stopped.
+        record['outcome'] = 'stopping'
     else:
         record['target'] = {'session': worker['session'], **worker.get('launch_identity', {})}
     worker['operator_stop'] = record

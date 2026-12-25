@@ -31,7 +31,7 @@ from .role_instructions import DISCUSSION
 DEFAULTS = {'decision_timeout': 3600, 'decision_score': 70, 'push_backs': 5}
 TERMINAL_ACTIONS = ('done', 'skipped')
 # A Worker attempt in one of these states has no turn which could still receive an instruction.
-ENDED_LAUNCHES = ('budget-stopped', 'operator-stopped', 'denied', 'uncertain', 'failed')
+ENDED_LAUNCHES = ('budget-stopped', 'operator-stopped', 'denied', 'uncertain', 'failed', 'withdrawn')
 # A launch in one of these states did not start; `fox relaunch` retries it (retry_launch).
 RETRYABLE_LAUNCHES = ('failed', 'uncertain', 'denied')
 _SCOPE = ('worker', 'round', 'plan', 'question', 'question_revision', 'recommendation_revision')
@@ -1116,6 +1116,8 @@ def retryable(data, w):
         return f'{w["id"]} has a report or is closed. Review it instead'
     if w.get('replacement', {}).get('state') == 'pending':
         return f'{w["id"]} is already pending: it launches once {w["replaces"]} has stopped'
+    if 'stopping' in ((w.get('operator_stop') or {}).get('outcome'), (w.get('budget_stop') or {}).get('outcome')):
+        return f'{w["id"]} is being stopped'
     state = w.get('launch')
     if state in ('queued', 'starting', 'replacement-pending'):
         return f'{w["id"]} is already launching'

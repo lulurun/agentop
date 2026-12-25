@@ -14,6 +14,7 @@ from agentop.api import create_app
 from agentop.core import (
     Message,
     OpsError,
+    SessionNotFound,
     Sessions,
     SessionTracker,
     StartResult,
@@ -39,7 +40,7 @@ def local(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("AGENTOP_PLUGIN_DIRS", "")
     monkeypatch.setenv("HOME", str(tmp_path))
     bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
+    bin_dir.mkdir(exist_ok=True)
     monkeypatch.setenv("PATH", str(bin_dir))
     monkeypatch.setenv("SHELL", "/bin/sh")
     # A supervisor starts its delivery helper through tmux: a socket with no server keeps it off the real one.
@@ -167,7 +168,13 @@ def local(tmp_path, monkeypatch, capsys):
         live.pop(sid, None)
         return {'id': sid}
 
-    monkeypatch.setattr(Sessions, 'get', lambda sid: FakeSession(sid))
+    def get(sid):
+        # As the real one: a session with no running agent recorded is not found.
+        if not registry.load()['sessions'].get(sid, {}).get('agent_pid'):
+            raise SessionNotFound(f"No running session called {sid}")
+        return FakeSession(sid)
+
+    monkeypatch.setattr(Sessions, 'get', get)
     monkeypatch.setattr(Sessions, 'list', lambda **_: [FakeSession(sid) for sid in live if sid in registry.load()['sessions']])
     monkeypatch.setattr(delivery, 'kick', lambda name: None)
     monkeypatch.setattr(ops, 'stop_session', stop)

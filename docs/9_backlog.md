@@ -28,7 +28,7 @@ Nothing runs the tests: `.github/workflows/desktop.yml` only builds and releases
 
 From the launch stages work (2026-12-25, [0_04_sessions.md 6](0_04_sessions.md#6-starting-a-session)). Each *read in code*.
 
-- **Relay's roles still start under the state lock.** Workers are claimed, launched without the lock and recorded; Paxton and Fox (`relay.ensure_role`, from `dispatch`) still launch inside the pass, so a slow shell there holds the project's lock for up to the shell and agent limits (120 s, where it was 30 s). Give roles the Workers' claim, launch, record steps.
+- **Relay's roles still start under the state lock.** Workers are claimed, launched without the lock and recorded; Paxton and Fox (`relay.ensure_role`, from `dispatch`) still launch inside the pass, within a 30 s total budget, as before the shell stage. A role whose shell needs pyenv's 60 s therefore fails (confirmed, retried after 120 s) where a Worker would start. Give roles the Workers' claim, launch, record steps.
 - **The service's Relay sweep waits for a Worker's launch.** The sweep thread runs each project's pass in turn; a slow shell in one project delays the others' passes (not their commands). A launch in a helper process, as delivery's `kick` already runs one, would free it.
 - **A core session whose uncertain start later succeeds** is adopted by Relay and by a restart, but the app's row for a plain session stays `failed` until the next restart. The tracker could adopt it on its tick.
 - **macOS.** The launch line, `/proc` identity fallbacks and the process sampling are tested on Linux only; macOS has no `/proc`, so the start identity is the wall-clock one there.

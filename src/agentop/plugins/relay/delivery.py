@@ -368,6 +368,8 @@ def run_launch(project, plan):
     """Make the worktree and start the session, holding no lock. Returns what record_launch needs."""
     name, tree = project.name, plan['tree']
     cwd = project.dir
+    if not still_wanted(project, plan):
+        return {'ended': True}
     try:
         if tree:
             worktrees.create(tree)
@@ -375,6 +377,8 @@ def run_launch(project, plan):
     except (relay.Conflict, OSError) as exc:
         return {'failure': launch_failure(str(exc), 'worktree', True,
                                           'The worktree could not be prepared, so no session was made.')}
+    if not still_wanted(project, plan):
+        return {'tree_ready': bool(tree), 'ended': True}
     try:
         relay.lock_input(name, plan['session'])
         started = ops.start(plan['tool'], str(cwd), plan['worker'], plan['params'], name=plan['session'], project=name)
@@ -391,25 +395,50 @@ def run_launch(project, plan):
         'stages': getattr(started, 'stages', None)}}
 
 
+def ending(w):
+    """Whether `w` is to end: closed, or a stop asked for while its launch was in flight."""
+    return w['status'] != 'open' or 'stopping' in ((w.get('operator_stop') or {}).get('outcome'),
+                                                   (w.get('budget_stop') or {}).get('outcome'))
+
+
+def still_wanted(project, plan):
+    """Under the lock: whether this process still holds the launch and nobody has ended the Worker since."""
+    with relay.locked(project.name):
+        w = engine.load(project.name)['workers'].get(plan['worker'])
+        return bool(w and w.get('launch') == 'starting' and w.get('launch_claim') == plan['claim'] and not ending(w))
+
+
 def launch_failure(message, reason, confirmed, why, evidence=None):
     return {'reason': reason, 'confirmed': confirmed, 'why': why, 'message': message, 'evidence': evidence or {},
             'at': time.time()}
 
 
 def record_launch(project, plan, outcome):
-    """Settle the launch this process claimed, unless something else has settled it since."""
+    """Settle the launch this process claimed. One whose claim was taken from it is stopped, unless it was adopted."""
     name = project.name
+    started = outcome.get('started')
     with relay.locked(name):
         data = engine.load(name)
         w = data['workers'].get(plan['worker'])
-        if w is None or w.get('launch') != 'starting' or w.get('launch_claim') != plan['claim']:
+        if w is not None and w.get('launch') == 'starting' and w.get('launch_claim') == plan['claim']:
+            settle_launch(data, w, outcome)
+            engine.save(name, data)
             return
-        settle_launch(data, w, outcome)
-        engine.save(name, data)
+        identity = (w or {}).get('launch_identity') or {}
+        if not started or (identity.get('pid'), identity.get('started_at')) == (started['pid'], started['started_at']):
+            return
+    # Nothing records this session as the Worker's, so nothing else would ever stop it.
+    from . import control
+    control.stop_session(name, {'session': plan['session'], 'pid': started['pid'], 'started_at': started['started_at']},
+                         plan['tool'])
 
 
 def settle_launch(data, w, outcome):
     w.pop('launch_claim', None)
+    if outcome.get('ended'):
+        w['launch'] = 'withdrawn'
+        engine.event(data, 'worker.launch-withdrawn', worker=w['id'])
+        return
     tree = data.get('worktrees', {}).get(w.get('worktree'))
     if tree and outcome.get('tree_ready') and tree['state'] == 'reserved':
         tree['state'] = 'ready'
@@ -433,6 +462,8 @@ def failed(data, w, failure):
     w.update(launch='failed' if confirmed else 'uncertain', error=failure['message'], launch_failure=failure)
     engine.event(data, 'worker.launch-failed', worker=w['id'], action=w.get('action'), reason=failure['reason'],
                  confirmed=confirmed)
+    if ending(w):
+        return
     retry = engine.retry_command(w)
     remedies = ' '.join(failure['evidence'].get('remedies') or ())
     if confirmed:
@@ -456,6 +487,12 @@ def trimmed(evidence):
     if evidence.get('screen'):
         kept['screen'] = list(evidence['screen'])[-15:]
     return kept
+
+
+def earlier_in_flight(data, w):
+    """Whether an ended attempt at the same action still has a launch in flight: a retry waits until it settles."""
+    return any(o is not w and o['plan'] == w['plan'] and o.get('action') == w.get('action')
+               and o.get('launch') == 'starting' and ending(o) for o in data['workers'].values())
 
 
 def claimer_alive(w):
@@ -546,17 +583,73 @@ def launch_settled(project, w):
     return 'settled'
 
 
-def enforce_budgets(project, data):
-    """Stop each Worker session in a stop-after-observation scope once its observed usage reaches the limit."""
+def end_attempt(project, w):
+    """Stop what is left of an attempt whose launch is settled, by the identity recorded for it.
+
+    Returns terminated, not-started, not-running, identity-mismatch or unknown. Raises Conflict while an
+    uncertain launch could still start.
+    """
     from . import control
 
+    if w.get('launch') != 'started':
+        if launch_settled(project, w) == 'settled':
+            return 'not-started'
+        adopted = Sessions.get(w['session'])
+        w.update(launch='started', launch_identity={'pid': adopted.pid, 'started_at': adopted.started_at})
+    return control.stop_session(project.name, {'session': w['session'], **w.get('launch_identity', {})}, w['tool'])
+
+
+def finish_ends(project, data):
+    """Carry out stops asked for while a launch was in flight, once it has settled."""
+    from . import control
+
+    for w in data['workers'].values():
+        record = w.get('operator_stop') or {}
+        if record.get('outcome') != 'stopping' or w.get('launch') == 'starting':
+            continue
+        try:
+            outcome = end_attempt(project, w)
+        except (relay.Conflict, OpsError, OSError) as exc:
+            w['stop_error'] = str(exc)
+            continue
+        record['target'] = {'session': w['session'], **w.get('launch_identity', {})}
+        control.finish_stop(data, w['id'], record, outcome)
+
+
+def enforce_budgets(project, data):
+    """Stop each Worker session in a stop-after-observation scope once its observed usage reaches the limit."""
     for w, crossing in budget.to_stop(data):
-        target = {'session': w['session'], **w.get('launch_identity', {})}
-        outcome = control.stop_session(project.name, target, w['tool']) if w.get('launch') == 'started' else 'not-running'
+        if w.get('launch') == 'starting':
+            budget.record_stop(data, w, crossing, 'stopping')
+            continue
+        try:
+            outcome = end_attempt(project, w) if w.get('launch') != 'queued' else 'not-started'
+        except (relay.Conflict, OpsError, OSError) as exc:
+            budget.record_stop(data, w, crossing, 'stopping')
+            w['stop_error'] = str(exc)
+            continue
         budget.record_stop(data, w, crossing, outcome)
-        engine.queue(data, w['coordinator'], f'{w["id"]} was stopped: {crossing["scope"]} reached {crossing["observed"]} '
-                     f'of {crossing["limit"]} noncached tokens ({outcome}). Review its partial work, then give it up '
-                     'or revise the budget.', worker=w['id'], round=len(w['rounds']))
+        stopped_for_budget(data, w, crossing, outcome)
+    for w in data['workers'].values():
+        stop = w.get('budget_stop') or {}
+        if stop.get('outcome') != 'stopping' or w.get('launch') == 'starting':
+            continue
+        try:
+            outcome = end_attempt(project, w)
+        except (relay.Conflict, OpsError, OSError) as exc:
+            w['stop_error'] = str(exc)
+            continue
+        stop.update(outcome=outcome, observed_at=time.time())
+        if outcome in ('terminated', 'not-running', 'not-started'):
+            w.update(stopped=True, launch='budget-stopped')
+        engine.event(data, 'worker.stopped', worker=w['id'], reason='budget', **stop)
+        stopped_for_budget(data, w, stop, outcome)
+
+
+def stopped_for_budget(data, w, crossing, outcome):
+    engine.queue(data, w['coordinator'], f'{w["id"]} was stopped: {crossing["scope"]} reached {crossing["observed"]} '
+                 f'of {crossing["limit"]} noncached tokens ({outcome}). Review its partial work, then give it up '
+                 'or revise the budget.', worker=w['id'], round=len(w['rounds']))
 
 
 def collection_scope(data):
@@ -573,12 +666,8 @@ def tick(name, *, timed=True, shared=None):
     if project is None:
         return
     shared = shared or relay.sweep()
-    try:
-        data, launches = reconcile_records(project, timed, shared)
-    except BaseException:
-        _LAUNCHING.clear()
-        raise
-    if launches:
+    data, launches = passed(project, timed, shared)
+    while launches:
         # A slow shell must not hold the state lock: each launch was claimed under it, and is settled under it again.
         try:
             for plan in launches:
@@ -586,9 +675,20 @@ def tick(name, *, timed=True, shared=None):
         finally:
             _LAUNCHING.difference_update(plan['claim']['token'] for plan in launches)
         shared.renew()
-        data, _ = reconcile_records(project, timed, shared)
+        # Settling may let a waiting launch go, such as a retry behind an ended attempt.
+        data, launches = passed(project, timed, shared)
     # Git work runs outside the state lock.
     worktrees.cleanup(project, data, engine.attempt_stopped)
+
+
+def passed(project, timed, shared):
+    """One reconcile pass. If it fails, only the launches it claimed are let go: another pass may hold its own."""
+    before = set(_LAUNCHING)
+    try:
+        return reconcile_records(project, timed, shared)
+    except BaseException:
+        _LAUNCHING.difference_update(_LAUNCHING - before)
+        raise
 
 
 def reconcile_records(project, timed, shared):
@@ -619,18 +719,25 @@ def reconcile_records(project, timed, shared):
         engine.save(name, data)
         launches = []
         for w in data['workers'].values():
-            if w['status'] == 'open' and w.get('launch') == 'starting' and not claimer_alive(w):
-                recover_launch(project, data, w)
+            if w.get('launch') == 'starting':
+                if not claimer_alive(w):
+                    recover_launch(project, data, w)
+                elif ending(w):
+                    # Ended during the shell stage: the launcher sees the withdrawal and starts nothing.
+                    Sessions.withdraw_start(w['session'])
                 engine.save(name, data)
+            if w.get('launch') == 'starting':
+                continue
             if (w['status'] == 'open' and w.get('launch') == 'uncertain'
                     and not w['rounds'][-1].get('reported_at')):
                 adopt_late(project, data, w)
-            if w['status'] == 'open' and w.get('launch') == 'queued':
+            if w['status'] == 'open' and w.get('launch') == 'queued' and not earlier_in_flight(data, w):
                 launches.append(claim_launch(project, data, w))
                 engine.save(name, data)
             if w['status'] != 'open' and w.get('launch') == 'queued':
                 w['stopped'] = True
-            if w['status'] != 'open' and not w.get('stopped') and w.get('launch') in ('failed', 'uncertain'):
+            if (w['status'] != 'open' and not w.get('stopped')
+                    and w.get('launch') in ('failed', 'uncertain', 'withdrawn')):
                 # Never started: its kept tmux session goes once nothing of the launch can start.
                 try:
                     if launch_settled(project, w) == 'settled':
@@ -658,15 +765,18 @@ def reconcile_records(project, timed, shared):
                 except (OpsError, OSError) as exc:
                     w['stop_error'] = str(exc)
                 engine.save(name, data)
+        finish_ends(project, data)
+        engine.save(name, data)
         engine.advance_replacements(data)
         engine.save(name, data)
         for w in data['workers'].values():
-            if w['status'] == 'open' and w.get('replacement') and w['launch'] == 'queued':
+            if (w['status'] == 'open' and w.get('replacement') and w['launch'] == 'queued'
+                    and not earlier_in_flight(data, w)):
                 launches.append(claim_launch(project, data, w))
                 engine.save(name, data)
-        ending = data['run_state'] == 'closed' and any(not r.get('stopped') for r in data['roles'].values())
+        roles_ending = data['run_state'] == 'closed' and any(not r.get('stopped') for r in data['roles'].values())
         # A clear or a stop ends a conversation, so it is metered up to then.
-        if data.get('clear_requested') or ending or collection_scope(data) != collected:
+        if data.get('clear_requested') or roles_ending or collection_scope(data) != collected:
             shared.renew()
             relay.collect_usage(project, data, shared)
         handle_clear(project, data)

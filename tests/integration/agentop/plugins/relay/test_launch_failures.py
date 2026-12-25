@@ -420,3 +420,26 @@ def test_giving_up_after_a_failed_launch_closes_its_kept_session(local, monkeypa
     fox(local, p, 'give-up', 'M1A1', '--learned', 'The tool is not installed here')
     delivery.tick('pilot')
     assert worker(wid)['stopped'] and killed == [session]
+
+
+def test_a_failed_pass_lets_go_only_of_launches_it_claimed(local, monkeypatch):
+    p = pilot(local)
+    agent = harnesses.get_agent('codex')
+    real, seen = agent.start_session, []
+
+    def start(cwd, short_name, params, *, name, on_progress=None):
+        # An overlapping pass in this process fails before it claims anything.
+        with monkeypatch.context() as m:
+            m.setattr(delivery, 'reconcile_records', lambda *a: (_ for _ in ()).throw(RuntimeError('another pass')))
+            with pytest.raises(RuntimeError):
+                delivery.tick('pilot')
+        assert delivery.claimer_alive(engine.load('pilot')['workers'][short_name])
+        delivery.tick('pilot')
+        seen.append(worker(short_name)['launch'])
+        return real(cwd, short_name, params, name=name, on_progress=on_progress)
+
+    monkeypatch.setattr(agent, 'start_session', start)
+    wid = execute(local, p)
+    delivery.tick('pilot')
+    assert seen == ['starting'] and worker(wid)['launch'] == 'started'
+    assert not delivery._LAUNCHING
