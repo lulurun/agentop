@@ -31,10 +31,9 @@ _TERMINATE_WAIT = 2.0
 _PAUSED_READ = 1024
 _PAUSED_INTERVAL = 1.0
 # After a resume, output may predate it until the PTY is quiet and stays so past a command to
-# tmux, or until this much more than tmux buffers for a client that can't keep up (8 bytes a
-# cell) has passed.
+# tmux. No byte count bounds it: once tmux has queued a copy (OSC 52) it stops discarding for
+# that client until all it holds has been written.
 _CATCH_UP_IDLE = 0.05
-_CATCH_UP_SLACK = 1 << 17
 
 
 def clamp_size(cols: int, rows: int) -> tuple[int, int]:
@@ -45,25 +44,20 @@ def _set_size(fd: int, cols: int, rows: int) -> None:
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
 
 
-def _get_size(fd: int) -> tuple[int, int]:
-    rows, cols, _, _ = struct.unpack("HHHH", fcntl.ioctl(fd, termios.TIOCGWINSZ, b"\0" * 8))
-    return cols, rows
-
-
 class _Flow:
     """Whether the client shows the output, and after a resume, what may still predate it."""
 
     def __init__(self) -> None:
         self.paused = False
-        self.catch_up: tuple[str, int] | None = None
+        self.catch_up: str | None = None
         self.wake = asyncio.Event()
 
     def pause(self) -> None:
         self.paused, self.catch_up = True, None
         self.wake.set()
 
-    def resume(self, request_id: str, cols: int, rows: int) -> None:
-        self.paused, self.catch_up = False, (request_id, _CATCH_UP_SLACK + 8 * cols * rows)
+    def resume(self, request_id: str) -> None:
+        self.paused, self.catch_up = False, request_id
         self.wake.set()
 
 
@@ -126,18 +120,13 @@ async def _pty_to_socket(ws: WebSocket, fd: int, flow: _Flow, exited: Callable[[
             if not data:
                 return
             await ws.send_bytes(data)
-            if flow.catch_up:
-                request_id, left = flow.catch_up
-                flow.catch_up = (request_id, left - len(data))
-                if left <= len(data):
-                    await _caught_up(ws, flow)
     finally:
         loop.remove_reader(fd)
 
 
 async def _caught_up(ws: WebSocket, flow: _Flow) -> None:
     if flow.catch_up:
-        request_id, flow.catch_up = flow.catch_up[0], None
+        request_id, flow.catch_up = flow.catch_up, None
         await ws.send_json({"type": "caught-up", "id": request_id})
 
 
@@ -189,7 +178,7 @@ async def _socket_to_pty(ws: WebSocket, fd: int, proc: asyncio.subprocess.Proces
                 elif payload.get("type") == "resume":
                     request_id = payload.get("id")
                     if isinstance(request_id, str) and 1 <= len(request_id) <= 64:
-                        flow.resume(request_id, *_get_size(fd))
+                        flow.resume(request_id)
                 elif payload.get("type") == "refresh" and client_tty:
                     await asyncio.to_thread(Sessions.refresh_client, client_tty)
                 elif payload.get("type") == "resize" and not read_only:
