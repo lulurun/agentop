@@ -5,6 +5,7 @@ Binary frames carry terminal bytes; JSON frames carry control and acknowledgemen
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import fcntl
 import json
 import logging
@@ -13,6 +14,7 @@ import pty
 import signal
 import struct
 import termios
+from collections.abc import Callable
 
 import psutil
 from anyio import CancelScope
@@ -24,6 +26,13 @@ LOG = logging.getLogger(__name__)
 
 _READ_SIZE = 65536
 _TERMINATE_WAIT = 2.0
+# Paused, one small read a second keeps tmux's client writing, so its exit is still seen.
+_PAUSED_READ = 1024
+_PAUSED_INTERVAL = 1.0
+# After a resume, output may predate it until the PTY is quiet or this much more than tmux
+# buffers for a client that can't keep up (8 bytes a cell) has passed.
+_CATCH_UP_IDLE = 0.05
+_CATCH_UP_SLACK = 1 << 17
 
 
 def clamp_size(cols: int, rows: int) -> tuple[int, int]:
@@ -32,6 +41,28 @@ def clamp_size(cols: int, rows: int) -> tuple[int, int]:
 
 def _set_size(fd: int, cols: int, rows: int) -> None:
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+
+def _get_size(fd: int) -> tuple[int, int]:
+    rows, cols, _, _ = struct.unpack("HHHH", fcntl.ioctl(fd, termios.TIOCGWINSZ, b"\0" * 8))
+    return cols, rows
+
+
+class _Flow:
+    """Whether the client shows the output, and after a resume, what may still predate it."""
+
+    def __init__(self) -> None:
+        self.paused = False
+        self.catch_up: tuple[str, int] | None = None
+        self.wake = asyncio.Event()
+
+    def pause(self) -> None:
+        self.paused, self.catch_up = True, None
+        self.wake.set()
+
+    def resume(self, request_id: str, cols: int, rows: int) -> None:
+        self.paused, self.catch_up = False, (request_id, _CATCH_UP_SLACK + 8 * cols * rows)
+        self.wake.set()
 
 
 async def _write_all(fd: int, data: bytes) -> None:
@@ -43,28 +74,44 @@ async def _write_all(fd: int, data: bytes) -> None:
             await asyncio.sleep(0.01)
 
 
-async def _pty_to_socket(ws: WebSocket, fd: int) -> None:
-    """Forward output, reading the next chunk only once the last has been sent.
-
-    That is the whole of the backpressure: a slow client stops the reads, the
-    PTY fills, and tmux handles a slow client by dropping output and redrawing.
-    The reader is removed while sending because it is level-triggered and would
-    otherwise spin the event loop.
-    """
+async def _pty_to_socket(ws: WebSocket, fd: int, flow: _Flow, exited: Callable[[], bool]) -> None:
+    """Forward output, reading the next chunk only once the last has been sent."""
+    # That is the whole of the backpressure: a slow or paused client stops the reads, the PTY
+    # fills, and tmux handles a client that can't keep up by discarding its output and redrawing,
+    # so what it holds stays bounded. The reader is removed while sending because it is
+    # level-triggered and would otherwise spin the event loop.
     loop = asyncio.get_running_loop()
-    readable = asyncio.Event()
+
+    def throttled():
+        # Once the tmux client has exited, what it left is read at once, to reach EIO.
+        return flow.paused and not exited()
 
     def on_readable():
         loop.remove_reader(fd)
-        readable.set()
+        flow.wake.set()
 
     try:
         while True:
-            loop.add_reader(fd, on_readable)
-            await readable.wait()
-            readable.clear()
+            flow.wake.clear()
+            if throttled():
+                loop.remove_reader(fd)
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(flow.wake.wait(), _PAUSED_INTERVAL)
+                if not throttled():
+                    continue
+                size = _PAUSED_READ
+            else:
+                loop.add_reader(fd, on_readable)
+                try:
+                    await asyncio.wait_for(flow.wake.wait(), _CATCH_UP_IDLE if flow.catch_up else None)
+                except TimeoutError:
+                    await _caught_up(ws, flow)
+                    continue
+                if throttled():
+                    continue
+                size = _READ_SIZE
             try:
-                data = os.read(fd, _READ_SIZE)
+                data = os.read(fd, size)
             except BlockingIOError:
                 continue
             except OSError:  # EIO: the tmux client has gone
@@ -72,12 +119,23 @@ async def _pty_to_socket(ws: WebSocket, fd: int) -> None:
             if not data:
                 return
             await ws.send_bytes(data)
+            if flow.catch_up:
+                request_id, left = flow.catch_up
+                flow.catch_up = (request_id, left - len(data))
+                if left <= len(data):
+                    await _caught_up(ws, flow)
     finally:
         loop.remove_reader(fd)
 
 
+async def _caught_up(ws: WebSocket, flow: _Flow) -> None:
+    if flow.catch_up:
+        request_id, flow.catch_up = flow.catch_up[0], None
+        await ws.send_json({"type": "caught-up", "id": request_id})
+
+
 async def _socket_to_pty(ws: WebSocket, fd: int, proc: asyncio.subprocess.Process,
-                         read_only: bool, session: str, client_tty: str | None = None) -> None:
+                         read_only: bool, session: str, client_tty: str | None, flow: _Flow) -> None:
     seen: set[str] = set()
     while True:
         message = await ws.receive()
@@ -119,6 +177,12 @@ async def _socket_to_pty(ws: WebSocket, fd: int, proc: asyncio.subprocess.Proces
                         except TypingBusy:
                             await asyncio.sleep(0.02)
                     await ws.send_json({"type": "input-ack", "id": request_id, "status": "accepted"})
+                elif payload.get("type") == "pause":
+                    flow.pause()
+                elif payload.get("type") == "resume":
+                    request_id = payload.get("id")
+                    if isinstance(request_id, str) and 1 <= len(request_id) <= 64:
+                        flow.resume(request_id, *_get_size(fd))
                 elif payload.get("type") == "refresh" and client_tty:
                     await asyncio.to_thread(Sessions.refresh_client, client_tty)
                 elif payload.get("type") == "resize" and not read_only:
@@ -183,14 +247,15 @@ async def bridge(ws: WebSocket, tmux_session: str, cols: int, rows: int, read_on
                 if proc.returncode is not None:
                     return
                 if not termios.tcgetattr(master)[3] & (termios.ICANON | termios.ECHO):
-                    await ws.send_json({"type": "ready", "input_protocol": 1})
+                    await ws.send_json({"type": "ready", "input_protocol": 1, "output_protocol": 1})
                     return
                 await asyncio.sleep(0.01)
 
         readiness = asyncio.create_task(ready())
+        flow = _Flow()
         tasks = [
-            asyncio.ensure_future(_pty_to_socket(ws, master)),
-            asyncio.ensure_future(_socket_to_pty(ws, master, proc, read_only, tmux_session, client_tty)),
+            asyncio.ensure_future(_pty_to_socket(ws, master, flow, lambda: proc.returncode is not None)),
+            asyncio.ensure_future(_socket_to_pty(ws, master, proc, read_only, tmux_session, client_tty, flow)),
         ]
         output_task = tasks[0]
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
