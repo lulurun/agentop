@@ -32,7 +32,7 @@ Use the project settings shown by status. The defaults are decision_timeout 3600
 | A choice is outside the plan | `agentop relay fox confirm --question TEXT --recommend TEXT [--action M1A2] [--close-as done\|skipped] [--owner-only] [--supersedes Q1] [--if-revision TOKEN] [--obsolete-if 'actions_exist(plan=P1, ids=[M1A3])']`; always recommend an answer. Continue independent work |
 | Workers running and nothing else eligible | End the turn; a report will start the next one |
 
-Without `--tool`, Relay picks the provider: measured quota first, then rotation by recent observed history. A Worker's `selection` says why; unknown quota stays unknown. Naming a tool overrides the choice.
+Without `--tool`, Relay picks the provider: measured quota first, then how comparable past Workers turned out, then turns. The answer's `selection.sentence` says why; unknown quota stays unknown. Give `--tier` for how demanding the work is, even when you name a model: past Workers are compared by it. Naming a tool overrides the choice. `--model` alone uses a tool which lists that model or is refused, never another model. `agentop relay recommend M1A2 --tier TIER` shows the choice without starting anything.
 
 When the project has provider preferences (status `provider_policy`), Relay takes the preferred tools first, then the fallbacks, and never an excluded one. Leave `--tool` out unless the action needs a certain tool, and report it when a fallback was used. Use `--tool X --allow-excluded APPROVAL` only when the owner approved that excluded tool for that one Worker, quoting them; ask with `fox confirm --owner-only` otherwise. If a Worker did not start because its tool is excluded, give it up and execute again.
 

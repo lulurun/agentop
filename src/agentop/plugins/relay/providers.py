@@ -214,7 +214,7 @@ def _finding(name, verdict, now) -> tuple[str | None, str]:
 
 
 def choose(policy: Policy, tier, installed, seen, *, named_tool=None, named_model=None, approval=None, by=None,
-           unavailable=None, accounts=None, history=None, now=None) -> dict:
+           unavailable=None, accounts=None, history=None, outcomes=None, fixed=None, now=None) -> dict:
     """chooser.choose within the policy; `basis.policy` says what was considered and why each was ruled out.
 
     With no policy it is chooser.choose itself. Raises Refused rather than ever taking an excluded provider.
@@ -229,7 +229,7 @@ def choose(policy: Policy, tier, installed, seen, *, named_tool=None, named_mode
 
     def pick(names, tool=None):
         return chooser.choose(tier, names, seen, named_tool=tool, named_model=named_model, unavailable=unavailable,
-                              accounts=accounts, history=history, now=now)
+                              accounts=accounts, history=history, outcomes=outcomes, fixed=fixed, now=now)
 
     if not policy.configured:
         return pick(installed, named_tool)
@@ -252,6 +252,7 @@ def choose(policy: Policy, tier, installed, seen, *, named_tool=None, named_mode
                              for n in group})
             continue
         picks.append((found, _finding(found['tool'], verdicts[found['tool']], now)[0]))
+    offered = {name: model for found, _ in picks for name, model in found['trace']['models'].items()}
     # Preference holds among providers with room; one near its limit or just failing goes behind the rest.
     chosen = next((found for wanted in (None, 'recent-launch-failure', 'near-limit')
                    for found, against in picks if against == wanted), None)
@@ -269,6 +270,8 @@ def choose(policy: Policy, tier, installed, seen, *, named_tool=None, named_mode
             entry.update(reason=reason, detail=detail)
             if chosen and name == chosen['tool']:
                 entry['outcome'] = 'chosen'
+            elif reason is None and chosen and chosen['trace']['passed_over'].get(name) == 'outcomes':
+                entry.update(outcome='not-needed', reason='weaker-outcomes')
             elif reason is None:
                 entry.update(outcome='not-needed', reason='lower-preference')
         considered.append(entry)
@@ -285,6 +288,11 @@ def choose(policy: Policy, tier, installed, seen, *, named_tool=None, named_mode
                                          for n in policy.exclude}}
     basis['policy'] = {**policy.lists(), 'token': policy.token, 'named': False, 'role': role,
                        'fallback': bool(policy.prefer) and role != 'preferred', 'considered': considered}
+    trace = chosen['trace']
+    trace['models'] = offered
+    trace['passed_over'] = {**{n: 'preference' for n in offered if n != tool}, **trace['passed_over']}
+    if role != UNLISTED:
+        trace['decided_by'] = 'preference'
     why = f'{tier}: {tool} ({role}) by the project policy' + (f'; {"; ".join(ruled)}' if ruled else '')
     return {**chosen, 'why': f'{why}; {basis["rule"]}, so {tool}'}
 

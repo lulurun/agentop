@@ -21,6 +21,7 @@ from . import (
     meter,
     providers,
     quota,
+    recommend,
     relay,
     scripts,
     storage,
@@ -31,6 +32,12 @@ from . import metrics as usage
 from .names import OWNER
 
 READ_COMMANDS = ('status', 'metrics')
+
+
+def request_options(parser):
+    parser.add_argument('--tier', choices=TIERS, help='How demanding the work is (default: standard)')
+    parser.add_argument('--tool')
+    parser.add_argument('--model', help='Alone, Relay chooses among the allowed tools which list it, and never another model')
 
 
 def register_cli(cli):
@@ -52,6 +59,11 @@ def register_cli(cli):
     status.add_argument('identity', nargs='?')
     status.add_argument('--history', action='store_true', help="include every plan's Workers, questions and closure facts")
     command(commands, 'metrics')
+    advice = command(commands, 'recommend')
+    advice.description = ('Say which tool and model fox execute would use now, and why. It reads quota as a hire does, '
+                          'and starts, records and changes nothing')
+    advice.add_argument('action', nargs='?', help='An eligible action: its budget and launch options are checked too')
+    request_options(advice)
     policy = command(commands, 'providers')
     policy.description = ('Show or set which agent tools this project prefers, falls back to and excludes. A list given '
                           'replaces that list and leaves the others; none empties it. Nothing running is stopped')
@@ -201,9 +213,7 @@ def register_cli(cli):
             if name in ('confirm', 'consult'):
                 p.add_argument('--supersedes', metavar='Q', help='Cancel Q and replace it with the new/current question')
             if name in ('execute', 'consult'):
-                p.add_argument('--tier', choices=TIERS, default='standard')
-                p.add_argument('--tool')
-                p.add_argument('--model')
+                request_options(p)
                 p.add_argument('--allow-excluded', metavar='APPROVAL',
                                help="The owner's approval to use the excluded provider named by --tool, for this one "
                                     'Worker. It is recorded and carries over to no other')
@@ -246,6 +256,9 @@ def invoke(args):
     project, here = project_of(args)
     if args.relay_command == 'status':
         return status_of(project, here, args.identity, args.history)
+    if args.relay_command == 'recommend':
+        return recommend.dry_run(project, engine.load(project.name), args.action, tool=args.tool, model=args.model,
+                                 tier=args.tier, evidence=gather(project, args.tool, args.model))
     if args.relay_command == 'providers':
         return providers_command(project, here, args)
     if args.relay_command == 'role':
@@ -280,7 +293,7 @@ def invoke(args):
     if args.operation == 'execute':
         prepare_execute(project, args)
     if args.operation in ('execute', 'consult'):
-        args.evidence = gather(project, args.tool)
+        args.evidence = gather(project, args.tool, args.model)
     if args.operation == 'push-back':
         args.evidence = replacement_evidence(project, args)
     with relay.locked(project.name):
@@ -325,9 +338,10 @@ def providers_command(project, here, a):
     return providers.report(project, engine.load(project.name))
 
 
-def gather(project, tool=None):
+def gather(project, tool=None, model=None):
     policy = providers.read(project.settings, {})
-    return {} if policy.problem else quota.gather(project, tool, policy.exclude)
+    exclude = None if policy.problem else recommend.skipped(policy, tool, model)
+    return {} if exclude is None else quota.gather(project, tool, exclude)
 
 
 def replacement_evidence(project, args):
@@ -335,8 +349,9 @@ def replacement_evidence(project, args):
     policy = providers.read(project.settings, {})
     if not args.fresh or not policy.exclude:
         return None
-    old = engine.worker_for(engine.load(project.name), args.action)
-    return gather(project) if old['tool'] in policy.exclude else None
+    data = engine.load(project.name)
+    old = engine.worker_for(data, args.action)
+    return gather(project, model=recommend.asked(data, old)['model']) if old['tool'] in policy.exclude else None
 
 
 def prepare_execute(project, args):
@@ -400,8 +415,9 @@ def script_command(project, here, a):
 
 
 def choose(project, data, here, a):
+    no_subagents = a.operation == 'execute' and engine.launch_policy(data, a.action, a.launch)['no_subagents']
     return engine.choose(data, a.tool, a.model, a.tier, a.evidence, policy=providers.current(project, data),
-                         approval=a.allow_excluded, by=here[0] if here else None)
+                         approval=a.allow_excluded, by=here[0] if here else None, no_subagents=no_subagents)
 
 
 def mutate(project, data, here, a):
@@ -473,6 +489,8 @@ def run(args):
             return
         if args.relay_command == 'metrics' and not args.json:
             print(usage.format_text(result))
+        elif args.relay_command == 'recommend' and not args.json:
+            print(recommend.format_text(result))
         else:
             print(json.dumps(result, indent=2, ensure_ascii=False))
     except (relay.Conflict, ProjectError) as exc:
