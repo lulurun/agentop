@@ -10,6 +10,7 @@ import {
   type ActionGroup, type Choice, type NoteRow, type Progress, type ResultFile, type TaskRow,
 } from "./progress";
 import { SelectField } from "../../components/Select";
+import { openActivity } from "./activity";
 
 const Markdown = lazy(() => import("./Markdown"));
 
@@ -329,6 +330,7 @@ export function ProgressViewer({ plugin, project }: { plugin: PluginContext; pro
         <button type="button" onClick={refresh} disabled={loading}>
           {loading && data ? "Refreshing…" : "Refresh"}
         </button>
+        <button type="button" title="What was decided and what happened, and why" onClick={() => openActivity(useApp.getState().activeId, project)}>Activity</button>
       </div>
       {loading && !data && <p className="detail-empty" role="status">Loading the track…</p>}
       {failed && (

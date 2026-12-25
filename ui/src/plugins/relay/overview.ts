@@ -346,13 +346,25 @@ export function openProjectFrom(service: string, project: string, row: string, p
   return enter(service, project, row, null, paxton);
 }
 
-interface Found {
+export interface Found {
   project: string;
   worker: string;
   state: "running" | "past" | "missing";
   session: string;
   report: string | null;
 }
+
+const reportTab = ({ project }: Found, path: string): TabContent => ({ kind: "file", file: { sessionId: project, source: "project", path } });
+
+/** What to open for a Worker: its terminal, else its past session, else its report. */
+export function workerTab(found: Found): TabContent | null {
+  if (found.state === "running") return { kind: "session", sessionId: found.session };
+  if (found.state === "past") return { kind: "past", historyId: found.session };
+  return found.report ? reportTab(found, found.report) : null;
+}
+
+export const nothingLeft = (found: Found) =>
+  `${found.worker} left nothing to open: its session ${found.session} is neither running nor kept as a past session, and it has no report.`;
 
 /**
  * What there is to open of a Worker: its terminal, else its past session, else its report. With none of them, why
@@ -365,19 +377,17 @@ export async function findWorker(connection: Connection, project: string, worker
   const timer = setTimeout(stop, LOOKUP_MS);
   let found: Found;
   try {
-    found = await connectionClient(connection).plugin(PLUGIN_ID)
+    const answer = await connectionClient(connection).plugin(PLUGIN_ID)
       .get<Found>(`/projects/${encodeURIComponent(project)}/workers/${encodeURIComponent(worker)}/session`, { signal: controller.signal });
+    found = { ...answer, project, worker };
   } catch (error) {
     throw new Error(`Could not look ${worker} up: ${controller.signal.aborted ? "the service did not answer in time" : error instanceof Error ? error.message : String(error)}`);
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", stop);
   }
-  if (!report && found.state === "running") return { kind: "session", sessionId: found.session };
-  if (!report && found.state === "past") return { kind: "past", historyId: found.session };
-  if (found.report) return { kind: "file", file: { sessionId: project, source: "project", path: found.report } };
-  if (report) return `${worker} has no report that can be opened.`;
-  return `${worker} left nothing to open: its session ${found.session} is neither running nor kept as a past session, and it has no report.`;
+  if (report) return found.report ? reportTab(found, found.report) : `${worker} has no report that can be opened.`;
+  return workerTab(found) ?? nothingLeft(found);
 }
 
 /** Open a Worker, or say on its row why it can't be. `report` opens only that. */

@@ -482,6 +482,25 @@ button.app-outdated:hover { background: var(--line); }
   .ov-go, .ov-fold { min-height: 32px; }
 }
 
+/* Relay's activity list */
+.activity { gap: 12px; }
+.activity:focus { outline: none; }
+.activity :is(h2, h3, p) { margin: 0; overflow-wrap: anywhere; }
+.activity-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; }
+.activity-filters form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; min-width: 0; }
+.activity-filters label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.activity-filters input { width: 100%; min-width: 0; }
+.activity-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.activity-list h3 { margin-top: 8px; font-size: calc(var(--font-size-base) + 1px); }
+.activity-step { display: flex; flex-direction: column; gap: 2px; padding: 6px 10px; border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: var(--radius-md); }
+.activity-step[data-trouble] { border-left-color: var(--failed); }
+.activity-step p { white-space: normal; }
+.activity-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; margin: 0; padding: 0; list-style: none; }
+.activity-links li { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 599px) {
+  .activity { padding: 12px; }
+}
+
 /* The selected row joins the terminal: it takes the terminal's own colour and
    runs through the sidebar's border, with the status edge along the seam. */
 .session-row[aria-current="true"] {

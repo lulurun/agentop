@@ -12,6 +12,7 @@ from agentop.core import OpsError, ProjectError, Projects
 from agentop.harnesses.base import TIERS
 
 from . import (
+    activity,
     archive,
     budget,
     control,
@@ -33,7 +34,7 @@ from . import (
 from . import metrics as usage
 from .names import OWNER
 
-READ_COMMANDS = ('status', 'metrics')
+READ_COMMANDS = ('status', 'metrics', 'activity')
 
 
 def request_options(parser):
@@ -48,7 +49,7 @@ def register_cli(cli):
 
     def command(parent, name):
         parser = parent.add_parser(name)
-        parser.add_argument('--project', help='Relay project name (status and metrics can read another project)')
+        parser.add_argument('--project', help='Relay project name (status, metrics and activity can read another project)')
         parser.add_argument('--json', action='store_true')
         return parser
 
@@ -62,6 +63,14 @@ def register_cli(cli):
     status.add_argument('--history', action='store_true', help="include every plan's Workers, questions and closure facts")
     status.add_argument('--text', action='store_true', help='print a short summary with the health of Workers and roles')
     command(commands, 'metrics')
+    log = command(commands, 'activity')
+    log.description = 'List what was decided and what happened, newest first, with reasons and outcomes. It changes nothing'
+    log.add_argument('--show', choices=activity.SHOW, default='main', help='all adds messages, usage and quota readings (default: main)')
+    log.add_argument('--action', metavar='ACTION', help='Only this action, as M1A1 of the current plan or P1/M1A1')
+    log.add_argument('--worker', metavar='W')
+    log.add_argument('--question', metavar='Q')
+    log.add_argument('--limit', type=int, default=activity.LIMIT, help=f'Steps in a page, at most {activity.MOST}')
+    log.add_argument('--before', metavar='PLACE', help='The next older page: what `older` of the last one names')
     advice = command(commands, 'recommend')
     advice.description = ('Say which tool and model fox execute would use now, and why. It reads quota as a hire does, '
                           'and starts, records and changes nothing')
@@ -276,6 +285,9 @@ def invoke(args):
         found = status_of(project, here, args.identity, args.history)
         # The history is the stored record as it is; health is about now.
         return found if args.history else health.attach(project, found)
+    if args.relay_command == 'activity':
+        return activity.read(project, show=args.show, action=args.action, worker=args.worker, question=args.question,
+                             before=args.before, limit=args.limit)
     if args.relay_command == 'recommend':
         return recommend.dry_run(project, engine.load(project.name), args.action, tool=args.tool, model=args.model,
                                  tier=args.tier, evidence=gather(project, args.tool, args.model))
@@ -545,6 +557,8 @@ def run(args):
             print(usage.format_text(result))
         elif args.relay_command == 'status' and args.text and not args.json:
             print(health.text(result))
+        elif args.relay_command == 'activity' and not args.json:
+            print(activity.text(result))
         elif args.relay_command == 'recommend' and not args.json:
             print(recommend.format_text(result))
         else:
