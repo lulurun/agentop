@@ -12,7 +12,7 @@ from agentop.core import Sessions, StopResult, tmux
 from agentop.core import records as registry
 from agentop.core import session as core_session
 from agentop.core.session import agent_running, quit_agent, stop_agent
-from agentop.core.tmux import PasteError, Session, StopPane
+from agentop.core.tmux import CapturePane, PasteError, Session, StopPane
 from agentop.harnesses.base import Harness
 from tests.support.clear import raw_pane
 from tests.support.history import DAY, NOW
@@ -105,10 +105,11 @@ def launch(tmp_path, name, script):
     assert Session.new(name, str(tmp_path))
     Session.send_keys(name, f"sh {path}", "Enter")
     deadline = time.monotonic() + 5
-    while not agent_running(name):
+    # Not agent_running: a command of the shell's own startup files would do for it.
+    while "ready" not in CapturePane.screen(name).splitlines():
         assert time.monotonic() < deadline, "the agent never started"
-        time.sleep(0.1)
-    time.sleep(0.3)  # let it reach `read`
+        time.sleep(0.05)
+    assert agent_running(name)
 
 
 def test_a_draft_is_cleared_before_exit(tmux_server, tmp_path):
