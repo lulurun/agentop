@@ -17,6 +17,8 @@ interface Call {
 }
 
 let calls: Call[];
+/** An answer that was already in when its request was cancelled. */
+let deaf = false;
 let container: HTMLDivElement;
 let root: Root;
 const app = useApp.getState();
@@ -68,9 +70,10 @@ async function show(connections: Connection[], hidden = false) {
 beforeEach(() => {
   vi.useFakeTimers();
   calls = [];
+  deaf = false;
   vi.stubGlobal("fetch", (url: string, init: RequestInit) => new Promise<Response>((resolve, reject) => {
     const signal = init.signal!;
-    signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+    signal.addEventListener("abort", () => deaf || reject(new DOMException("Aborted", "AbortError")));
     calls.push({
       url: new URL(url), signal,
       answer: async (found, status = 200) => {
@@ -174,12 +177,14 @@ describe("the services", () => {
     const one = [connection("e1")];
     await show(one);
     const first = last("e1");
+    deaf = true;
     await pass(20_000);
     expect(to("e1")).toHaveLength(1);
     await show(one, true);
     expect(first.signal.aborted).toBe(true);
     await first.answer(answer([body("late")]));
     expect(useOverview.getState().services.e1.projects).toEqual([]);
+    deaf = false;
     await pass(60_000);
     expect(to("e1")).toHaveLength(1);
     await show(one);
