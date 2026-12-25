@@ -6,6 +6,8 @@ import { useApp } from "../../store";
 import type { PluginContext, UiPlugin } from "../types";
 import { HealthList } from "./Health";
 import { NewProject } from "./NewProject";
+import { Overview } from "./OverviewPage";
+import { openOverview, useOverview } from "./overview";
 import { ProgressViewer } from "./ProgressViewer";
 import { ProviderPolicy } from "./ProviderPolicy";
 import {
@@ -45,6 +47,17 @@ function CreateButton() {
   );
 }
 
+function OverviewButton() {
+  const away = useOverview((s) => s.origin !== null);
+  return (
+    <div className="sidebar-actions">
+      <button type="button" className="sidebar-wide" title="Every connected service's Relay projects, what needs you first" onClick={() => void openOverview()}>
+        {away ? "← Back to overview" : "Overview"}
+      </button>
+    </div>
+  );
+}
+
 function Left({ plugin }: { plugin: PluginContext }) {
   const { projects, chosen, open } = useProjects(plugin);
   const service = useApp((s) => s.activeId);
@@ -56,6 +69,7 @@ function Left({ plugin }: { plugin: PluginContext }) {
     <>
       <Section id={`${PLUGIN_ID}:projects`} title="Relay" extra={projects && <span className="session-count">{projects.length}</span>}>
         <CreateButton />
+        <OverviewButton />
         <nav className="session-list" aria-label="Relay">
           {projects?.map((p) => (
             <div key={p.name} className="project-row" aria-current={p.name === chosen ? "true" : undefined}>
@@ -83,6 +97,7 @@ function Background({ plugin }: { plugin: PluginContext }) {
         <button type="button" className="primary" onClick={() => void openCreator()}>
           New project
         </button>
+        <button type="button" onClick={() => void openOverview()}>Overview</button>
       </div>
     </div>
   );
@@ -142,6 +157,7 @@ export const plugin: UiPlugin = {
     label: "Relay",
     views: {
       new: { label: "New project", Component: NewProject },
+      overview: { label: "Overview", Component: Overview },
       paxton: {
         label: ROLE,
         tabLabel: (project) => `${ROLE}: ${project}`,
