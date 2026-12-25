@@ -20,6 +20,32 @@ export interface Wait {
   owner_only?: boolean;
   seen_at?: number | null;
   resets_at?: number | null;
+  /** A question which can be answered here. Absent on a service from before that. */
+  ask?: Ask;
+}
+
+/** What an answer is given to: the service refuses it once any of these differs. */
+export interface Seen {
+  revision: number;
+  recommendation: number;
+  answers: number;
+  stale: boolean;
+}
+
+/** What happens without an answer (decisions.rule). */
+export type Rule = "owner" | "stale" | "taken" | "check" | "closing" | "replaced";
+
+export interface Ask {
+  service: string | null;
+  seen: Seen;
+  rule: Rule;
+  /** When the recommendation is taken, or can be at the earliest, by the service's clock. */
+  at: number | null;
+  recommend: string;
+  close_as: string | null;
+  /** The score an expert's check must pass. */
+  needed: number;
+  check: { worker: string; tool: string; model: string | null; score: number | null } | null;
 }
 
 export interface SeenHealth {
@@ -88,6 +114,9 @@ export interface Loaded {
   roles: Record<string, { tool: string | null; model: string | null; started: boolean; health: SeenHealth | null }>;
   attention: Wait[];
   attention_more: number;
+  /** Of those not listed, how many wait for the owner. */
+  owner_more?: number;
+  settled?: { count: number; at: number };
 }
 
 export type ProjectBody = {
@@ -141,7 +170,7 @@ const ANSWER_MS = 30_000;
 const LOOKUP_MS = 10_000;
 
 /** An unknown route, not Relay's own "No such project". */
-const noRoute = (error: unknown) => error instanceof ApiError && error.status === 404 && error.message === "Not Found";
+export const noRoute = (error: unknown) => error instanceof ApiError && error.status === 404 && error.message === "Not Found";
 
 interface Overview {
   services: Record<string, ServiceData>;
@@ -309,7 +338,7 @@ const place = () => {
 
 let lookups = 0;
 
-async function enter(service: string, project: string, row: string, content: TabContent | null, paxton = false) {
+async function enter(service: string, project: string, row: string, content: TabContent | null, paxton = false, area: "left" | "right" = "left") {
   const app = useApp.getState;
   const origin = app().activeId;
   if (origin !== service) app().switchTo(service);
@@ -318,8 +347,14 @@ async function enter(service: string, project: string, row: string, content: Tab
   await openProject(service, project, paxton);
   const owner: ViewOwner = { connection: service, feature: FEATURE, project };
   if (!content || !isShown(app(), owner)) return;
-  app().openTabIn(owner, content, "left", "tab");
-  app().focusAreaIn(owner, "left");
+  app().openTabIn(owner, content, area, "tab");
+  app().focusAreaIn(owner, area);
+}
+
+/** The project's plan with its briefs and results: its fixed Progress tab. */
+export function openPlan(service: string, project: string, row: string): Promise<void> {
+  lookups += 1;
+  return enter(service, project, row, { kind: "plugin", plugin: PLUGIN_ID, view: "progress", key: project }, false, "right");
 }
 
 export function openProjectFrom(service: string, project: string, row: string, paxton = false): Promise<void> {
@@ -335,8 +370,8 @@ interface Found {
   report: string | null;
 }
 
-/** Open a Worker's terminal, else its past session, else its report; with none of them, say so on its row. */
-export async function openWorker(service: string, project: string, worker: string, row: string): Promise<void> {
+/** Open a Worker's terminal, else its past session, else its report; with none of them, say so on its row. `report` opens only that. */
+export async function openWorker(service: string, project: string, worker: string, row: string, report = false): Promise<void> {
   const connection = useApp.getState().connections.find((c) => c.id === service);
   if (!connection) return;
   const mine = ++lookups;
@@ -362,9 +397,10 @@ export async function openWorker(service: string, project: string, worker: strin
     useOverview.setState({ opening: null });
     return;
   }
-  const content: TabContent | null = found.state === "running" ? { kind: "session", sessionId: found.session }
-    : found.state === "past" ? { kind: "past", historyId: found.session }
+  const content: TabContent | null = !report && found.state === "running" ? { kind: "session", sessionId: found.session }
+    : !report && found.state === "past" ? { kind: "past", historyId: found.session }
     : found.report ? { kind: "file", file: { sessionId: project, source: "project", path: found.report } } : null;
   if (content) await enter(service, project, row, content);
+  else if (report) fail(`${worker} has no report that can be opened.`);
   else fail(`${worker} left nothing to open: its session ${found.session} is neither running nor kept as a past session, and it has no report.`);
 }

@@ -156,6 +156,8 @@ export class ApiError extends Error {
     message: string,
     /** Seconds the service asked to wait before asking again, when it said. */
     readonly retryAfter?: number,
+    /** What the service answered as its reason, when that is more than a text. */
+    readonly detail?: unknown,
   ) {
     super(message);
   }
@@ -270,7 +272,7 @@ export class ServiceClient {
     if (!response.ok) {
       const found = await response.json().catch(() => null);
       const wait = Number(response.headers.get("Retry-After"));
-      throw new ApiError(response.status, errorText(found?.detail, response.statusText), wait > 0 ? wait : undefined);
+      throw new ApiError(response.status, errorText(found?.detail, response.statusText), wait > 0 ? wait : undefined, found?.detail);
     }
     if (response.status === 204) return undefined as T;
     return response.json() as Promise<T>;

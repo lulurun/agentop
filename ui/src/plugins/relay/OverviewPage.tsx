@@ -1,13 +1,18 @@
-import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { formatDuration, formatTokens } from "../../components/format";
+import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { formatTokens } from "../../components/format";
 import { hasLiveToken, type Connection } from "../../connections";
 import { connectionClient, useApp } from "../../store";
 import { AreaHidden } from "../../terminal/areaHidden";
+import { DecisionRow, SettledQuestions } from "./DecisionRow";
+import { cleanUp, keyOf, targetOf, useDecisions, type Draft } from "./decisions";
+import { Age, Go, secondsSince, type Place, type Times } from "./OverviewParts";
 import {
   forgetServices, openProjectFrom, openWorker, rowKey, serviceNames, setExpanded, useOverview, watchService,
   type ActionRow, type Attempt, type Loaded, type OpenWorker, type ProjectBody, type SeenHealth, type ServiceData, type Wait,
 } from "./overview";
 import { PLUGIN_ID } from "./state";
+
+export { ageWords, secondsSince } from "./OverviewParts";
 
 const STATES: Record<string, string> = {
   accepted: "Accepted", skipped: "Skipped", ready: "Ready to start", waiting: "Waiting", held: "Blocked", working: "Working",
@@ -25,45 +30,6 @@ const SERVICE: Record<ServiceData["state"], string> = {
 };
 const words = (id: string) => id.replaceAll("_", " ").replaceAll("-", " ");
 const stateWords = (id: string) => STATES[id] ?? words(id);
-
-/** One clock for the page: an age draws itself again only when its words change. */
-const clock = (() => {
-  const listeners = new Set<() => void>();
-  let timer: ReturnType<typeof setInterval> | undefined;
-  return (listener: () => void) => {
-    listeners.add(listener);
-    timer ??= setInterval(() => listeners.forEach((l) => l()), 5000);
-    return () => {
-      listeners.delete(listener);
-      if (!listeners.size) {
-        clearInterval(timer);
-        timer = undefined;
-      }
-    };
-  };
-})();
-
-export type Times = Pick<ServiceData, "at" | "now">;
-
-/** Seconds since a time of the service, by its own clock and what passed here since it told it. */
-export const secondsSince = ({ at, now }: Times, time: number) => now + (at == null ? 0 : (Date.now() - at) / 1000) - time;
-
-export function ageWords(seconds: number): string {
-  if (seconds < 10) return "just now";
-  if (seconds < 60) return `${Math.floor(seconds / 10) * 10}s ago`;
-  return `${formatDuration(seconds)} ago`;
-}
-
-/** `times` null counts from a time of this device, in ms. */
-function Age({ times, time, before = "", left }: { times: Times | null; time: number; before?: string; left?: boolean }) {
-  const read = () => {
-    const seconds = times ? secondsSince(times, time) : (Date.now() - time) / 1000;
-    if (left) return seconds >= 0 ? "due now" : `in ${formatDuration(-seconds).toLowerCase()}`;
-    return ageWords(seconds);
-  };
-  const text = useSyncExternalStore(clock, read);
-  return <span className="ov-age">{before}{text}</span>;
-}
 
 /** Its area shown, in view and in a visible window. */
 function useOnScreen(ref: React.RefObject<HTMLElement | null>): boolean {
@@ -103,29 +69,6 @@ function usageWords({ tokens, coverage }: Pick<Attempt, "tokens" | "coverage">):
   return `${coverage === "partial" ? "at least " : ""}${formatTokens(tokens)} tokens`;
 }
 
-/** A row's button: held while its Worker is looked up, and off with the reason while its service can't answer. */
-function Go({ row, off, onGo, children, label }: { row: string; off: string; onGo(): void; children: ReactNode; label?: string }) {
-  const opening = useOverview((s) => (s.opening?.key === row ? s.opening : null));
-  const busy = !!opening && !opening.error;
-  return (
-    <>
-      <button type="button" className="ov-go" data-row={row} aria-label={label} aria-disabled={!!off || busy || undefined} title={off || undefined}
-        onClick={() => !off && !busy && onGo()}>
-        {busy ? "Opening…" : children}
-      </button>
-      {opening?.error && <span className="form-error ov-wide" role="alert">{opening.error}</span>}
-    </>
-  );
-}
-
-interface Place {
-  service: string;
-  project: string;
-  times: Times;
-  /** Why nothing can be opened now; empty when it can. */
-  off: string;
-}
-
 function WaitRow({ wait, at, where, list }: { wait: Wait; at: Place; where?: string; list: string }) {
   const { service, project, times, off } = at;
   const row = rowKey(list, service, project, wait.kind, wait.worker ?? wait.question ?? wait.role ?? wait.action ?? "");
@@ -138,6 +81,7 @@ function WaitRow({ wait, at, where, list }: { wait: Wait; at: Place; where?: str
         {wait.text}
       </span>
       {wait.detail && <span className="ov-quiet ov-wide">{wait.detail}</span>}
+      {wait.kind === "question" && !off && <span className="ov-quiet ov-wide">This service is older than answering here: answer in Paxton's session, or update it.</span>}
       <span className="ov-quiet ov-facts">
         {wait.since != null ? <Age times={times} time={wait.since} before="since " /> : <span>since an unrecorded time</span>}
         {wait.seen_at != null && <Age times={times} time={wait.seen_at} before="seen " />}
@@ -312,6 +256,7 @@ function LoadedProject({ body, at }: { body: Loaded; at: Place }) {
           {body.workers_more > 0 && <li className="ov-quiet">and {body.workers_more} more open ones</li>}
         </ul>
       )}
+      {body.settled && <SettledQuestions at={at} settled={body.settled} />}
       {body.consultations_ended > 0 && <EndedWorkers at={at} action="consultations" count={body.consultations_ended} />}
       {body.actions.length > 0 && (
         <>
@@ -362,7 +307,7 @@ function whyOff(data: ServiceData | undefined): string {
 }
 
 const HINTS: Partial<Record<ServiceData["state"], string>> = {
-  older: "This service is older than the overview and only names its projects. Update it to see more.",
+  older: "This service is older than the overview and only names its projects: it does not say here what waits for you. Update it to see more.",
   off: "The Relay plugin is not turned on there.",
 };
 
@@ -401,28 +346,63 @@ function ServiceSection({ connection, name, onScreen }: { connection: Connection
   );
 }
 
-function NeedsYou({ connections, names }: { connections: Connection[]; names: Record<string, string> }) {
-  const services = useOverview((s) => s.services);
-  const rows = useMemo(() => connections.flatMap((c) => {
+interface Need {
+  key: string;
+  service: string;
+  project: string;
+  /** Seconds it has waited. */
+  age: number;
+  wait?: Wait;
+  draft?: Draft;
+}
+
+/** Everything that waits for the person, and what they wrote for questions no longer listed; the longest waiting first. */
+function needsOf(connections: Connection[], services: Record<string, ServiceData>, drafts: Record<string, Draft>): Need[] {
+  const needs = connections.flatMap((c) => {
     const data = services[c.id];
     if (!data || data.url !== c.url) return [];
     return data.projects.flatMap((project) => {
       const body = data.bodies[project];
       if (!body?.loaded) return [];
-      return body.attention.filter((w) => w.needs === "owner").map((wait) => ({ wait, project, service: c.id, data }));
+      return body.attention.filter((w) => w.needs === "owner").map((wait): Need => {
+        const key = wait.ask ? keyOf(targetOf(c, body, wait)) : rowKey(c.id, project, wait.kind, wait.worker ?? wait.question ?? wait.role ?? wait.action ?? "");
+        return { key, wait, project, service: c.id, age: wait.since == null ? 0 : secondsSince(data, wait.since), draft: drafts[key] };
+      });
     });
-  }).sort((a, b) => (b.wait.since == null ? 0 : secondsSince(b.data, b.wait.since)) - (a.wait.since == null ? 0 : secondsSince(a.data, a.wait.since))), [connections, services]);
+  });
+  const listed = new Set(needs.map((n) => n.key));
+  for (const [key, draft] of Object.entries(drafts)) {
+    const { connection, project, asked_at } = draft.target;
+    if (!listed.has(key)) needs.push({ key, project, service: connection, age: secondsSince(services[connection] ?? { at: null, now: Date.now() / 1000 }, asked_at), draft });
+  }
+  return needs.filter((n) => !n.draft?.dismissed).sort((a, b) => b.age - a.age);
+}
+
+function NeedsYou({ connections, names }: { connections: Connection[]; names: Record<string, string> }) {
+  const services = useOverview((s) => s.services);
+  const drafts = useDecisions((s) => s.drafts);
+  const rows = useMemo(() => needsOf(connections, services, drafts), [connections, services, drafts]);
+  const waiting = rows.filter((n) => n.wait && n.draft?.step !== "done").length;
+  const more = connections.flatMap((c) => Object.values(services[c.id]?.url === c.url ? services[c.id].bodies : {})
+    .flatMap((body) => (body.loaded && body.owner_more ? [`${body.owner_more} more in ${names[c.id]} › ${body.name}`] : [])));
   const unknown = connections.filter((c) => services[c.id]?.url !== c.url || services[c.id].state !== "ok" || services[c.id].pending.length > 0);
+  useEffect(() => cleanUp(connections, services), [connections, services]);
   return (
     <section aria-label="Needs you">
-      <h3>Needs you ({rows.length})</h3>
-      {rows.length === 0 && <p className="ov-quiet">{unknown.length === connections.length ? "Not known yet." : unknown.length ? "Nothing, as far as is known." : "Nothing."}</p>}
+      <h3>Needs you ({waiting}{more.length ? "+" : ""})</h3>
+      {waiting === 0 && <p className="ov-quiet">{unknown.length === connections.length ? "Not known yet." : unknown.length ? "Nothing, as far as is known." : "Nothing."}</p>}
       <ul className="ov-list" aria-label="What needs you">
-        {rows.map(({ wait, project, service, data }) => (
-          <WaitRow key={rowKey(service, project, wait.kind, wait.worker ?? wait.question ?? wait.role ?? wait.action ?? "")} list="needs" wait={wait}
-            where={`${names[service]} › ${project}`} at={{ service, project, times: data, off: whyOff(data) }} />
-        ))}
+        {rows.map(({ key, wait, draft, project, service }) => {
+          const data = services[service];
+          const connection = connections.find((c) => c.id === service);
+          const at = { service, project, times: data ?? { at: null, now: 0 }, off: whyOff(data?.url === connection?.url ? data : undefined) };
+          const where = `${names[service] ?? "A removed service"} › ${project}`;
+          if (wait && !wait.ask) return <WaitRow key={key} list="needs" wait={wait} where={where} at={at} />;
+          const settled = !at.off && !data.pending.includes(project);
+          return <DecisionRow key={key} id={key} wait={wait} target={draft?.target ?? targetOf(connection!, data.bodies[project], wait!)} where={where} at={at} settled={settled} />;
+        })}
       </ul>
+      {more.length > 0 && <p className="ov-quiet">Not listed here: {more.join(", ")}. They show as these are dealt with.</p>}
       {unknown.length > 0 && <p className="ov-quiet">Not all is known: {unknown.map((c) => names[c.id]).join(", ")} {unknown.length === 1 ? "has" : "have"} not given a full, current answer.</p>}
     </section>
   );
