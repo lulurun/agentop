@@ -1,10 +1,12 @@
 /** The overview's data: one poll per service, kept by connection, and the ways from it into a project and back. */
 import { create } from "zustand";
 import { ApiError, NetworkError } from "../../api/client";
-import { connectionName, hasLiveToken, type Connection } from "../../connections";
-import { connectionClient, currentFeature, isShown, projectOf, useApp, type AppState, type ViewOwner } from "../../store";
+import { hasLiveToken, type Connection } from "../../connections";
+import { connectionClient, currentFeature, isShown, projectOf, useApp, type ViewOwner } from "../../store";
 import type { TabContent } from "../../tabs";
 import { FEATURE, openProject, PLUGIN_ID } from "./state";
+
+export { serviceNames } from "../../serviceNames";
 
 export interface Wait {
   kind: string;
@@ -256,24 +258,6 @@ export function forgetServices(ids: string[]) {
   if (kept.length !== Object.keys(services).length) useOverview.setState({ services: Object.fromEntries(kept) });
 }
 
-const hostOf = (url: string) => {
-  try {
-    return new URL(url).host;
-  } catch {
-    return url;
-  }
-};
-
-/** What each service is called here; those which share a name get their address too. */
-export function serviceNames(state: Pick<AppState, "connections" | "connectionViews">): Record<string, string> {
-  const named = state.connections.map((c) => {
-    const link = state.connectionViews.get(c.id)?.link;
-    return [c, connectionName(c, link && "service" in link ? link.service.name : undefined)] as const;
-  });
-  const count = (name: string) => named.filter(([, n]) => n === name).length;
-  return Object.fromEntries(named.map(([c, name]) => [c.id, count(name) > 1 ? `${name} (${hostOf(c.url)})` : name]));
-}
-
 export const rowKey = (...parts: string[]) => parts.map(encodeURIComponent).join("/");
 
 export function setExpanded(key: string, open: boolean) {
@@ -335,7 +319,32 @@ interface Found {
   report: string | null;
 }
 
-/** Open a Worker's terminal, else its past session, else its report; with none of them, say so on its row. */
+/**
+ * What there is to open of a Worker: its terminal, else its past session, else its report. With none of them, why
+ * not, in words. Throws, in words too, when the service could not say.
+ */
+export async function findWorker(connection: Connection, project: string, worker: string, signal?: AbortSignal): Promise<TabContent | string> {
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  signal?.addEventListener("abort", stop);
+  const timer = setTimeout(stop, LOOKUP_MS);
+  let found: Found;
+  try {
+    found = await connectionClient(connection).plugin(PLUGIN_ID)
+      .get<Found>(`/projects/${encodeURIComponent(project)}/workers/${encodeURIComponent(worker)}/session`, { signal: controller.signal });
+  } catch (error) {
+    throw new Error(`Could not look ${worker} up: ${controller.signal.aborted ? "the service did not answer in time" : error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", stop);
+  }
+  if (found.state === "running") return { kind: "session", sessionId: found.session };
+  if (found.state === "past") return { kind: "past", historyId: found.session };
+  if (found.report) return { kind: "file", file: { sessionId: project, source: "project", path: found.report } };
+  return `${worker} left nothing to open: its session ${found.session} is neither running nor kept as a past session, and it has no report.`;
+}
+
+/** Open a Worker, or say on its row why it can't be. */
 export async function openWorker(service: string, project: string, worker: string, row: string): Promise<void> {
   const connection = useApp.getState().connections.find((c) => c.id === service);
   if (!connection) return;
@@ -343,28 +352,18 @@ export async function openWorker(service: string, project: string, worker: strin
   const from = place();
   const fail = (error: string) => useOverview.setState({ opening: { key: row, error } });
   fail("");
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), LOOKUP_MS);
-  let found: Found;
+  let content: TabContent | string;
   try {
-    found = await connectionClient(connection).plugin(PLUGIN_ID)
-      .get<Found>(`/projects/${encodeURIComponent(project)}/workers/${encodeURIComponent(worker)}/session`, { signal: controller.signal });
+    content = await findWorker(connection, project, worker);
   } catch (error) {
-    if (mine === lookups) {
-      fail(`Could not look ${worker} up: ${controller.signal.aborted ? "the service did not answer in time" : error instanceof Error ? error.message : String(error)}`);
-    }
+    if (mine === lookups) fail((error as Error).message);
     return;
-  } finally {
-    clearTimeout(timer);
   }
   if (mine !== lookups) return;
   if (place() !== from) {
     useOverview.setState({ opening: null });
     return;
   }
-  const content: TabContent | null = found.state === "running" ? { kind: "session", sessionId: found.session }
-    : found.state === "past" ? { kind: "past", historyId: found.session }
-    : found.report ? { kind: "file", file: { sessionId: project, source: "project", path: found.report } } : null;
-  if (content) await enter(service, project, row, content);
-  else fail(`${worker} left nothing to open: its session ${found.session} is neither running nor kept as a past session, and it has no report.`);
+  if (typeof content === "string") fail(content);
+  else await enter(service, project, row, content);
 }

@@ -2,6 +2,7 @@ import { memo, useState, type ReactNode } from "react";
 import type { Session, TokenUsage } from "../api/client";
 import { PluginSlot } from "../plugins/Slot";
 import { focusedPastId, useApp } from "../store";
+import { stopKey, stopSession, stopWords, useIsBusy } from "../sessionActions";
 import { FilesSection } from "./FilesSection";
 import { PastDetails } from "./HistoryView";
 import { KeyValueList, KeyValueRow } from "./KeyValue";
@@ -91,16 +92,11 @@ function Usage({ session }: { session: Session }) {
 }
 
 function StopSession({ id, name }: { id: string; name: string }) {
-  const act = useApp((s) => s.act);
-  const setError = useApp((s) => s.setError);
   const [confirming, setConfirming] = useState(false);
-  const [stopping, setStopping] = useState(false);
+  const stopping = useIsBusy(stopKey(id));
 
   async function stop() {
-    setStopping(true);
-    const result = (await act((client) => client.stop(id))) as { forced?: boolean } | undefined;
-    if (result?.forced) setError(`${name} didn't exit within 10 seconds, so its terminal was closed.`);
-    setStopping(false);
+    await stopSession(id, name);
     setConfirming(false);
   }
 
@@ -117,8 +113,7 @@ function StopSession({ id, name }: { id: string; name: string }) {
   return (
     <div role="group" aria-label={`Stop ${name}?`}>
       <p className="stop-note">
-        Stop {name}? Anything typed in its input is cleared, then the agent is asked to exit. If it's still running
-        after 10 seconds, its terminal is closed.
+        {stopWords(name)}
       </p>
       <div className="stop-buttons">
         <button type="button" onClick={() => setConfirming(false)}>

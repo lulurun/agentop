@@ -10,6 +10,7 @@ import { TerminalView } from "../terminal/TerminalView";
 import { pluginOf } from "../features";
 import { RegionBoundary } from "./ErrorBoundary";
 import { Workbench, type SessionPaneProps } from "./Workbench";
+import { closeSession } from "../sessionActions";
 import { inputProtected, useInputLock } from "../inputLock";
 import { InputLock } from "./InputLock";
 
@@ -175,7 +176,6 @@ function useReplace(session: Session) {
 
 /** Lies over the terminal of a session whose agent has quit: the screen shows through, but can't be typed into. */
 export function ExitedCurtain({ session }: { session: Session }) {
-  const act = useApp((s) => s.act);
   const replaceWith = useReplace(session);
   // The curtain, not Close, takes focus: a key meant for something else, such as the Enter that started the session, must not close it.
   const curtain = useRef<HTMLDivElement>(null);
@@ -192,7 +192,7 @@ export function ExitedCurtain({ session }: { session: Session }) {
               Resume
             </button>
           )}
-          <button type="button" className="primary" onClick={() => void act((client) => client.close(session.id))}>
+          <button type="button" className="primary" onClick={() => void closeSession(session.id)}>
             Close session
           </button>
         </div>
