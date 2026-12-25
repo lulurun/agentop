@@ -195,6 +195,8 @@ class Progress:
         self.settled = None
         # health.Memory, once something was looked at.
         self.health = None
+        # recovery.Memory, likewise.
+        self.recovery = None
 
     def after(self, items, name):
         """All of sorted `items`, from where the last pass stopped."""

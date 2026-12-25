@@ -114,7 +114,7 @@ Measured with the fake agent on this machine, a start took 0.13 s (bash, zsh, sh
 
 Section 6 ends when a start succeeds, fails or stays uncertain. From then on, health says whether the running agent can go on. An attempt that never started has a launch outcome and no health; one that did start keeps its outcome and has health.
 
-`core/status/health.py` decides, from one `Observation`, without reading or running anything itself. `core/status/observe.py` makes the observations, and each harness reads its own tool's screen (`Harness.read_screen`). Relay is the one user so far ([0_13_01_relay.md 6.2](0_13_01_relay.md#62-worker-health)). **Nothing here answers a dialog, types, stops or restarts**: health is only reported.
+`core/status/health.py` decides, from one `Observation`, without reading or running anything itself. `core/status/observe.py` makes the observations, and each harness reads its own tool's screen (`Harness.read_screen`). Relay is the one user so far ([0_13_01_relay.md 6.2](0_13_01_relay.md#62-worker-health)). **Nothing here answers a dialog, types, stops or restarts**: health is only reported. Relay's recovery of Workers reads it and acts on proof of its own ([0_13_01_relay.md 7.10](0_13_01_relay.md#710-recovering-a-worker)).
 
 | State | Means | `detail` |
 |---|---|---|

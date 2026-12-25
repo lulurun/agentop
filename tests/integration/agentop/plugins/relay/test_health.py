@@ -14,7 +14,15 @@ from agentop.core import Projects, ScreenReading, transcripts
 from agentop.core import tmux as core_tmux
 from agentop.core.status import hooks, observe
 from agentop.core.tmux import Session
-from agentop.plugins.relay import cli, delivery, discovery, engine, health, relay
+from agentop.plugins.relay import (
+    cli,
+    delivery,
+    discovery,
+    engine,
+    health,
+    recovery,
+    relay,
+)
 from tests.support.relay import local, pilot, relay_command
 
 __all__ = ["local"]
@@ -53,7 +61,7 @@ def world(local, monkeypatch):
         if args[0] == "list-panes":
             if args[-1] != f"#{{session_name}}\t{observe._FIELDS}":
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
-            rows = [f"{sid}\t0 {int(w.printed.get(sid, start))} {names.setdefault(sid, f'%{len(names)}')} 80x24" for sid in local.live]
+            rows = [f"{sid}\t0 {int(w.printed.get(sid, start))} {names.setdefault(sid, f'%{len(names)}')} 80x24" for sid in list(local.live)]
             return SimpleNamespace(returncode=0, stdout="\n".join(rows), stderr="")
         assert set(args[i + 1] for i, a in enumerate(args[:-1]) if a == ";") <= {"capture-pane", "display-message"}
         panes = [args[i + 1] for i, a in enumerate(args) if a == "-t"]
@@ -158,10 +166,20 @@ def test_a_role_in_trouble(world):
     assert set(world.status()["attention"]) == {"fox", "paxton"}
 
 
-@pytest.mark.parametrize("state", list(SCREENS))
 @pytest.mark.parametrize("subject", ["W1", "fox", "paxton"])
-def test_no_state_leads_to_an_act_on_a_session(world, monkeypatch, state, subject):
+@pytest.mark.parametrize("state", list(SCREENS))
+@pytest.mark.parametrize("recovers", ["health alone", "off", "on"])
+def test_no_state_leads_to_an_act_on_a_session(world, monkeypatch, state, subject, recovers):
+    """Health never acts, whatever it finds. Recovery, which reads it, does nothing when off; when on, it acts only for a
+    Worker which is disconnected or at its limit (test_recovery.py), and never for another state or for a role."""
+    if recovers == "on" and subject == "W1" and state in ("disconnected", "quota_exhausted"):
+        pytest.skip("test_recovery.py")
     session = {"W1": world.worker, "fox": world.p.fox, "paxton": world.p.paxton}[subject]
+    monkeypatch.setattr(recovery, "time", health.time)
+    if recovers == "health alone":
+        monkeypatch.setattr(recovery, "advance", lambda *a: None)
+    elif recovers == "off":
+        recovery.set_automatic(Projects.find("pilot"), False)
     acts = []
     for owner, names in ((ops, ("stop_session", "clear_after_turn", "start_session", "resume_session")),
                          (Session, ("kill", "send_keys", "new", "paste", "set_option")), (os, ("kill", "killpg")),
@@ -173,14 +191,16 @@ def test_no_state_leads_to_an_act_on_a_session(world, monkeypatch, state, subjec
     workers = engine.load("pilot")["workers"]
     world.asked.clear()
     world.state(session, state)
-    world.service(passes=8)
+    world.service(passes=8 if recovers == "health alone" else 40)
     assert world.status()["subjects"][subject]["state"] == state
     assert not acts and not world.local.stops and not world.local.clears and len(world.local.launches) == launches
     # The session itself gets nothing; only a coordinator is told, by a message of Relay's own.
     assert world.local.messages.get(session, []) == sent
     assert {a[0] for a in world.asked} <= {"list-panes", "capture-pane"}
     after = engine.load("pilot")["workers"]
-    assert {k: v for k, v in after["W1"].items() if k != "health_notice"} == workers["W1"] and set(after) == set(workers)
+    said = {"health_notice"} if recovers == "health alone" else {"health_notice", "recovery"}
+    assert {k: v for k, v in after["W1"].items() if k not in said} == workers["W1"] and set(after) == set(workers)
+    assert after["W1"].get("recovery", {}).get("state") in (None, "refused")
 
 
 def test_status_shows_state_evidence_and_times(world):
