@@ -206,11 +206,36 @@ test("Ctrl+B reaches tmux", async ({ page }) => {
   await expect(terminalText(page)).toContainText("fake agent ready");
 });
 
+test("a terminal is measured with its own font, however late that font arrives", async ({ page }) => {
+  const s = await service("alpha");
+  let held = 0;
+  await page.route(/jetbrains-mono.*\.woff2?$/, async (route) => {
+    held += 1;
+    await new Promise((done) => setTimeout(done, 1500));
+    await route.continue();
+  });
+  await page.goto(s.signedInUrl);
+  await startSession(page, s, "demo");
+  await expect(terminalText(page)).toContainText("fake agent ready", { timeout: 15_000 });
+  /** How far the drawn screen is wider than the box it was fitted to. */
+  const overflow = () => page.evaluate(() => {
+    const screen = document.querySelector(".xterm-screen")!.getBoundingClientRect();
+    return Math.round(screen.right - document.querySelector(".terminal-root")!.getBoundingClientRect().right);
+  });
+  const session = s.tmux("list-sessions", "-F", "#S").split("\n").find((n) => n.startsWith("demo-"))!;
+  const width = () => Number(s.tmux("display", "-p", "-t", `=${session}:`, "#{window_width}").trim());
+  await page.evaluate(() => document.fonts.ready);
+  expect(held).toBeGreaterThan(0);
+  const before = width();
+  // A refit: columns counted with one font's cell and drawn with another's run past the box.
+  await page.keyboard.press("Control+Shift+Digit0");
+  await expect.poll(width).toBeGreaterThan(before + 20);
+  await expect.poll(overflow).toBeLessThanOrEqual(0);
+});
+
 test("collapsing a column refits the terminal", async ({ page }) => {
   const s = await service("alpha");
   await page.goto(s.signedInUrl);
-  // TerminalView's first fit can measure the fallback font: nothing has asked for this one yet, so fonts.ready doesn't wait.
-  await page.evaluate(() => document.fonts.load('13px "JetBrains Mono"'));
   await startSession(page, s, "demo");
   await expect(terminalText(page)).toContainText("fake agent ready", { timeout: 15_000 });
   const session = s.tmux("list-sessions", "-F", "#S").split("\n").find((n) => n.startsWith("demo-"))!;

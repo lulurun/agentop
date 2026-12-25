@@ -24,10 +24,6 @@ Review findings keep the review's status: *read in code* (the mechanism is in th
 
 ## P2
 
-### A terminal's first fit can measure the fallback font
-
-`TerminalView.start()` waits for `document.fonts.ready`, which does not wait for a web font nothing has asked for yet. The first fit can then count columns by the fallback font, and after the next resize the screen is wider than its box (165 columns at 8 px in 1089 px) until another. *Proven* on Ubuntu in the browser tests; `app.spec.ts` loads the font first. Load the terminal's font before the first fit.
-
 ### Guarded prompts need tmux 3.7, and nothing says so
 
 `PromptPane` (`core/tmux.py`) reads `#{bracket_paste_flag}`, which tmux has from 3.7. With an older one, Ubuntu 24.04's 3.4 included, it is empty, so `PromptPane.active` never finds a pane and every guarded write (Relay's typing into its sessions) is deferred for good. *Proven* by the tests on 3.4 and 3.5a. Either require 3.7 where agentop is set up, or find another sign that the input takes a paste.
