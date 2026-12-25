@@ -90,6 +90,8 @@ Each *read in code*; each rare, each small.
 | `ui/src/store.ts` | `act`, `loadHistory` and `resumeHistory` aren't tied to a connect attempt: a late reply can land on another service after a switch | Capture the connection id before the await; drop the result if it changed |
 | `ui/src/platform/tauri.ts:89` | `token_set` (keychain) is fire-and-forget, so a new `issuedAt` can pair with an old token and sign the app out | Await the write |
 | `ui/src/terminal/TerminalView.tsx` | A 401 on the terminal ticket leaves the tab on "connecting" | Show "signed out" in the tab |
+| `service/v3/common/plugins.py` (`_supervise`) | A plugin whose background task raises once stays off until a restart. *Proven*: Memory, when the disk is full as the service starts | Retry with a growing wait after an `OSError` |
+| `cli.py` (`service status`) | It always asks port 9775, so a service on another port is not found, and one of another `AGENTOP_HOME` on 9775 is asked instead. *Proven* | Ask the port of this data folder's config, or say which address was asked |
 | `desktop/src-tauri/tauri.conf.json:23` | `img-src 'self' data:` may block external Markdown images in the viewer (not checked whether it applies to the service's page) | Check, then allow `https:` images or proxy them |
 
 ### Plugins: say what isolation means
@@ -110,6 +112,7 @@ From [0_10_ui.md](0_10_ui.md) and [0_12_03_memory.md 6](0_12_03_memory.md#6-the-
 
 ### Sign-in and security
 
+- **Part of a wrapped secret can stay in Relay's health text.** The text of an approval dialog is redacted (`core/status/observe.py`), but line by line as the agent drew it: a key longer than the pane leaves its last lines readable in `relay-health.json`, Relay's records (both mode 0600) and the Overview. *Proven* with a made-up key in a captured Claude screen. Join the lines each tool wrapped before redacting.
 - **Single-use pairing codes**, so the service token never leaves the machine. `agentop service pair` prints a short code (`K7QF-2M9X`), typed into the sign-in form instead of the token; once, 10 minutes. A setting turns the service token off for `POST /api/v3/auth` (it can't be "loopback only": behind a proxy every request is from `127.0.0.1`). The CLI and desktop app would sign in by writing a code into `~/.agentop/state/`. Downside: every new browser, and every sign-in after 12 hours unused, needs a code from a shell. Email code ([0_12_00_plugins.md](0_12_00_plugins.md#email-code-email-code)) already covers most of the phone case; approving a device from one already signed in would be another login plugin.
 - **Rotate the service token by itself.** Today only `agentop service token --rotate` does.
 - **Close the plain HTTP path** to the devhost, `http://proxy-host:7700/agentop/` (the ops repo's nginx). It has no authentication and carries the token in the clear; the HTTPS address replaces it.
@@ -122,6 +125,7 @@ From [0_10_ui.md](0_10_ui.md) and [0_12_03_memory.md 6](0_12_03_memory.md#6-the-
 - **An agent out of quota looks busy** in the session list: Codex sends no Stop hook when it hits its usage limit, so the session's state stays `working`, and Relay holds messages to such a Fox or Paxton until someone prompts it. Relay's health does show and report it ([0_13_01_relay.md 6.2](0_13_01_relay.md#62-worker-health)); the session list could use the same classifier.
 - **Agent screens not captured for real** ([0_04_sessions.md 7.3](0_04_sessions.md#73-reading-a-screen)): Antigravity's trust, approval and expired sign-in, Codex's plan question, Claude Code's "Trust this repository?", and every tool on macOS. Replace the synthetic ones in `test_screens.py` when a capture can be had.
 - **Phone header overflows while an update is offered**: at 430 px, with a long service name and "New commits on main" shown, the header controls overlap and the area toggles can't be used (`header.spec.ts` and `area-toggles.spec.ts` phone cases fail if the service is let see a newer commit). *Proven* in the browser tests.
+- **One service saved under two addresses is listed twice** in Relay's Overview, each row with its address, and the two rows of one question can change places. One answer clears both. *Proven*. The service's `service` id would tell they are one.
 - **`history_window` does nothing**: History has no age limit, but the setting is still read into `Config` (`service/v3/common/instance.py`) and tested. Remove it.
 - A merged session list across services, and a window per service (client-only; a non-goal in [design 2.2](0_00_design.md#22-non-goals) for now).
 - An offline app shell for the web app, so it survives its service stopping.
@@ -139,6 +143,7 @@ From [0_10_ui.md](0_10_ui.md) and [0_12_03_memory.md 6](0_12_03_memory.md#6-the-
 - Signing and notarizing the macOS app (removes the Open Anyway step).
 - A Windows desktop app, running the service in WSL.
 - macOS hosts without the desktop app: `LaunchdManager` ([design 7.1](0_00_design.md#71-servicemanager)).
+- **A wheel has no web app**: `webdist/` is outside the package, so a service installed from one serves the API and answers 404 at `/`. *Proven*. Installing from a checkout, as documented, works.
 - Non-git install kinds for `agentop service update`.
 - Not decided: whether the desktop setup should also ask each agent tool to run `agentop --version` (slow, and costs a model call).
 
