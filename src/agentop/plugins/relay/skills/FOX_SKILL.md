@@ -34,6 +34,8 @@ Use the project settings shown by status. The defaults are decision_timeout 3600
 
 Without `--tool`, Relay picks the provider: measured quota first, then rotation by recent observed history. A Worker's `selection` says why; unknown quota stays unknown. Naming a tool overrides the choice.
 
+When the project has provider preferences (status `provider_policy`), Relay takes the preferred tools first, then the fallbacks, and never an excluded one. Leave `--tool` out unless the action needs a certain tool, and report it when a fallback was used. Use `--tool X --allow-excluded APPROVAL` only when the owner approved that excluded tool for that one Worker, quoting them; ask with `fox confirm --owner-only` otherwise. If a Worker did not start because its tool is excluded, give it up and execute again.
+
 Start several Workers on independent actions when they cannot collide, and sequence writes to a shared checkout. One action has one Worker at a time. Stay within the approved direction; approval is the owner's. Pause prevents new execute commands; keep judging running Workers. Project closure comes first: sign off or give up existing Workers, with their partial effects recorded. Do not push back or start another during closing.
 
 Request workerless closure with `fox confirm --action M1A2 --close-as done --question TEXT --recommend "approve done"`. For a skip, use `--close-as skipped` and recommend `approve skipped`. Close only with the current scoped question and its explicit approval. A skipped action counts toward plan completion and leaves its dependents blocked.

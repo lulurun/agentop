@@ -19,6 +19,7 @@ from . import (
     engine,
     journal,
     meter,
+    providers,
     quota,
     relay,
     scripts,
@@ -51,6 +52,18 @@ def register_cli(cli):
     status.add_argument('identity', nargs='?')
     status.add_argument('--history', action='store_true', help="include every plan's Workers, questions and closure facts")
     command(commands, 'metrics')
+    policy = command(commands, 'providers')
+    policy.description = ('Show or set which agent tools this project prefers, falls back to and excludes. A list given '
+                          'replaces that list and leaves the others; none empties it. Nothing running is stopped')
+    for name, text in (('prefer', 'Preferred, best first'), ('fallback', 'Used, in order, when no preferred one can run'),
+                       ('exclude', 'Never used in this project')):
+        policy.add_argument(f'--{name}', nargs='+', metavar='TOOL', help=text)
+    policy.add_argument('--clear', action='store_true', help='Remove the policy: Relay chooses among every tool again')
+    chosen = command(commands, 'role')
+    chosen.description = 'Choose the tool and model Paxton or Fox uses from its next start'
+    chosen.add_argument('role', choices=tuple(relay.ROLE_NAMES))
+    chosen.add_argument('--tool', required=True)
+    chosen.add_argument('--model')
     gc = command(commands, 'gc')
     archival = gc.add_mutually_exclusive_group()
     archival.add_argument('--dry-run', action='store_true', help='Print a checksummed archive manifest (default)')
@@ -191,6 +204,9 @@ def register_cli(cli):
                 p.add_argument('--tier', choices=TIERS, default='standard')
                 p.add_argument('--tool')
                 p.add_argument('--model')
+                p.add_argument('--allow-excluded', metavar='APPROVAL',
+                               help="The owner's approval to use the excluded provider named by --tool, for this one "
+                                    'Worker. It is recorded and carries over to no other')
 
 
 def read(value):
@@ -230,6 +246,10 @@ def invoke(args):
     project, here = project_of(args)
     if args.relay_command == 'status':
         return status_of(project, here, args.identity, args.history)
+    if args.relay_command == 'providers':
+        return providers_command(project, here, args)
+    if args.relay_command == 'role':
+        return providers.set_role(project, args.role, args.tool, args.model, actor=here[0] if here else None)
     if args.relay_command == 'rebuild-index':
         return storage.rebuild(project)
     if args.relay_command == 'migrate-storage':
@@ -260,7 +280,9 @@ def invoke(args):
     if args.operation == 'execute':
         prepare_execute(project, args)
     if args.operation in ('execute', 'consult'):
-        args.evidence = quota.gather(project, args.tool)
+        args.evidence = gather(project, args.tool)
+    if args.operation == 'push-back':
+        args.evidence = replacement_evidence(project, args)
     with relay.locked(project.name):
         data = engine.load(project.name)
         if role := engine.current_role(project, data, here):
@@ -289,6 +311,32 @@ def invoke(args):
         result['delivery_pending'] = str(exc)
         result['next'] = 'The command is recorded. The service loop will retry pending delivery; do not repeat the mutation.'
     return result
+
+
+def providers_command(project, here, a):
+    given = {name: [] if value == ['none'] else value for name in providers.LISTS if (value := getattr(a, name)) is not None}
+    if a.clear and given:
+        raise ValueError('--clear takes no lists')
+    actor = here[0] if here else None
+    if a.clear:
+        return providers.clear(project, actor=actor)
+    if given:
+        return providers.change(project, given, actor=actor)
+    return providers.report(project, engine.load(project.name))
+
+
+def gather(project, tool=None):
+    policy = providers.read(project.settings, {})
+    return {} if policy.problem else quota.gather(project, tool, policy.exclude)
+
+
+def replacement_evidence(project, args):
+    """Quota for a fresh replacement, read only when the policy makes Relay choose its provider again."""
+    policy = providers.read(project.settings, {})
+    if not args.fresh or not policy.exclude:
+        return None
+    old = engine.worker_for(engine.load(project.name), args.action)
+    return gather(project) if old['tool'] in policy.exclude else None
 
 
 def prepare_execute(project, args):
@@ -351,6 +399,11 @@ def script_command(project, here, a):
     return {**record, 'stdout_tail': scripts.tail(record, 'stdout'), 'stderr_tail': scripts.tail(record, 'stderr')}
 
 
+def choose(project, data, here, a):
+    return engine.choose(data, a.tool, a.model, a.tier, a.evidence, policy=providers.current(project, data),
+                         approval=a.allow_excluded, by=here[0] if here else None)
+
+
 def mutate(project, data, here, a):
     kind = a.operation
     if kind == 'new-plan':
@@ -369,7 +422,7 @@ def mutate(project, data, here, a):
                            after=[] if a.clear_after else a.after, plan_id=a.plan,
                            actor_session=here[0] if here else None)
     if kind == 'consult':
-        return engine.consult(project, data, a.question, read(a.recommend), engine.choose(data, a.tool, a.model, a.tier, a.evidence), a.owner_only, supersedes=a.supersedes)
+        return engine.consult(project, data, a.question, read(a.recommend), choose(project, data, here, a), a.owner_only, supersedes=a.supersedes)
     if kind == 'answer':
         return engine.answer(project, data, a.question, read(a.answer), a.by)
     if kind == 'withdraw':
@@ -382,14 +435,14 @@ def mutate(project, data, here, a):
     if kind in ('pause', 'resume', 'close'):
         return engine.control(project, data, kind, read(a.reason) if kind == 'close' else None)
     if kind == 'execute':
-        return engine.execute(project, data, a.action, a.brief, engine.choose(data, a.tool, a.model, a.tier, a.evidence),
+        return engine.execute(project, data, a.action, a.brief, choose(project, data, here, a),
                               a.launch, a.resolved)
     if kind == 'push-back':
         text = a.gap or a.better
         if not text and not a.fresh:
             raise ValueError('Give --gap or --better')
         return engine.push_back(project, data, a.action, read(text), 'gap' if a.gap else 'better' if a.better else None,
-                                fresh=a.fresh)
+                                fresh=a.fresh, evidence=a.evidence)
     if kind == 'relaunch':
         return engine.retry_launch(project, data, a.action)
     if kind == 'steer':

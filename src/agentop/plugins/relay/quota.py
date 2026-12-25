@@ -13,7 +13,8 @@ from .quota_readers import QuotaReading
 HISTORY_SECONDS = 24 * 3600
 FAILED_LAUNCHES = ("denied", "uncertain", "failed")
 # A confirmed failure for one of these says nothing about the tool: the shell or a restart was the cause.
-NOT_THE_TOOL = ("shell_not_ready", "shell_exited", "interrupted", "worktree", "not_prepared", "withdrawn")
+NOT_THE_TOOL = ("shell_not_ready", "shell_exited", "interrupted", "worktree", "not_prepared", "withdrawn",
+                "provider_excluded", "provider_policy_unreadable")
 
 
 def _probe(project, agent) -> dict:
@@ -36,11 +37,11 @@ def signin_account(agent):
     return quota_probe.account_id(tokens.get("account_id")) if isinstance(tokens, dict) else None
 
 
-def gather(project, tool=None) -> dict:
-    """Read before the state lock: it runs the tools. A named tool is an override and needs no reading."""
+def gather(project, tool=None, exclude=()) -> dict:
+    """Read before the state lock: it runs the tools, but none in `exclude`. A named tool is an override and needs no reading."""
     if tool:
         return {}
-    agents = harnesses.installed()
+    agents = [a for a in harnesses.installed() if a.name not in exclude]
     if not agents:
         return {}
     with ThreadPoolExecutor(len(agents)) as pool:

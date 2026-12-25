@@ -22,7 +22,7 @@ from agentop.core import (
 )
 from agentop.core.status import hooks
 
-from . import budget, discovery, engine, relay, scripts, telemetry, worktrees
+from . import budget, discovery, engine, providers, relay, scripts, telemetry, worktrees
 
 CONTINUE = 'Read FOX_SKILL.md completely, read PROJECT_GUIDE.md, run agentop relay status --json, read the current track DISCUSSION.md, and pursue the next eligible action. Do not wait for acknowledgement of clearing.'
 
@@ -379,6 +379,8 @@ def run_launch(project, plan):
                                           'The worktree could not be prepared, so no session was made.')}
     if not still_wanted(project, plan):
         return {'tree_ready': bool(tree), 'ended': True}
+    if refused := policy_refusal(project, plan):
+        return {'tree_ready': bool(tree), 'failure': refused}
     try:
         relay.lock_input(name, plan['session'])
         started = ops.start(plan['tool'], str(cwd), plan['worker'], plan['params'], name=plan['session'], project=name)
@@ -406,6 +408,22 @@ def still_wanted(project, plan):
     with relay.locked(project.name):
         w = engine.load(project.name)['workers'].get(plan['worker'])
         return bool(w and w.get('launch') == 'starting' and w.get('launch_claim') == plan['claim'] and not ending(w))
+
+
+def policy_refusal(project, plan):
+    """Under the lock, right before the session is made: why the provider policy no longer lets this launch start."""
+    with relay.locked(project.name):
+        data = engine.load(project.name)
+        return providers.launch_refusal(project, data, data['workers'][plan['worker']])
+
+
+def begin(project, data, w, launches):
+    """Claim a queued launch, or settle it as not started when the provider policy has excluded its tool since."""
+    if refused := providers.launch_refusal(project, data, w):
+        failed(data, w, refused)
+    else:
+        launches.append(claim_launch(project, data, w))
+    engine.save(project.name, data)
 
 
 def launch_failure(message, reason, confirmed, why, evidence=None):
@@ -732,8 +750,7 @@ def reconcile_records(project, timed, shared):
                     and not w['rounds'][-1].get('reported_at')):
                 adopt_late(project, data, w)
             if w['status'] == 'open' and w.get('launch') == 'queued' and not earlier_in_flight(data, w):
-                launches.append(claim_launch(project, data, w))
-                engine.save(name, data)
+                begin(project, data, w, launches)
             if w['status'] != 'open' and w.get('launch') == 'queued':
                 w['stopped'] = True
             if (w['status'] != 'open' and not w.get('stopped')
@@ -772,8 +789,7 @@ def reconcile_records(project, timed, shared):
         for w in data['workers'].values():
             if (w['status'] == 'open' and w.get('replacement') and w['launch'] == 'queued'
                     and not earlier_in_flight(data, w)):
-                launches.append(claim_launch(project, data, w))
-                engine.save(name, data)
+                begin(project, data, w, launches)
         roles_ending = data['run_state'] == 'closed' and any(not r.get('stopped') for r in data['roles'].values())
         # A clear or a stop ends a conversation, so it is metered up to then.
         if data.get('clear_requested') or roles_ending or collection_scope(data) != collected:

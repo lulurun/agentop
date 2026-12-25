@@ -10,7 +10,7 @@ from importlib import metadata
 
 from agentop import ops
 
-from . import engine, relay, role_instructions
+from . import engine, providers, relay, role_instructions
 
 SUPPORTED = (relay.STATE_SCHEMA, 3)
 
@@ -99,6 +99,8 @@ def mark_refreshed(data, role, via):
 
 def _restart(project, data, role, entry):
     session, live = _live(data, role)
+    # Before the stop: a role the policy no longer lets start keeps its running session.
+    providers.require_role(project, data, role)
     entry.update(state='restarting', session=session)
     engine.save(project.name, data)
     if live:
