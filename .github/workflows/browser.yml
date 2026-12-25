@@ -31,7 +31,7 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: ui/package-lock.json
-      - run: sudo apt-get update && sudo apt-get install -y tmux
+      - run: bash scripts/ci-install-tmux.sh
       - run: python -m pip install -e '.[dev]'
       - run: npm ci --no-audit --no-fund
         working-directory: ui

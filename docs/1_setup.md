@@ -224,7 +224,7 @@ python scripts/check.py python api       # only these suites
 python scripts/check.py browser-full     # the whole browser suite
 ```
 
-First, once per checkout: Python 3.13 with `pip install -e '.[dev]'`, `npm ci` in `ui/` and `desktop/`, `npx playwright install chromium` in `ui/`, a Rust toolchain with the desktop app's [build dependencies](#building-and-releasing), and tmux, git, bash, zsh and fish. Run it with the Python that has the dependencies; it uses this checkout's `src/`, and refuses any other copy of agentop. Every test has a home, data folder, ports and tmux server of its own, so it can run beside a live service.
+First, once per checkout: Python 3.13 with `pip install -e '.[dev]'`, `npm ci` in `ui/` and `desktop/`, `npx playwright install chromium` in `ui/`, a Rust toolchain with the desktop app's [build dependencies](#building-and-releasing), and git, bash, zsh, fish and tmux 3.7 or later (Ubuntu 24.04 ships 3.4: CI builds it with `scripts/ci-install-tmux.sh`). Run it with the Python that has the dependencies; it uses this checkout's `src/`, and refuses any other copy of agentop. Every test has a home, data folder, ports and tmux server of its own, so it can run beside a live service.
 
 | Suite | What it runs | Where CI runs it |
 |---|---|---|

@@ -24,6 +24,10 @@ Review findings keep the review's status: *read in code* (the mechanism is in th
 
 ## P2
 
+### Guarded prompts need tmux 3.7, and nothing says so
+
+`PromptPane` (`core/tmux.py`) reads `#{bracket_paste_flag}`, which tmux has from 3.7. With an older one, Ubuntu 24.04's 3.4 included, it is empty, so `PromptPane.active` never finds a pane and every guarded write (Relay's typing into its sessions) is deferred for good. *Proven* by the tests on 3.4 and 3.5a. Either require 3.7 where agentop is set up, or find another sign that the input takes a paste.
+
 ### Slow starts: what M1A2 left
 
 From the launch stages work (2026-12-25, [0_04_sessions.md 6](0_04_sessions.md#6-starting-a-session)). Each *read in code*.

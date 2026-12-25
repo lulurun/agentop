@@ -108,7 +108,8 @@ def test_missing_binary_fails_fast_and_keeps_the_error_visible(fake_agents, cwd)
     with pytest.raises(StartFailed, match="not installed") as failed:
         ops.start("brokenagent", cwd, "demo")
     assert time.monotonic() - started < 3
-    assert "not found" in CapturePane.screen(failed.value.name)
+    # Joined: how the screen wraps the line depends on the length of the temporary path.
+    assert "not found" in CapturePane.screen(failed.value.name).replace("\n", "")
     assert registry.load()["sessions"][failed.value.name]["status"] == "failed"
 
 

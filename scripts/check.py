@@ -3,6 +3,7 @@
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -68,6 +69,14 @@ class Run:
         if missing:
             raise Failed("missing: " + ", ".join(missing))
 
+    def need_tmux(self) -> None:
+        """Guarded prompts read #{bracket_paste_flag}, which tmux has from 3.7."""
+        self.need("tmux")
+        said = subprocess.run(["tmux", "-V"], capture_output=True, text=True).stdout.strip()
+        found = re.search(r"(\d+)\.(\d+)", said)
+        if not found or (int(found[1]), int(found[2])) < (3, 7):
+            raise Failed(f"needs tmux 3.7 or later, found {said or 'none'}")
+
     def own_agentop(self) -> None:
         """Fail unless Python finds this checkout's agentop, not an installed copy."""
         found = subprocess.run([sys.executable, "-c", "import agentop; print(agentop.__file__)"], cwd=self.work,
@@ -91,14 +100,16 @@ def web(run: Run) -> Path:
 
 
 def python(run: Run, tests: tuple[str, ...] = ()) -> None:
-    run.need("tmux", "git", "sh", "bash", "zsh", "fish")
+    run.need_tmux()
+    run.need("git", "sh", "bash", "zsh", "fish")
     run.own_agentop()
     # -rs lists every skipped test with its reason.
     run(sys.executable, "-m", "pytest", "-q", "-rs", "-n", run.args.pytest_workers, "-p", "no:cacheprovider", *tests)
 
 
 def native(run: Run) -> None:
-    run.need("tmux", "git")
+    run.need_tmux()
+    run.need("git")
     run.own_agentop()
     run(sys.executable, "-m", "pytest", "-q", "-rs", "-n", min(2, run.args.pytest_workers), "-p", "no:cacheprovider", *NATIVE)
 
@@ -169,7 +180,8 @@ def rust_service(run: Run) -> None:
 
 
 def browser(run: Run, specs: list[str]) -> None:
-    run.need("tmux", "node", "npx", "git", folders=(UI / "node_modules",))
+    run.need_tmux()
+    run.need("node", "npx", "git", folders=(UI / "node_modules",))
     run.own_agentop()
     built = web(run)
     report = UI / "playwright-report" / run.name
