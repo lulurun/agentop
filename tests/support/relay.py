@@ -49,6 +49,8 @@ def local(tmp_path, monkeypatch, capsys):
     live, launches, prompts, wakes, stops = {}, [], {}, [], []
     drafts, status, messages, cleared = {}, {}, {}, {}
     conversations, clears, restores = {}, [], []
+    # Process-wide: a test which leaves a launch in flight must not leave it to the next one.
+    monkeypatch.setattr(delivery, '_LAUNCHING', set())
     monkeypatch.setattr(Session, "current", lambda: here.session)
     monkeypatch.setattr(Session, "list_all", lambda: live.copy())
 

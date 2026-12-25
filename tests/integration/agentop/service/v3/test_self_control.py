@@ -42,8 +42,15 @@ class ByHand:
         self.home = tmp_path / "state"
         # Its own home too: serve installs skills under ~/.claude as it starts.
         (tmp_path / "home").mkdir(exist_ok=True)
+        # serve won't start without an agent tool: stand-ins, so the host's own are never needed or run.
+        tools = tmp_path / "tools"
+        tools.mkdir(exist_ok=True)
+        for name in ("claude", "codex", "agy"):
+            (tools / name).write_text("#!/bin/sh\n")
+            (tools / name).chmod(0o755)
         self.env = {
             **os.environ,
+            "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
             "HOME": str(tmp_path / "home"),
             "AGENTOP_HOME": str(self.home),
             "AGENTOP_TMUX_SOCKET": f"agentop-self-{os.getpid()}-{tmp_path.name}",

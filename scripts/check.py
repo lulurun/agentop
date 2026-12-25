@@ -150,8 +150,11 @@ def rust_service(run: Run) -> None:
         with tempfile.TemporaryDirectory(prefix="agentop-rs-") as home:
             own = Path(home)
             agentop = own / "agentop"
-            agentop.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m agentop.cli "$@"\n')
-            agentop.chmod(0o755)
+            # serve won't start without an agent tool; the app starts it through a login shell, which sets its own PATH.
+            agentop.write_text(f'#!/bin/sh\nPATH="{own}:$PATH" exec "{sys.executable}" -m agentop.cli "$@"\n')
+            (own / "claude").write_text("#!/bin/sh\n")
+            for tool in (agentop, own / "claude"):
+                tool.chmod(0o755)
             toolchain = {name: os.environ.get(name, str(Path.home() / folder))
                          for name, folder in (("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup"))}
             env = environment(HOME=home, AGENTOP_HOME=str(own / "data"), TMUX_TMPDIR=home, AGENTOP_BIN=str(agentop),
