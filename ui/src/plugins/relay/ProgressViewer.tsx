@@ -6,7 +6,7 @@ import { useApp, type ViewOwner } from "../../store";
 import { other } from "../../tabs";
 import type { PluginContext } from "../types";
 import {
-  actionCompletion, byAction, byLatestClosure, canOpen, chosenAfter, latestOnly, pick, progressPath, resultMeta, stateLabel, when,
+  actionCompletion, byAction, byLatestClosure, canOpen, chosenAfter, consideredText, latestOnly, pick, progressPath, resultMeta, stateLabel, when,
   type ActionGroup, type Choice, type NoteRow, type Progress, type ResultFile, type TaskRow,
 } from "./progress";
 import { SelectField } from "../../components/Select";
@@ -36,6 +36,24 @@ function Multiline({ text }: { text: string | null | undefined }) {
   return text ? <p className="progress-text">{text}</p> : null;
 }
 
+function ModelChoice({ row }: { row: TaskRow }) {
+  const choice = row.selection_basis?.choice;
+  const why = choice?.sentence ?? row.selection;
+  if (!why) return null;
+  return (
+    <Field label="Model choice">
+      <Multiline text={why} />
+      {!!choice?.considered?.length && (
+        <ul>
+          {choice.considered.map((c) => (
+            <li key={c.provider} className="progress-meta">{c.provider}{c.model && ` (${c.model})`}: {consideredText(c)}</li>
+          ))}
+        </ul>
+      )}
+    </Field>
+  );
+}
+
 function TaskDetail({ row }: { row: TaskRow }) {
   const last = row.rounds.length;
   return (
@@ -58,6 +76,7 @@ function TaskDetail({ row }: { row: TaskRow }) {
           <p className="detail-empty">Unavailable: no record of this task's input survives.</p>
         )}
       </Field>
+      <ModelChoice row={row} />
       <Field label="Output">
         {row.rounds.length === 0 && <p className="detail-empty">No rounds recorded.</p>}
         {row.rounds.map((r) => (
