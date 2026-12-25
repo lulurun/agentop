@@ -45,6 +45,8 @@ def local(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("SHELL", "/bin/sh")
     # A supervisor starts its delivery helper through tmux: a socket with no server keeps it off the real one.
     monkeypatch.setenv("AGENTOP_TMUX_SOCKET", f"relay-test-{os.getpid()}")
+    # This process outlives a test which claims a launch and never settles it.
+    monkeypatch.setattr(delivery, "_LAUNCHING", set())
     here = SimpleNamespace(session=None, fail_prompt=False, drop_brief=False, drop_wake=False, transcript=False, clear_mode='confirm')
     live, launches, prompts, wakes, stops = {}, [], {}, [], []
     drafts, status, messages, cleared = {}, {}, {}, {}
