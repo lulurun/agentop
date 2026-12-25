@@ -425,6 +425,41 @@ button.app-outdated:hover { background: var(--line); }
 .relay-health summary { cursor: pointer; overflow-wrap: anywhere; }
 .relay-health[data-attention] summary { color: var(--failed); }
 
+/* Relay's overview */
+.overview { gap: 16px; }
+.overview:focus { outline: none; }
+.overview :is(h2, h3, h4, h5, p) { margin: 0; overflow-wrap: anywhere; }
+.overview section, .ov-project, .ov-legend { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.overview section > *, .ov-project > :not(button), .ov-list { width: 100%; min-width: 0; }
+.ov-legend { display: block; color: var(--quiet); }
+.ov-legend summary { cursor: pointer; }
+.ov-legend p { margin: 6px 0; max-width: 80ch; }
+.overview h3 { font-size: calc(var(--font-size-base) + 1px); }
+.overview h5 { font-size: calc(var(--font-size-base) - 1px); }
+.ov-service { padding-top: 12px; border-top: 1px solid var(--line); }
+.ov-list, .ov-projects { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.ov-projects { gap: 10px; }
+.ov-project { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--ink); }
+.ov-project h4, .ov-row, .ov-wait, .ov-facts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
+.ov-row > *, .ov-wait > *, .ov-facts > * { min-width: 0; overflow-wrap: anywhere; }
+.ov-wait { padding: 6px 10px; border: 1px solid var(--line); border-left: 3px solid var(--starting); border-radius: var(--radius-md); }
+.ov-wait[data-needs="owner"] { border-left-color: var(--failed); }
+.ov-row { padding: 3px 0; border-top: 1px solid var(--line); }
+.ov-wide { flex-basis: 100%; }
+.ov-quiet, .ov-age, .ov-where { color: var(--quiet); font-weight: normal; }
+.ov-problem { color: var(--failed); }
+.ov-id { font-family: var(--code); }
+.ov-tag { padding: 0 8px; border: 1px solid var(--line); border-radius: var(--radius-pill); font-weight: normal; }
+.ov-bar { width: 120px; height: 6px; align-self: center; accent-color: var(--running); }
+.ov-go, .ov-fold { padding: 0; border: 0; background: none; color: var(--action); text-align: left; text-decoration: underline; cursor: pointer; }
+.ov-go[aria-disabled] { color: var(--quiet); text-decoration: none; cursor: default; }
+.ov-fold::before { content: "▸ "; }
+.ov-fold[aria-expanded="true"]::before { content: "▾ "; }
+@media (max-width: 599px) {
+  .overview { padding: 12px; }
+  .ov-go, .ov-fold { min-height: 32px; }
+}
+
 /* The selected row joins the terminal: it takes the terminal's own colour and
    runs through the sidebar's border, with the status edge along the seam. */
 .session-row[aria-current="true"] {

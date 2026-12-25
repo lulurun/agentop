@@ -27,6 +27,10 @@ USAGE = frozenset({'epochs', 'threads', 'streams', 'rows', 'coverage'})
 FILTERS = {
     'current': "AND section NOT IN ('events', 'fox_usage') AND (section != 'messages' OR kind = 'instruction')",
     'progress': "AND (section = '' OR section IN ('plans', 'workers') OR section LIKE 'rounds/%')",
+    # Of the rounds, only the open Workers', which the pointer is checked against.
+    'overview': "AND (section IN ('', 'plans', 'workers', 'questions', 'budget_revisions', 'usage_v1', 'usage/rows', "
+                "'usage/epochs', 'usage/coverage') OR section IN (SELECT 'rounds/' || key FROM records "
+                "WHERE section = 'workers' AND json_valid(payload) AND json_extract(payload, '$.status') = 'open'))",
 }
 POINTER_ROOT = ('roles', 'run_state', 'current_plan', 'queued_plan', 'next_direction_track', 'clear_requested')
 
@@ -221,7 +225,7 @@ def read(path, pointer, view=None, *, recover=False):
             raise
         raise relay.UnsupportedState(f'Cannot read committed Relay history: {exc}') from exc
     expected = projection(data, generation, revision)
-    omit = {'current': ('messages',), 'progress': ('messages', 'questions')}.get(view, ())
+    omit = {'current': ('messages',), 'overview': ('messages',), 'progress': ('messages', 'questions')}.get(view, ())
     if expected != {**pointer, **{key: expected[key] for key in omit}}:
         raise relay.UnsupportedState('Relay current-state projection does not match the committed history')
     if view:
