@@ -30,12 +30,6 @@ Two places signal a PID read from a file, with no check that it is still the pro
 - **Desktop app** (*read in code*): adopts the PID in `desktop-serve.pid` if `kill(pid, 0)` succeeds, and on exit sends SIGTERM, then SIGKILL (`desktop/src-tauri/src/service.rs`).
 - Fix: save the process start time and command line beside the PID, compare before signalling, skip on a mismatch.
 
-### An app-level error boundary
-
-*Read in code.* There is none (`ui/src/main.tsx`). A plugin's `tabLabel` runs outside any boundary (`components/Workbench.tsx`), and `PluginBoundary` renders nothing and never resets (`plugins/Slot.tsx:9`). One render error blanks the one window everything runs in.
-
-- Fix: a top-level boundary with a reload button; a reset key on `PluginBoundary`; wrap plugin calls.
-
 ## P2
 
 ### Removing a dialogue deletes its project folder
