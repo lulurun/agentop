@@ -177,7 +177,7 @@ def local(tmp_path, monkeypatch, capsys):
         return FakeSession(sid)
 
     monkeypatch.setattr(Sessions, 'get', get)
-    monkeypatch.setattr(Sessions, 'list', lambda **_: [FakeSession(sid) for sid in live if sid in registry.load()['sessions']])
+    monkeypatch.setattr(Sessions, 'list', lambda **_: [FakeSession(sid) for sid in list(live) if sid in registry.load()['sessions']])
     monkeypatch.setattr(delivery, 'kick', lambda name: None)
     monkeypatch.setattr(ops, 'stop_session', stop)
     monkeypatch.setattr(ops, 'clear_after_turn', lambda sid, project=None, **kwargs: clears.append(sid))

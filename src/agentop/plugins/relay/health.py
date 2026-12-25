@@ -1,6 +1,7 @@
 """The health of started Workers and roles: looked at by the service's passes, kept in a file of its own, told once.
 
 It never acts on a session: the only effect is one message to the coordinator per change (docs/0_13_01_relay.md 6.2).
+recovery.py reads what it found, and acts only on proof of its own.
 """
 
 from __future__ import annotations
@@ -111,13 +112,13 @@ def record(project, data, shared):
     kept = {sid: v for sid, v in mem.found.items() if mem.targets.get(sid, {}).get('session') == v['session']}
     if mem.pending:
         for sid, health in kept.items():
-            notify(data, sid, health, shared.live or {})
+            notify(project, data, sid, health, shared.live or {})
     if mem.pending or kept != mem.found:
         _save(project, kept)
     mem.found, mem.pending = kept, False
 
 
-def notify(data, sid, health, live):
+def notify(project, data, sid, health, live):
     """Tell the coordinator once that `sid` needs attention; its return to work lets the next change be told."""
     entry = data['workers'].get(sid) or data['roles'][sid]
     told = entry.get('health_notice')
@@ -141,7 +142,12 @@ def notify(data, sid, health, live):
         target, scope = entry['coordinator'], {'worker': sid, 'round': len(entry['rounds'])}
     if told:
         _withdraw(data, told, f'{sid} is now {health["state"]}')
-    mid = engine.queue(data, target, message(sid, health), **scope)
+    text = message(sid, health)
+    if health['kind'] == 'worker' and target == 'fox':
+        from . import recovery
+
+        text += ' ' + recovery.advice(project, data, entry, health)
+    mid = engine.queue(data, target, text, **scope)
     entry['health_notice'] = {'state': health['state'], 'detail': health['detail'], 'since': health['since'],
                               'at': time.time(), 'message': mid}
     engine.event(data, 'worker.health' if health['kind'] == 'worker' else 'role.health', subject=sid,
@@ -255,6 +261,10 @@ def text(status):
     for w in (w for w in status['tasks'] if w.get('status') == 'open'):
         lines.append(f'{w["id"]} {w.get("action") or w.get("question") or "consultation"} ({w["tool"]})')
         lines += _health_lines(subjects.get(w['id'])) if w['id'] in subjects else [f'  launch {w.get("launch")}']
+        if pending := status.get('recovery', {}).get('pending', {}).get(w['id']):
+            from . import recovery
+
+            lines.append(f'  {recovery.text(pending)}')
     for role in relay.ROLE_NAMES:
         if role in subjects:
             lines += [relay.ROLE_NAMES[role], *_health_lines(subjects[role])]

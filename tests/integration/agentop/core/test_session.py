@@ -1,5 +1,6 @@
 """Stopping an agent: clear its input, ask it to exit, and force it only when it won't."""
 
+import os
 import subprocess
 import sys
 import time
@@ -7,7 +8,7 @@ import time
 import pytest
 
 from agentop import ops
-from agentop.core import StopResult, tmux
+from agentop.core import Sessions, StopResult, tmux
 from agentop.core import records as registry
 from agentop.core import session as core_session
 from agentop.core.session import agent_running, quit_agent, stop_agent
@@ -204,3 +205,18 @@ def test_pinned_stop_quits_the_original_pane_and_refuses_a_replacement(tmux_serv
             action()
     assert Session.has("original") and Session.has("renamed")
     assert (tmp_path / "original.log").read_text().splitlines() == ["/exit"]
+
+
+def test_a_stop_which_was_asked_for_is_told_from_an_agent_that_ended(fake_agents, tmp_path):
+    for name in ("asked", "died"):
+        Sessions.start("fakeagent", str(tmp_path), name=name)
+    panes = Sessions.panes()
+    assert {"asked", "died"} <= set(panes) and all(pid > 0 for found in panes.values() for pid in found.values())
+    pid = registry.load()["sessions"]["died"]["agent_pid"]
+    assert Sessions.agent_identity("died", pid) and Sessions.agent_identity("died", pid + 1) is None
+    os.kill(pid, 9)
+    Sessions.get("asked").stop()
+    assert Sessions.stop_asked("asked") and Sessions.stop_asked("died") is None
+    # A session started again under its name is not one somebody closed.
+    Sessions.start("fakeagent", str(tmp_path), name="asked")
+    assert Sessions.stop_asked("asked") is None

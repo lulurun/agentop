@@ -23,6 +23,7 @@ from . import (
     providers,
     quota,
     recommend,
+    recovery,
     relay,
     scripts,
     storage,
@@ -78,6 +79,9 @@ def register_cli(cli):
     chosen.add_argument('role', choices=tuple(relay.ROLE_NAMES))
     chosen.add_argument('--tool', required=True)
     chosen.add_argument('--model')
+    recovering = command(commands, 'recovery')
+    recovering.description = 'Show recoveries under way, or turn automatic recovery of Workers on or off for this project'
+    recovering.add_argument('--auto', choices=('on', 'off'))
     gc = command(commands, 'gc')
     archival = gc.add_mutually_exclusive_group()
     archival.add_argument('--dry-run', action='store_true', help='Print a checksummed archive manifest (default)')
@@ -96,7 +100,7 @@ def register_cli(cli):
     upgraded.add_argument('--restart-roles', action='store_true',
                           help='Restart live roles now, resuming their conversations')
     for role, names in {'paxton': ('new-plan', 'append', 'edit', 'consult', 'answer', 'withdraw', 'budget', 'pause', 'resume', 'close'),
-                        'fox': ('execute', 'steer', 'continue', 'push-back', 'relaunch', 'signoff', 'accept-worker', 'give-up', 'confirm', 'close', 'stop-worker', 'run-script'),
+                        'fox': ('execute', 'steer', 'continue', 'push-back', 'relaunch', 'inspect', 'recover', 'signoff', 'accept-worker', 'give-up', 'confirm', 'close', 'stop-worker', 'run-script'),
                         'worker': ('report', 'tail')}.items():
         sub = commands.add_parser(role).add_subparsers(dest='operation', required=True)
         for name in names:
@@ -172,6 +176,18 @@ def register_cli(cli):
                                  'brief, worktree and lineage, and no push-back. Refused while its earlier launch '
                                  'could still start')
                 p.add_argument('action')
+            elif name == 'inspect':
+                p.description = ('Say what is known of whether WORKER has ended, what is not, and what each choice would do. '
+                                 'It changes nothing')
+                p.add_argument('worker')
+            elif name == 'recover':
+                p.description = ('Replace WORKER, once it has ended, by one linked Worker with its brief, worktree and history, '
+                                 'and no push-back. Refused while Relay cannot show that it has ended, unless the owner says so')
+                p.add_argument('worker')
+                p.add_argument('--ended', metavar='STATEMENT', help="The owner's words that it has ended. Recorded; needs --seen")
+                p.add_argument('--seen', metavar='TOKEN', help='From inspect: names exactly what was not proven when the owner was asked')
+                p.add_argument('--tool', help='Another tool (default: the same, or one with room after a usage limit)')
+                p.add_argument('--model')
             elif name == 'steer':
                 p.add_argument('action')
                 p.add_argument('--text', required=True, help='Instruction for the running turn')
@@ -267,6 +283,8 @@ def invoke(args):
         return providers_command(project, here, args)
     if args.relay_command == 'role':
         return providers.set_role(project, args.role, args.tool, args.model, actor=here[0] if here else None)
+    if args.relay_command == 'recovery':
+        return recovery_command(project, here, args)
     if args.relay_command == 'rebuild-index':
         return storage.rebuild(project)
     if args.relay_command == 'migrate-storage':
@@ -288,6 +306,8 @@ def invoke(args):
     if args.relay_command == 'metrics':
         data = engine.load(project.name)
         return usage.new_report(project, data, current_role=engine.current_role(project, data, here))
+    if args.operation == 'inspect':
+        return recovery.inspect(project, engine.load(project.name), args.worker)
     if args.operation == 'tail':
         return tail_command(project, here, args)
     if args.operation == 'stop-worker':
@@ -300,23 +320,33 @@ def invoke(args):
         args.evidence = gather(project, args.tool, args.model)
     if args.operation == 'push-back':
         args.evidence = replacement_evidence(project, args)
+    if args.operation == 'recover':
+        args.evidence = recovery_evidence(project, args)
     with relay.locked(project.name):
         data = engine.load(project.name)
         if role := engine.current_role(project, data, here):
             upgrade.mark_refreshed(data, role, 'next command')
-        if args.operation in ('execute', 'steer', 'continue', 'consult', 'push-back', 'new-plan', 'signoff', 'accept-worker', 'give-up', 'close', 'budget'):
+        if args.operation in ('execute', 'steer', 'continue', 'consult', 'push-back', 'recover', 'new-plan', 'signoff', 'accept-worker', 'give-up', 'close', 'budget'):
             relay.collect_usage(project, data)
         engine.review_questions(data)
         try:
             result = mutate(project, data, here, args)
-        except engine.Undelivered:
+        except (engine.Undelivered, engine.LateReport):
             engine.save(project.name, data)
             raise
         except budget.AdmissionDenied as exc:
             # Discard partial changes from a rejected compound command.
             audit = engine.load(project.name)
             meter.event(audit, 'budget.exhausted', plan=exc.plan, action=exc.action, reason=str(exc))
+            if args.operation == 'recover':
+                recovery.refused(audit, args.worker, exc, here[0] if here else None)
             engine.save(project.name, audit)
+            raise
+        except (relay.Conflict, OpsError) as exc:
+            if args.operation == 'recover':
+                audit = engine.load(project.name)
+                recovery.refused(audit, args.worker, exc, here[0] if here else None)
+                engine.save(project.name, audit)
             raise
         engine.review_questions(data)
         engine.save(project.name, data)
@@ -356,6 +386,23 @@ def replacement_evidence(project, args):
     data = engine.load(project.name)
     old = engine.worker_for(data, args.action)
     return gather(project, model=recommend.asked(data, old)['model']) if old['tool'] in policy.exclude else None
+
+
+def recovery_evidence(project, args):
+    """Quota for a manual recovery, read only when Relay has to choose another provider."""
+    data = engine.load(project.name)
+    old = recovery.worker(data, args.worker)
+    policy = providers.read(project.settings, {})
+    if args.model or (old.get('recovery') or {}).get('cause') == 'quota' or old['tool'] in policy.exclude:
+        return gather(project, args.tool, args.model or recommend.asked(data, old)['model'])
+    return None
+
+
+def recovery_command(project, here, a):
+    if a.auto is not None:
+        recovery.set_automatic(project, a.auto == 'on', actor=here[0] if here else None)
+        project = Projects.find(project.name)
+    return recovery.view(project, engine.load(project.name))
 
 
 def prepare_execute(project, args):
@@ -465,6 +512,9 @@ def mutate(project, data, here, a):
                                 fresh=a.fresh, evidence=a.evidence)
     if kind == 'relaunch':
         return engine.retry_launch(project, data, a.action)
+    if kind == 'recover':
+        return recovery.recover(project, data, a.worker, ended=None if a.ended is None else read(a.ended), seen=a.seen,
+                                tool=a.tool, model=a.model, evidence=a.evidence, by=here[0] if here else None)
     if kind == 'steer':
         return engine.steer(project, data, a.action, read(a.text), worker=a.worker, plan_id=a.plan)
     if kind == 'continue':
