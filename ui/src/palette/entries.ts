@@ -4,7 +4,7 @@ import type { Session } from "../api/client";
 import type { components } from "../api/schema";
 import { listedPast } from "../components/HistoryView";
 import { selectedSession } from "../components/MainArea";
-import { hasLiveToken, type Connection } from "../connections";
+import type { Connection } from "../connections";
 import { featuresFor, isProjectFeature, pluginOf, type FeatureId, type FeatureInfo } from "../features";
 import { featureKey, keyHint } from "../hotkeys";
 import { inputLocked } from "../inputLock";
@@ -12,7 +12,10 @@ import { areasKey, areaToggle, OVERLAYS, parseAreas, runLayoutAction } from "../
 import { guarded } from "../plugins/guarded";
 import { modeStore } from "../plugins/input/state";
 import { pluginsFor, UI_PLUGINS } from "../plugins/registry";
-import { serviceNames } from "../serviceNames";
+import { linkWords, serviceNames } from "../serviceNames";
+import { openLayouts, runUndo } from "../snapshots/state";
+import { useUndo } from "../snapshots/restore";
+import { useSaved } from "../snapshots/storage";
 import { closeSession, deleteWords, isBusy, onBusy, pastKey, removePast, resumePast, resumeRefusal, stopKey, stopSession, stopWords } from "../sessionActions";
 import {
   connectionClient, currentFeature, focusedPastId, layoutOf, panelsOf, sessionSummary, sessionTitle, sortedSessions, useApp, type AppState, type LinkState,
@@ -78,22 +81,6 @@ export function remember(id: string) {
 // ------------------------------------------------------------------ services
 
 const isLinked = (link: LinkState | undefined) => link?.state === "connected" || link?.state === "reconnecting";
-
-/** How a service stands, in words; empty when connected. */
-function linkWords(connection: Connection, link: LinkState | undefined): string {
-  if (link?.state === "connected") return "";
-  if (link?.state === "reconnecting") return "reconnecting";
-  if (link?.state === "failed") {
-    switch (link.failure.kind) {
-      case "unreachable": return "can't be reached";
-      case "stopped": return "stopped";
-      case "not_agentop": return "not an agentop service";
-      case "rate_limited": return "refused for now";
-      default: return "signed out";
-    }
-  }
-  return hasLiveToken(connection) || connection.serviceToken ? "not connected yet" : "signed out";
-}
 
 // ------------------------------------------------------------------ one service's sessions, projects and places
 
@@ -241,6 +228,15 @@ function appItems(state: AppState): Item[] {
     { id: "settings", kind: "Page", name: "Settings", state: keyHint("7"), keywords: "appearance theme dark light font size terminal key preferences", act: () => useApp.getState().setDialog("settings") },
     { id: "add-service", kind: "Action", name: "Connect to a service", keywords: "add connection host", act: () => useApp.getState().setDialog("add-service") },
   ];
+  items.push({ id: "layouts", kind: "Page", name: "Saved layouts", keywords: "restore rename delete snapshot workspace tabs", act: () => openLayouts() });
+  if (isLinked(state.link)) items.push({ id: "save-layout", kind: "Action", name: "Save this layout…", keywords: "snapshot workspace tabs keep", act: () => openLayouts({ show: "save" }) });
+  for (const item of useSaved.getState().list) {
+    if (!("snapshot" in item)) continue;
+    const { id, rev, name, savedAt } = item.snapshot;
+    items.push({ id: `layout/${id}`, kind: "Saved layout", name: `Restore ${name}…`, state: `saved ${new Date(savedAt).toLocaleString()}, shows what it would do first`, keywords: "snapshot workspace tabs", stamp: rev, act: () => openLayouts({ show: "preview", id }) });
+  }
+  const { record } = useUndo.getState();
+  if (record) items.push({ id: "undo-layout", kind: "Action", name: `Undo restoring ${record.name}`, keywords: "layout back revert", stamp: String(record.at), act: () => void runUndo() });
   const { link } = state;
   if (link.state === "failed" && ["unreachable", "stopped", "not_agentop"].includes(link.failure.kind)) {
     items.push({ id: "retry", kind: "Action", name: "Try to connect again", act: () => useApp.getState().retry() });
@@ -344,7 +340,7 @@ export function collect(state: AppState = useApp.getState(), docked = window.inn
 
 /** Tell when any of what `collect` reads may have changed. */
 export function watchEntries(changed: () => void): () => void {
-  const stops = [useApp.subscribe(changed), useProjects.subscribe(changed), onBusy(changed), modeStore.subscribe(changed)];
+  const stops = [useApp.subscribe(changed), useProjects.subscribe(changed), useSaved.subscribe(changed), useUndo.subscribe(changed), onBusy(changed), modeStore.subscribe(changed)];
   for (const [plugin, ui] of Object.entries(UI_PLUGINS)) {
     const stop = guarded(plugin, "palette changes", () => ui.palette?.subscribe?.(changed), undefined);
     if (stop) stops.push(stop);

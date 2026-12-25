@@ -4,6 +4,7 @@ import { keyHint } from "../hotkeys";
 import { FONT_SIZES, PALETTE_KEYS, type Settings } from "../settings";
 import { activeConnection, useActiveClient, useApp } from "../store";
 import { connectionName } from "../connections";
+import { openLayouts } from "../snapshots/state";
 import { Dialog } from "./Dialog";
 import { SelectField } from "./Select";
 import { ThemeSettings } from "./ThemeSettings";
@@ -69,6 +70,10 @@ export function SettingsDialog() {
         options={PALETTE_KEYS.map((key) => ({ value: key, label: key === "none" ? "None, its button only" : keyHint(key.slice(3)) }))}
         onChange={(v) => update({ paletteKey: v as Settings["paletteKey"] })}
       />
+      <div className="settings-field">
+        Saved layouts
+        <button type="button" onClick={() => openLayouts()}>Open…</button>
+      </div>
       <dl className="settings-version">
         <div><dt>This app</dt><dd>{__UI_VERSION__}</dd></div>
         {service && (

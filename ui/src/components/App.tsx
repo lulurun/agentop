@@ -15,6 +15,7 @@ import { AddServiceDialog } from "./ServiceDialogs";
 import { AppOutdated, ServiceSwitcher, UpdateBadge } from "./ServiceSwitcher";
 import { MainArea } from "./MainArea";
 import { SettingsDialog } from "./SettingsDialog";
+import { LayoutsDialog, RestoredNotice } from "../snapshots/LayoutsDialog";
 import { Sidebar } from "./Sidebar";
 import { GearIcon, ToolbarIcon } from "./icons";
 import { useFeatures, FeatureNav } from "./FeatureNav";
@@ -203,6 +204,7 @@ export function App() {
       {(showLeft || showRight) && <div className="scrim" onClick={() => { if (showLeft) toggleLeft(); if (showRight) toggleRight(); }} />}
       {dialog === "add-service" && <RegionBoundary overlay name="This dialog" onDismiss={() => setDialog(null)}><AddServiceDialog /></RegionBoundary>}
       {dialog === "settings" && <RegionBoundary overlay name="Settings" onDismiss={() => setDialog(null)}><SettingsDialog /></RegionBoundary>}
+      {dialog === "layouts" && <RegionBoundary overlay name="Saved layouts" onDismiss={() => setDialog(null)}><LayoutsDialog /></RegionBoundary>}
       {palette && <RegionBoundary overlay name="The command palette" onDismiss={() => closePalette()}><Palette /></RegionBoundary>}
       {error && (
         <div className="toast" role="alert">
@@ -212,6 +214,7 @@ export function App() {
           </button>
         </div>
       )}
+      <RegionBoundary name="The restored layout's notice" className="failure-inline"><RestoredNotice /></RegionBoundary>
     </div>
   );
 }

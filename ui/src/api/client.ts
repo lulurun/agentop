@@ -282,6 +282,20 @@ export class ServiceClient {
     return this.request("GET", path);
   }
 
+  /** Whether a GET would be answered, without taking in what it holds. Throws as `request` does. */
+  async probe(path: string, signal: AbortSignal): Promise<void> {
+    const token = this.token;
+    let response: Response;
+    try {
+      response = await fetch(`${this.baseUrl}/api/v3${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {}, signal, priority: "low" });
+    } catch (error) {
+      if (signal.aborted) throw error;
+      throw new NetworkError(`Could not reach ${this.baseUrl}`);
+    }
+    if (!response.ok) throw new ApiError(response.status, errorText((await response.json().catch(() => null))?.detail, response.statusText));
+    void response.body?.cancel();
+  }
+
   private info = () => this.get<Schemas["ConnInfo"]>("/conn/info");
 
   service = (): Promise<ServiceInfo> => this.info();
