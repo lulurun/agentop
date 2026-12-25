@@ -6,6 +6,15 @@ function randomId() { return crypto.randomUUID?.() ?? Array.from(crypto.getRando
 type Control = Record<string, unknown>;
 type Listener = { onopen?: () => void; onmessage?: (event: MessageEvent) => void; onclose?: (event: CloseEvent) => void };
 const pools = new Map<ServiceClient, Map<string, SharedTerminal>>();
+/** How long output nobody sees keeps flowing before the service is told to pause it, so a quick switch back costs nothing. */
+export const PAUSE_DELAY_MS = 500;
+let pageShown = typeof document === "undefined" || document.visibilityState !== "hidden";
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => {
+    pageShown = document.visibilityState !== "hidden";
+    for (const pool of pools.values()) for (const connection of pool.values()) connection.updateFlow();
+  });
+}
 const retained = new Set<ServiceClient>();
 const incarnations = new WeakMap<ServiceClient, ReadonlyMap<string, unknown>>();
 const drafts = new WeakMap<ServiceClient, Set<string>>();
@@ -62,11 +71,21 @@ export class TerminalLease implements Listener {
   onopen?: () => void;
   onmessage?: (event: MessageEvent) => void;
   onclose?: (event: CloseEvent) => void;
+  /** Output stops being live when paused, and is live again once what predates a resume has passed. */
+  onlive?: (live: boolean) => void;
+  watching = false;
   constructor(readonly connection: SharedTerminal) { connection.listeners.add(this); }
   get readyState() { return this.connection.socket.readyState; }
   send(data: string | Uint8Array<ArrayBuffer>) { return this.connection.manual(data); }
+  /** Whether its output is on screen. */
+  watch(on: boolean) {
+    this.watching = on;
+    this.connection.updateFlow();
+  }
   close() {
-    if (this.connection.listeners.delete(this)) this.connection.release();
+    if (!this.connection.listeners.delete(this)) return;
+    this.connection.release();
+    this.connection.updateFlow();
   }
 }
 
@@ -82,6 +101,12 @@ export class SharedTerminal {
   private ended = false;
   private inputs = 0;
   private drew = false;
+  private outputProtocol = false;
+  /** A pause has been sent and no resume since. */
+  private paused = false;
+  private pauseTimer: ReturnType<typeof setTimeout> | undefined;
+  private resumes = 0;
+  private catchingUp: string | undefined;
 
   constructor(readonly client: ServiceClient, readonly session: string, readonly readonly: boolean, url: string) {
     this.socket = new WebSocket(url);
@@ -92,6 +117,7 @@ export class SharedTerminal {
       this.socket.onclose = (event) => {
         reject(new InputError("rejected", "Terminal disconnected"));
         this.ended = true;
+        clearTimeout(this.pauseTimer);
         drop(this);
         this.remove();
         for (const entry of this.pending.values()) { clearTimeout(entry.timer); entry.reject(new InputError("unknown", "Terminal input acknowledgement lost")); }
@@ -105,6 +131,17 @@ export class SharedTerminal {
         let control: Control;
         try { control = JSON.parse(event.data); } catch { return; }
         if (control.type === "ready" && control.input_protocol === 1) this.markReady?.();
+        if (control.type === "ready" && control.output_protocol === 1) {
+          this.outputProtocol = true;
+          this.updateFlow();
+        }
+        if (control.type === "caught-up") {
+          if (this.catchingUp !== undefined && control.id === this.catchingUp) {
+            this.catchingUp = undefined;
+            for (const listener of this.listeners) listener.onlive?.(true);
+          }
+          return;
+        }
         if (control.type === "input-ack" && typeof control.id === "string") {
           const entry = this.pending.get(control.id);
           if (entry) {
@@ -124,6 +161,36 @@ export class SharedTerminal {
 
   /** It drew a screen that nothing now shows, so a new xterm would get no modes from it. */
   get undisplayed() { return this.drew && !this.listeners.size && this.idle; }
+
+  /**
+   * Output nobody sees is paused at the service, which then reads it only slowly, so tmux discards it
+   * and redraws once read again: hidden terminals cost a bounded trickle, however long they stay hidden.
+   */
+  updateFlow() {
+    if (this.ended || this.socket.readyState !== WebSocket.OPEN) return;
+    if (this.watched) {
+      clearTimeout(this.pauseTimer);
+      this.pauseTimer = undefined;
+      if (!this.paused) return;
+      this.paused = false;
+      this.catchingUp = String(++this.resumes);
+      this.socket.send(JSON.stringify({ type: "resume", id: this.catchingUp }));
+    } else if (this.outputProtocol && !this.paused && this.pauseTimer === undefined) {
+      this.pauseTimer = setTimeout(() => {
+        this.pauseTimer = undefined;
+        if (this.ended || this.socket.readyState !== WebSocket.OPEN || this.watched) return;
+        this.paused = true;
+        this.catchingUp = undefined;
+        this.socket.send(JSON.stringify({ type: "pause" }));
+        for (const listener of this.listeners) listener.onlive?.(false);
+      }, PAUSE_DELAY_MS);
+    }
+  }
+
+  private get watched() { return pageShown && [...this.listeners].some((listener) => listener.watching); }
+
+  /** Not paused, and nothing that predates a resume is still on its way. */
+  get live() { return !this.paused && this.catchingUp === undefined; }
 
   evictable() { return !this.listeners.size && this.idle; }
   evict() { this.dispose(); }
@@ -238,7 +305,7 @@ export class SharedTerminal {
     if (pool?.get(key) === this) pool.delete(key);
     if (!pool?.size) pools.delete(this.client);
   }
-  dispose() { this.ended = true; drop(this); this.remove(); this.socket.close(); }
+  dispose() { this.ended = true; clearTimeout(this.pauseTimer); drop(this); this.remove(); this.socket.close(); }
 }
 
 const openings = new WeakMap<ServiceClient, Map<string, Promise<SharedTerminal>>>();

@@ -187,6 +187,9 @@ class Instance implements PooledTerminal {
   private retryDelay = RETRY_MS.first;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private lastSent: { cols: number; rows: number } | undefined;
+  /** Copies (OSC 52) reach the clipboard: only once what was sent while hidden has been parsed. */
+  private copies = false;
+  private watches = 0;
   private fitBox = () => {};
   private sendSize = () => {};
   private cleanup: (() => void)[] = [];
@@ -238,6 +241,7 @@ class Instance implements PooledTerminal {
 
   show(host: HTMLElement, screen: Screen) {
     this.screen = screen;
+    this.watch(true);
     host.appendChild(this.root);
     const first = !this.opened;
     if (first) this.open();
@@ -275,6 +279,7 @@ class Instance implements PooledTerminal {
     if (!screen || this.disposed) return;
     if (screen.keyboard) screen.keyboard.current = null;
     this.releaseSelection();
+    this.watch(false);
     // The addon would otherwise keep highlighting what a hidden terminal receives.
     this.search.clearDecorations();
     this.screen = null;
@@ -289,6 +294,7 @@ class Instance implements PooledTerminal {
   destroy() {
     if (this.disposed) return;
     this.disposed = true;
+    this.watches++;
     unregister(this);
     clearTimeout(this.retryTimer);
     this.releaseSelection();
@@ -304,6 +310,26 @@ class Instance implements PooledTerminal {
     this.webgl = null;
     this.terminal.dispose();
     this.root.remove();
+  }
+
+  /** Tell the socket whether this is on screen; copies wait for its output to be live. */
+  private watch(on: boolean) {
+    this.blockCopies();
+    if (!this.lease) return;
+    this.lease.watch(on);
+    if (on && this.lease.connection.live) this.allowCopies();
+  }
+
+  private blockCopies() {
+    this.watches++;
+    this.copies = false;
+  }
+
+  private allowCopies() {
+    const watch = ++this.watches;
+    if (this.disposed) return;
+    // Bytes handed to xterm before now may still be waiting to be parsed.
+    this.terminal.write(new Uint8Array(0), () => { if (watch === this.watches && this.screen) this.copies = true; });
   }
 
   reattach() {
@@ -346,7 +372,7 @@ class Instance implements PooledTerminal {
     terminal.loadAddon(new Unicode11Addon());
     terminal.unicode.activeVersion = "11";
     // A terminal nobody is looking at must not replace what the user has copied.
-    terminal.loadAddon(new ClipboardAddon(undefined, terminalClipboard(async (text) => { if (this.screen) await platform.copyText(text); })));
+    terminal.loadAddon(new ClipboardAddon(undefined, terminalClipboard(async (text) => { if (this.screen && this.copies) await platform.copyText(text); })));
     terminal.loadAddon(new WebLinksAddon((_event, uri) => window.open(uri, "_blank", "noopener")));
     terminal.open(root);
 
@@ -497,6 +523,11 @@ class Instance implements PooledTerminal {
       return;
     }
     this.lease = socket;
+    socket.onlive = (live) => {
+      if (!live) this.blockCopies();
+      else if (this.screen && socket.watching) this.allowCopies();
+    };
+    if (this.screen) this.watch(true);
     let closing: Status | null = null;
 
     socket.onopen = () => {

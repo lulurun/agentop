@@ -245,6 +245,8 @@ tmux -u attach-session -t =<id>      TERM=xterm-256color, COLORTERM=truecolor
 - Disconnect closes the PTY and awaits the client process. Detaching never affects the session.
 - Resize sends `SIGWINCH` to the client directly. The kernel only signals a tty's controlling process group, which the attach client is not, so setting the size alone does nothing.
 - Backpressure: the bridge stops reading while a send is pending, and tmux handles a slow client by discarding output and redrawing, so the web layer needs no ack protocol. With `yes` running and the client not reading, `/health` stays responsive, and after Ctrl-C the terminal catches up in about 0.1s.
+- Hidden terminals use the same mechanism. A client that shows none of the output sends `pause`, and the bridge then reads one 1 KiB chunk a second (the hidden xterm still parses it, and 4 KiB raised typing latency's 95th percentile beside seven flooding panes from about 9 to 13 ms): tmux discards the rest and holds at most about 8 bytes a cell for that client, so a hidden terminal costs a bounded trickle in the page and the service however long it stays hidden. The trickle is there so tmux's client can still print its exit message and quit when the session ends or it is detached; once it has, the bridge reads the rest at once to reach EIO. On `resume` it reads at full speed and sends `caught-up` once the PTY has been quiet for 50 ms or 128 KiB plus 8 bytes a cell has passed, more than the PTY and tmux can hold for a client, so the app knows which bytes might predate the return (it ignores copies, OSC 52, until then). The benchmark that chose this is `ui/bench/hidden-output.spec.ts` (`npx playwright test -c playwright.bench.config.ts`, in `ui/`).
+  - Rejected: pausing in the page alone (the socket, the service and tmux go on carrying every byte, and the xterm must still parse them to keep tmux's modes); reading and discarding at the service (tmux and the service still do all the work, and the screen and modes must then be rebuilt by forcing a redraw, with bytes cut mid-sequence); `suspend-client` (stops tmux's client process, which then can't see its session end, and marks it active, which moves the window size); a marker from tmux such as `set-buffer -w` for the end of the catch-up (needs tmux 3.2, is itself discarded while tmux is behind, and adds a paste buffer).
 - A `readonly` session, or `readonly=true` in the URL, attaches with `-f read-only,ignore-size`, drops what the client sends, and reports the window's size in a `{"type": "size"}` frame; the terminal then scales its font to show the whole window.
 
 | Direction | Frame | Meaning |
@@ -253,6 +255,8 @@ tmux -u attach-session -t =<id>      TERM=xterm-256color, COLORTERM=truecolor
 | Client to server | Text `{"type":"resize","cols":N,"rows":N}` | Resize the PTY |
 | Server to client | Text `{"type":"closed","reason":"session_ended"}` | tmux session ended, or `detached` if the client detached |
 | Server to client | Text `{"type":"size","cols":N,"rows":N}` | A read-only attach: the window's size |
+| Client to server | Text `{"type":"pause"}`, `{"type":"resume","id":"…"}` | Output not shown, or shown again ([API 8.2](0_09_api.md)) |
+| Server to client | Text `{"type":"caught-up","id":"…"}` | What may predate that resume has been sent |
 
 Close codes: `4401` invalid ticket, `4403` client revoked or expired, `4404` no such session. Any other close triggers reconnect with backoff (0.5s up to 10s), which also carries the terminal through a service restart.
 
