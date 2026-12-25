@@ -420,6 +420,10 @@ button.app-outdated:hover { background: var(--line); }
 .tool-badge[data-tool="codex"] { --tool: var(--tool-codex); }
 .tool-badge[data-tool="antigravity"] { --tool: var(--tool-antigravity); }
 .session-empty { padding: 8px 18px; color: var(--quiet); }
+.relay-health-list { list-style: none; margin: 0; padding: 0; }
+.relay-health p { margin: 0 0 4px 16px; color: var(--quiet); overflow-wrap: anywhere; }
+.relay-health summary { cursor: pointer; overflow-wrap: anywhere; }
+.relay-health[data-attention] summary { color: var(--failed); }
 
 /* The selected row joins the terminal: it takes the terminal's own colour and
    runs through the sidebar's border, with the status edge along the seam. */
