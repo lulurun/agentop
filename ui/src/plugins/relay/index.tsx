@@ -158,17 +158,19 @@ export const plugin: UiPlugin = {
   feature: {
     label: "Relay",
     views: {
-      new: { label: "New project", Component: NewProject },
-      overview: { label: "Overview", Component: Overview },
+      new: { label: "New project", Component: NewProject, saved: {} },
+      overview: { label: "Overview", Component: Overview, saved: {} },
       paxton: {
         label: ROLE,
         tabLabel: (project) => `${ROLE}: ${project}`,
+        saved: { project: (project) => project },
         Component: NoPaxton,
         session: paxtonOf,
       },
       progress: {
         label: "Progress Viewer",
         tabLabel: (project) => `Progress: ${project}`,
+        saved: { project: (project) => project },
         Component: ({ plugin, viewKey }) => viewKey ? <ProgressViewer plugin={plugin} project={viewKey} /> : null,
       },
     },

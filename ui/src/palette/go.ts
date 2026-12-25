@@ -1,5 +1,5 @@
 /** Going where a choice in the command palette leads, on whichever service that is. */
-import { useApp, currentFeature, isShown, layoutIn, layoutReady, projectOf, tabSession, type ViewOwner } from "../store";
+import { useApp, currentFeature, isShown, layoutIn, layoutReady, ownerOf, projectOf, tabSession, type ViewOwner } from "../store";
 import { afterDraw, focusInside, OVERLAYS } from "../layoutActions";
 import { focusedTab, sameContent, type TabContent } from "../tabs";
 import type { Destination } from "./types";
@@ -31,6 +31,13 @@ function land(owner: ViewOwner, trip: number, shown: () => boolean) {
     else afterDraw(() => trip === trips && nobodyHasFocus() && focusShownArea());
   };
   requestAnimationFrame(look);
+}
+
+/** Everything shown was replaced: the area now shown takes the keyboard, unless the person puts it elsewhere first. */
+export function landHere() {
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  const owner = ownerOf(useApp.getState());
+  land(owner, ++trips, () => layoutReady(useApp.getState(), owner.feature));
 }
 
 /** The service, the feature and the project at once; the tab goes into that view's own tabs, whatever is shown by then. */

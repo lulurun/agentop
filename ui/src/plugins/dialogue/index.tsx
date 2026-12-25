@@ -527,9 +527,9 @@ export const plugin: UiPlugin = {
     label: "Dialogues",
     projects: true,
     views: {
-      new: { label: "New dialogue", Component: NewDialogue },
-      agent: { label: "Agent", Component: AgentView, tabLabel: agentLabel },
-      file: { label: "File", Component: FileView, tabLabel: fileLabel },
+      new: { label: "New dialogue", Component: NewDialogue, saved: {} },
+      agent: { label: "Agent", Component: AgentView, tabLabel: agentLabel, saved: { project: (key) => splitKey(key)[0] } },
+      file: { label: "File", Component: FileView, tabLabel: fileLabel, saved: { project: (key) => splitKey(key)[0] } },
     },
     background: Background,
     left: DialogueList,

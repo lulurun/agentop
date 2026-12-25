@@ -140,8 +140,8 @@ export const plugin: UiPlugin = {
   feature: {
     label: "Memory",
     views: {
-      search: { label: "Search", Component: SearchView },
-      conversation: { label: "Conversation", Component: ConversationView, tabLabel },
+      search: { label: "Search", Component: SearchView, saved: {} },
+      conversation: { label: "Conversation", Component: ConversationView, tabLabel, saved: {} },
     },
     home: "search",
     right: DetailsPanel,

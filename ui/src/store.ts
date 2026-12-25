@@ -44,7 +44,27 @@ export type LinkState =
   | { state: "reconnecting"; service: ServiceInfo; socketBlocked?: boolean }
   | { state: "failed"; failure: ConnectFailure };
 
-type Dialog = "add-service" | "settings" | null;
+type Dialog = "add-service" | "settings" | "layouts" | null;
+
+/** A view as it stands: its tabs, panels and sizes, and the session selected there. */
+export interface ViewState {
+  owner: ViewOwner;
+  view: ProjectView;
+  selected?: string;
+}
+
+/** Which service, features, projects, tabs and panels to show, set in one step (`applyWorkspace`) or read as they are (`readWorkspace`). */
+export interface Workspace {
+  /** Left as it is when not given. */
+  activeId?: string;
+  /** This browser's side panels, for a feature without a project. */
+  panels?: BrowserPanels;
+  /** The feature each service shows; null for its default. */
+  features: Record<string, FeatureId | null>;
+  /** The project a service's project features show; null for none. */
+  scopes: Record<string, Partial<Record<FeatureId, string | null>>>;
+  views: ViewState[];
+}
 
 interface ConnectionView {
   link: LinkState;
@@ -205,6 +225,12 @@ export interface AppState {
   setFolded(section: string, folded: boolean): void;
   setSwitcherOpen(open: boolean): void;
   setDialog(dialog: Dialog, project?: string): void;
+  /** Connect to a service not visited yet, without showing it. */
+  wake(id: string): void;
+  /** Read a project's layout again without showing it. False when it couldn't be, or a save of it wouldn't be kept. */
+  loadLayout(connection: string, project: string): Promise<boolean>;
+  /** Show all of this at once. Starts, stops and closes no session. */
+  applyWorkspace(change: Workspace): void;
   /** Open a service's Status tab in the feature shown, switching to that service first. */
   openStatus(id: string): void;
   setError(error: string | null): void;
@@ -497,6 +523,28 @@ function withFixed(layout: Layout, fixed: Tab, area: Area): Layout {
   return found;
 }
 
+/** These views as they stand, with the features, projects and panels around them: what `applyWorkspace` would put back. */
+export function readWorkspace(state: AppState, owners: ViewOwner[]): Workspace {
+  const connections = [...new Set(owners.map((o) => o.connection))];
+  const { leftWidth, rightWidth } = state;
+  // On a narrow screen the panels are overlays: what is saved is how they stand on a wide one.
+  const { leftOpen, rightOpen } = narrow() ? savedPanels() ?? { leftOpen: true, rightOpen: true } : state;
+  return {
+    activeId: state.activeId,
+    panels: { leftOpen, rightOpen, leftWidth, rightWidth },
+    features: Object.fromEntries(connections.map((id) => [id, state.features[id] ?? null])),
+    scopes: Object.fromEntries(connections.map((id) => [id, Object.fromEntries(owners
+      .filter((o) => o.connection === id && !FIXED_PROJECT[o.feature] && isProjectFeature(o.feature))
+      .map((o) => [o.feature, state.scopes[id]?.[o.feature] ?? null]))])),
+    views: owners.map((owner) => {
+      const { connection, feature, project } = owner;
+      const entry = project ? state.projectViews[connection]?.[project] : undefined;
+      const view: ProjectView = entry ?? { ...defaultView(), layout: state.layouts[connection]?.[feature] ?? EMPTY_LAYOUT, split: state.splits[connection]?.[feature] };
+      return { owner, view, selected: state.selected[selectionKey(connection, feature, project)] };
+    }),
+  };
+}
+
 /** A feature's tabs on the active connection, by default the one shown: those of the project it shows, if it shows one. */
 export function layoutOf(state: LayoutState, feature: FeatureId = currentFeature(state)): Layout {
   return layoutIn(state, ownerOf(state, feature));
@@ -750,7 +798,7 @@ export const useApp = create<AppState>((set, get) => {
     },
   });
   /** Each project's first load since the page opened; an edit made before it is done waits for it. */
-  const firstLoads = new Map<string, Promise<void>>();
+  const firstLoads = new Map<string, Promise<unknown>>();
   /** Projects whose file was read at least once, so what is shown came from it. */
   const everLoaded = new Set<string>();
   /** Each project's newest load: an earlier one that lands after it was asked for no longer decides anything. */
@@ -793,8 +841,8 @@ export const useApp = create<AppState>((set, get) => {
     saveLayouts({ ...get().layouts, [connection]: rest });
   }
 
-  /** Read a project's layout.json and show it, unless changed here meanwhile; it lands on that connection's project only. */
-  function loadProject(connection: string, project: string): Promise<void> {
+  /** Read a project's layout.json and show it, unless changed here meanwhile; it lands on that connection's project only. False when it couldn't be read. */
+  function loadProject(connection: string, project: string): Promise<boolean> {
     const key = `${connection}\n${project}`;
     const existing = get().projectViews[connection]?.[project];
     const client = clientFor(connection);
@@ -802,11 +850,11 @@ export const useApp = create<AppState>((set, get) => {
     const request = {};
     latestLoads.set(key, request);
     if (!existing) setView(connection, project, { ...defaults, ready: false }, false);
-    const run = (async () => {
+    const run = (async (): Promise<boolean> => {
       // Edits made while the file couldn't be read were made on the defaults, not on it: the file wins.
       if (!everLoaded.has(key)) sync.discard(connection, project);
       const result = await sync.load(connection, project);
-      if (clients.get(connection) !== client) return;
+      if (clients.get(connection) !== client) return false;
       const latest = latestLoads.get(key) === request;
       const now = get().projectViews[connection]?.[project] ?? { ...defaults, ready: false };
       /** Enter it, if the user is still in it: for good with what the newest load read, else only what is shown. */
@@ -822,7 +870,7 @@ export const useApp = create<AppState>((set, get) => {
         // The service is away, or older and without the route: show what there is and save nothing.
         if (latest && !now.ready) setView(connection, project, { ...((project === DEFAULT_PROJECT && legacyView(connection)) || now), ready: true }, false);
         arrive(false);
-        return;
+        return false;
       }
       everLoaded.add(key);
       // A later load is on its way, so this one only fills a view that has nothing yet.
@@ -833,18 +881,18 @@ export const useApp = create<AppState>((set, get) => {
           setView(connection, project, { ...now, ready: true }, false);
           arrive(true);
         } else if (latest) toEnter.delete(key);
-        return;
+        return true;
       }
       const parsed = fromFile(result.file);
       if (parsed === "newer") {
         sync.forbidWrites(connection, project);
-        if (superseded) return;
+        if (superseded) return false;
         setView(connection, project, { ...defaults, ready: true }, false);
         arrive(false);
-        return;
+        return false;
       }
       sync.allowWrites(connection, project);
-      if (superseded) return;
+      if (superseded) return true;
       const legacy = !parsed && result.file === null && project === DEFAULT_PROJECT ? legacyView(connection) : null;
       const read = parsed ?? legacy ?? defaults;
       const view = cleanView(read, connection);
@@ -853,6 +901,7 @@ export const useApp = create<AppState>((set, get) => {
       if (!now.ready || save || !sameView(now, view)) setView(connection, project, { ...view, ready: true }, save);
       if (legacy && latest) dropLegacy(connection);
       arrive(true);
+      return true;
     })();
     if (!existing?.ready) {
       firstLoads.set(key, run);
@@ -923,7 +972,7 @@ export const useApp = create<AppState>((set, get) => {
   }
 
   /** Go into a project: its cached view at once, then as its file has it. */
-  function goTo(owner: ViewOwner & { project: string }): Promise<void> {
+  function goTo(owner: ViewOwner & { project: string }): Promise<unknown> {
     toEnter.set(`${owner.connection}\n${owner.project}`, owner);
     showEntered(owner);
     return loadProject(owner.connection, owner.project);
@@ -1315,7 +1364,8 @@ export const useApp = create<AppState>((set, get) => {
     get().updateConnection(id, EXPIRED);
   }
 
-  async function connect(target: Connection) {
+  /** `quiet`: only looked at, so its CLIs' models aren't asked for until it is shown. */
+  async function connect(target: Connection, quiet = false) {
     const { id } = target;
     closeLink(id);
     const run: ConnectionRun = { events: [] };
@@ -1353,7 +1403,7 @@ export const useApp = create<AppState>((set, get) => {
       return;
     }
     // At app start and sign-in, not per reconnect: the client is new only when the sign-in is.
-    void clientFor(id).refreshCatalogueOnce();
+    if (!quiet || get().activeId === id) void clientFor(id).refreshCatalogueOnce();
     void openEvents(id, run, result.service);
     // Layouts also load when the metadata socket is blocked.
     if (get().activeId === id) loadVisible();
@@ -1487,6 +1537,7 @@ export const useApp = create<AppState>((set, get) => {
       const view = viewFor(id);
       set({ activeId: id, ...activeFields(view), switcherOpen: false, error: null });
       if (view.link.state === "connected" || view.link.state === "reconnecting") {
+        void clientFor(id).refreshCatalogueOnce();
         loadVisible();
       } else if (!runs.has(id) || view.link.state === "failed") void connect(connection);
     },
@@ -1673,6 +1724,56 @@ export const useApp = create<AppState>((set, get) => {
 
     setSwitcherOpen: (switcherOpen) => set({ switcherOpen }),
     setDialog: (dialog) => set({ dialog, switcherOpen: false }),
+    wake(id) {
+      const connection = get().connections.find((c) => c.id === id);
+      if (connection && (!runs.has(id) || viewFor(id).link.state === "failed")) void connect(connection, true);
+    },
+    loadLayout: loadProject,
+    applyWorkspace({ activeId, panels, features, scopes, views }) {
+      const before = get();
+      const selected = { ...before.selected };
+      const layouts = { ...before.layouts };
+      const splits = { ...before.splits };
+      for (const { owner, view, selected: session } of views) {
+        const { connection, feature, project } = owner;
+        const key = selectionKey(connection, feature, project);
+        if (session) selected[key] = session;
+        else delete selected[key];
+        const home = homeTab(feature);
+        const pin = (group: tabs.Group | null) => group && { ...group, tabs: group.tabs.map((t) => (home && tabs.sameContent(t.content, home.content) ? { ...t, pinned: true } : t)) };
+        const layout = { ...view.layout, left: pin(view.layout.left), right: pin(view.layout.right) };
+        if (project) {
+          // The areas are as asked for: entering the project must not show those that are hidden.
+          toEnter.delete(`${connection}\n${project}`);
+          entered.add(`${connection}\n${feature}\n${project}`);
+          setView(connection, project, { ...view, layout, ready: true }, true);
+        } else {
+          layouts[connection] = { ...layouts[connection], [feature]: layout };
+          const { [feature]: _old, ...others } = splits[connection] ?? {};
+          splits[connection] = view.split === undefined ? others : { ...others, [feature]: view.split };
+        }
+      }
+      saveLayouts(layouts, selected);
+      const allScopes = { ...before.scopes };
+      for (const [id, byFeature] of Object.entries(scopes)) {
+        allScopes[id] = Object.fromEntries(Object.entries({ ...allScopes[id], ...byFeature }).filter(([, project]) => project)) as AppState["scopes"][string];
+      }
+      saveScopes(allScopes);
+      const allFeatures = { ...before.features };
+      for (const [id, feature] of Object.entries(features)) {
+        if (feature) allFeatures[id] = feature;
+        else delete allFeatures[id];
+      }
+      set({ features: allFeatures, splits, ...(panels ? { ...panels, ...(narrow() ? { leftOpen: false, rightOpen: false } : {}) } : {}) });
+      if (panels) saveLayout(panels);
+      try {
+        saveKey(FEATURE_KEY, JSON.stringify(allFeatures));
+        saveKey(SPLITS_KEY, JSON.stringify(splits));
+      } catch {
+        // Only a convenience.
+      }
+      if (activeId && activeId !== before.activeId) get().switchTo(activeId);
+    },
     openStatus(id) {
       set({ switcherOpen: false, dialog: null });
       if (id !== get().activeId) get().switchTo(id);
