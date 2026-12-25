@@ -7,7 +7,7 @@ import { HistorySection, PastDetails, PastSessionView } from "./components/Histo
 import { SessionSections } from "./components/Sidebar";
 import { Workbench } from "./components/Workbench";
 import type { Connection } from "./connections";
-import { CHANGED_DELAY_MS, KEEP_PROJECTS, SHOWN_DELAY_MS } from "./pastSessions";
+import { BUSY_RETRIES, CHANGED_DELAY_MS, KEEP_PROJECTS, SHOWN_DELAY_MS } from "./pastSessions";
 import { platform } from "./platform";
 import { activeClient, useApp } from "./store";
 import { holdBack } from "./terminal/settled";
@@ -25,13 +25,17 @@ const original = useApp.getState();
 interface Held {
   line: string;
   signal: AbortSignal | undefined;
-  answer(body: unknown, status?: number): Promise<void>;
+  answer(body: unknown, status?: number, headers?: Record<string, string>): Promise<void>;
   fail(): Promise<void>;
 }
 
 let lines: string[];
+/** Requests an older service answered 404 to, for the route it hasn't. */
+let probes: string[];
 let held: Held[];
 let limit: number;
+/** Whether the fake service has older pages and search. */
+let paging: boolean;
 
 class Socket {
   onopen?: () => void;
@@ -48,6 +52,10 @@ const request = vi.fn(async (input: string, init?: RequestInit): Promise<Respons
   const url = new URL(input);
   const path = `${url.pathname.split("/api/v3")[1]}${url.search}`;
   const line = `${url.hostname} ${path}`;
+  if (!paging && path.includes("/past_sessions/page")) {
+    probes.push(line);
+    return Response.json({ detail: "Not Found" }, { status: 404 });
+  }
   lines.push(line);
   if (path === "/conn/health") return Response.json({ status: "ok" });
   if (path === "/conn/info") return Response.json({ name: url.hostname, max_active_sessions: limit, tools: [] });
@@ -63,7 +71,7 @@ const request = vi.fn(async (input: string, init?: RequestInit): Promise<Respons
     held.push({
       line,
       signal,
-      answer: (body, status = 200) => tick(() => resolve(Response.json(body, { status }))),
+      answer: (body, status = 200, headers) => tick(() => resolve(Response.json(body, { status, headers }))),
       fail: () => tick(() => reject(new TypeError("offline"))),
     });
   });
@@ -131,6 +139,8 @@ beforeEach(() => {
   lines = [];
   held = [];
   limit = 20;
+  paging = false;
+  probes = [];
   vi.useFakeTimers();
   vi.stubGlobal("fetch", request);
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
@@ -499,4 +509,259 @@ it("asks again about a shown session that left the list, as one resumed elsewher
   expect(details()).toHaveLength(2);
   await held.filter((h) => h.line.endsWith("/core/past_sessions/alpha0"))[1].answer({ detail: "No past session" }, 404);
   expect(host.textContent).toContain("no longer in Past sessions");
+});
+
+// Older pages and search, against a service that has them.
+
+const page = (project: string, from: number, count: number, next: string | null, prefix = project) =>
+  ({ items: Array.from({ length: count }, (_, k) => past(`${prefix}${from + k}`, project, 1000 - from - k)), next_cursor: next });
+const pageLines = () => lines.filter((l) => l.includes("/past_sessions/page"));
+const field = (label: string) => host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+const type = (label: string, value: string) => tick(() => {
+  const input = field(label);
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+});
+const submit = () => tick(() => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+const newest = (h: Held[]) => h[h.length - 1];
+
+async function latestLoaded(project = "alpha", next: string | null = "c20") {
+  await list(project);
+  await pass(SHOWN_DELAY_MS);
+  await held[0].answer(page(project, 0, 20, next));
+}
+
+it("loads only the latest 20 by itself, then older pages and search only when asked", async () => {
+  paging = true;
+  connect();
+  await latestLoaded();
+  expect(pageLines()).toEqual([`h${n}.test /core/projects/alpha/past_sessions/page?limit=20`]);
+  expect(names()).toHaveLength(20);
+  await pass(60_000);
+  expect(pageLines()).toHaveLength(1);
+  expect(button("Older sessions")).toBeDefined();
+  expect(host.textContent).not.toContain("agentop past-session list");
+
+  await click("Older sessions");
+  expect(pageLines().at(-1)).toContain("cursor=c20");
+  expect(button("Loading older sessions…").disabled).toBe(true);
+  await tick(() => button("Loading older sessions…").click());
+  expect(pageLines()).toHaveLength(2);
+  await newest(held).answer(page("alpha", 20, 20, "c40"));
+  expect(names()).toHaveLength(40);
+  await click("Older sessions");
+  await newest(held).answer(page("alpha", 40, 5, null));
+  expect(names()).toHaveLength(45);
+  expect(button("Older sessions")).toBeUndefined();
+});
+
+it("shows an older page's failure inside the section, with Retry from the same place", async () => {
+  paging = true;
+  connect();
+  await latestLoaded();
+  await click("Older sessions");
+  await newest(held).answer({ detail: { message: "Too many history listings are still running" } }, 503);
+  expect(host.textContent).toContain("Couldn't load older sessions: Too many history listings");
+  expect(names()).toHaveLength(20);
+  await click("Retry");
+  expect(pageLines().at(-1)).toContain("cursor=c20");
+  await newest(held).answer(page("alpha", 20, 3, null));
+  expect(names()).toHaveLength(23);
+  expect(host.textContent).not.toContain("Couldn't load older");
+});
+
+it("searches everything retained on request, says so, and ignores an earlier query's late reply", async () => {
+  paging = true;
+  connect();
+  await latestLoaded();
+  expect(host.textContent).not.toContain("Searching all");
+  await type("Search all past sessions", "bill");
+  expect(pageLines()).toHaveLength(1);
+  await submit();
+  const first = newest(held);
+  expect(pageLines().at(-1)).toContain("q=bill");
+  expect(host.textContent).toContain("Searching…");
+  await type("Search all past sessions", "billing");
+  await submit();
+  expect(first.signal?.aborted).toBe(true);
+  await first.answer(page("alpha", 100, 1, null, "stale"));
+  await newest(held).answer(page("alpha", 50, 2, null, "hit"));
+  expect(names()).toEqual(["hit50", "hit51"]);
+  expect(host.textContent).toContain("Searching all past sessions for “billing”");
+  await click("Show the latest again");
+  expect(names()).toHaveLength(20);
+  expect(app().history.projects.alpha.search).toBeNull();
+});
+
+it("says so when a search finds nothing or fails, and Retry asks again", async () => {
+  paging = true;
+  connect();
+  await latestLoaded();
+  await type("Search all past sessions", "zzz");
+  await submit();
+  await newest(held).answer({ items: [], next_cursor: null });
+  expect(host.textContent).toContain("No past session matches “zzz”.");
+  await type("Search all past sessions", "yyy");
+  await submit();
+  await newest(held).fail();
+  expect(host.textContent).toContain("Couldn't search");
+  await click("Retry");
+  expect(pageLines().at(-1)).toContain("q=yyy");
+  await newest(held).answer(page("alpha", 7, 1, "more", "found"));
+  await click("More results");
+  expect(pageLines().at(-1)).toContain("cursor=more");
+  await newest(held).answer(page("alpha", 8, 1, null, "found"));
+  expect(names()).toEqual(["found7", "found8"]);
+});
+
+it("leaving or switching cancels older pages and search, and nothing of either shows in the next list", async () => {
+  paging = true;
+  connect();
+  await latestLoaded();
+  await click("Older sessions");
+  const older = newest(held);
+  await type("Search all past sessions", "x");
+  await submit();
+  const searching = newest(held);
+  await list("beta");
+  await pass(SHOWN_DELAY_MS);
+  expect(older.signal?.aborted).toBe(true);
+  expect(searching.signal?.aborted).toBe(true);
+  await older.answer(page("alpha", 20, 5, null, "zombie"));
+  await searching.answer(page("alpha", 0, 5, null, "zombie"));
+  expect(app().history.projects.alpha.search).toBeNull();
+  expect(app().history.projects.alpha.older?.loading).toBe(false);
+  expect(names()).toEqual([]);
+  await newest(held).answer(page("beta", 0, 2, null));
+  expect(names()).toEqual(["beta0", "beta1"]);
+  await list("alpha");
+  await pass(SHOWN_DELAY_MS);
+  expect(host.textContent).not.toContain("zombie");
+});
+
+it("keeps the opened older pages, and the ones new sessions pushed past the 20th, when the latest refresh", async () => {
+  paging = true;
+  const id = connect();
+  await latestLoaded();
+  await click("Older sessions");
+  await newest(held).answer(page("alpha", 20, 20, "c40"));
+  const before = names();
+  show(id, [session("s1", "alpha")]);
+  await pass(CHANGED_DELAY_MS);
+  const refresh = newest(held);
+  expect(refresh.line).toContain("limit=20");
+  expect(refresh.line).not.toContain("cursor=");
+  await refresh.answer({ items: [past("fresh", "alpha", 5000), ...page("alpha", 0, 19, "c19").items], next_cursor: "c19" });
+  expect(names()).toEqual(["fresh", ...before]);
+  expect(names()).toHaveLength(41);
+  await click("Older sessions");
+  expect(pageLines().at(-1)).toContain("cursor=c40");
+});
+
+it("forgets a resumed or deleted session from older pages and search results too", async () => {
+  paging = true;
+  connect();
+  await latestLoaded();
+  await click("Older sessions");
+  await newest(held).answer(page("alpha", 20, 3, null));
+  await type("Search all past sessions", "alpha");
+  await submit();
+  await newest(held).answer(page("alpha", 21, 2, null));
+  vi.spyOn(app(), "act").mockResolvedValue({} as never);
+  await tick(() => void app().removeHistory(app().history.projects.alpha.search!.items[0]));
+  expect(names()).toEqual(["alpha22"]);
+  expect(app().history.projects.alpha.older!.items.map((i) => i.id)).toEqual(["alpha20", "alpha22"]);
+});
+
+it("keeps at most 200 older sessions and offers search for the rest", async () => {
+  paging = true;
+  connect();
+  await latestLoaded();
+  for (let k = 0; k < 10; k++) {
+    await click("Older sessions");
+    await newest(held).answer(page("alpha", 20 + k * 20, 20, `c${k}`));
+  }
+  expect(app().history.projects.alpha.older!.items).toHaveLength(200);
+  expect(button("Older sessions")).toBeUndefined();
+  expect(host.textContent).toContain("Search to find others");
+});
+
+it("takes an older service for what it is: no controls, today's list, one probe", async () => {
+  connect();
+  await list("alpha");
+  await pass(SHOWN_DELAY_MS);
+  expect(probes).toHaveLength(1);
+  await held[0].answer(many("alpha", 20));
+  expect(button("Older sessions")).toBeUndefined();
+  expect(field("Search all past sessions")).toBeNull();
+  expect(app().history.projects.alpha.paged).toBe(false);
+  show("h" + n, []);
+  await list("beta");
+  await pass(SHOWN_DELAY_MS);
+  expect(probes).toHaveLength(1);
+});
+
+it("does not take a project's own 404 for an older service", async () => {
+  paging = true;
+  connect();
+  await list("alpha");
+  await pass(SHOWN_DELAY_MS);
+  await held[0].answer({ detail: { message: "No project 'alpha'" } }, 404);
+  expect(host.textContent).toContain("No project 'alpha'");
+  expect(app().history.projects.alpha.paged).not.toBe(false);
+  expect(asked().filter((l) => !l.includes("/page"))).toEqual([]);
+});
+
+const busy = { detail: { message: "Too many history listings are waiting", code: "busy" } };
+
+it("asks again by itself when the visible project's listing is refused as busy, and shows the error only if that goes on", async () => {
+  paging = true;
+  connect();
+  await list("alpha");
+  await pass(SHOWN_DELAY_MS);
+  await held[0].answer(busy, 503, { "Retry-After": "2" });
+  expect(host.querySelector(".history-error")).toBeNull();
+  await pass(1999);
+  expect(pageLines()).toHaveLength(1);
+  await pass(1);
+  expect(pageLines()).toHaveLength(2);
+  await newest(held).answer(busy, 503, { "Retry-After": "2" });
+  await pass(2000);
+  await newest(held).answer(busy, 503);
+  await pass(2000);
+  expect(pageLines()).toHaveLength(1 + BUSY_RETRIES);
+  expect(host.querySelector(".history-error")).toBeNull();
+  await newest(held).answer(busy, 503);
+  expect(host.textContent).toContain("Too many history listings are waiting");
+  await pass(60_000);
+  expect(pageLines()).toHaveLength(1 + BUSY_RETRIES);
+});
+
+it("shows the list when a refused listing is answered on the retry", async () => {
+  paging = true;
+  connect();
+  await list("alpha");
+  await pass(SHOWN_DELAY_MS);
+  await held[0].answer(busy, 503, { "Retry-After": "1" });
+  await pass(1000);
+  await newest(held).answer(page("alpha", 0, 2, null));
+  expect(names()).toEqual(["alpha0", "alpha1"]);
+  expect(host.querySelector(".history-error")).toBeNull();
+});
+
+it("does not retry a refused listing for a project that is no longer shown", async () => {
+  paging = true;
+  connect();
+  await list("alpha");
+  await pass(SHOWN_DELAY_MS);
+  await held[0].answer(busy, 503, { "Retry-After": "1" });
+  await render(null);
+  await pass(60_000);
+  expect(pageLines()).toHaveLength(1);
+  await list("beta");
+  await pass(SHOWN_DELAY_MS);
+  await newest(held).answer(busy, 503, { "Retry-After": "1" });
+  await list("alpha");
+  await pass(60_000);
+  expect(pageLines().filter((l) => l.includes("/beta/"))).toHaveLength(1);
 });

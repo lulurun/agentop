@@ -177,36 +177,6 @@ class Request:
         return self.gone
 
 
-def test_the_route_lists_one_at_a_time_and_nothing_for_a_request_given_up_on(world, monkeypatch):
-    past(world, "alpha", 30)
-    running, most, calls = [], [], []
-    release = threading.Event()
-
-    def slow(name, limit=None):
-        calls.append((name, limit))
-        running.append(1)
-        most.append(len(running))
-        release.wait(5)
-        running.pop()
-        return []
-
-    monkeypatch.setattr(ops, "list_past_sessions", slow)
-    state = type("State", (), {})()
-
-    async def scenario():
-        first = asyncio.create_task(routes.past_sessions("alpha", Request(state), 5))
-        gone = asyncio.create_task(routes.past_sessions("beta", Request(state, gone=True), 500))
-        last = asyncio.create_task(routes.past_sessions("beta", Request(state), 500))
-        await asyncio.sleep(0.1)
-        assert calls == [("alpha", 5)], "the others wait for their turn, holding no thread"
-        release.set()
-        await asyncio.gather(first, gone, last)
-
-    asyncio.run(scenario())
-    assert calls == [("alpha", 5), ("beta", 20)]
-    assert max(most) == 1
-
-
 def test_names_come_from_the_records_without_any_transcript(world, looked, monkeypatch):
     names = past(world, "alpha", 3)
     running = type("Running", (), {"id": names[1], "row": {}})()
@@ -246,3 +216,186 @@ def test_transcripts_are_read_one_at_a_time_and_not_for_a_request_given_up_on(wo
     answers = asyncio.run(scenario())
     assert calls == ["a", "b", "c"] and max(most) == 1
     assert answers[1].status_code == 408
+
+
+def walk(project, limit, query=""):
+    """Every page of the project's listing: the lists of ids, and the cursors used."""
+    pages, cursors, cursor = [], [], None
+    while True:
+        page = ops.past_session_page(project, limit, cursor, query)
+        pages.append(ids(page["items"]))
+        cursor = page["next_cursor"]
+        if cursor is None:
+            return pages, cursors
+        cursors.append(cursor)
+        assert len(pages) < 100
+
+
+def test_pages_walk_the_whole_list_once_each_with_equal_times_across_the_cut(world):
+    names = past(world, "alpha", 45)
+    for n in range(15, 26):
+        tool = registry.load()["sessions"][names[n]]["tool"]
+        transcript(world, tool, f"alpha-thread-{n:04d}", BASE + 100)
+    whole = ids(ops.list_past_sessions("alpha"))
+
+    pages, cursors = walk("alpha", 20)
+
+    assert [len(p) for p in pages] == [20, 20, 5] and len(cursors) == 2
+    assert sum(pages, []) == whole and len(set(whole)) == 45
+    assert pages[0] == ids(ops.list_past_sessions("alpha", 20)), "the first page is the latest 20"
+    assert ops.past_session_page("alpha", 20)["next_cursor"] == cursors[0]
+
+
+def test_no_cursor_when_the_list_ends_exactly_on_a_page(world):
+    past(world, "alpha", 40)
+    pages, cursors = walk("alpha", 20)
+    assert [len(p) for p in pages] == [20, 20] and len(cursors) == 1
+
+
+def test_pages_neither_repeat_nor_skip_when_sessions_end_resume_or_are_deleted_between_them(world, monkeypatch):
+    names = past(world, "alpha", 60)
+    newest_first = names[::-1]
+    first = ops.past_session_page("alpha", 20)
+    assert ids(first["items"]) == newest_first[:20]
+
+    registry.remove_agent_session("claude", "alpha-thread-0000")  # an unseen one, deleted
+    deleted_seen = registry.load()["sessions"][newest_first[3]]
+    registry.upsert_session(newest_first[3], {**deleted_seen, "agent_session_id": None})  # a seen one leaves
+    running = type("Running", (), {"id": "elsewhere", "row": {"session_id": "alpha-thread-0030"}})()
+    monkeypatch.setattr(past_session.session, "running", lambda **_: [running])  # an unseen one resumed
+    past(world, "alpha", 1, prefix="fresh", at=BASE + 1000)  # one just ended: newer than everything
+
+    second = ops.past_session_page("alpha", 20, first["next_cursor"])
+    third = ops.past_session_page("alpha", 20, second["next_cursor"])
+    seen = ids(first["items"]) + ids(second["items"]) + ids(third["items"])
+
+    assert len(seen) == len(set(seen)), "no repeat"
+    unseen_before = newest_first[20:]
+    expected = [n for n in unseen_before if n not in ("alpha-0000", newest_first[29])]
+    assert ids(second["items"]) + ids(third["items"]) == expected, "every one still there, none skipped"
+    assert "fresh-0000" not in seen, "the one that ended meanwhile is above the cursor: a refresh shows it"
+    assert ids(ops.past_session_page("alpha", 20)["items"])[0] == "fresh-0000"
+
+
+def test_a_cursor_whose_session_is_gone_still_continues_after_its_place(world):
+    names = past(world, "alpha", 30)
+    cursor = ops.past_session_page("alpha", 20)["next_cursor"]
+    registry.remove_agent_session("claude", f"alpha-thread-{int(names[::-1][19][-4:]):04d}")
+    assert ids(ops.past_session_page("alpha", 20, cursor)["items"]) == names[::-1][20:]
+
+
+@pytest.mark.parametrize("cursor", ["", "x", "!!!!", "bm90LWpzb24", "W10", "WzIsImFscGhhIiwiIiwxLCJhIl0",
+                                    "WzEsImFscGhhIiwiIiwiMSIsImEiXQ", "A" * 2000, "WzEsImFscGhhIiwiIiwxLDVd"])
+def test_an_invalid_cursor_is_refused(world, cursor):
+    past(world, "alpha", 30)
+    with pytest.raises(OpsError, match="cursor"):
+        ops.past_session_page("alpha", 20, cursor)
+
+
+def test_a_cursor_of_another_project_or_search_is_refused(world):
+    past(world, "alpha", 30)
+    past(world, "beta", 30)
+    mine = ops.past_session_page("alpha", 20)["next_cursor"]
+    searched = ops.past_session_page("alpha", 5, None, "alpha")["next_cursor"]
+    with pytest.raises(OpsError, match="another"):
+        ops.past_session_page("beta", 20, mine)
+    with pytest.raises(OpsError, match="another"):
+        ops.past_session_page("alpha", 20, mine, "alpha1")
+    with pytest.raises(OpsError, match="another"):
+        ops.past_session_page("alpha", 20, searched)
+
+
+def test_search_finds_a_session_outside_the_newest_20_by_its_records_and_reads_no_transcripts(world, looked):
+    names = past(world, "alpha", 50)
+    registry.upsert_session(names[2], {"ai_title": "Fix the Billing import", "description": "quarterly", "model": "opus-9"})
+    assert names[2] not in ids(ops.past_session_page("alpha", 20)["items"])
+    looked.clear()
+
+    for text in ("billing", "BILLING IMPORT", "quarterly", "opus-9", names[2]):
+        assert ids(ops.past_session_page("alpha", 20, None, text)["items"]) == [names[2]], text
+    one = ops.past_session_page("alpha", 20, None, "billing opus-9")
+    assert ids(one["items"]) == [names[2]] and one["next_cursor"] is None
+    assert set(looked) == {"alpha-thread-0002"}, "only the match's transcript is looked for"
+
+
+def test_search_matches_the_folder_and_the_tool_and_ignores_what_a_transcript_says(world):
+    names = past(world, "alpha", 6)
+    path = world.claude_log("alpha-thread-0000", {"n": 1, "text": "zebra-secret"})
+    os.utime(path, (BASE, BASE))
+    work = ops.list_past_sessions("alpha")[0]["work_dir"]
+    assert ids(ops.past_session_page("alpha", 20, None, "zebra-secret")["items"]) == []
+    assert names[0] in ids(ops.past_session_page("alpha", 20, None, work[-8:])["items"])
+    assert set(ids(ops.past_session_page("alpha", 20, None, "codex")["items"])) == {names[n] for n in (1, 3, 5)}
+
+
+@pytest.mark.parametrize("text", ["no-such-thing", "%", "_", "*", "[", "(", "\\", "a.*", "' OR 1=1 --", "日本語", "\x00", "💥"])
+def test_search_with_no_match_or_special_characters_answers_an_empty_page(world, text):
+    past(world, "alpha", 5)
+    assert ops.past_session_page("alpha", 20, None, text) == {"items": [], "next_cursor": None}
+
+
+def test_a_search_with_a_pattern_character_matches_it_literally(world):
+    names = past(world, "alpha", 4)
+    registry.upsert_session(names[1], {"description": "100% (done) [x] a.b"})
+    for text in ("100%", "(done)", "[x]", "a.b"):
+        assert ids(ops.past_session_page("alpha", 20, None, text)["items"]) == [names[1]]
+    assert ops.past_session_page("alpha", 20, None, "a.*b")["items"] == []
+
+
+def test_search_pages_are_pages_of_the_matches_and_a_session_without_a_transcript_is_not_one(world):
+    names = past(world, "alpha", 50)
+    (world.claude / "projects" / "-work" / "alpha-thread-0048.jsonl").unlink()
+    pages, _ = walk("alpha", 20, "alpha")
+    assert sum(pages, []) == [n for n in names[::-1] if n != names[48]]
+    assert [len(p) for p in pages] == [20, 20, 9]
+    evens, _ = walk("alpha", 7, "alpha1")
+    assert sum(evens, []) == [n for n in names[::-1] if n.startswith("alpha-001") or n == "alpha-0001"]
+
+
+def test_a_search_stays_within_its_project(world):
+    past(world, "alpha", 5)
+    past(world, "beta", 5)
+    assert ops.past_session_page("alpha", 20, None, "beta")["items"] == []
+
+
+def forged(*fields, raw=None):
+    import base64
+    import json
+
+    text = raw if raw is not None else json.dumps(list(fields))
+    return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
+
+
+@pytest.mark.parametrize("query", ["💥" * 100, "日本語" * 33 + "日", "a" * 100])
+def test_the_next_cursor_stays_within_the_limit_for_the_longest_query_and_a_long_id(world, query):
+    names = past(world, "alpha", 5, prefix="n" * 150)
+    for name in names:
+        registry.upsert_session(name, {"description": query})
+    first = ops.past_session_page("alpha", 2, None, query)
+    assert len(first["items"]) == 2 and first["next_cursor"] and len(first["next_cursor"]) <= 1024
+    pages, _ = walk("alpha", 2, query)
+    assert sum(pages, []) == names[::-1]
+
+
+def test_the_cursor_does_not_grow_with_the_project_name_or_the_query(world):
+    Projects.create("p" * 60, owner="core", fresh=True)
+    past(world, "p" * 60, 3, prefix="s")
+    short = ops.past_session_page("p" * 60, 1)["next_cursor"]
+    longer = ops.past_session_page("p" * 60, 1, None, "s-0")["next_cursor"]
+    assert len(short) == len(longer) < 150, "a query adds nothing to it"
+
+
+@pytest.mark.parametrize("cursor", [
+    forged(1, "0" * 16, 10 ** 400, "a"),
+    forged(1, "0" * 16, 1e999, "a"),
+    forged(raw='[1,"0000000000000000",NaN,"a"]'),
+    forged(raw='[1,"0000000000000000",Infinity,"a"]'),
+    forged(raw='[1,"0000000000000000",-Infinity,"a"]'),
+    forged(1, "0" * 16, True, "a"),
+    forged(1, "0" * 16, 5, ["a"]),
+    forged(1, ["x"], 5, "a"),
+])
+def test_a_forged_cursor_is_refused_not_a_crash(world, cursor):
+    past(world, "alpha", 3)
+    with pytest.raises(OpsError, match="cursor"):
+        ops.past_session_page("alpha", 20, cursor)

@@ -593,6 +593,35 @@
         "title": "CorePastName",
         "type": "object"
       },
+      "CorePastPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CorePastSession"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pass it as `cursor` for the next page; null on the last one",
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "CorePastPage",
+        "type": "object"
+      },
       "CorePastSession": {
         "properties": {
           "conversation_id": {
@@ -2246,7 +2275,7 @@
   },
   "info": {
     "title": "agentop",
-    "version": "5.1.0"
+    "version": "5.2.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -3376,7 +3405,7 @@
     },
     "/core/projects/{name}/past_sessions": {
       "get": {
-        "description": "The project's ended sessions agentop started, newest first, whose conversation can still be resumed.\n\nAll of them, or the newest `limit`, at most 20.",
+        "description": "The project's ended sessions agentop started, newest first, whose conversation can still be resumed.\n\nAll of them, or the newest `limit`, at most 20. Older ones: `past_sessions/page`.",
         "operationId": "past_sessions_core_projects__name__past_sessions_get",
         "parameters": [
           {
@@ -3449,6 +3478,102 @@
           }
         },
         "summary": "Past Sessions"
+      }
+    },
+    "/core/projects/{name}/past_sessions/page": {
+      "get": {
+        "description": "A page of the project's ended sessions, newest first: after `cursor`, matching `q` in their records only.",
+        "operationId": "past_sessions_page_core_projects__name__past_sessions_page_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 20,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 1024,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 100,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorePastPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Past Sessions Page"
       }
     },
     "/core/projects/{name}/sessions": {

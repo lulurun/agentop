@@ -46,6 +46,11 @@ When a service already answers on the port, the app uses it (a dev checkout, a u
 
 - Fix: have each agent write its turn to a file in the dialogue folder, and read the file, not the screen.
 
+### Past-session listing: what is left
+
+- A listing still finds the transcripts of every ended session of the project to order by last use (about 50 ms for 2,000); paging and search cut what is sent, not that scan. Ordering by a stored last-use time would make a page cost its size.
+- A thread stuck on slow I/O can't be freed; only a restart does. Run listings in a process that can be killed if this is ever seen.
+
 ### Small correctness fixes
 
 Each *read in code*; each rare, each small.

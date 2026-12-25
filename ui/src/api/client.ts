@@ -69,6 +69,18 @@ export interface HistoryItem {
 
 /** How many past sessions the app asks for, keeps and shows of one project. */
 export const RECENT_PAST = 20;
+/** Past sessions kept from the older pages the user opened, and the longest search the service takes. */
+export const OLDER_PAST_KEPT = 200;
+export const PAST_QUERY_MAX = 100;
+
+/** One page of a project's past sessions: `next` is where the following page starts, null on the last. */
+export interface PastPage {
+  items: HistoryItem[];
+  next: string | null;
+}
+
+/** The service has no older pages or search (it predates them). */
+export class PagingUnsupported extends Error {}
 
 export interface HistoryStats {
   archived: boolean;
@@ -126,6 +138,8 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** Seconds the service asked to wait before asking again, when it said. */
+    readonly retryAfter?: number,
   ) {
     super(message);
   }
@@ -239,7 +253,8 @@ export class ServiceClient {
     }
     if (!response.ok) {
       const found = await response.json().catch(() => null);
-      throw new ApiError(response.status, errorText(found?.detail, response.statusText));
+      const wait = Number(response.headers.get("Retry-After"));
+      throw new ApiError(response.status, errorText(found?.detail, response.statusText), wait > 0 ? wait : undefined);
     }
     if (response.status === 204) return undefined as T;
     return response.json() as Promise<T>;
@@ -273,6 +288,20 @@ export class ServiceClient {
     const found = await this.request<Schemas["CorePastSession"][]>("GET", path, undefined, false, signal, "low");
     // An older service ignores the limit.
     return found.map(historyItem).sort((a, b) => b.last_active - a.last_active).slice(0, RECENT_PAST);
+  };
+  /** A page of a project's past sessions, from `cursor`, those whose records match `query`. Throws PagingUnsupported on an older service. */
+  pastPage = async (project: string, options: { cursor?: string | null; query?: string; limit?: number }, signal?: AbortSignal): Promise<PastPage> => {
+    const params = new URLSearchParams({ limit: String(options.limit ?? RECENT_PAST) });
+    if (options.cursor) params.set("cursor", options.cursor);
+    if (options.query) params.set("q", options.query);
+    try {
+      const found = await this.request<Schemas["CorePastPage"]>("GET", `/core/projects/${enc(project)}/past_sessions/page?${params}`, undefined, false, signal, "low");
+      return { items: found.items.map(historyItem), next: found.next_cursor ?? null };
+    } catch (error) {
+      // A service that has the route answers its own 404s with a message; the framework's plain "Not Found" is no route.
+      if (error instanceof ApiError && error.status === 404 && error.message === "Not Found") throw new PagingUnsupported();
+      throw error;
+    }
   };
   /** Names from the records alone. An older service has no such route. */
   pastNames = (ids: string[], signal?: AbortSignal) =>

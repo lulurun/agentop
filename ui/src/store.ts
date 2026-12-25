@@ -179,6 +179,9 @@ export interface AppState {
   watchHistory(project: string): () => void;
   /** Load the shown project's list again: its sessions changed, or (`now`) the owner asked. */
   reloadHistory(project: string, now?: boolean): void;
+  olderHistory(project: string): void;
+  searchHistory(project: string, query: string, more?: boolean): void;
+  clearHistorySearch(project: string): void;
   /** Ask the service about one past session, as a tab of it needs. */
   lookPast(id: string): void;
   /** A past session is on screen, until the returned function is called. */
@@ -1611,6 +1614,9 @@ export const useApp = create<AppState>((set, get) => {
 
     watchHistory: (project) => history.watch(get().activeId, project),
     reloadHistory: (project, now) => history.changed(get().activeId, project, now ? 0 : undefined),
+    olderHistory: (project) => history.older(get().activeId, project),
+    searchHistory: (project, query, more) => history.search(get().activeId, project, query, more),
+    clearHistorySearch: (project) => history.clearSearch(get().activeId, project),
     lookPast: (id) => history.look(get().activeId, id),
     showPast: (id) => history.show(get().activeId, id),
     pastName: (id) => history.name(get().activeId, id),

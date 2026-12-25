@@ -258,6 +258,11 @@ class CorePastSession(BaseModel):
     last_active: float | None
 
 
+class CorePastPage(BaseModel):
+    items: list[CorePastSession]
+    next_cursor: str | None = Field(description="Pass it as `cursor` for the next page; null on the last one")
+
+
 class CorePastName(BaseModel):
     id: str
     name: str

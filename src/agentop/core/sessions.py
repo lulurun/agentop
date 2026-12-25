@@ -56,6 +56,11 @@ class Sessions:
         return past_session.ended(project=project, tool=tool, limit=limit)
 
     @staticmethod
+    def past_page(project: str, *, limit: int, cursor: str | None = None, query: str = "") -> tuple[_list[PastSession], str | None]:
+        """A project's ended sessions after `cursor` that match `query`, `limit` of them, and the next page's cursor."""
+        return past_session.page(project, limit=limit, cursor=cursor, query=query)
+
+    @staticmethod
     def find_past(wanted: Callable[[str, str, str], bool]) -> _list[PastSession]:
         """The ended sessions `wanted(id, project, display_name)` picks, without reading the others' transcripts."""
         return past_session.find(wanted)

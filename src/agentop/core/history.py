@@ -95,14 +95,18 @@ def list_history(
     *,
     wanted: Callable[[str, str, str, str], bool] | None = None,
     limit: int | None = None,
+    query: str = "",
+    after: tuple[float, str] | None = None,
 ) -> list[dict]:
-    """Past sessions agentop started, used within the window, newest first.
+    """Past sessions agentop started, used within the window, newest first (equal times, by id).
 
     `listed` are the registry names still in the session list, and
     `live_agent_ids` the agent session IDs running now: neither is history,
     nor is an agent session one of the listed sessions resumed.
     A session resumed more than once has several records; it is listed once.
     `wanted(id, project, name, tool)` picks among those, before any transcript is looked for.
+    `query` keeps those whose record holds every word of it; `after` is the (last_active, id) of the last one
+    already seen, and only the ones after it are listed. Neither reads a transcript beyond what listing needs.
     """
     now = time.time() if now is None else now
     in_use = set(live_agent_ids) | {records[n].get("agent_session_id") for n in listed if n in records}
@@ -128,16 +132,27 @@ def list_history(
             "cwd": record.get("work_dir") or "",
             "created_at": record.get("created_at"),
             "ended_at": record.get("ended_at"),
+            "model": record.get("model"),
         }
-    chosen = [i for i in found.values() if wanted is None or wanted(i["id"], i["project"], i["name"], i["tool"])]
+    terms = query.casefold().split()
+    chosen = [i for i in found.values() if (wanted is None or wanted(i["id"], i["project"], i["name"], i["tool"]))
+              and all(t in _haystack(i) for t in terms)]
     items = []
     for item, updated in zip(chosen, _last_actives(chosen)):
         if updated is None or now - updated > window_seconds:
             continue
         item["last_active"] = updated
         items.append(item)
-    items.sort(key=lambda i: i["last_active"], reverse=True)
+    items.sort(key=lambda i: (-i["last_active"], i["id"]))
+    if after is not None:
+        items = [i for i in items if (-i["last_active"], i["id"]) > (-after[0], after[1])]
     return items if limit is None else items[:limit]
+
+
+def _haystack(item: dict) -> str:
+    fields = (item["id"], item["name"], item["title"], item["description"], item["cwd"], item["tool"], item["model"],
+              item["session_id"])
+    return "\n".join(f.casefold() for f in fields if f)
 
 
 def record(name: str) -> dict | None:
@@ -161,6 +176,8 @@ def past_sessions(
     *,
     wanted: Callable[[str, str, str, str], bool] | None = None,
     limit: int | None = None,
+    query: str = "",
+    after: tuple[float, str] | None = None,
 ) -> list[dict]:
     """History's items, given the store's live rows. Agent IDs found on the way are saved, so each is looked up once.
 
@@ -176,4 +193,4 @@ def past_sessions(
         registry.upsert_session(name, fields)
         records[name] = {**records[name], **fields}
     live = {row["session_id"] for row in rows if row.get("session_id")}
-    return list_history(records, listed, live, window_seconds, wanted=wanted, limit=limit)
+    return list_history(records, listed, live, window_seconds, wanted=wanted, limit=limit, query=query, after=after)

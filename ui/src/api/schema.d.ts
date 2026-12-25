@@ -337,9 +337,29 @@ export interface paths {
          * Past Sessions
          * @description The project's ended sessions agentop started, newest first, whose conversation can still be resumed.
          *
-         *     All of them, or the newest `limit`, at most 20.
+         *     All of them, or the newest `limit`, at most 20. Older ones: `past_sessions/page`.
          */
         get: operations["past_sessions_core_projects__name__past_sessions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/core/projects/{name}/past_sessions/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Past Sessions Page
+         * @description A page of the project's ended sessions, newest first: after `cursor`, matching `q` in their records only.
+         */
+        get: operations["past_sessions_page_core_projects__name__past_sessions_page_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -887,6 +907,16 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+        };
+        /** CorePastPage */
+        CorePastPage: {
+            /** Items */
+            items: components["schemas"]["CorePastSession"][];
+            /**
+             * Next Cursor
+             * @description Pass it as `cursor` for the next page; null on the last one
+             */
+            next_cursor: string | null;
         };
         /** CorePastSession */
         CorePastSession: {
@@ -2099,6 +2129,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CorePastSession"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    past_sessions_page_core_projects__name__past_sessions_page_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+                q?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorePastPage"];
                 };
             };
             /** @description Validation Error */
