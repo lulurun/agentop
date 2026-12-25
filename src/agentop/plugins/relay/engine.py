@@ -1393,7 +1393,8 @@ def control(project, data, kind, reason=None):
     return {'run_state': data['run_state']}
 
 
-_BRIEF_DROPS = ('brief', 'rounds', 'launch_identity', 'goal', 'acceptance', 'checked', 'selection', 'replacement')
+_BRIEF_DROPS = ('brief', 'rounds', 'launch_identity', 'goal', 'acceptance', 'checked', 'selection', 'replacement',
+                'health_notice')
 _ANSWERED_KEEPS = ('id', 'plan', 'action', 'owner_only', 'score', 'answer', 'answered_by', 'answered_at',
                    'close_as', 'answer_revision')
 

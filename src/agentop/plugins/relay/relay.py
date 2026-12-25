@@ -504,8 +504,12 @@ def _summary(project: Project) -> dict:
 
 def status_summary(project: Project) -> dict:
     """What the app shows of a project's status, read without its history."""
+    from . import health
+
     found = _summary(project)
+    seen = health.view(project) if found['run_state'] != 'closed' else {}
     return {
+        **({'health': health.section(seen)} if seen else {}),
         'run_state': found['run_state'],
         'open_questions': found['open_questions'],
         'roles': {role: {'tool': found['role_tools'].get(role, project.settings[role]['tool']),

@@ -22,7 +22,7 @@ from agentop.core import (
 )
 from agentop.core.status import hooks
 
-from . import budget, discovery, engine, relay, scripts, telemetry, worktrees
+from . import budget, discovery, engine, health, relay, scripts, telemetry, worktrees
 
 CONTINUE = 'Read FOX_SKILL.md completely, read PROJECT_GUIDE.md, run agentop relay status --json, read the current track DISCUSSION.md, and pursue the next eligible action. Do not wait for acknowledgement of clearing.'
 
@@ -666,6 +666,8 @@ def tick(name, *, timed=True, shared=None):
     if project is None:
         return
     shared = shared or relay.sweep()
+    if timed:
+        health.look(project, shared)
     data, launches = passed(project, timed, shared)
     while launches:
         # A slow shell must not hold the state lock: each launch was claimed under it, and is settled under it again.
@@ -816,6 +818,8 @@ def reconcile_records(project, timed, shared):
                         r['escalated_at'] = time.time()
             except (OpsError, OSError):
                 pass
+        if timed:
+            health.record(project, data, shared)
         engine.save(name, data)
         engine.render(project, data, shared.discovery.progress(name).rendered)
         return data, launches
