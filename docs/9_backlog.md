@@ -103,7 +103,8 @@ From [0_10_ui.md](0_10_ui.md) and [0_12_03_memory.md 6](0_12_03_memory.md#6-the-
 
 - **Relay**: the open questions in [0_13_01_relay.md 13](0_13_01_relay.md#13-open-questions): judging transcripts beyond the counted metrics and a trend for them, the blind comparison, and further project types. Give `plugins/relay/progress.py`'s reading of old track layouts direct tests again.
 - **Browser tests outside CI are out of date**: `header`, `resize`, `views` and `tabs` still expect the old New tab, the Projects feature or `/api/v2`. CI runs `app`, `remote` and `input`.
-- **An agent out of quota looks busy**: Codex sends no Stop hook when it hits its usage limit, so the session's state stays `working`. Relay then neither reminds nor reports that Worker, and holds messages to such a Fox or Paxton until someone prompts it.
+- **An agent out of quota looks busy** in the session list: Codex sends no Stop hook when it hits its usage limit, so the session's state stays `working`, and Relay holds messages to such a Fox or Paxton until someone prompts it. Relay's health does show and report it ([0_13_01_relay.md 6.2](0_13_01_relay.md#62-worker-health)); the session list could use the same classifier.
+- **Agent screens not captured for real** ([0_04_sessions.md 7.3](0_04_sessions.md#73-reading-a-screen)): Antigravity's trust, approval and expired sign-in, Codex's plan question, Claude Code's "Trust this repository?", and every tool on macOS. Replace the synthetic ones in `test_screens.py` when a capture can be had.
 - A merged session list across services, and a window per service (client-only; a non-goal in [design 2.2](0_00_design.md#22-non-goals) for now).
 - An offline app shell for the web app, so it survives its service stopping.
 - Colour in the File viewer's diff view.

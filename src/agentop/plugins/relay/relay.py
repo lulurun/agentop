@@ -511,14 +511,16 @@ def _summary(project: Project) -> dict:
 
 def status_summary(project: Project) -> dict:
     """What the app shows of a project's status, read without its history."""
-    from . import providers
+    from . import health, providers
 
     found = _summary(project)
     read = providers.read(project.settings, {providers.RECORD: found['policy_record']})
     policy = 'lost' if read.problem and read.token == 'none' else read.token
+    seen = health.view(project) if found['run_state'] != 'closed' else {}
     return {
         # Present only with a policy; when it changes, the app reads the policy again.
         **({'provider_policy': policy} if policy != 'none' else {}),
+        **({'health': health.section(seen)} if seen else {}),
         'run_state': found['run_state'],
         'open_questions': found['open_questions'],
         'roles': {role: {'tool': found['role_tools'].get(role, project.settings[role]['tool']),

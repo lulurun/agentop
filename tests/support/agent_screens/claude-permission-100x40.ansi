@@ -1,0 +1,40 @@
+
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude Code[0m [38;5;248mv2.1.358[39m
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mOpus 5.6 · API Usage Billing[39m
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;248m/work/proj[39m
+
+
+[38;5;248m[48;5;236m❯ [38;5;231mBASH[39m
+
+[38;5;248m[49m [39m Creating a file
+[38;5;248m  ⎿  $ touch hello.txt && rm -f other.txt[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[38;5;153m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m [1m[38;5;153mBash command[0m
+ [38;5;248mCreate a file[39m
+
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m touch hello.txt && rm -f other.txt
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+[39m Do you want to proceed?
+ [38;5;153m❯[39m [38;5;248m1. [38;5;153mYes[39m
+   [38;5;248m2. [39mYes, and don't ask again for [1mtouch hello.txt[0m and [1mrm -f other.txt[0m commands in [1m/work/proj[0m
+   [38;5;248m3. [39mYes, and switch to auto mode[38;5;248m · auto mode handles these prompts for you[39m
+   [38;5;248m4. [39mNo
+
+ [38;5;248mtab to amend · esc to cancel[39m

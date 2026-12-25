@@ -61,6 +61,20 @@ class StartFailed(OpsError):
 
 
 @dataclass(frozen=True)
+class ScreenReading:
+    """What one capture of a tool's screen shows, told by the place and shape of its parts, not by words alone."""
+
+    dialog: str | None = None  # an open dialog: trust, imports, permission, plan, question, sign_in, startup, other
+    limit: str | None = None  # a usage limit: "banner", the tool's standing notice, or "entry", the conversation's last entry
+    resets: str | None = None  # when the limit ends, as shown
+    working: bool = False  # a turn is under way
+    timer: bool = False  # and the screen counts its time, so it redraws while the tool lives
+    background: bool = False  # work goes on outside a turn: a shell, a subagent
+    input: bool = False  # the input line is there
+    excerpt: str = ""  # the lines that say so
+
+
+@dataclass(frozen=True)
 class StartResult:
     name: str  # the tmux session, which is also the session's name
     pid: int

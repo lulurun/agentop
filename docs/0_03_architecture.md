@@ -60,6 +60,8 @@ src/agentop/
     status/              A session's status, idle or non_idle:
       hooks.py           The tools' lifecycle hooks, read back as a status; agentop/cli_hook.py is the hook itself
       monitor.py         Ticks hooks and screens into each session's status
+      health.py          Whether a started agent can go on, judged from observations alone (docs/0_04_sessions.md 7)
+      observe.py         Makes those observations: tmux, the process, the screen, the hooks; it only reads
       feed.py            Publishes status, in the service and on its socket for other processes
     tracker.py           The service's scan, published as core events
     events.py            The core's hooks: start, stop, clear, send_message, change
@@ -117,6 +119,7 @@ The interface, with the default for each thing that differs:
 | What | Members |
 |------|---------|
 | Spotting its process | `matches(proc_name, cmdline)` |
+| What its screen shows | `read_screen(screen)`: an open dialog, a usage limit, work under way, the input line (helpers in `harnesses/screens.py`); `ticks`, whether a turn's clock redraws every second ([0_04_sessions.md 7](0_04_sessions.md#7-health-after-a-start)) |
 | Being installed | `binary` (the program `launch_cmd` runs), `skills_dir()` (where agentop installs its skills for it, or None) |
 | Launching and resuming | `launch_cmd`, `get_resume_cmd()`, `shell_timeout`, `start_timeout`, `mouse`, `post_start_hook()`; `start_session()` and `resume_session()` hand these to `core/launch.py` |
 | Where its files are | `home` (the user's home unless one is given, as tests do): every path the tool reads is under it |

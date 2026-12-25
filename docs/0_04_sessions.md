@@ -1,6 +1,6 @@
 # Sessions: models and tidying
 
-How agentop learns which models each installed agent tool supports, the owner's default model for each tool, how Relay's recommend picks a tool and model, how Sessions (the `default` project) closes sessions left idle, and how a session starts and what is kept when it does not. Where it sits in agentop is in [0_00_design.md section 4.7](0_00_design.md#47-models-and-tidying).
+How agentop learns which models each installed agent tool supports, the owner's default model for each tool, how Relay's recommend picks a tool and model, how Sessions (the `default` project) closes sessions left idle, how a session starts and what is kept when it does not, and how the health of a started one is told. Where it sits in agentop is in [0_00_design.md section 4.7](0_00_design.md#47-models-and-tidying).
 
 ## 1 What was decided
 
@@ -109,3 +109,55 @@ A running session's record keeps `agent_identity` (the `/proc` boot ID and start
 
 Measured with the fake agent on this machine, a start took 0.13 s (bash, zsh, sh) and 0.08 s (fish), against 0.28 s before: the stage polls are shorter.
 
+## 7 Health after a start
+
+Section 6 ends when a start succeeds, fails or stays uncertain. From then on, health says whether the running agent can go on. An attempt that never started has a launch outcome and no health; one that did start keeps its outcome and has health.
+
+`core/status/health.py` decides, from one `Observation`, without reading or running anything itself. `core/status/observe.py` makes the observations, and each harness reads its own tool's screen (`Harness.read_screen`). Relay is the one user so far ([0_13_01_relay.md 6.2](0_13_01_relay.md#62-worker-health)). **Nothing here answers a dialog, types, stops or restarts**: health is only reported.
+
+| State | Means | `detail` |
+|---|---|---|
+| `active` | It works, or its turn is over and it waits for the next message | `working`, `background`, `idle`, `limit_over` |
+| `waiting_permission` | A dialog is open that only a person should answer | `trust`, `imports`, `permission` (a tool call), `plan`, `question`, `sign_in`, `startup`, `other` |
+| `quota_exhausted` | Its usage limit is reached; `resets` as shown, `resets_at` when that can be read | `usage_limit` |
+| `possibly_stalled` | There is evidence that a turn stopped moving | `screen_frozen`, `turn_end_unreported` |
+| `disconnected` | The agent cannot be reached any more | `agent_gone`, `session_gone`, `pane_dead` |
+| `unknown` | The signals do not say | `not_observed`, `tmux_no_answer`, `no_screen`, `quiet_turn`, `unrecognised_screen` |
+
+A health also has `evidence` (the signal, a short redacted excerpt or fact, and its time; the deciding one first), `observed_at`, `since` (when the state began, kept across restarts), and `sure`: `certain`, `likely` or `possible`.
+
+### 7.1 Which signal wins
+
+In this order; the first that applies decides:
+
+1. The process, by its identity (`procid`): gone, or its PID taken by another, is `disconnected`, whatever else shows.
+2. tmux: no answer is `unknown`; an answer without the session, or with a dead pane, is `disconnected`. If two listings of the same moment disagree, that is no answer.
+3. An open dialog on the screen, over any hook.
+4. A turn's own marks on the screen, over a hook that says done.
+5. A usage limit. Its time over, it no longer counts. Words of a limit after a turn that ended with a normal `Stop` were printed by something else.
+6. A hook that says the tool waits for input, unless the input line is back.
+7. Work outside a turn (a shell, a subagent), then the input line, then the hooks alone.
+
+| Signal | Says nothing after |
+|---|---|
+| A look at the process, tmux and the screen | 30 s |
+| A hook alone, with no screen to confirm it | 120 s |
+| Anything saved, for a reader | 60 s: then `unknown`, with the last health under `last` |
+
+### 7.2 A quiet agent is not a stalled one
+
+Long commands, long model turns, subagents and background tasks are quiet. So `possibly_stalled` needs one of:
+
+- **`screen_frozen`**: the screen shows a turn with a running clock, the tool is known to redraw it every second (`Harness.ticks`: Claude Code and Codex, measured during model turns, commands and subagents), and nothing was printed for 3 minutes.
+- **`turn_end_unreported`** (only `possible`): the hooks say a turn is under way, while the screen has shown an idle input line, no work and no background task, for 3 minutes.
+
+A quiet turn without that evidence is `unknown`; Antigravity always is, as its redrawing was not measured. Silence alone is never a reason for attention.
+
+### 7.3 Reading a screen
+
+Agents quote prompts and limit messages, so words count only where the tool puts its own:
+
+- A dialog **replaces** the input line at the bottom, or for Antigravity opens under it, and ends the screen with its key help. Quoted text has the input line below it, and a dialog that was left has a shell prompt after it.
+- A limit is the tool's banner by the input line, or the conversation's **last** entry in the form the tool gives its errors.
+
+A reset time without a date is the first such time after the message appeared, so yesterday's "11:30 AM" is over. The layouts come from real captures of Claude Code 2.1.327 and 2.1.358, Codex 0.180 and Antigravity 1.6.4; `tests/support/agent_screens/README.md` says how they were made, and the tests mark the synthetic ones. Antigravity's trust, approval and expired sign-in screens, Codex's plan question and Claude Code's "Trust this repository?" are synthetic. A new layout a tool brings reads as `other` or `unknown`, not as a wrong state.

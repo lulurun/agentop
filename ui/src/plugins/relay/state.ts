@@ -118,7 +118,25 @@ export const listing = (() => {
   };
 })();
 
+export interface HealthEntry {
+  state: string;
+  detail: string;
+  sure: string;
+  /** Null when nobody looked. */
+  observed_at: number | null;
+  since: number | null;
+  resets_at?: number | null;
+  evidence: { signal: string; text: string; at: number | null }[];
+}
+
+export interface Health {
+  subjects: Record<string, HealthEntry>;
+  attention: string[];
+}
+
 interface Status {
+  /** Absent from an older service, and while nothing was looked at. */
+  health?: Health;
   run_state: string;
   open_questions: number;
   roles: Record<string, { tool: string; effective_model: string }>;

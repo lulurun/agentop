@@ -36,6 +36,8 @@ The screen is still used in these cases:
 
 A hook stream is not a complete or permanent contract. CLI updates, hook policy and trust settings can change which events arrive; a missing event after hooks have begun can leave a state stale. Parallel or delayed events, other interactive prompts, long sessions, and automatic approval review need more live testing. A Codex `PreToolUse` event for `request_user_input` can also fire when Default mode rejects that tool, briefly reporting input until a later event corrects it. A Claude usage-limit failure is currently reported as done, not as a separate error with its message. The Codex error and usage-limit paths are not fully verified. Treat the badge as an aid and inspect the terminal before relying on it for an important decision.
 
+Relay tells more than idle, working and waiting: whether an agent can go on at all, with evidence. That is a classifier of its own, on these hooks and the screen: [0_04_sessions.md 7](0_04_sessions.md#7-health-after-a-start).
+
 ## Speed and reliability
 
 The service normally scans every **2 seconds**, so an event-based badge generally changes on the next scan after the event is written, plus any scan and client delivery time. A newly observed session first establishes a screen baseline, which can add a scan. The dialogue Actor also polls at 2-second intervals. The screen-only rule waits at least four seconds of quiet and then for a scan; detecting a missing busy footer requires two scans after it was seen. These are design timings, not latency guarantees.

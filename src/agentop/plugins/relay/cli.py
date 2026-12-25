@@ -17,6 +17,7 @@ from . import (
     control,
     delivery,
     engine,
+    health,
     journal,
     meter,
     providers,
@@ -51,6 +52,7 @@ def register_cli(cli):
     status = command(commands, 'status')
     status.add_argument('identity', nargs='?')
     status.add_argument('--history', action='store_true', help="include every plan's Workers, questions and closure facts")
+    status.add_argument('--text', action='store_true', help='print a short summary with the health of Workers and roles')
     command(commands, 'metrics')
     policy = command(commands, 'providers')
     policy.description = ('Show or set which agent tools this project prefers, falls back to and excludes. A list given '
@@ -227,7 +229,7 @@ def project_of(args):
 
 
 def project_status(project):
-    return status_of(project, ops.current_session())
+    return health.attach(project, status_of(project, ops.current_session()))
 
 
 def status_of(project, here, identity=None, history=False):
@@ -245,7 +247,9 @@ def invoke(args):
                                                for r in relay.ROLE_NAMES})
     project, here = project_of(args)
     if args.relay_command == 'status':
-        return status_of(project, here, args.identity, args.history)
+        found = status_of(project, here, args.identity, args.history)
+        # The history is the stored record as it is; health is about now.
+        return found if args.history else health.attach(project, found)
     if args.relay_command == 'providers':
         return providers_command(project, here, args)
     if args.relay_command == 'role':
@@ -304,7 +308,7 @@ def invoke(args):
         engine.review_questions(data)
         engine.save(project.name, data)
         engine.render(project, data)
-        result = {**result, 'status': engine.overview(project, data, here)}
+        result = {**result, 'status': health.attach(project, engine.overview(project, data, here))}
     try:
         delivery.kick(project.name)
     except (OpsError, OSError) as exc:
@@ -473,6 +477,8 @@ def run(args):
             return
         if args.relay_command == 'metrics' and not args.json:
             print(usage.format_text(result))
+        elif args.relay_command == 'status' and args.text and not args.json:
+            print(health.text(result))
         else:
             print(json.dumps(result, indent=2, ensure_ascii=False))
     except (relay.Conflict, ProjectError) as exc:
