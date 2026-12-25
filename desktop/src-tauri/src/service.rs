@@ -467,12 +467,14 @@ mod tests {
 
     #[test]
     fn a_missing_agentop_is_not_healthy() {
+        let _serial = identity::SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         assert!(matches!(health(Path::new("/nonexistent/agentop"), 9123), Health::NotHealthy(_)));
     }
 
     #[test]
     fn a_closed_port_does_not_answer_the_real_agentop() {
         let Some(bin) = std::env::var_os("AGENTOP_BIN") else { return };
+        let _serial = identity::SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         assert_eq!(health(Path::new(&bin), port), Health::NotAnswering);
     }

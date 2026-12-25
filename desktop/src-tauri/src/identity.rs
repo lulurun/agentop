@@ -334,10 +334,13 @@ mod tests {
     #[test]
     fn ps_reads_the_same_process_the_same_way_twice_and_tells_gone() {
         let mut child = sleeper("sleep 30");
+        let fork = SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let (a, b) = (unix::look_ps(child.id()), unix::look_ps(child.id()));
+        drop(fork);
         assert!(matches!(a, Look::Running(_)) && a == b, "{a:?}");
         child.kill().unwrap();
         child.wait().unwrap();
+        let _fork = SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         assert_eq!(unix::look_ps(child.id()), Look::Gone);
     }
 
@@ -359,13 +362,28 @@ mod tests {
     }
 
     #[test]
-    fn a_replaced_or_unverifiable_process_is_not_signalled() {
+    fn a_replaced_process_is_not_signalled() {
         let mut child = Reap(sleeper("sleep 30"));
         let replaced = Owner { started: "proc:other:1".into(), ..owner_of(&child.0) };
         assert_eq!(terminate(&replaced, GRACE, GRACE), Standing::Replaced);
-        let unverifiable = Owner { pid: child.0.id(), ..replaced };
-        let _ = unverifiable;
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(alive(&mut child.0));
+    }
+
+    #[test]
+    fn an_unverifiable_owner_is_not_signalled_though_its_pid_is_live() {
+        let mut child = Reap(sleeper("sleep 30"));
+        // Not signalable pids are refused outright; a live pid whose process cannot be read is simulated by a bad /proc root.
         assert_eq!(terminate(&Owner { pid: 1, started: "x".into() }, GRACE, GRACE), Standing::Unverifiable);
+        assert_eq!(terminate(&Owner { pid: 0, started: "x".into() }, GRACE, GRACE), Standing::Unverifiable);
+        #[cfg(target_os = "linux")]
+        {
+            let dir = std::env::temp_dir().join(format!("agentop-identity-live-{}", std::process::id()));
+            std::fs::create_dir_all(dir.join(child.0.id().to_string())).unwrap();
+            std::fs::write(dir.join(format!("{}/stat", child.0.id())), "garbage").unwrap();
+            assert_eq!(super::unix::look_proc(child.0.id(), dir.to_str().unwrap()), Look::Unreadable);
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
         std::thread::sleep(Duration::from_millis(300));
         assert!(alive(&mut child.0));
     }
