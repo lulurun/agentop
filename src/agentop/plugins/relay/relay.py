@@ -529,6 +529,35 @@ def status_summary(project: Project) -> dict:
     }
 
 
+def state_stamp(project: Project) -> tuple | None:
+    return _stamp_at(project.meta_dir / 'relay.json')
+
+
+_TOP_LEVEL = re.compile(rb'\n  "(run_state|workers|questions|messages|events)": (?:"([a-z]+)")?')
+
+
+def closed_by_head(project: Project, *, schema: bool = False) -> bool:
+    """Whether the start of the state says the project is closed, reading none of its Workers, messages or events.
+
+    False also when it can't tell. A JSON string holds no raw newline, so in an indented file only a top-level key
+    follows one and two spaces. With `schema`, only a state this version writes counts.
+    """
+    text = b''
+    try:
+        with (project.meta_dir / 'relay.json').open('rb') as file:
+            while chunk := file.read(1 << 16):
+                text += chunk
+                if found := _TOP_LEVEL.search(text, max(0, len(text) - len(chunk) - 64)):
+                    if found[1] == b'run_state' and found.end() >= len(text):
+                        text += file.read(64)
+                        found = _TOP_LEVEL.search(text, found.start())
+                    known = re.match(rb'\{\n  "schema_version": %d,' % STATE_SCHEMA, text)
+                    return found[1] == b'run_state' and found[2] == b'closed' and bool(known or not schema)
+    except OSError:
+        pass
+    return False
+
+
 def _forget_summaries(live: set[str]) -> None:
     with _SUMMARY_LOCK:
         for key in _SUMMARY_CACHE.keys() - live:
@@ -542,7 +571,7 @@ def list_projects(*, closed: bool = False) -> list[Project]:
     projects = []
     for project in found:
         try:
-            if (_summary(project)["run_state"] == "closed") == closed:
+            if (closed_by_head(project, schema=True) or _summary(project)["run_state"] == "closed") == closed:
                 projects.append(project)
         except (UnsupportedState, OSError) as exc:
             LOG.warning("Cannot list Relay %s: %s", project.name, exc)

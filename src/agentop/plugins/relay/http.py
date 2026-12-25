@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict
 
 from agentop.core import OpsError, Project, ProjectError, Projects
 
-from . import cli, engine, progress, providers, relay
+from . import cli, engine, overview, progress, providers, relay
 
 
 def register_routes(api) -> None:
@@ -50,6 +50,20 @@ def register_routes(api) -> None:
     @api.routes.get("/agents")
     async def agents():
         return await call(relay.catalog, False)
+
+    board = overview.Board()
+
+    @api.routes.get("/overview")
+    async def read_overview(since: str | None = Query(None, max_length=64)):
+        return await call(board.answer, since)
+
+    @api.routes.get("/projects/{name}/actions/{action}/workers")
+    async def ended_workers(name: str, action: str):
+        return await call(board.attempts, own(name), action)
+
+    @api.routes.get("/projects/{name}/workers/{worker}/session")
+    async def worker_session(name: str, worker: str):
+        return await call(board.session, own(name), worker)
 
     @api.routes.get("/projects")
     async def listing():
