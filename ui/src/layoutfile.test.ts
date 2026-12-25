@@ -48,11 +48,18 @@ describe("the layout file", () => {
     expect(fromFile(JSON.parse(JSON.stringify(file)))).toEqual(shut);
   });
 
-  it("opens a shut area when no other is shown", () => {
-    const file = toFile({ ...view, layout: { left: null, right: { ...view.layout.right!, hidden: true }, focused: "left" } });
-    const read = fromFile(JSON.parse(JSON.stringify(file))) as ProjectView;
-    expect(read.layout.right).toEqual(view.layout.right);
+  // Was "opens a shut area when no other is shown": a hidden area is now read as saved, alone or with both.
+  it("reads a lone hidden area, and two hidden ones, as they were saved", () => {
+    const lone = toFile({ ...view, layout: { left: null, right: { ...view.layout.right!, hidden: true }, focused: "left" } });
+    const read = fromFile(JSON.parse(JSON.stringify(lone))) as ProjectView;
+    expect(read.layout.right).toEqual({ ...view.layout.right, hidden: true });
     expect(read.layout.focused).toBe("right");
+
+    const hidden = { left: { ...view.layout.left!, hidden: true }, right: { ...view.layout.right!, hidden: true } };
+    const both = toFile({ ...view, layout: { ...hidden, focused: "right" } });
+    expect(both.version).toBe(1);
+    expect([both["mid-panel"].left.open, both["mid-panel"].right.open]).toEqual([false, false]);
+    expect((fromFile(JSON.parse(JSON.stringify(both))) as ProjectView).layout).toEqual({ ...hidden, focused: "right" });
   });
 
   it("leaves no pinned flag in the file: the app pins its own tabs", () => {

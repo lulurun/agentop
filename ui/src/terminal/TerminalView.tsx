@@ -1,6 +1,7 @@
 import { holdBack } from "./settled";
 import { displayTerminal, terminalGuard, type TerminalLease } from "./transport";
 import { register, takeParked, TerminalTab, hold, unregister, type PooledTerminal } from "./pool";
+import { AreaHidden } from "./areaHidden";
 import { ClipboardAddon } from "@xterm/addon-clipboard";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
@@ -525,10 +526,12 @@ class Instance implements PooledTerminal {
 }
 
 /** The only code that touches xterm, so the terminal library can be replaced in one place. */
-export function TerminalView({ client, sessionId, focusRequest, visible = true, locked = false, overlay, searchable = true, readOnly = false, typing = true, keyboard, onWatchedClick, protectedInput = false }: Props) {
+export function TerminalView({ client, sessionId, focusRequest, visible: asked = true, locked = false, overlay, searchable = true, readOnly = false, typing = true, keyboard, onWatchedClick, protectedInput = false }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const instance = useRef<Instance | null>(null);
   const tab = useContext(TerminalTab);
+  const areaHidden = useContext(AreaHidden);
+  const visible = asked && !areaHidden;
   // Set while drawing, so a lock holds from the first event after it.
   const protectedRef = useRef(protectedInput);
   protectedRef.current = protectedInput;

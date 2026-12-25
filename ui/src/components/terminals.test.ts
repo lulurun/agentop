@@ -11,6 +11,7 @@ import { MainArea } from "./MainArea";
 import { SIGNED_OUT } from "../connections";
 import { saveSettings, loadSettings } from "../settings";
 import { TerminalView } from "../terminal/TerminalView";
+import { AreaHidden } from "../terminal/areaHidden";
 
 /** Everything the fake terminals, renderers, observers and sockets have open, to check it all goes. */
 const world = vi.hoisted(() => ({
@@ -263,6 +264,26 @@ const shown = () => terminalIn(shownPanes()[0]);
 const names = (count: number) => Array.from({ length: count }, (_, i) => `s${i}`);
 
 describe("kept terminals", () => {
+  // A plugin's terminal, as a dialogue agent's, is told nothing of being on screen: its hidden area parks it.
+  it("attaches no terminal in a hidden area, and parks one whose area is hidden", async () => {
+    const client = connectionClient(connect([row("a")]));
+    const draw = async (areaHidden: boolean) => {
+      await act(async () => root.render(createElement(AreaHidden.Provider, { value: areaHidden }, createElement(TerminalView, { client, sessionId: "a", focusRequest: 0, readOnly: true }))));
+      await flush();
+    };
+    await draw(true);
+    expect([tickets, world.terminals.length]).toEqual([[], 0]);
+    await draw(false);
+    act(() => socketsOf("a")[0].open());
+    const terminal = world.terminals[0];
+    expect(host.contains(terminal.element)).toBe(true);
+    await draw(true);
+    expect(host.contains(terminal.element)).toBe(false);
+    await draw(false);
+    expect(host.contains(terminal.element)).toBe(true);
+    expect([tickets, world.terminals.length]).toEqual([["a"], 1]);
+  });
+
   it("cycling among sessions within the budget makes no new ticket, socket or xterm", async () => {
     connect(names(5).map((id) => row(id)));
     await mount();

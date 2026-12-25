@@ -106,28 +106,20 @@ function reveal(group: Group): Group {
   return rest;
 }
 
-/**
- * The middle panel never shuts its last area, and the active area is one it shows: an area
- * shut with none shown beside it opens again.
- */
-export function keepShown(layout: Layout): Layout {
-  let next = layout;
-  if (!shown(next, "left") && !shown(next, "right")) {
-    const area = next[next.focused] ? next.focused : next.left ? "left" : next.right ? "right" : null;
-    if (!area) return layout;
-    next = { ...next, [area]: reveal(next[area]!), focused: area };
-  }
-  if (!shown(next, next.focused) && shown(next, other(next.focused))) next = { ...next, focused: other(next.focused) };
-  return next;
+/** The active area is one the middle panel shows, while it shows any. */
+export function settle(layout: Layout): Layout {
+  if (shown(layout, layout.focused)) return layout;
+  const away = other(layout.focused);
+  if (shown(layout, away) || (!layout[layout.focused] && layout[away])) return { ...layout, focused: away };
+  return layout;
 }
 
-/** Shut or open an area with its header toggle, keeping its tabs. The only area shown can't be shut. */
+/** Hide or show an area with its header toggle, keeping its tabs. The other area is left as it is, shown or not. */
 export function toggleArea(layout: Layout, area: Area): Layout {
   const group = layout[area];
   if (!group) return layout;
-  if (group.hidden) return { ...layout, [area]: reveal(group) };
-  if (!shown(layout, other(area))) return layout;
-  return { ...layout, [area]: { ...group, hidden: true }, focused: other(area) };
+  if (group.hidden) return settle({ ...layout, [area]: reveal(group) });
+  return settle({ ...layout, [area]: { ...group, hidden: true } });
 }
 
 export function sameContent(a: TabContent, b: TabContent): boolean {
@@ -168,7 +160,7 @@ export function canSplit(content: TabContent): boolean {
 export function withPinnedTab(layout: Layout, pinned: Tab): Layout {
   if (findOpen(layout, pinned.content)) return layout;
   const left = layout.left;
-  if (!left) return { ...layout, left: { tabs: [pinned], active: pinned.id }, focused: layout.right ? layout.focused : "left" };
+  if (!left) return settle({ ...layout, left: { tabs: [pinned], active: pinned.id }, focused: layout.right ? layout.focused : "left" });
   return { ...layout, left: { ...left, tabs: [pinned, ...left.tabs], active: left.active ?? pinned.id } };
 }
 
@@ -199,8 +191,7 @@ export function withFixedTab(layout: Layout, fixed: Tab, area: Area): Layout {
     const tab: Tab = { ...fixed, id: taken ? newTabId() : fixed.id, pinned: true, fixed: true };
     placed = group ? { ...group, tabs: [tab, ...group.tabs], active: group.active ?? tab.id } : { tabs: [tab], active: tab.id };
   }
-  next = withArea(next, area, placed);
-  return next[next.focused] ? next : { ...next, focused: area };
+  return settle(withArea(next, area, placed));
 }
 
 /** Open every area there is, keeping which is active: as when a project is entered. */
@@ -221,6 +212,11 @@ export function activeTab(group: Group | null | undefined): Tab | undefined {
 /** The active area's active tab. */
 export function focusedTab(layout: Layout): Tab | undefined {
   return activeTab(layout[layout.focused]);
+}
+
+/** The active area's active tab if it is on screen: what a key may act on. */
+export function visibleTab(layout: Layout): Tab | undefined {
+  return shown(layout, layout.focused) ? focusedTab(layout) : undefined;
 }
 
 function withArea(layout: Layout, area: Area, group: Group | null): Layout {
@@ -280,9 +276,9 @@ export function activate(layout: Layout, area: Area, tabId: string): Layout {
   return { ...withArea(layout, area, { ...reveal(group), active: tabId }), focused: area };
 }
 
-/** The active area's tab at `index`, made active. */
+/** The active area's tab at `index`, made active; nothing while that area is hidden. */
 export function activateAt(layout: Layout, index: number): Layout {
-  const tab = layout[layout.focused]?.tabs[index];
+  const tab = shown(layout, layout.focused) ? layout[layout.focused]!.tabs[index] : undefined;
   return tab ? activate(layout, layout.focused, tab.id) : layout;
 }
 
@@ -293,12 +289,12 @@ export function focusArea(layout: Layout, area: Area): Layout {
   return { ...withArea(layout, area, reveal(group)), focused: area };
 }
 
-/** Drop an empty area; the active area moves to the other one if it went. */
+/** Drop an empty area; the active area moves to the other one if it went. A hidden one stays hidden. */
 function compact(layout: Layout): Layout {
   const left = layout.left?.tabs.length ? layout.left : null;
   const right = layout.right?.tabs.length ? layout.right : null;
   const focused = (layout.focused === "left" ? left : right) ? layout.focused : left ? "left" : right ? "right" : "left";
-  return keepShown({ left, right, focused });
+  return settle({ left, right, focused });
 }
 
 export function close(layout: Layout, area: Area, tabId: string): Layout {
@@ -311,9 +307,9 @@ export function close(layout: Layout, area: Area, tabId: string): Layout {
   return compact(withArea(layout, area, { ...group, tabs, active }));
 }
 
-/** Close the active area's tab. */
+/** Close the active area's tab, if it is on screen. */
 export function closeActive(layout: Layout): Layout {
-  const tab = focusedTab(layout);
+  const tab = visibleTab(layout);
   return tab ? close(layout, layout.focused, tab.id) : layout;
 }
 

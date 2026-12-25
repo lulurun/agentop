@@ -3,7 +3,7 @@
  * a lenient reader for files edited by hand, and the queue that loads and saves it per project.
  */
 import { readSide, readSplit, type Sizes } from "./sizes";
-import { keepShown, newTabId, type Area, type DiffStage, type FileRef, type FileSource, type Group, type Layout, type Tab, type TabContent } from "./tabs";
+import { newTabId, settle, type Area, type DiffStage, type FileRef, type FileSource, type Group, type Layout, type Tab, type TabContent } from "./tabs";
 
 export const LAYOUT_VERSION = 1;
 
@@ -138,7 +138,7 @@ export function fromFile(value: unknown): ProjectView | null | "newer" {
   const wanted: Area = file.focused === "right" ? "right" : "left";
   const focused: Area = (wanted === "left" ? left : right) ? wanted : left ? "left" : right ? "right" : "left";
   const width = (panel: unknown) => readSide((panel as { width?: unknown } | null)?.width);
-  const view: ProjectView = { layout: keepShown({ left, right, focused }), leftOpen: open(file["left-panel"]), rightOpen: open(file["right-panel"]) };
+  const view: ProjectView = { layout: settle({ left, right, focused }), leftOpen: open(file["left-panel"]), rightOpen: open(file["right-panel"]) };
   const sizes: Sizes = { leftWidth: width(file["left-panel"]), rightWidth: width(file["right-panel"]), split: readSplit(mid.split) };
   for (const [key, value] of Object.entries(sizes)) if (value !== undefined) view[key as keyof Sizes] = value;
   return view;

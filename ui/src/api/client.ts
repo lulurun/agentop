@@ -274,11 +274,11 @@ export class ServiceClient {
     // An older service ignores the limit.
     return found.map(historyItem).sort((a, b) => b.last_active - a.last_active).slice(0, RECENT_PAST);
   };
-  /** One past session by its ID, with what its transcript holds. */
   /** Names from the records alone. An older service has no such route. */
   pastNames = (ids: string[], signal?: AbortSignal) =>
     this.request<{ id: string; name: string; cwd: string }[]>("GET", `/core/past_names?${ids.map((id) => `id=${enc(id)}`).join("&")}`, undefined, false, signal, "low");
 
+  /** One past session by its ID, with what its transcript holds. */
   pastSession = async (id: string, signal?: AbortSignal): Promise<{ item: HistoryItem; stats: HistoryStats }> => {
     const found = await this.request<Schemas["CorePastSessionDetail"]>("GET", `/core/past_sessions/${enc(id)}`, undefined, false, signal, "low");
     return { item: historyItem(found), stats: found.stats as unknown as HistoryStats };

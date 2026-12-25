@@ -146,12 +146,36 @@ describe("shutting an area with its header toggle", () => {
     expect(show(back)).toBe("[a] | [b] @left");
   });
 
-  it("never shuts the only area shown, or one that isn't there", () => {
+  // Replaces "never shuts the only area shown": each toggle now acts on its own area, whatever the other is doing.
+  it("hides the only area there is or shown, and leaves an absent one alone", () => {
     const lone = build([session("a"), "left"]);
-    expect(tabs.toggleArea(lone, "left")).toBe(lone);
+    expect(hidden(tabs.toggleArea(lone, "left"))).toEqual(["left"]);
+    expect(tabs.shownAreas(tabs.toggleArea(lone, "left"))).toEqual([]);
     expect(tabs.toggleArea(lone, "right")).toBe(lone);
-    const shut = tabs.toggleArea(two(), "left");
-    expect(tabs.toggleArea(shut, "right")).toBe(shut);
+  });
+
+  it("hides both, and brings each back alone, in either order, as it was", () => {
+    for (const [first, second] of [["left", "right"], ["right", "left"]] as Area[][]) {
+      const start = two();
+      const none = tabs.toggleArea(tabs.toggleArea(start, first), second);
+      expect(hidden(none)).toEqual(["left", "right"]);
+      for (const area of tabs.AREAS) {
+        const one = tabs.toggleArea(none, area);
+        expect(hidden(one)).toEqual([tabs.other(area)]);
+        expect(one.focused).toBe(area);
+        expect(one[area]).toEqual(start[area]);
+        expect(one[tabs.other(area)]).toBe(none[tabs.other(area)]);
+        expect(hidden(tabs.toggleArea(one, tabs.other(area)))).toEqual([]);
+      }
+    }
+  });
+
+  it("closes no tab and switches none while no area shows", () => {
+    const layout = build([session("a"), "left"], [session("b"), "left", "tab"], [session("c"), "right"]);
+    const none = tabs.toggleArea(tabs.toggleArea(layout, "left"), "right");
+    expect(tabs.closeActive(none)).toBe(none);
+    expect(tabs.activateAt(none, 0)).toBe(none);
+    expect(tabs.visibleTab(none)).toBeUndefined();
   });
 
   it("opens again when a tab is opened, shown, or focused there", () => {
@@ -162,15 +186,24 @@ describe("shutting an area with its header toggle", () => {
     expect(hidden(tabs.focusArea(shut, "right"))).toEqual([]);
   });
 
-  it("stays shut while a tab in it closes, and opens when the other area goes", () => {
+  // Was "opens when the other area goes": closing the last shown tab no longer brings back what the person hid.
+  it("stays hidden while a tab in it closes, and when the other area goes", () => {
     const layout = build([session("a"), "left"], [session("b"), "right"], [session("c"), "right", "tab"]);
     const shut = tabs.toggleArea(layout, "right");
     expect(hidden(tabs.closeSession(shut, "b"))).toEqual(["right"]);
-    const alone = tabs.closeSession(shut, "a");
-    expect(show(alone)).toBe("- | b [c] @right");
-    expect(hidden(alone)).toEqual([]);
+    for (const alone of [tabs.closeSession(shut, "a"), tabs.closeActive(shut)]) {
+      expect(show(alone)).toBe("- | b [c] @right");
+      expect(hidden(alone)).toEqual(["right"]);
+    }
   });
 
+  it("keeps a fixed or pinned tab added to a layout from leaving the focus on a hidden area", () => {
+    const shut = tabs.toggleArea(build([session("b"), "right"]), "right");
+    const pinned = { id: "home", content: { kind: "status" } as TabContent, pinned: true };
+    expect(tabs.withPinnedTab(shut, pinned).focused).toBe("left");
+    const fixed = tabs.withFixedTab(shut, pinned, "left");
+    expect([fixed.focused, hidden(fixed)]).toEqual(["left", ["right"]]);
+  });
 });
 
 describe("saved layouts", () => {

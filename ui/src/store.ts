@@ -469,7 +469,10 @@ function foldIntoFixed(layout: Layout, owner: ViewOwner, sessions: Record<string
     const wasShown = !!focused && shadow(focused.content);
     next = tabs.closeWhere(next, shadow);
     const kept = next[area]?.tabs.find((t) => tabs.sameContent(t.content, tab.content));
-    if (wasShown && kept) next = tabs.activate(next, area, kept.id);
+    if (!wasShown || !kept) continue;
+    // Folding is the app's own doing: it opens no area the person hid.
+    const group = next[area]!;
+    next = group.hidden ? { ...next, [area]: { ...group, active: kept.id } } : tabs.activate(next, area, kept.id);
   }
   return next;
 }
@@ -514,7 +517,7 @@ function withPinned(layout: Layout, pinned: Tab): Layout {
 
 /** The past session whose tab has focus in the feature shown, if one does. */
 export function focusedPastId(state: LayoutState): string | undefined {
-  const content = tabs.focusedTab(layoutOf(state))?.content;
+  const content = tabs.visibleTab(layoutOf(state))?.content;
   return content?.kind === "past" ? content.historyId : undefined;
 }
 
@@ -1632,7 +1635,15 @@ export const useApp = create<AppState>((set, get) => {
     setSplit,
     toggleLeft: () => togglePanel("left"),
     toggleRight: () => togglePanel("right"),
-    toggleArea: (area) => updateLayout((layout) => tabs.toggleArea(layout, area)),
+    toggleArea(area) {
+      const owner = ownerOf(get());
+      if (owner.project) {
+        // The person's choice stands: an entry still waiting on a read, or a reconnect's, must not show every area over it.
+        toEnter.delete(`${owner.connection}\n${owner.project}`);
+        entered.add(`${owner.connection}\n${owner.feature}\n${owner.project}`);
+      }
+      updateLayoutIn(owner, (layout) => tabs.toggleArea(layout, area));
+    },
 
     setFolded(section, shut) {
       const folded = get().folded.filter((s) => s !== section).concat(shut ? [section] : []);

@@ -3,7 +3,7 @@ import { useEffect, useRef, useSyncExternalStore, type CSSProperties } from "rea
 import { PluginPanel } from "../plugins/Slot";
 import { keyHint, layoutAction, type PanelOrArea } from "../hotkeys";
 import { currentFeature, layoutOf, layoutReady, panelsOf, useApp, widthsOf } from "../store";
-import type { Area } from "../tabs";
+import { visibleTab, type Area } from "../tabs";
 import { DEFAULT_LEFT, DEFAULT_RIGHT, fitSides, MAX_SIDE, MIN_MIDDLE, MIN_SIDE } from "../sizes";
 import { Splitter } from "./Splitter";
 import { watchThemeCommit } from "../theme/apply";
@@ -93,7 +93,7 @@ function runLayoutKey(event: KeyboardEvent) {
       break;
     }
     case "tab":
-      if (!layout[layout.focused]?.tabs[action.index]) break;
+      if (!visibleTab(layout) || !layout[layout.focused]!.tabs[action.index]) break;
       app.activateTabAt(action.index);
       afterDraw(() => focusInside(layout.focused === "left" ? "left-area" : "right-area"));
       break;
@@ -162,30 +162,35 @@ function parseAreas(key: string): Areas | null {
   return { left, right, focused };
 }
 
-/** What an area toggle shows and whether it can be used; its click and its key both go by this. */
+/** What an area toggle shows and whether it can be used, by its own area alone; its click and its key both go by this. */
 function areaToggle(areas: Areas | null, area: Area, docked: boolean, linked: boolean) {
   const name = area === "left" ? "left area" : "right area";
   const state = linked && areas ? areas[area] : "absent";
-  const otherShown = !!areas && areas[area === "left" ? "right" : "left"] === "shown";
   // On a narrow screen the middle panel draws only the active area of two.
-  const showing = state === "shown" && (docked || !otherShown || areas!.focused === area);
-  const othersShowing = docked ? otherShown : otherShown && !showing;
-  const disabled = state === "absent" || (showing && !othersShowing);
+  const showing = state === "shown" && (docked || areas!.focused === area);
   const key = keyHint(area === "left" ? "8" : "9");
-  const title =
-    state === "absent" ? `No tabs in the ${name}`
-    : disabled ? `The ${name} is the only one shown`
-    : `${docked && showing ? "Hide" : "Show"} the ${name} (${key})`;
-  return { name, showing, disabled, title };
+  const title = state === "absent" ? `No tabs in the ${name}` : `${showing ? "Hide" : "Show"} the ${name} (${key})`;
+  return { name, showing, disabled: state === "absent", title };
 }
 
 function runAreaToggle(area: Area, docked: boolean) {
   const app = useApp.getState();
-  if (docked) app.toggleArea(area);
+  const { showing } = areaToggle(parseAreas(areasKey(app)), area, docked, true);
+  if (docked || showing) app.toggleArea(area);
   else app.focusArea(currentFeature(app), area);
+  afterDraw(() => keepKeyboard(area));
 }
 
-/** The toggle of one area of the middle panel. Where only one area fits, it shows that area instead. */
+/** A hide or a show must not leave the keyboard on something that is gone: it goes to the area shown, or back to the toggle. */
+function keepKeyboard(area: Area) {
+  const active = document.activeElement;
+  if (active && active !== document.body && !active.closest("[hidden]")) return;
+  const focused = document.querySelector<HTMLElement>(".workbench:not([hidden]) .tab-group[data-focused]");
+  if (focused) focusInside(focused.dataset.area === "left" ? "left-area" : "right-area");
+  else document.querySelector<HTMLElement>(`.header-tools [data-area-toggle="${area}"]`)?.focus();
+}
+
+/** The toggle of one area of the middle panel. Where only one area fits, it also picks the area shown. */
 function AreaToggle({ area, docked, linked }: { area: Area; docked: boolean; linked: boolean }) {
   const areas = parseAreas(useApp(areasKey));
   const { name, showing, disabled, title } = areaToggle(areas, area, docked, linked);
@@ -193,6 +198,7 @@ function AreaToggle({ area, docked, linked }: { area: Area; docked: boolean; lin
     <button
       type="button"
       className="icon"
+      data-area-toggle={area}
       aria-label={`Toggle ${name}`}
       aria-pressed={showing}
       title={title}

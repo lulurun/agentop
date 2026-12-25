@@ -5,7 +5,7 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 import { layoutOf, useApp } from "../../store";
-import { activeTab, focusedTab, type Layout, type TabContent } from "../../tabs";
+import { shownAreas, activeTab, visibleTab, type Layout, type TabContent } from "../../tabs";
 import type { PluginClient } from "../types";
 
 export const PLUGIN_ID = "memory";
@@ -235,11 +235,8 @@ export function openConversation(tool: string, session: string, at?: number, new
 
 /** The conversation the right panel is about: the focused tab's, or while the search has focus, the one beside it. */
 export function currentConversation(layout: Layout): [tool: string, session: string] | null {
-  return (
-    conversationOf(focusedTab(layout)?.content) ??
-    conversationOf(activeTab(layout.right)?.content) ??
-    conversationOf(activeTab(layout.left)?.content)
-  );
+  const beside = shownAreas(layout).reverse();
+  return conversationOf(visibleTab(layout)?.content) ?? beside.map(([, group]) => conversationOf(activeTab(group)?.content)).find(Boolean) ?? null;
 }
 
 export function useCurrentConversation(): [tool: string, session: string] | null {

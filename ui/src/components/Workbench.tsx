@@ -5,13 +5,15 @@ import { FileTab, PluginTab } from "../plugins/Slot";
 import { activeConnection, layoutOf, layoutReady, ownerOf, sessionTitle, splitOf, tabSession, useApp, viewOf } from "../store";
 import { DEFAULT_SPLIT, MAX_SPLIT, MIN_SPLIT, splitAt } from "../sizes";
 import { Splitter } from "./Splitter";
-import { shownAreas, type Area, type Group, type Tab } from "../tabs";
+import { areasOf, type Area, type Group, type Tab } from "../tabs";
 import { focusMenu, menuKeyDown, useDismiss, useFocusReturn } from "../popup";
 import type { FeatureId } from "../features";
 import { connectionName } from "../connections";
 import { PastSessionView, usePastName } from "./HistoryView";
 import { tabTag, TerminalTab } from "../terminal/pool";
 import { NewSession } from "./NewSession";
+import { AreaHidden } from "../terminal/areaHidden";
+import { keyHint } from "../hotkeys";
 import { StatusView } from "./StatusView";
 
 function baseName(path: string): string {
@@ -252,8 +254,12 @@ function GroupView({
   renderSession,
   share,
   hidden,
+  shut,
 }: {
+  /** Out of sight: its area is hidden, or the whole workbench is. */
   hidden: boolean;
+  /** Its own area is hidden with the header toggle. */
+  shut: boolean;
   feature: FeatureId;
   group: Group;
   area: Area;
@@ -292,18 +298,20 @@ function GroupView({
     <section
       className="tab-group"
       data-area={area}
+      hidden={shut || undefined}
       data-focused={focused || undefined}
       aria-label={area === "left" ? "Left area" : "Right area"}
       style={alone ? undefined : { flexGrow: share }}
       onPointerDownCapture={() => {
-        if (!focused) focusArea(feature, area);
+        if (!focused && !shut) focusArea(feature, area);
       }}
       onFocusCapture={() => {
-        if (!focused) focusArea(feature, area);
+        if (!focused && !shut) focusArea(feature, area);
       }}
     >
       <TabBar feature={feature} group={group} area={area} onScreen={!hidden} />
       <AreaContext.Provider value={area}>
+      <AreaHidden.Provider value={shut}>
       <div className="tab-body" role="tabpanel">
         {kept.map((k) => {
           const visible = k.sessionId === shown?.sessionId;
@@ -337,6 +345,7 @@ function GroupView({
           )
           : null}
       </div>
+      </AreaHidden.Provider>
       </AreaContext.Provider>
     </section>
   );
@@ -361,11 +370,17 @@ export function Workbench({
   const split = useApp((s) => splitOf(s, feature)) ?? DEFAULT_SPLIT;
   const setSplit = useApp((s) => s.setSplit);
   const ref = useRef<HTMLDivElement>(null);
-  const areas = shownAreas(layout);
+  const scope = useApp((s) => JSON.stringify(ownerOf(s, feature)));
+  const all = ready ? areasOf(layout) : [];
+  const areas = all.filter(([, group]) => !group.hidden);
+  // A hidden area that has been on screen stays on the page, so its scroll and forms are there on return.
+  const seen = useRef({ scope, areas: new Set<Area>() });
+  if (seen.current.scope !== scope) seen.current = { scope, areas: new Set() };
+  if (!hidden) for (const [area] of areas) seen.current.areas.add(area);
   if (!ready) return null;
-  if (areas.length === 0) return hidden ? null : <>{background}</>;
+  const drawn = all.filter(([area, group]) => !group.hidden || seen.current.areas.has(area));
   const box = () => ref.current?.getBoundingClientRect() ?? new DOMRect();
-  const views = areas.map(([area, group]) => (
+  const views = drawn.map(([area, group]) => (
     <GroupView
       key={area}
       feature={feature}
@@ -373,34 +388,68 @@ export function Workbench({
       area={area}
       alone={areas.length === 1}
       share={area === "left" ? split : 1 - split}
-      focused={!hidden && area === layout.focused}
-      hidden={hidden}
+      focused={!hidden && !group.hidden && area === layout.focused}
+      hidden={hidden || !!group.hidden}
+      shut={!!group.hidden}
       renderSession={renderSession}
     />
   ));
+  if (views.length && areas.length === 2) {
+    views.splice(1, 0, (
+      <Splitter
+        key="split"
+        label="Resize the left and right areas"
+        className="splitter-areas"
+        value={split * 100}
+        min={MIN_SPLIT * 100}
+        max={MAX_SPLIT * 100}
+        onMove={(x) => {
+          const { left, width } = box();
+          setSplit(feature, splitAt(x, left, width));
+        }}
+        onNudge={(dx) => {
+          const { left, width } = box();
+          setSplit(feature, splitAt(left + split * width + dx, left, width));
+        }}
+        onReset={() => setSplit(feature, DEFAULT_SPLIT)}
+      />
+    ));
+  }
+  const none = areas.length === 0;
   return (
-    <div ref={ref} className="workbench" data-areas={areas.length} data-feature={feature} hidden={hidden || undefined} aria-hidden={hidden || undefined}>
-      {views[0]}
-      {views.length === 2 && (
-        <Splitter
-          key="split"
-          label="Resize the left and right areas"
-          className="splitter-areas"
-          value={split * 100}
-          min={MIN_SPLIT * 100}
-          max={MAX_SPLIT * 100}
-          onMove={(x) => {
-            const { left, width } = box();
-            setSplit(feature, splitAt(x, left, width));
-          }}
-          onNudge={(dx) => {
-            const { left, width } = box();
-            setSplit(feature, splitAt(left + split * width + dx, left, width));
-          }}
-          onReset={() => setSplit(feature, DEFAULT_SPLIT)}
-        />
+    <>
+      {none && !hidden && (all.length ? <HiddenAreas feature={feature} areas={all.map(([area]) => area)} /> : background)}
+      {drawn.length > 0 && (
+        <div ref={ref} className="workbench" data-areas={areas.length} data-feature={feature} hidden={hidden || none || undefined} aria-hidden={hidden || none || undefined}>
+          {views}
+        </div>
       )}
-      {views[1]}
+    </>
+  );
+}
+
+/** The middle panel with every area it has hidden: what happened, and the way back. */
+function HiddenAreas({ feature, areas }: { feature: FeatureId; areas: Area[] }) {
+  const focusArea = useApp((s) => s.focusArea);
+  return (
+    <div className="placard areas-hidden">
+      <h2>{areas.length === 2 ? "Both areas are hidden" : `The ${areas[0]} area is hidden`}</h2>
+      <p>Tabs are kept. Bring an area back here or with its button at the top right.</p>
+      <div className="placard-actions">
+        {areas.map((area) => (
+          <button
+            key={area}
+            type="button"
+            onClick={() => {
+              // This button goes with the placard: the keyboard moves to the area's own toggle first.
+              document.querySelector<HTMLElement>(`.header-tools [data-area-toggle="${area}"]`)?.focus();
+              focusArea(feature, area);
+            }}
+          >
+            Show the {area} area ({keyHint(area === "left" ? "8" : "9")})
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
