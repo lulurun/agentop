@@ -186,13 +186,33 @@ Each dialogue gets a directory at `~/.agentop/projects/<scenario>_<brief>_<id>/`
 
 | File | Contents |
 |------|----------|
-| `meta.json` | ID, agent names, tmux sessions, status, PID, start and end time |
+| `.meta.lock` | Empty; the lock `meta.json`'s writers take. Not listed in the app, not content |
+| `meta.json` | ID, agent names, tmux sessions, status, the orchestrator's PID and its start identity (`pid_started`), start and end time |
 | `brief.md` | Copy of the `--brief` file |
 | `scenario.toml` | Copy of the scenario file used |
 | `turns.jsonl` | One line per message an agent sent: `turn`, `side` (`a` or `b`), `name`, `status` (`continue` or `complete`), `body`, `at`. The transcript the app shows. Dialogues from before it was kept (2026-11-15) are read from `dialogue.log` instead |
 | `dialogue.log` | Orchestrator logs: idle detection, status changes, and each turn's parsed body length plus the full message body |
 | `progress.md` | Shared progress file the agents read and update |
 | `deliverables/` | Created by the agents if the scenario/brief asks for it — both agents share this directory as their cwd |
+
+### 5.1 Process identity: what Stop and Remove signal
+
+A PID alone is not the orchestrator: once it ends, the system may give the number to any other process. So the PID is saved with the process's start identity (`pid_started`), and `agentop/procid.py` checks both before every signal: at SIGTERM, again while waiting, and right before SIGKILL. On Linux the identity is `proc:<boot id>:<start ticks>` from `/proc`, which no clock change moves (psutil's `create_time` adds the current boot time, which NTP or a resume can shift); elsewhere it is the wall-clock start time, and a mismatch there counts as replaced only if the process's command line is not this dialogue's runner. Also on Linux the check is made on a pidfd opened before it, so the number cannot change hands between check and signal; elsewhere `psutil` rechecks as it sends. Stop, Remove, bulk removal, turning the plugin off, and a Stop during launch all go through it.
+
+The orchestrator records its own identity with its first write (`running`), and the launch records the one it started; whichever comes first, the other keeps it. `meta.json` is replaced whole on every write (never truncated in place, so a reader sees the old file or the new one, mode 0600), and writers take turns on a lock file of its own, `.meta.lock`, each starting from what is on disk, so neither drops what the other saved; a write to a dialogue removed meanwhile does not bring it back (Remove deletes the folder holding the lock), and a runner that finds its dialogue already stopped does not run. Only a stopped or removed dialogue, as the locked write itself reports it, makes the launch end the process it just started (through its `Popen`). A `meta.json` that cannot be read is neither: the launch leaves the process running and says so, and Stop and Remove refuse with "cannot be read" (409) instead of "not found". A Stop or Remove that read the dialogue just before a PID was recorded ends that process as well, then finishes.
+
+| Standing | Meaning | What happens |
+|----------|---------|--------------|
+| verified | PID and start time match | signalled; SIGKILL if it ignores SIGTERM |
+| gone | no process at the PID, or a zombie | nothing to signal; Stop or Remove finishes |
+| replaced | the PID has another start time | the orchestrator ended; the newcomer is never signalled; Stop or Remove finishes |
+| unverifiable | malformed `pid`/`pid_started`, no access to read the process, or an old record (no start identity) the command line does not confirm | nothing is signalled; **the dialogue stays as it is** (status, PID, folder, tmux sessions) |
+
+Stop and Remove then fail with the reason: the CLI prints it and exits 1, the API answers 409. Bulk removal and Turn off go on with the other dialogues and report what they left.
+
+**Old records.** A dialogue saved before `pid_started` existed has a PID and no start time. It is accepted only if the process's command line ends `-m agentop.plugins.dialogue.runner <this dialogue's folder name>`: no other process has that, and another dialogue's orchestrator names another folder. If the PID is gone it is treated as gone. Anything else is unverifiable. To recover, check `ps -p <pid> -o args=`: if it is not an agentop dialogue runner, the orchestrator is long gone, so set `"pid": null` and `"pid_started": null` in the dialogue's `meta.json`, then Stop or Remove as usual. If it is that dialogue's runner, kill it by hand first. A new record is never recovered this way: replaced and gone are decided by the start time, so only a malformed or unreadable one needs the edit.
+
+**tmux sessions.** Closing them does not depend on the PID. A session named in `meta.json` is closed if agentop's session record puts it in this dialogue's project, whether its agent runs, has exited, or never came up (an interrupted launch). One of the same name that is not (another project's, or a plain tmux session) is left open. Stop and Remove, one or in bulk, return those as `sessions_left` and the CLI prints them; after Remove the record naming them is gone, so this is where they are told. Sessions a launch just started itself are closed by name.
 
 ## 6 Adding agents to a dialogue
 
@@ -229,6 +249,6 @@ Routes, under `/api/v3/plugin/dialogue/`:
 | `GET` | `/dialogues`, `/dialogues/{id}` | The list; one dialogue with its brief, progress, log tail and stats |
 | `GET` | `/dialogues/{id}/turns` | The messages, in order |
 | `GET` | `/dialogues/{id}/files`, `/dialogues/{id}/file?path=` | `brief.md`, `progress.md` and `deliverables/`; one of those files' text (first 1 MB). Nothing else in the folder can be read |
-| `POST` | `/dialogues/{id}/stop` | Stop it and close both agents |
+| `POST` | `/dialogues/{id}/stop` | Stop it and close both agents. 409 if its orchestrator cannot be shown to be its own: nothing is signalled and it is kept ([5.1](#51-process-identity-what-stop-and-remove-signal)) |
 | `POST` | `/dialogues/{id}/host` | Its Host: running, or resumed or started now (Open the Host in the right panel) |
-| `DELETE` | `/dialogues/{id}` | Remove it and everything in its folder |
+| `DELETE` | `/dialogues/{id}` | Remove it and everything in its folder; 409 as for stop, and it is kept |

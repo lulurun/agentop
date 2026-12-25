@@ -140,7 +140,11 @@ def stop(args) -> None:
     result = ops.stop_dialogue(args.id)
     if not result.get("ok"):
         _fail(result["error"])
-    print(f"Dialogue {args.id} stopped. Sessions closed.")
+    left = result.get("sessions_left")
+    if left:
+        print(f"Dialogue {args.id} stopped. Left open, as not shown to be its own: {', '.join(left)}.")
+    else:
+        print(f"Dialogue {args.id} stopped. Sessions closed.")
 
 
 def remove(args) -> None:
@@ -153,6 +157,8 @@ def remove(args) -> None:
         if not result.get("ok"):
             _fail(result["error"])
         print(f"Removed {args.id}.")
+        if result["sessions_left"]:
+            print(f"Left open, as not shown to be its own: {', '.join(result['sessions_left'])}.")
         return
     candidates = ops.list_dialogues_by_status(args.status)
     if not candidates:
@@ -171,5 +177,12 @@ def remove(args) -> None:
         if answer != "y":
             print("Aborted.")
             return
-    for did in ops.remove_dialogues_by_status(args.status)["removed"]:
+    result = ops.remove_dialogues_by_status(args.status)
+    for did in result["removed"]:
         print(f"Removed {did}")
+    for did, left in {i: result["sessions_left"][i] for i in result["sessions_left"]}.items():
+        print(f"{did}: left open, as not shown to be its own: {', '.join(left)}.")
+    for error in result["kept"].values():
+        print(error, file=sys.stderr)
+    if result["kept"]:
+        sys.exit(1)

@@ -6,6 +6,8 @@ import logging
 import os
 import threading
 
+from agentop import procid
+
 from .actor import Actor
 from .host import tell as tell_host
 from .model import Dialogue, end_note
@@ -98,19 +100,24 @@ class DialogueOrchestrator(threading.Thread):
         self._stop.set()
 
     def run(self) -> None:
-        self.dialogue.update({"status": DialogueStatus.RUNNING})
+        # Its own identity goes in with its first write, so a stop never finds it running with no PID.
+        # A dialogue stopped or removed before this starts is not brought back.
+        me = os.getpid()
+        fields = {"status": DialogueStatus.RUNNING, "pid": me, "pid_started": procid.started_of(me)}
+        if not self.dialogue.meta.update_when(lambda m: m.status in (DialogueStatus.STARTING, DialogueStatus.RUNNING), fields):
+            return
         try:
             self._loop()
         except Exception as exc:
             LOG.error("Loop for dialogue %s error: %s", self.dialogue.id, exc)
-            self.dialogue.update({"status": DialogueStatus.ERROR, "error": str(exc), "pid": None})
+            self.dialogue.update({"status": DialogueStatus.ERROR, "error": str(exc), "pid": None, "pid_started": None})
         else:
             if self.dialogue.status == DialogueStatus.RUNNING:
                 # _loop returned without setting a more specific terminal status itself.
                 dialogue_status = DialogueStatus.STOPPED if self._stop.is_set() else DialogueStatus.COMPLETED
-                self.dialogue.update({"status": dialogue_status, "pid": None})
+                self.dialogue.update({"status": dialogue_status, "pid": None, "pid_started": None})
             else:
-                self.dialogue.update({"pid": None})
+                self.dialogue.update({"pid": None, "pid_started": None})
 
         if self.dialogue.status in (DialogueStatus.COMPLETED, DialogueStatus.STOPPED):
             self._close_sessions()

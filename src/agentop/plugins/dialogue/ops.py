@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import time
@@ -16,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from agentop import ops as agent_ops
+from agentop import procid
 from agentop.core import OpsError, ProjectError, Projects
 from agentop.core.session import wait_for_exit
 from agentop.core.tmux import Session
@@ -23,7 +22,7 @@ from agentop.harnesses import get_agent
 
 from . import scenarios
 from .host import tell as tell_host
-from .model import FINISHED, OWNER, DialogueMeta, dialogue_names, end_note
+from .model import FINISHED, OWNER, DialogueMeta, Wrote, dialogue_names, end_note, project_sessions
 from .scenarios.reader import load as load_scenario
 from .status import DialogueStatus
 
@@ -96,7 +95,7 @@ def launch_dialogue(meta: DialogueMeta) -> dict:
         for name in started:
             _close_session(name)
         if status:
-            _wanted(meta, {"status": status, "error": message, "pid": None})
+            _wanted(meta, {"status": status, "error": message, "pid": None, "pid_started": None})
         return {"ok": False, "error": message, "id": meta.id}
 
     for side, tool in (("a", meta.agent_a), ("b", meta.agent_b)):
@@ -136,7 +135,26 @@ def launch_dialogue(meta: DialogueMeta) -> dict:
             stderr=log_f,
             close_fds=True,
         )
-    current.update({"pid": proc.pid})
+    # The runner records its own identity too, so either may come first. Only a dialogue stopped or removed meanwhile
+    # ends the process just started, through our Popen, the one handle that cannot go stale.
+    identity = {"pid": proc.pid, "pid_started": procid.started_of(proc.pid)}
+    wrote = current.update_when(lambda m: m.status in (DialogueStatus.STARTING, DialogueStatus.RUNNING), identity)
+    if wrote is Wrote.UNREADABLE:
+        # Not removed, and not stopped: nothing here shows either, so the process is left running.
+        return {
+            "ok": False,
+            "id": meta.id,
+            "error": f"The dialogue's meta.json cannot be read, so its orchestrator (PID {proc.pid}) was left running. "
+            f"Fix or remove {meta._meta_path()}, then stop it.",
+        }
+    if wrote is Wrote.MISSING or (wrote is Wrote.REFUSED and current.status == DialogueStatus.STOPPED):
+        proc.terminate()
+        try:
+            proc.wait(5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+        return give_up("The dialogue was stopped before it started", None)
     return {
         "ok": True,
         "id": current.id,
@@ -299,15 +317,37 @@ def _close_session(name: str) -> None:
         Session.kill(name)
 
 
-def _close_open_sessions(meta: DialogueMeta) -> None:
-    """Stop the orchestrator and kill any still-open tmux sessions."""
-    if meta.pid:
-        try:
-            os.kill(meta.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
+def _claim(meta: DialogueMeta) -> procid.Claim:
+    return procid.Claim(meta.pid, meta.pid_started, ("-m", f"{__package__}.runner", meta._dir().name))
+
+
+def _end_orchestrator(meta: DialogueMeta) -> str | None:
+    """Stop the orchestrator if it is verifiably this dialogue's. Returns why it was left alone, or None once it has ended."""
+    if not meta.pid:
+        return None
+    found = procid.terminate(_claim(meta))
+    if found in (procid.Standing.GONE, procid.Standing.REPLACED):
+        return None
+    name = meta._dir().name
+    if found is procid.Standing.VERIFIED:
+        return f"Dialogue {name}: process {meta.pid} did not end after SIGKILL; it is still running and the dialogue was kept."
+    return (
+        f"Dialogue {name} names process {meta.pid} as its orchestrator, but that cannot be shown. "
+        f"Nothing was signalled and the dialogue was kept. If `ps -p {meta.pid}` shows no agentop dialogue runner, "
+        f'set "pid" and "pid_started" to null in {meta._meta_path()} and try again.'
+    )
+
+
+def _close_open_sessions(meta: DialogueMeta) -> list[str]:
+    """Kill the dialogue's tmux sessions that agentop's records put in its project. Returns the open ones left, not shown to be its own."""
+    ours = project_sessions(meta._dir().name)
+    left = []
     for session in (meta.session_a, meta.session_b):
-        _close_session(session)
+        if session in ours:
+            _close_session(session)
+        elif session and Session.has(session):
+            left.append(session)
+    return left
 
 
 _LOG_TAIL_CHARS = 20_000
@@ -490,55 +530,104 @@ def list_dialogues_by_status(status: str) -> list[DialogueMeta]:
     return result
 
 
+def _settle_orchestrator(dialogue_id: str) -> tuple[DialogueMeta | None, str | None]:
+    """End the dialogue's orchestrator, again if one was recorded meanwhile (a launch saving its PID).
+
+    Returns the dialogue as it is then, and why the orchestrator was left alone, if it was.
+    """
+    for _ in range(3):
+        meta, state = DialogueMeta.read(dialogue_id)
+        if meta is None:
+            return None, _unreadable(dialogue_id) if state == "unreadable" else None
+        problem = _end_orchestrator(meta)
+        if problem:
+            return meta, problem
+        now, state = DialogueMeta.read(dialogue_id)
+        if now is None and state == "unreadable":
+            return None, _unreadable(dialogue_id)
+        if now is None or (now.pid, now.pid_started) == (meta.pid, meta.pid_started):
+            return meta, None
+    return meta, f"Dialogue {meta._dir().name} kept starting an orchestrator while it was being stopped; try again."
+
+
+def _unreadable(dialogue_id: str) -> str:
+    return (
+        f"Dialogue {dialogue_id}'s meta.json cannot be read, so nothing was signalled and nothing was removed. "
+        "Fix or restore it, or delete the dialogue's folder by hand once no orchestrator of it runs."
+    )
+
+
+def _remove_folder(meta: DialogueMeta) -> None:
+    """Delete the folder while holding its lock, so a writer cannot bring it back; once more if one filled it meanwhile."""
+    with meta.locked():
+        try:
+            shutil.rmtree(meta._dir())
+        except OSError:
+            shutil.rmtree(meta._dir(), ignore_errors=True)
+
+
 def remove_dialogue(dialogue_id: str) -> dict:
     """Remove a specific dialogue by ID regardless of status.
 
-    If the dialogue has open tmux sessions, stops and closes them first.
+    If the dialogue has open tmux sessions, stops and closes them first; `sessions_left` names those not shown to be
+    its own, which stay open. One whose orchestrator cannot be shown to be its own is kept, with `unverified` set.
     """
-    meta = DialogueMeta.load(dialogue_id)
-    if not meta:
+    meta, problem = _settle_orchestrator(dialogue_id)
+    if problem:
+        return {"ok": False, "error": problem, "unverified": True}
+    if meta is None:
         return {"ok": False, "error": f"Dialogue {dialogue_id!r} not found"}
-    _close_open_sessions(meta)
-    shutil.rmtree(meta._dir())
-    return {"ok": True}
+    left = _close_open_sessions(meta)
+    _remove_folder(meta)
+    return {"ok": True, "sessions_left": left}
 
 
 def remove_dialogues_by_status(status: str) -> dict:
-    candidates = list_dialogues_by_status(status)
-    removed = []
-    for meta in candidates:
-        _close_open_sessions(meta)
-        shutil.rmtree(meta._dir())
-        removed.append(meta.id)
-    return {"ok": True, "removed": removed}
+    """Remove every dialogue with the status. `kept` maps the ID of each left alone to why; `sessions_left`, the ID of each removed to its sessions left open."""
+    removed, kept, left = [], {}, {}
+    for meta in list_dialogues_by_status(status):
+        result = remove_dialogue(meta._dir().name)
+        if result["ok"]:
+            removed.append(meta.id)
+            if result["sessions_left"]:
+                left[meta.id] = result["sessions_left"]
+        elif result.get("unverified"):
+            kept[meta.id] = result["error"]
+    return {"ok": True, "removed": removed, "kept": kept, "sessions_left": left}
 
 
 RUNNING = ("starting", "running")
 
 
-def stop_running() -> list[str]:
-    """Stop every dialogue that is still running, as its Stop button would. Returns their IDs."""
-    stopped = []
+def stop_running() -> tuple[list[str], dict[str, str]]:
+    """Stop every dialogue that is still running, as its Stop button would. Returns those stopped, and those left with why."""
+    stopped, left = [], {}
     for d in list_dialogues():
         if d["status"] in RUNNING:
-            stop_dialogue(d["id"])
-            stopped.append(d["id"])
-    return stopped
+            result = stop_dialogue(d["id"])
+            if result.get("ok"):
+                stopped.append(d["id"])
+            else:
+                left[d["id"]] = result["error"]
+    return stopped, left
 
 
 def stop_dialogue(dialogue_id: str) -> dict:
-    meta = DialogueMeta.load(dialogue_id)
-    if not meta:
-        return {"ok": False, "error": f"Dialogue {dialogue_id!r} not found"}
-    if meta.pid:
-        try:
-            os.kill(meta.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
-    meta.update({"status": "stopped", "pid": None})
+    for _ in range(3):
+        meta, problem = _settle_orchestrator(dialogue_id)
+        if problem:
+            return {"ok": False, "error": problem, "unverified": True}
+        if meta is None:
+            return {"ok": False, "error": f"Dialogue {dialogue_id!r} not found"}
+        ended = (meta.pid, meta.pid_started)
+        # Written only if no orchestrator was recorded since the one just ended; else that one is ended first.
+        if meta.update_when(lambda m: (m.pid, m.pid_started) == ended, {"status": "stopped", "pid": None, "pid_started": None}):
+            break
+    else:
+        return {"ok": False, "error": f"Dialogue {dialogue_id!r} kept starting an orchestrator while it was being stopped; try again."}
     tell_host(meta._dir().name, end_note(meta))
     # The orchestrator process was just killed, so it cannot run its own
     # session cleanup — close both tmux sessions here instead. Everything
     # said so far is already in dialogue.log, so the sessions are safe to drop.
-    _close_open_sessions(meta)
-    return {"ok": True}
+    left = _close_open_sessions(meta)
+    return {"ok": True, "sessions_left": left}
