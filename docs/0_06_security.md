@@ -31,9 +31,11 @@ Relay's Workers, Paxton and Fox are managed sessions like any other: they run wi
 | Web, other services | Pasted through Connect to a service | `localStorage` |
 | Desktop, local | A Rust command reads `service.json`, so it can always sign in again | OS keychain |
 | Desktop, other services | Pasted through Connect to a service | OS keychain, else `state/desktop-tokens.json` (0600) |
-| CLI (`service status`, `stop`, `restart`, `update`) | `service.json` | Nowhere: it signs in for 60 seconds for each command |
+| CLI (`service status`, `diagnostics`, `stop`, `restart`, `update`) | `service.json` | Nowhere: it signs in for 60 seconds for each command |
 
 The service token is held in memory only until it has signed the app in.
+
+A client has no levels of rights: one that is signed in may use every route, `GET /conn/diagnostics` among them. Without a client token, or with the service token, that route answers 401, and `/conn/health` still says only that the service is up. Its answer is made to be pasted into a bug report, so it holds nothing a request carried ([0_09_api.md 3.1](0_09_api.md#31-diagnostics)).
 
 **Renewal.** The app renews, never the service. A token is renewed once it is a twelfth of `client_ttl` old (an hour, by default), and never more often than every five minutes. The app checks every five minutes while it is on screen, and whenever it comes back on screen (`visibilitychange`, `focus`). It renews every saved service's token that is due, not only the one shown. Tabs share one `localStorage`, so one tab renews under a Web Lock (`agentop-renew:<connection>`) and the others take the new token from the `storage` event. A hidden or closed app renews nothing, so after `client_ttl` unused it is signed out, and shows "Signed out of …" with the token form. A 401 from any request does the same, after first taking any newer token another tab saved. Every request, the events socket's reconnects included, uses the token as it is at that moment, never one held from when the connection opened.
 
