@@ -10,7 +10,7 @@ from tests.support.fixtures import (
     private_transcript_archives,
     tmux_server,
 )
-from tests.support.relay_saves import verified_saves
+from tests.support.relay_saves import private_reuse, verified_saves
 
 __all__ = [
     "child",
@@ -20,6 +20,7 @@ __all__ = [
     "no_real_model",
     "private_agentop_home",
     "private_harness_catalogue",
+    "private_reuse",
     "private_transcript_archives",
     "tmux_server",
     "verified_saves",

@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict
 
 from agentop.core import OpsError, Project, ProjectError, Projects
 
-from . import cli, engine, overview, progress, providers, relay
+from . import cli, engine, overview, progress, providers, relay, reuse
 
 
 def register_routes(api) -> None:
@@ -64,6 +64,10 @@ def register_routes(api) -> None:
     @api.routes.get("/projects/{name}/workers/{worker}/session")
     async def worker_session(name: str, worker: str):
         return await call(board.session, own(name), worker)
+
+    @api.routes.get("/reuse")
+    async def read_reuse():
+        return await call(reuse.CACHE.report)
 
     @api.routes.get("/projects")
     async def listing():

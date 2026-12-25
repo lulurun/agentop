@@ -5,12 +5,13 @@ import threading
 
 from agentop.core import OpsError, Projects
 
-from . import delivery, discovery, http, relay, role_instructions
+from . import delivery, discovery, http, relay, reuse, role_instructions
 from .names import OWNER
 
 
 def register(api):
     http.register_routes(api)
+    reuse.CACHE.clear()
     for project in Projects.list(owner=OWNER):
         try:
             with relay.locked(project.name, wait=False):
@@ -24,7 +25,10 @@ def register(api):
 
     def tick():
         # Turning the plugin off and on can leave an earlier sweep's thread finishing.
-        if not relay.enabled() or not sweeping.acquire(blocking=False):
+        if not relay.enabled():
+            reuse.CACHE.clear()
+            return
+        if not sweeping.acquire(blocking=False):
             return
         try:
             sweep_projects()
@@ -34,6 +38,7 @@ def register(api):
     def sweep_projects():
         projects = Projects.list(owner=OWNER)
         found.keep(project.name for project in projects)
+        reuse.CACHE.keep_only(project.meta_dir / 'relay.json' for project in projects)
         if not projects:
             return
         try:
@@ -50,8 +55,13 @@ def register(api):
                 api.log.warning('Cannot reconcile Relay %s: %s', project.name, exc)
 
     async def recover():
-        while True:
-            await asyncio.to_thread(tick)
-            await asyncio.sleep(2)
+        reuse.CACHE.on = True
+        try:
+            while True:
+                await asyncio.to_thread(tick)
+                await asyncio.sleep(2)
+        except asyncio.CancelledError:
+            reuse.CACHE.stop()
+            raise
 
     api.task(recover)
