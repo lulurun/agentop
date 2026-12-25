@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict
 
 from agentop.core import OpsError, Project, ProjectError, Projects
 
-from . import cli, engine, overview, progress, providers, relay
+from . import activity, cli, engine, overview, progress, providers, relay
 
 
 def register_routes(api) -> None:
@@ -110,3 +110,15 @@ def register_routes(api) -> None:
     async def project_progress(name: str, generation: int | None = Query(None, ge=1)):
         own(name)
         return await call(progress.read, name, generation)
+
+    @api.routes.get("/projects/{name}/activity")
+    async def project_activity(name: str, show: str = "main", action: str | None = None, worker: str | None = None,
+                               question: str | None = None, before: str | None = Query(None, max_length=64),
+                               limit: int = activity.LIMIT):
+        project = own(name)
+        return await call(lambda: activity.read(project, show=show, action=action, worker=worker, question=question,
+                                                before=before, limit=limit))
+
+    @api.routes.get("/projects/{name}/activity/workers/{worker}/session")
+    async def any_worker_session(name: str, worker: str):
+        return await call(activity.worker_session, own(name), worker)

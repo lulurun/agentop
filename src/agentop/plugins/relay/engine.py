@@ -830,7 +830,7 @@ def report(project, data, session, summary, blocked=False, likely=None):
     queue(data, worker['coordinator'], f'{worker["id"]} reported for {worker.get("action") or worker.get("question") or "consultation"}. Run agentop relay status {worker.get("action") or worker.get("question") or worker["id"]} --json and judge the evidence.{missing}', worker=worker['id'], round=len(worker['rounds']),
           **({'question': q['id'], 'plan': q['plan'], 'question_revision': question_revision(q),
               'recommendation_revision': recommendation_revision(q)} if q else {}))
-    event(data, 'worker.report', worker=worker['id'], round=len(worker['rounds']), likely=likely)
+    event(data, 'worker.report', worker=worker['id'], round=len(worker['rounds']), likely=likely, blocked=blocked)
     if worker['coordinator'] == 'paxton':
         worker.update(status='failed' if blocked else 'accepted', closed_at=time.time(),
                       **({'note': summary} if blocked else {'checked': 'Expert recommendation received'}))
@@ -1006,7 +1006,7 @@ def charge_push_back(data, action, limit):
     a = actions(plan(data))[action]
     a['push_backs'] += 1
     if a['push_backs'] == max(limit, a['allowance']):
-        event(data, 'fox.push-back-limit', action=action)
+        event(data, 'fox.push-back-limit', action=action, plan=data['current_plan'])
 
 
 def push_back(project, data, action, text, kind, *, fresh=False, evidence=None):
@@ -1028,9 +1028,10 @@ def push_back(project, data, action, text, kind, *, fresh=False, evidence=None):
         return replace_worker(project, data, w, text, kind, limit, evidence)
     budget.admit(data, w)
     r.update(feedback=text, feedback_kind=kind)
+    judged = len(w['rounds'])
     charge_push_back(data, action, limit)
     open_round(data, w, f'Fox pushes back ({kind}): {text}\nImprove the same assignment, update {w["artifact"]}, and report again.')
-    event(data, 'fox.push-back', action=action, worker=w['id'], feedback_kind=kind)
+    event(data, 'fox.push-back', action=action, worker=w['id'], round=judged, feedback_kind=kind)
     return {'worker': w['id'], 'round': len(w['rounds'])}
 
 
@@ -1150,7 +1151,7 @@ def replace_worker(project, data, old, feedback, kind, limit, evidence=None):
         if m['state'] not in ('sent', 'dropped'):
             supersede_message(data, m, f'{old["id"]} was replaced by {worker["id"]}')
     charge_push_back(data, action, limit)
-    event(data, 'fox.push-back', action=action, worker=old['id'], feedback_kind=kind, fresh=True)
+    event(data, 'fox.push-back', action=action, worker=old['id'], round=len(old['rounds']), feedback_kind=kind, fresh=True)
     event(data, 'worker.replaced', action=action, plan=old['plan'], worker=old['id'], replacement=worker['id'])
     return {'worker': worker['id'], 'replaces': old['id'], 'round': 1, 'artifact': worker['artifact'],
             'replacement': 'pending: it launches once the old attempt has stopped'}

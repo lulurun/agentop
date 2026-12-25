@@ -438,18 +438,23 @@ class Board:
         row = self._current(project)['where'].get(wid)
         if row is None:
             raise relay.Conflict(f'No {wid} in the current plan of {project.name}')
-        sid, live = row['session'], relay.Session.list_all()
-        if live is None:
-            raise OpsError('Could not check the tmux sessions. Try again shortly')
-        state = 'running' if sid in live else 'missing'
-        if state == 'missing':
-            try:
-                Sessions.get_past(sid)
-                state = 'past'
-            except SessionNotFound:
-                pass
-        base = Projects.folder(project.name).resolve()
-        path = results._artifact_path(base, row['artifact'])
-        report = path and results._entry(base, path, wid, 'artifact')
-        return {'project': project.name, 'worker': wid, 'state': state, 'session': sid,
-                'report': report['path'] if report and report['problem'] is None else None}
+        return place(project, wid, row['session'], row['artifact'])
+
+
+def place(project, wid, sid, artifact):
+    """Where a Worker's session is now, and its report if that can be opened."""
+    live = relay.Session.list_all()
+    if live is None:
+        raise OpsError('Could not check the tmux sessions. Try again shortly')
+    state = 'running' if sid in live else 'missing'
+    if state == 'missing':
+        try:
+            Sessions.get_past(sid)
+            state = 'past'
+        except SessionNotFound:
+            pass
+    base = Projects.folder(project.name).resolve()
+    path = results._artifact_path(base, artifact)
+    report = path and results._entry(base, path, wid, 'artifact')
+    return {'project': project.name, 'worker': wid, 'state': state, 'session': sid,
+            'report': report['path'] if report and report['problem'] is None else None}
