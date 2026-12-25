@@ -1,6 +1,7 @@
 import asyncio
 import os
 import pty
+import sys
 
 import pytest
 
@@ -18,7 +19,9 @@ def test_relay_terminal_writes_with_viewers_and_serializes_browser_keys(tmux_ser
     script, out = tmp_path / "raw.py", tmp_path / "raw.out"
     script.write_text(READ_RAW)
     _new("fox")
-    Session.send_keys("fox", f"python3 {script} {out}", "Enter")
+    # The program itself as the pane's process: a shell turns bracketed paste on and off around what is typed into it.
+    assert not tmux.run("set-option", "-w", "-t", "=fox:", "remain-on-exit", "on").returncode
+    assert not tmux.run("respawn-pane", "-k", "-t", "=fox:", sys.executable, str(script), str(out)).returncode
 
     async def eventually(check):
         async with asyncio.timeout(5):
@@ -45,6 +48,7 @@ def test_relay_terminal_writes_with_viewers_and_serializes_browser_keys(tmux_ser
 
     async def scenario():
         browser, viewer = Socket(), Socket()
+        await eventually(out.with_name("raw.out.ready").exists)
         pane = await eventually(lambda: tmux.PromptPane.active("fox", lambda: True))
         bridges = [asyncio.create_task(terminal.bridge(browser, "fox", 80, 24)),
                    asyncio.create_task(terminal.bridge(viewer, "fox", 80, 24, read_only=True))]
