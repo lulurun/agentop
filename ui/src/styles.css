@@ -455,6 +455,28 @@ button.app-outdated:hover { background: var(--line); }
 .ov-go[aria-disabled] { color: var(--quiet); text-decoration: none; cursor: default; }
 .ov-fold::before { content: "▸ "; }
 .ov-fold[aria-expanded="true"]::before { content: "▾ "; }
+.ov-decision:focus { outline: none; }
+.ov-decision:focus-visible { box-shadow: 0 0 0 2px var(--focus); }
+.ov-question, .ov-decide, .ov-changed, .ov-settled { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.ov-question > *, .ov-decide > :not(button), .ov-changed > :not(button) { width: 100%; min-width: 0; }
+.ov-decide { flex-basis: 100%; }
+.ov-decide .field { margin: 0; }
+.ov-decide textarea {
+  width: 100%;
+  padding: calc(6px - var(--border-extra)) calc(9px - var(--border-extra));
+  background: var(--ink);
+  border: var(--border-width) solid var(--control-line);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  font: inherit;
+  min-height: 72px;
+  resize: vertical;
+  line-height: 1.45;
+}
+.ov-decide [role="group"]:focus { outline: none; }
+.ov-decide button[aria-disabled] { opacity: 0.55; cursor: default; }
+.ov-said { width: 100%; max-height: 40vh; overflow: auto; padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--ink); white-space: pre-wrap; unicode-bidi: isolate; user-select: text; }
+.ov-changed { padding: 6px 10px; border: 1px solid var(--starting); border-radius: var(--radius-md); }
 @media (max-width: 599px) {
   .overview { padding: 12px; }
   .ov-go, .ov-fold { min-height: 32px; }

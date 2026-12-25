@@ -14,8 +14,9 @@ from dataclasses import dataclass, field
 
 from agentop.core import OpsError, Projects, SessionNotFound, Sessions
 
-from . import budget, engine, health, meter, providers, relay, results
+from . import budget, decisions, engine, health, meter, providers, relay, results
 from .names import OWNER
+from .wording import clip
 
 LOG = logging.getLogger(__name__)
 SCHEMA = 1
@@ -25,7 +26,7 @@ READ_SECONDS = 1.0
 REREAD_SECONDS = 2.0
 # A state that could not be read is tried again after this, or once its file changes.
 RETRY_SECONDS = 10.0
-TITLE, TEXT = 160, 400
+TITLE = 160
 ACTIONS, WORKERS, ATTENTION, ISSUES, ATTEMPTS = 200, 100, 50, 10, 50
 # What the attempts that belong to no action are listed under.
 CONSULTATIONS = 'consultations'
@@ -34,11 +35,6 @@ UNREADABLE = (AttributeError, IndexError, KeyError, TypeError, ValueError)
 QUEUED = ('queued', 'replacement-pending')
 HEALTH_WORDS = {'waiting_permission': 'is waiting', 'quota_exhausted': 'is out of quota',
                 'possibly_stalled': 'may be stalled', 'disconnected': 'has gone'}
-
-
-def clip(value, size=TEXT):
-    text = ' '.join(value.split()) if isinstance(value, str) else ''
-    return text if len(text) <= size else text[:size - 1] + '…'
 
 
 def item(kind, needs, text, *, since=None, **fields):
@@ -207,6 +203,7 @@ def digest(data):
         except UNREADABLE:
             issues.append(f'{wid}: unreadable record; not counted')
     questions = [q for q in data['questions'].values() if not q.get('answer') and not engine.cancelled(q)]
+    settled = [q for q in data['questions'].values() if decisions.state(q) != 'waiting']
     held = {q.get('action'): q['id'] for q in questions if q.get('plan') == pid}
     by_action = {w['action']: w for w in workers if w['action'] and data['workers'][w['id']]['plan'] == pid}
     rows = [{**action_row(a, refs, data, by_action, held), 'ended': len(ended[aid])} for aid, a in refs.items()]
@@ -234,8 +231,7 @@ def digest(data):
     return {
         'closed': data['run_state'] == 'closed', 'where': where, 'ended': dict(ended), 'waits': waits,
         'policy_record': data.get(providers.RECORD),
-        'questions': [{k: q.get(k) for k in ('id', 'action', 'question', 'recommend', 'owner_only', 'created_at', 'score', 'stale')}
-                      | {'checked': bool(engine.current_score(q) and q.get('score') is not None)} for q in questions],
+        'questions': [{'q': q, 'check': decisions.checker(decisions.checks(data, q), q)} for q in questions],
         'roles': {role: {'tool': e.get('tool'), 'session': e.get('session'),
                          'watched': bool(e.get('session') and e.get('ready') and not e.get('stopped'))}
                   for role, e in data['roles'].items()},
@@ -249,23 +245,33 @@ def digest(data):
             'usage': {'noncached': usage.total[0], 'unknown': usage.total[1], 'unassigned': usage.unassigned, 'budgets': scopes},
             'coverage': {'actions': current and {'accepted': states.count('accepted'), 'skipped': states.count('skipped'),
                                                  'total': len(states)}, 'workers': measured},
+            # Absent without any, so a project that never asked says nothing of it.
+            **({'settled': {'count': len(settled), 'at': max(map(decisions.settled_at, settled))}} if settled else {}),
             'issues': issues[:ISSUES] + ([f'and {len(issues) - ISSUES} more unreadable records'] if len(issues) > ISSUES else []),
         },
     }
 
 
-def question_wait(q, cfg):
-    if q['owner_only']:
-        until, detail = None, 'Only you can decide this.'
-    elif q['stale']:
-        until, detail = None, 'What it was asked about has changed: Fox should ask again. You can still answer it.'
-    elif q['checked'] and q['score'] > cfg['decision_score']:
-        until, detail = q['created_at'] + cfg['decision_timeout'], 'An expert agreed with the recommendation; it is taken then unless you answer.'
-    else:
-        until, detail = None, 'You can decide; Paxton goes on checking its recommendation meanwhile.'
+WITHOUT_YOU = {
+    'closing': 'The project is closing: no answer is taken any more.',
+    'replaced': 'It belongs to an earlier plan: no answer is taken any more.',
+    'owner': 'Only you can decide this.',
+    'stale': 'What it was asked about has changed: Fox should ask again. You can still answer it.',
+    'taken': 'An expert agreed with the recommendation; it is taken then unless you answer.',
+    'check': 'You can decide; Paxton goes on checking its recommendation meanwhile.',
+}
+
+
+def question_wait(asked, body, cfg, service):
+    q, check = asked['q'], asked['check']
+    rule, at = decisions.rule(q, body['run_state'], (body['plan'] or {}).get('id'), cfg)
     return item('question', 'owner', f'{q["id"]}: {clip(q["question"]) or "a question without text"}', since=q['created_at'],
-                question=q['id'], action=q['action'], detail=f'{detail} Recommended: {clip(q["recommend"], TITLE) or "nothing yet"}',
-                until=until, owner_only=bool(q['owner_only']))
+                question=q['id'], action=q.get('action'),
+                detail=f'{WITHOUT_YOU[rule]} Recommended: {clip(q["recommend"], TITLE) or "nothing yet"}',
+                until=at if rule == 'taken' else None, owner_only=bool(q['owner_only']),
+                ask={'service': service, 'seen': decisions.seen(q), 'rule': rule, 'at': at, 'recommend': clip(q['recommend']),
+                     'close_as': q.get('close_as'), 'needed': cfg['decision_score'],
+                     'check': check and {k: check[k] for k in ('worker', 'tool', 'model', 'score')}})
 
 
 def health_wait(sid, seen, action):
@@ -294,7 +300,8 @@ def compose(project, found):
     seen = health.view(project, watched) if watched else {}
     body = found['body']
     actions = {w['id']: w['action'] for w in body['workers']}
-    waits = [question_wait(q, cfg) for q in found['questions']] + found['waits']
+    service = decisions.service_id() if found['questions'] else None
+    waits = [question_wait(q, body, cfg, service) for q in found['questions']] + found['waits']
     waits += [health_wait(sid, h, actions.get(sid)) for sid, h in seen.items() if h['state'] in health.ATTENTION]
     policy = providers.read(project.settings, {providers.RECORD: found['policy_record']})
     if policy.problem:
@@ -305,7 +312,9 @@ def compose(project, found):
         entry, chosen = found['roles'].get(role, {}), project.settings.get(role) or {}
         roles[role] = {'tool': entry.get('tool') or chosen.get('tool'), 'model': chosen.get('model'),
                        'started': bool(entry.get('session')), 'health': health_view(seen[role]) if role in seen else None}
+    yours = sum(w['needs'] == 'owner' for w in waits[ATTENTION:])
     return {**body, 'roles': roles, 'attention': waits[:ATTENTION], 'attention_more': max(0, len(waits) - ATTENTION),
+            **({'owner_more': yours} if yours else {}),
             'workers': [{**w, 'health': health_view(seen[w['id']]) if w['id'] in seen else None} for w in body['workers']]}
 
 
@@ -417,6 +426,12 @@ class Board:
         if {k: v for k, v in entry.body.items() if k != 'revision'} != body:
             self.seq += 1
             entry.seq, entry.body = self.seq, {**body, 'revision': self.seq}
+
+    def changed(self, name):
+        """Read this project again with the next answer: its owner just changed it."""
+        with self.lock:
+            if name in self.entries:
+                self.entries[name].tried = float('-inf')
 
     def _current(self, project):
         """One project's digest, as fresh as an answer's."""
