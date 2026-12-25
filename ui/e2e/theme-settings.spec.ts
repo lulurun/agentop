@@ -597,6 +597,8 @@ test("F re-import: identical bytes are a no-op, Cancel writes nothing, Apply and
 });
 
 test("G the whole flow works from the keyboard with focus returned", async ({ page }) => {
+  // Playwright catches choosers only while something listens, and turning that on can lose a race with the Enter below.
+  page.on("filechooser", () => {});
   await open(page);
   await openSettings(page);
   await importAndConfirm(page, outlined);
