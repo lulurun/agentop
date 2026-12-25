@@ -314,7 +314,9 @@ export function createHistoryLoader(host: HistoryHost) {
       const history = host.read(connection);
       const projects = Object.fromEntries(Object.entries(history.projects).map(([name, entry]) =>
         [name, { ...entry, items: entry.items && entry.items.filter((item) => item.id !== id) }]));
-      const { [id]: _gone, ...lookups } = history.lookups;
+      const { [id]: _forgotten, ...lookups } = history.lookups;
+      // A view of it on screen, wherever it was resumed or deleted from, must offer neither again.
+      if (shownPasts.has(keyOf(connection, id))) lookups[id] = { state: "gone" };
       const { [id]: _unnamed, ...names } = history.names;
       host.write(connection, { projects, lookups, names });
     },

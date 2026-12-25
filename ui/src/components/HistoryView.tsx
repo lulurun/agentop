@@ -76,6 +76,15 @@ function usePast(historyId: string, onScreen = true): { item?: HistoryItem; look
     stamp.current = { historyId, at };
     if (usable && before.historyId === historyId && before.at !== undefined && at !== before.at) lookPast(historyId);
   }, [usable, historyId, listed?.last_active, lookPast]);
+  // Gone from its list: resumed or deleted elsewhere, or only older than the recent ones now.
+  const wasListed = useRef("");
+  useEffect(() => {
+    if (listed) wasListed.current = historyId;
+    else if (wasListed.current === historyId) {
+      wasListed.current = "";
+      if (usable && lookup?.state !== "gone") lookPast(historyId);
+    }
+  }, [usable, historyId, listed, lookup?.state, lookPast]);
   // Kept while asking again, so the view doesn't empty itself as a session drops out of the recent ones.
   const last = useRef<HistoryItem | undefined>(undefined);
   const item = lookup?.state === "gone" ? undefined : (listed ?? lookup?.item ?? (last.current?.id === historyId ? last.current : undefined));

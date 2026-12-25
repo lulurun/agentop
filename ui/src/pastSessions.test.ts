@@ -468,3 +468,35 @@ it("reads one transcript at a time, and none for a view left before its turn", a
   expect(transcripts()).toHaveLength(1);
   expect(app().history.lookups).toEqual({});
 });
+
+/** A list of alpha's latest two beside the view of the first, its detail answered. */
+async function listedAndShown(): Promise<void> {
+  await render(createElement("div", null,
+    createElement(HistorySection, { project: "alpha" }),
+    createElement(PastSessionView, { historyId: "alpha0", onClose: () => {} })));
+  await pass(SHOWN_DELAY_MS);
+  await held.find((h) => h.line.includes("limit=20"))!.answer(many("alpha", 2));
+  await held.find((h) => h.line.endsWith("/core/past_sessions/alpha0"))!.answer(detail("alpha0"));
+}
+
+it("leaves no Resume or Delete on a tab of a session deleted from another view", async () => {
+  connect();
+  await listedAndShown();
+  vi.spyOn(app(), "act").mockResolvedValue({} as never);
+  await tick(() => void app().removeHistory(app().history.projects.alpha.items![0]));
+  expect(host.textContent).toContain("no longer in Past sessions");
+  expect(button("Resume")).toBeUndefined();
+  expect(button("Delete")).toBeUndefined();
+});
+
+it("asks again about a shown session that left the list, as one resumed elsewhere does", async () => {
+  const id = connect();
+  await listedAndShown();
+  show(id, [session("s1", "alpha")]);
+  await pass(CHANGED_DELAY_MS);
+  await held.filter((h) => h.line.includes("limit=20"))[1].answer([many("alpha", 2)[1]]);
+  await pass(0);
+  expect(details()).toHaveLength(2);
+  await held.filter((h) => h.line.endsWith("/core/past_sessions/alpha0"))[1].answer({ detail: "No past session" }, 404);
+  expect(host.textContent).toContain("no longer in Past sessions");
+});
