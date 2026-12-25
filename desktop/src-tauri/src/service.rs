@@ -5,9 +5,11 @@
 //! starts `agentop serve --host 127.0.0.1` itself and stops it gracefully on close. tmux
 //! owns the sessions, so they keep running either way.
 //!
-//! The PID of a service the app started is kept in `state/desktop-serve.pid`, so that a
-//! copy of the app that replaced itself in an update, or that crashed, still stops it.
+//! The PID of a service the app started, and when that process started, are kept in
+//! `state/desktop-serve.pid`, so that a copy of the app that replaced itself in an update, or
+//! that crashed, still stops it. A PID alone is never trusted: see `identity`.
 
+use crate::identity::{self, Owner, Standing};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -74,10 +76,16 @@ pub struct Service {
     inner: Mutex<Inner>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct Owned {
+    pid: u32,
+    started: Option<String>,
+}
+
 struct Inner {
     startup: Startup,
-    /// Set while a service this app started is running.
-    owned: Option<u32>,
+    /// Set while a service this app started is running; its start time is missing only when it couldn't be read.
+    owned: Option<Owned>,
     /// Set while starting, to notice a service that exits before it answers.
     child: Option<Child>,
 }
@@ -115,9 +123,9 @@ impl Service {
         };
         match health(&bin, port) {
             Health::Healthy => {
-                // Started by an earlier copy of this app: still this app's to stop.
-                let adopted = read_pid().filter(|pid| alive(*pid));
-                self.inner.lock().unwrap().owned = adopted;
+                // Started by an earlier copy of this app: still this app's to stop, once shown to be that process.
+                let adopted = pid_path().and_then(|path| std::fs::read_to_string(path).ok()).and_then(|line| adoptable(&line));
+                self.inner.lock().unwrap().owned = adopted.map(|owner| Owned { pid: owner.pid, started: Some(owner.started) });
                 return self.set(Startup::Ready { url });
             }
             // Starting another would only fail on the busy port.
@@ -136,10 +144,11 @@ impl Service {
         }
         match spawn(port) {
             Ok(child) => {
-                let pid = child.id();
-                write_pid(pid);
+                // Read at once: our own unreaped child cannot have lost its PID to another process yet.
+                let owned = Owned { pid: child.id(), started: identity::start_of(child.id()) };
+                write_pid(&owned);
                 let mut inner = self.inner.lock().unwrap();
-                inner.owned = Some(pid);
+                inner.owned = Some(owned);
                 inner.child = Some(child);
             }
             Err(message) => return self.set(Startup::Failed { message, log: log_display() }),
@@ -191,13 +200,14 @@ impl Service {
 
     /// Stop the service if this app started it. A service it found running stays.
     pub fn stop(&self) {
-        let (pid, child) = {
+        let (owned, child) = {
             let mut inner = self.inner.lock().unwrap();
             (inner.owned.take(), inner.child.take())
         };
-        let Some(pid) = pid else { return };
-        terminate(pid, child);
-        remove_pid();
+        let Some(owned) = owned else { return };
+        if terminate(&owned, child, STOP_TIMEOUT) {
+            remove_pid();
+        }
     }
 }
 
@@ -331,16 +341,26 @@ pub fn health(bin: &Path, port: u16) -> Health {
     Health::from_output(health_command(bin, port, Duration::ZERO).output())
 }
 
-fn read_pid() -> Option<u32> {
-    std::fs::read_to_string(pid_path()?).ok()?.trim().parse().ok()
+fn read_owner() -> Option<Owner> {
+    Owner::from_line(&std::fs::read_to_string(pid_path()?).ok()?)
 }
 
-fn write_pid(pid: u32) {
+/// What a PID file names, if it can be shown to be a live process the app started.
+fn adoptable(line: &str) -> Option<Owner> {
+    Owner::from_line(line).filter(|owner| identity::standing(owner) == Standing::Verified)
+}
+
+/// Without a start time the file is the bare PID an older app wrote, which nothing adopts.
+fn write_pid(owned: &Owned) {
     if let Some(path) = pid_path() {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let _ = std::fs::write(path, pid.to_string());
+        let line = match &owned.started {
+            Some(started) => Owner { pid: owned.pid, started: started.clone() }.to_line(),
+            None => owned.pid.to_string(),
+        };
+        let _ = std::fs::write(path, line);
     }
 }
 
@@ -350,50 +370,52 @@ fn remove_pid() {
     }
 }
 
-#[cfg(unix)]
-fn alive(pid: u32) -> bool {
-    // Signal 0 checks that the process exists and can be signalled, without sending anything.
-    unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
-}
-
-#[cfg(not(unix))]
-fn alive(_pid: u32) -> bool {
-    false
-}
-
 /// SIGTERM, which the service handles by closing terminals and exiting; SIGKILL if it hasn't
-/// gone by the timeout. On Windows, which has no SIGTERM, it is killed.
+/// gone by the timeout. A service this app spawned is signalled through its `Child`, which keeps
+/// its PID from being reused while it is unreaped; one adopted is signalled only while it is
+/// verified, checked again before the SIGKILL. On Windows, which has no SIGTERM, the child is killed.
+/// Returns whether the service is gone and its PID file can go; not if it could not be shown to be the app's.
 #[cfg(unix)]
-fn terminate(pid: u32, child: Option<Child>) {
-    let mut child = child;
-    unsafe {
-        libc::kill(pid as libc::pid_t, libc::SIGTERM);
-    }
-    let deadline = Instant::now() + STOP_TIMEOUT;
-    while Instant::now() < deadline {
-        let gone = match child.as_mut() {
-            // Reaps our own child, so that it doesn't linger as a zombie that looks alive.
-            Some(child) => !matches!(child.try_wait(), Ok(None)),
-            None => !alive(pid),
-        };
-        if gone {
-            return;
+fn terminate(owned: &Owned, child: Option<Child>, grace: Duration) -> bool {
+    if let Some(mut child) = child {
+        if !matches!(child.try_wait(), Ok(None)) {
+            return true;
         }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    unsafe {
-        libc::kill(pid as libc::pid_t, libc::SIGKILL);
-    }
-    if let Some(mut child) = child {
-        let _ = child.wait();
-    }
-}
-
-#[cfg(not(unix))]
-fn terminate(_pid: u32, child: Option<Child>) {
-    if let Some(mut child) = child {
+        unsafe {
+            libc::kill(child.id() as libc::pid_t, libc::SIGTERM);
+        }
+        let deadline = Instant::now() + grace;
+        while Instant::now() < deadline {
+            // Reaps our own child, so that it doesn't linger as a zombie that looks alive.
+            if !matches!(child.try_wait(), Ok(None)) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
         let _ = child.kill();
         let _ = child.wait();
+        return true;
+    }
+    let Some(started) = owned.started.clone() else { return false };
+    let owner = Owner { pid: owned.pid, started };
+    match identity::terminate(&owner, grace, Duration::from_secs(2)) {
+        Standing::Gone | Standing::Replaced => true,
+        Standing::Verified | Standing::Unverifiable => {
+            eprintln!("agentop service {} was left running: it could not be shown to be the one the app started", owned.pid);
+            false
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn terminate(_owned: &Owned, child: Option<Child>, _grace: Duration) -> bool {
+    match child {
+        Some(mut child) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            true
+        }
+        None => false,
     }
 }
 
@@ -410,7 +432,9 @@ mod tests {
     }
 
     /// A stand-in for agentop that exits with `code`, saying `said` on stderr, and keeps its arguments.
-    fn fake_agentop(name: &str, code: i32, said: &str) -> (PathBuf, PathBuf) {
+    fn fake_agentop(name: &str, code: i32, said: &str) -> (PathBuf, PathBuf, std::sync::MutexGuard<'static, ()>) {
+        // Held by the test until it has run the script, so that no other test forks while it is open.
+        let serial = identity::SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("agentop-desktop-health-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -418,12 +442,12 @@ mod tests {
         let script = format!("#!/bin/sh\necho \"$@\" > '{}'\necho '{said}' >&2\nexit {code}\n", argv.display());
         std::fs::write(&bin, script).unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-        (bin, argv)
+        (bin, argv, serial)
     }
 
     #[test]
     fn asks_agentop_about_loopback_on_the_port() {
-        let (bin, argv) = fake_agentop("args", 0, "");
+        let (bin, argv, _serial) = fake_agentop("args", 0, "");
         assert_eq!(health(&bin, 9123), Health::Healthy);
         let asked = std::fs::read_to_string(argv).unwrap();
         assert_eq!(asked.trim(), "service health --host 127.0.0.1 --port 9123 --wait 0");
@@ -431,13 +455,13 @@ mod tests {
 
     #[test]
     fn exit_1_is_nothing_answering() {
-        let (bin, _) = fake_agentop("down", 1, "Nothing is answering");
+        let (bin, _, _serial) = fake_agentop("down", 1, "Nothing is answering");
         assert_eq!(health(&bin, 9123), Health::NotAnswering);
     }
 
     #[test]
     fn any_other_exit_is_not_healthy_with_what_agentop_said() {
-        let (bin, _) = fake_agentop("other", 2, "answered with 404");
+        let (bin, _, _serial) = fake_agentop("other", 2, "answered with 404");
         assert_eq!(health(&bin, 9123), Health::NotHealthy("answered with 404".into()));
     }
 
@@ -459,6 +483,67 @@ mod tests {
         assert!(exit_message(Some(1)).contains("status 1"));
     }
 
+    #[cfg(unix)]
+    fn sh(script: &str) -> Child {
+        let _fork = identity::SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        Command::new("sh").args(["-c", script]).stdout(Stdio::null()).spawn().unwrap()
+    }
+
+    #[cfg(unix)]
+    fn owned_of(child: &Child) -> Owned {
+        Owned { pid: child.id(), started: identity::start_of(child.id()) }
+    }
+
+    #[cfg(unix)]
+    fn running(child: &mut Child) -> bool {
+        std::thread::sleep(Duration::from_millis(300));
+        matches!(child.try_wait(), Ok(None))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_verified_file_is_adopted() {
+        let mut live = sh("sleep 30");
+        let line = owned_of(&live).started.map(|started| Owner { pid: live.id(), started }.to_line()).unwrap();
+        assert!(adoptable(&line).is_some());
+        assert!(adoptable(&live.id().to_string()).is_none(), "an older app's bare PID");
+        assert!(adoptable(&format!("{}\tproc:other:1", live.id())).is_none(), "a reused PID");
+        assert!(adoptable(&format!("{}\t", live.id())).is_none());
+        assert!(adoptable("garbage").is_none());
+        live.kill().unwrap();
+        live.wait().unwrap();
+        assert!(adoptable(&line).is_none(), "gone");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stopping_signals_an_adopted_service_only_when_verified() {
+        let mut other = sh("sleep 30");
+        let stranger = Owned { started: Some("proc:other:1".into()), ..owned_of(&other) };
+        assert!(terminate(&stranger, None, Duration::from_millis(300)), "replaced: ours has ended");
+        let unknown = Owned { started: None, ..owned_of(&other) };
+        assert!(!terminate(&unknown, None, Duration::from_millis(300)), "unverifiable keeps the file");
+        assert!(running(&mut other));
+        let mut ours = sh("sleep 30");
+        assert!(terminate(&owned_of(&ours), None, Duration::from_secs(3)));
+        assert!(!running(&mut ours));
+        other.kill().unwrap();
+        other.wait().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stopping_a_spawned_service_goes_through_its_child() {
+        let mut child = sh("sleep 30");
+        let owned = Owned { pid: child.id(), started: None };
+        assert!(terminate(&owned, Some(child), Duration::from_secs(3)));
+        child = sh("trap '' TERM; while true; do sleep 1; done");
+        std::thread::sleep(Duration::from_millis(300));
+        let owned = owned_of(&child);
+        assert!(terminate(&owned, Some(child), Duration::from_millis(500)), "SIGKILL after the timeout");
+        assert_eq!(identity::standing(&Owner { pid: owned.pid, started: owned.started.unwrap() }), Standing::Gone);
+    }
+
     /// Starts the real `agentop serve` in a throwaway home on a spare port, then stops it.
     /// Run with `AGENTOP_BIN=$(which agentop) cargo test -- --ignored`, or with HOME set
     /// up by `setup_installs` to start the app's copy.
@@ -475,7 +560,7 @@ mod tests {
         let startup = service.start();
         assert_eq!(startup, Startup::Ready { url: format!("http://127.0.0.1:{port}") }, "log: {:?}", log_display());
         assert!(service.owns_service());
-        let pid = read_pid().expect("pid file");
+        let owner = read_owner().expect("pid file");
 
         // A second copy of the app, as after an update, finds it running and adopts it.
         let again = Service::new();
@@ -484,8 +569,8 @@ mod tests {
 
         service.stop();
         assert_eq!(health(&health_bin().unwrap(), port), Health::NotAnswering);
-        assert!(!alive(pid));
-        assert!(read_pid().is_none());
+        assert_eq!(identity::standing(&owner), Standing::Gone);
+        assert!(read_owner().is_none());
 
         std::env::remove_var("AGENTOP_HOME");
         let _ = std::fs::remove_dir_all(&home);

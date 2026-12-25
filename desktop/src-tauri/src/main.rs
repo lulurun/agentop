@@ -15,6 +15,7 @@
 
 #[cfg(target_os = "linux")]
 mod desktop_entry;
+mod identity;
 mod service;
 mod setup;
 mod tokens;
