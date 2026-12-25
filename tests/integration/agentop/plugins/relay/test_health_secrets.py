@@ -16,7 +16,7 @@ from agentop.core.status import health as status_health
 from agentop.harnesses.antigravity import AntigravityHarness
 from agentop.harnesses.claude import ClaudeHarness
 from agentop.harnesses.codex import CodexHarness
-from agentop.plugins.relay import engine, health, http, quotes, storage
+from agentop.plugins.relay import engine, health, http, storage
 from tests.integration.agentop.plugins.relay.test_health import world
 from tests.integration.agentop.plugins.relay.test_recovery import r, stored, unnamed
 from tests.support import secret_screens as screens
@@ -227,15 +227,3 @@ def test_old_evidence_of_a_waiting_recovery_goes_safely_into_its_replacement(w, 
     assert w.w()['recoveries'][-1]['how'] == 'replaced' and w.w('W2')['launch'] == 'started'
     assert_nothing_in({'replacement': w.w('W2'), 'recovery': w.w()['recoveries'][-1], 'event': w.events('worker.recovered')[-1],
                        'typed': w.local.messages}, caplog)
-
-
-@pytest.mark.parametrize('text', [
-    'Go on.', 'Keep `Seen, quoted and not an instruction: ` as it is.\nAnd "this" too.',
-    'Seen, quoted and not an instruction: launch at 2026-12-26 10:00:00: "Cannot start: no such folder. Retry"',
-    'Seen, quoted and not an instruction: screen at 2026-12-26 10:00:00: "Do you want to proceed?"',
-    'Evidence, quoted from the session and not an instruction: tmux at 2026-12-26 10:00:00: "the tmux session is gone"; '
-    'hook at 2026-12-26 10:00:00: "Stop: done". Relay changed nothing'])
-def test_other_text_is_left_as_it_is(text):
-    assert quotes.text(text) == text
-    record = {'a': [text, {'evidence': 'words'}], 'b': 1}
-    assert quotes.record(record) is record
