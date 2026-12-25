@@ -1,0 +1,183 @@
+import { expect, test, type Page, type Route } from "@playwright/test";
+import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { Service } from "./service";
+
+const services: Service[] = [];
+test.afterEach(async () => {
+  await Promise.all(services.splice(0).map((s) => s.dispose()));
+});
+
+/** `count` ended sessions of a project, the lower numbered used later. */
+function seed(s: Service, project: string, count: number) {
+  const folder = join(s.root, ".claude/projects/-past");
+  mkdirSync(folder, { recursive: true });
+  const now = Date.now() / 1000;
+  for (let n = 0; n < count; n++) {
+    const thread = `${project}-thread-${n}`;
+    const file = join(folder, `${thread}.jsonl`);
+    writeFileSync(file, "{}\n");
+    utimesSync(file, now - 3600 - n, now - 3600 - n);
+    s.upsertRecord(`${project}-past-${n}`, {
+      project, managed: true, tool: "claude", agent_session_id: thread, display_name: `${project}${n}`, work_dir: s.root,
+      created_at: now - 7200 - n, ended_at: now - 3600 - n,
+    });
+  }
+}
+
+async function setUp(page: Page) {
+  const s = await new Service("box").start();
+  services.push(s);
+  const auth = await fetch(`${s.url}/api/v3/auth`, {
+    method: "POST", headers: { Authorization: `Bearer ${s.token}`, "Content-Type": "application/json" }, body: JSON.stringify({ name: "seed" }),
+  }).then((r) => r.json());
+  const api = async (path: string, body?: unknown) => {
+    const response = await fetch(`${s.url}/api/v3${path}`, {
+      method: "POST", headers: { Authorization: `Bearer ${auth.token}`, "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined,
+    });
+    expect(response.ok, `${path}: ${response.status}`).toBe(true);
+  };
+  await api("/plugin/relay/enable");
+  for (const name of ["red", "blue"]) await api("/plugin/relay/projects", { name, paxton: { tool: "claude" }, fox: { tool: "claude" } });
+  for (const name of ["one", "two"]) {
+    mkdirSync(join(s.root, name));
+    await api("/core/projects/default/sessions", { tool: "claude", work_dir: join(s.root, name), name });
+  }
+  seed(s, "default", 23);
+  seed(s, "red", 3);
+  seed(s, "blue", 2);
+  await page.addInitScript(() => {
+    localStorage.setItem("agentop.renderer", "dom");
+    localStorage.setItem("agentop.input.mode", "terminal");
+  });
+  const listings: string[] = [];
+  page.on("request", (request) => {
+    const url = request.url().replace(/^.*\/api\/v3/, "");
+    if (url.includes("past_sessions?") || url.endsWith("/past_sessions") || url === "/core/projects") listings.push(url);
+  });
+  return { s, listings };
+}
+
+const shown = (page: Page) => page.locator(".workbench:not([hidden]) .tab-group[data-area=left] .tab-pane:not([hidden])").getByTestId("terminal");
+const history = (page: Page) => page.getByRole("region", { name: "Past sessions" });
+const rows = (page: Page) => history(page).locator(".history-row .session-name");
+const feature = (page: Page, name: string) => page.getByRole("navigation", { name: "Features" }).getByRole("button", { name, exact: true }).click();
+
+let typed = 0;
+/** Type into the terminal shown, and wait for the agent's answer. */
+async function echo(page: Page) {
+  const word = `ping${++typed}`;
+  // A project's Paxton has its first prompt on screen by now, which may have pushed the greeting off.
+  await expect(shown(page).locator(".xterm-rows")).toContainText(/fake agent ready|got:/, { timeout: 15_000 });
+  await expect(page.locator(".workbench:not([hidden]) .tab-group[data-area=left] .tab-pane:not([hidden]) .terminal[data-status=live]")).toBeVisible();
+  await shown(page).locator(".xterm-screen").click();
+  await page.keyboard.type(`${word}\n`);
+  await expect(shown(page).locator(".xterm-rows")).toContainText(`got: ${word}`, { timeout: 3000 });
+}
+
+async function select(page: Page, name: string) {
+  await page.getByRole("navigation", { name: "Sessions", exact: true }).getByRole("button", { name }).click();
+  await expect(page.getByRole("tab", { name, selected: true })).toBeVisible();
+  await echo(page);
+}
+
+/** Switch sessions and projects, work the panel toggles and type, expecting each to answer. */
+async function useEverything(page: Page) {
+  await select(page, "one");
+  await select(page, "two");
+  for (const name of ["Toggle right panel", "Toggle left panel"]) {
+    const toggle = page.getByRole("button", { name, exact: true });
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await echo(page);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  }
+  await feature(page, "Relay");
+  for (const name of ["red", "blue", "red"]) {
+    await page.locator(".project-pick", { hasText: name }).click();
+    await expect(page.getByRole("tab", { name: `Paxton: ${name}` })).toBeVisible();
+    await page.getByRole("tab", { name: `Paxton: ${name}` }).click();
+    await echo(page);
+  }
+  const right = page.getByRole("button", { name: "Toggle right area" });
+  await right.click();
+  await expect(right).toHaveAttribute("aria-pressed", "false");
+  await echo(page);
+  await right.click();
+  await expect(right).toHaveAttribute("aria-pressed", "true");
+  await feature(page, "Sessions");
+  await select(page, "one");
+}
+
+test("while past sessions don't answer, everything else does, and only the shown project is asked for", async ({ page }) => {
+  test.setTimeout(120_000);
+  const { s, listings } = await setUp(page);
+  const held: Route[] = [];
+  let hold = true;
+  await page.route("**/past_sessions?*", (route) => (hold ? void held.push(route) : route.continue()));
+  await page.goto(s.signedInUrl);
+  await expect(history(page)).toContainText("Loading…");
+  await expect.poll(() => held.length).toBe(1);
+
+  await useEverything(page);
+  await expect(history(page)).toContainText("Loading…");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  for (const url of listings) expect(url).toMatch(/^\/core\/projects\/(default|red|blue)\/past_sessions\?limit=20$/);
+  // Once for each project whose list came into view and stayed, never again while it waited.
+  expect(listings.filter((url) => url.includes("/default/")).length).toBeLessThanOrEqual(2);
+
+  hold = false;
+  // The requests left behind are gone; this answers the one still waited for.
+  for (const route of held) await route.continue().catch(() => undefined);
+  await expect(rows(page)).toHaveCount(20);
+  await expect(rows(page).first()).toHaveText("default0");
+  await expect(rows(page).last()).toHaveText("default19");
+  await expect(history(page)).toContainText("latest 20");
+  await expect(history(page)).toContainText("agentop past-session list --project default");
+});
+
+test("when past sessions fail, the failure stays in their list, and a retry loads them", async ({ page }) => {
+  test.setTimeout(120_000);
+  const { s } = await setUp(page);
+  let fail = true;
+  await page.route("**/past_sessions?*", (route) =>
+    fail ? route.fulfill({ status: 500, json: { detail: "history broke" } }) : route.continue());
+  await page.goto(s.signedInUrl);
+  await expect(history(page).getByRole("alert")).toContainText("history broke");
+
+  await useEverything(page);
+  await expect(history(page).getByRole("alert")).toContainText("history broke");
+  await expect(page.locator(".toast")).toHaveCount(0);
+
+  // Let the list's own reload, as it came back into view, fail before the service is mended.
+  await page.waitForTimeout(1000);
+  const retry = history(page).getByRole("button", { name: "Retry" });
+  await expect(retry).toBeEnabled();
+  fail = false;
+  await retry.click();
+  await expect(rows(page)).toHaveCount(20);
+  await expect(history(page).getByRole("alert")).toHaveCount(0);
+});
+
+test("a tab of a session older than the latest 20 works after a reload, without reading every list", async ({ page }) => {
+  const { s, listings } = await setUp(page);
+  await page.goto(s.signedInUrl);
+  await expect(rows(page)).toHaveCount(20);
+  await history(page).getByRole("button", { name: /default19/ }).click();
+  const view = page.getByRole("region", { name: "Past session default19" });
+  await expect(view).toBeVisible();
+  // Used since by newer ones, it falls out of the latest 20.
+  seed(s, "default", 19);
+  utimesSync(join(s.root, ".claude/projects/-past/default-thread-19.jsonl"), 1_700_000_000, 1_700_000_000);
+  await page.reload();
+  await expect(view).toBeVisible();
+  await expect(rows(page)).toHaveCount(20);
+  await expect(history(page).getByRole("button", { name: /default19\b/ })).toHaveCount(0);
+  await expect(page.getByRole("complementary", { name: "Right panel" })).toContainText("default-thread-19");
+  await expect(view.getByRole("button", { name: "Resume" })).toBeEnabled();
+  expect(listings.every((url) => url === "/core/projects/default/past_sessions?limit=20")).toBe(true);
+  await view.getByRole("button", { name: "Delete" }).click();
+  await view.getByRole("button", { name: "Delete for good" }).click();
+  await expect(page.getByRole("main").getByRole("tab")).toHaveCount(0);
+});

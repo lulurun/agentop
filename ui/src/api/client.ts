@@ -13,7 +13,7 @@ export type VersionInfo = Schemas["VersionInfo"];
 export type UpdateRun = Schemas["UpdateRun"];
 export type StartTool = Schemas["StartTool"];
 export type StartModel = Schemas["StartModel"];
-export type ServiceInfo = Omit<Schemas["ConnInfo"], "tools" | "max_active_sessions">;
+export type ServiceInfo = Omit<Schemas["ConnInfo"], "tools">;
 export type UpdateInfo = Omit<Schemas["UpdateState"], "version">;
 
 export interface TokenUsage {
@@ -67,10 +67,8 @@ export interface HistoryItem {
   last_active: number;
 }
 
-export interface HistoryListing {
-  items: HistoryItem[];
-  max_active: number;
-}
+/** How many past sessions the app asks for, keeps and shows of one project. */
+export const RECENT_PAST = 20;
 
 export interface HistoryStats {
   archived: boolean;
@@ -219,7 +217,7 @@ export class ServiceClient {
     return typeof this.tokenOf === "function" ? this.tokenOf() : this.tokenOf;
   }
 
-  async request<T>(method: string, path: string, body?: unknown, keepalive = false, signal?: AbortSignal): Promise<T> {
+  async request<T>(method: string, path: string, body?: unknown, keepalive = false, signal?: AbortSignal, priority?: "low"): Promise<T> {
     let response: Response;
     const token = this.token;
     try {
@@ -233,6 +231,7 @@ export class ServiceClient {
         // So a save made as the page goes away still arrives.
         keepalive,
         signal,
+        ...(priority ? { priority } : {}),
       });
     } catch (error) {
       if (signal?.aborted) throw error;
@@ -268,17 +267,18 @@ export class ServiceClient {
   memoryFiles = (id: string, path = "") =>
     this.get<FileListing>(`/plugin/files/list?session=${enc(id)}&source=memory&path=${enc(path)}`);
 
-  /** Every open project's past sessions, newest first, with the service's active-session limit. */
-  history = async (): Promise<HistoryListing> => {
-    const [projects, info] = await Promise.all([this.get<Schemas["CoreProject"][]>("/core/projects"), this.info()]);
-    const lists = await Promise.all(
-      projects.map((p) => this.get<Schemas["CorePastSession"][]>(`/core/projects/${enc(p.name)}/past_sessions`)),
-    );
-    const items = lists.flat().map(historyItem).sort((a, b) => b.last_active - a.last_active);
-    return { items, max_active: info.max_active_sessions };
+  /** A project's most recently used past sessions, newest first. */
+  pastSessions = async (project: string, signal?: AbortSignal): Promise<HistoryItem[]> => {
+    const path = `/core/projects/${enc(project)}/past_sessions?limit=${RECENT_PAST}`;
+    const found = await this.request<Schemas["CorePastSession"][]>("GET", path, undefined, false, signal, "low");
+    // An older service ignores the limit.
+    return found.map(historyItem).sort((a, b) => b.last_active - a.last_active).slice(0, RECENT_PAST);
   };
-  historyStats = async (id: string): Promise<HistoryStats> =>
-    (await this.get<Schemas["CorePastSessionDetail"]>(`/core/past_sessions/${enc(id)}`)).stats as unknown as HistoryStats;
+  /** One past session by its ID, with what its transcript holds. */
+  pastSession = async (id: string, signal?: AbortSignal): Promise<{ item: HistoryItem; stats: HistoryStats }> => {
+    const found = await this.request<Schemas["CorePastSessionDetail"]>("GET", `/core/past_sessions/${enc(id)}`, undefined, false, signal);
+    return { item: historyItem(found), stats: found.stats as unknown as HistoryStats };
+  };
   historyConversation = (id: string) => this.get<HistoryConversation>(`/core/past_sessions/${enc(id)}/conversation`);
   resumeHistory = (id: string) => this.request<Schemas["CoreSession"]>("POST", `/core/past_sessions/${enc(id)}/resume`, {});
   deleteHistory = (id: string) => this.request("DELETE", `/core/past_sessions/${enc(id)}`);

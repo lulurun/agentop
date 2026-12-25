@@ -120,7 +120,7 @@ describe("UI-backed agentop v1", () => {
     const counts = [request.mock.calls.length, openSocket.mock.calls.length, vi.getTimerCount()];
     const load = vi.mocked(platform.loadConnections).mock.calls.length;
     const refresh = vi.spyOn(app(), "retry");
-    const history = vi.spyOn(app(), "loadHistory");
+    const history = vi.spyOn(app(), "watchHistory");
     const listener = vi.fn();
     const unsubscribe = useApp.subscribe(listener);
     try {

@@ -5,7 +5,7 @@ How agentop learns which models each installed agent tool supports, the owner's 
 ## 1 What was decided
 
 - **The models are each tool's own list (2026-12-03).** A hardcoded roster went stale (agy's Gemini 3.8 had become Gemini 4 Hydrogen). agentop asks each installed tool, without sending a prompt, and keeps the answer in `~/.agentop/harness_catalogue.json` ([section 2](#2-the-catalogue)).
-- **Tidying is code, on a timer.** A session idle for `idle_hours` is closed. Closed sessions are in History and resume as before.
+- **Tidying is code, on a timer.** A session idle for `idle_hours` is closed. Closed sessions are in History and resume as before; the app shows a project's 20 most recent ([UI](0_10_ui.md#sessions)).
 - **No start from a prompt (2026-12-08).** Sessions once started a session from its first prompt: a one-shot cheap-model call (the probe) judged the task and folder, and a start buffer tab showed the choice before launch. Its routes went with `/api/v2`, nothing called it after, and it was removed with its tab. The chooser it once used stays as Relay's recommend ([section 4](#4-relays-recommend)).
 
 ## 2 The catalogue

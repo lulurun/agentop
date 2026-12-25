@@ -9,7 +9,7 @@ import { shownAreas, type Area, type Group, type Tab } from "../tabs";
 import { focusMenu, menuKeyDown, useDismiss, useFocusReturn } from "../popup";
 import type { FeatureId } from "../features";
 import { connectionName } from "../connections";
-import { PastSessionView } from "./HistoryView";
+import { PastSessionView, usePast } from "./HistoryView";
 import { tabTag, TerminalTab } from "../terminal/pool";
 import { NewSession } from "./NewSession";
 import { StatusView } from "./StatusView";
@@ -22,7 +22,7 @@ function useTabLabel(tab: Tab): { label: string; title: string; status?: string 
   const id = useApp((s) => tabSession(s.sessions, tab.content));
   const session = useApp((s) => (id ? s.sessions[id] : undefined));
   const historyId = tab.content.kind === "past" ? tab.content.historyId : undefined;
-  const past = useApp((s) => (historyId ? s.history.items?.find((i) => i.id === historyId) : undefined));
+  const past = usePast(historyId).item;
   const service = useApp((s) => connectionName(activeConnection(s), s.link.state === "connected" || s.link.state === "reconnecting" ? s.link.service.name : undefined));
   const { content } = tab;
   if (content.kind === "status") return { label: "Status", title: `Status of ${service}` };

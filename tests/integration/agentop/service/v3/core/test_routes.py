@@ -193,3 +193,24 @@ def test_the_app_sets_a_description_and_takes_an_ended_session_off_the_list(api,
     left = records.load(closed=True)["sessions"]["broken-1"]
     assert not Session.has("broken-1") and left.get("status") is None and left["ended_at"]
     assert api("DELETE", f"{base}/nobody", raw=True).status_code == 404
+
+
+def test_past_sessions_can_be_limited_to_the_newest(api, tmp_path, monkeypatch):
+    from agentop.core import history, records
+
+    monkeypatch.setattr(history, "last_active", lambda tool, conversation: float(conversation))
+    for n in range(30):
+        records.upsert_session(f"past-{n}", {"managed": True, "tool": "fakeagent", "agent_session_id": str(n),
+                                             "project": "default"})
+
+    def listed(query=""):
+        answered = api("GET", f"/projects/default/past_sessions{query}")
+        return answered.status_code, answered.json()
+
+    newest = [f"past-{n}" for n in range(29, -1, -1)]
+    assert [row["id"] for row in listed()[1]] == newest
+    assert [row["id"] for row in listed("?limit=3")[1]] == newest[:3]
+    assert [row["id"] for row in listed("?limit=20")[1]] == newest[:20]
+    assert [row["id"] for row in listed("?limit=1000")[1]] == newest[:20]
+    assert listed("?limit=0")[0] == 422 and listed("?limit=x")[0] == 422
+    assert api("GET", "/projects/nowhere/past_sessions?limit=3").status_code == 404

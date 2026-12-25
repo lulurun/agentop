@@ -237,7 +237,7 @@ function list(id: string, sessions: Session[]) {
     ...(s.activeId === id ? { sessions: map, sessionsLoaded: true } : {}),
     connectionViews: new Map(s.connectionViews).set(id, {
       link: { state: "connected", service: {} as never }, sessions: map, sessionState: "ready",
-      updatedAt: 1, plugins: [], pluginsLoaded: true, history: { items: [], windowSeconds: null, maxActive: 20 },
+      updatedAt: 1, plugins: [], pluginsLoaded: true, history: { projects: {}, lookups: {} },
     }),
   })));
 }

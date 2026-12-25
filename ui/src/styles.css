@@ -1272,6 +1272,8 @@ button.icon.section-action:hover { background: var(--raised); color: var(--text)
 /* A past session's row has no status mark, so its name starts where a mark would be. */
 .history-row { grid-template-columns: minmax(0, 1fr); --row-edge: var(--action); }
 .history-row .session-meta { grid-column: 1; }
+.history-error { padding: 4px 18px; overflow-wrap: anywhere; }
+.history-more { padding: 6px 18px; color: var(--quiet); font-size: calc(var(--font-size-base) - 2px); overflow-wrap: anywhere; }
 .viewer-confirm { flex: none; color: var(--starting); font-size: calc(var(--font-size-base) - 2px); }
 
 /* A conversation as a chat: the user's prompts on the right, the agent's replies on the left */

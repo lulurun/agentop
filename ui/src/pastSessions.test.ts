@@ -1,0 +1,397 @@
+// @vitest-environment jsdom
+import { act, createElement, type ReactElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { Session } from "./api/client";
+import { HistorySection, PastDetails, PastSessionView } from "./components/HistoryView";
+import { SessionSections } from "./components/Sidebar";
+import type { Connection } from "./connections";
+import { CHANGED_DELAY_MS, KEEP_PROJECTS, SHOWN_DELAY_MS } from "./pastSessions";
+import { platform } from "./platform";
+import { activeClient, useApp } from "./store";
+
+vi.mock("./plugins/registry", () => ({ UI_PLUGINS: {}, pluginsFor: () => [] }));
+vi.mock("./plugins/Slot", () => ({ PluginSlot: () => null }));
+vi.mock("./components/FilesSection", () => ({ FilesSection: () => null }));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const app = useApp.getState;
+const original = useApp.getState();
+
+/** A request the service hasn't answered yet. */
+interface Held {
+  line: string;
+  signal: AbortSignal | undefined;
+  answer(body: unknown, status?: number): Promise<void>;
+  fail(): Promise<void>;
+}
+
+let lines: string[];
+let held: Held[];
+let limit: number;
+
+class Socket {
+  onopen?: () => void;
+  onclose?: (event: { code: number }) => void;
+  onmessage?: (event: { data: string }) => void;
+  static last: Socket;
+  constructor(readonly url: string) {
+    Socket.last = this;
+  }
+  close = vi.fn();
+}
+
+const request = vi.fn(async (input: string, init?: RequestInit): Promise<Response> => {
+  const url = new URL(input);
+  const path = `${url.pathname.split("/api/v3")[1]}${url.search}`;
+  const line = `${url.hostname} ${path}`;
+  lines.push(line);
+  if (path === "/conn/health") return Response.json({ status: "ok" });
+  if (path === "/conn/info") return Response.json({ name: url.hostname, max_active_sessions: limit, tools: [] });
+  if (path === "/auth/ticket") return Response.json({ ticket: "t" });
+  if (path === "/plugin/list") return Response.json([]);
+  if (path === "/core/projects") return Response.json([]);
+  if (path.startsWith("/conn/harnesses")) return Response.json([]);
+  if (path.startsWith("/ui/layout/")) return new Response(null, { status: 204 });
+  if (!path.startsWith("/core/past_sessions") && !path.includes("/past_sessions")) return new Response("{}", { status: 404 });
+  return new Promise<Response>((resolve, reject) => {
+    const signal = init?.signal ?? undefined;
+    signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+    held.push({
+      line,
+      signal,
+      answer: (body, status = 200) => tick(() => resolve(Response.json(body, { status }))),
+      fail: () => tick(() => reject(new TypeError("offline"))),
+    });
+  });
+});
+
+async function tick(run: () => void = () => {}, ms = 0) {
+  await act(async () => {
+    run();
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+const pass = (ms: number) => tick(undefined, ms);
+
+const past = (id: string, project: string, at: number) => ({
+  id, project, tool: "claude", conversation_id: `c-${id}`, work_dir: "/w", display_name: id,
+  description: "", title: null, started_at: 1, ended_at: 2, last_active: at,
+});
+const many = (project: string, count: number, prefix = project) =>
+  Array.from({ length: count }, (_, n) => past(`${prefix}${n}`, project, 1000 - n));
+const detail = (id: string) => ({ ...past(id, "alpha", 5), stats: { prompts: 3, replies: 2, files: 1, bytes: 10 } });
+
+const session = (id: string, project: string) =>
+  ({ id, display_name: id, managed: true, attachable: true, status: "running", project, description: "", cwd: "/w" }) as Session;
+
+let n = 0;
+let host: HTMLDivElement;
+let root: Root;
+
+/** A connected service whose sessions are listed. */
+function connect(sessions: Session[] = []): string {
+  const id = `h${++n}`;
+  const connection = { id, url: `http://${id}.test`, label: id, token: "token" } as Connection;
+  useApp.setState((s) => ({ connections: [...s.connections, connection], features: { ...s.features, [id]: "sessions" as never } }));
+  show(id, sessions);
+  return id;
+}
+
+function show(id: string, sessions: Session[]) {
+  const map = Object.fromEntries(sessions.map((s) => [s.id, s]));
+  const link = { state: "connected", service: { max_active_sessions: limit } } as never;
+  const view = app().connectionViews.get(id);
+  act(() => useApp.setState((s) => ({
+    activeId: id, link, sessions: map, sessionsLoaded: true, pluginsLoaded: true, plugins: [],
+    history: view?.history ?? { projects: {}, lookups: {} },
+    projectViews: { ...s.projectViews, [id]: { default: { ...readyView, ready: true } as never } },
+    connectionViews: new Map(s.connectionViews).set(id, {
+      link, sessions: map, sessionState: "ready", updatedAt: 1, plugins: [], pluginsLoaded: true,
+      history: view?.history ?? { projects: {}, lookups: {} },
+    }),
+  })));
+}
+
+const readyView = { layout: { focused: "left" }, leftOpen: true, rightOpen: true };
+
+const render = (element: ReactElement | null) => tick(() => root.render(element));
+const list = (project: string) => render(createElement(HistorySection, { project }));
+const names = () => [...host.querySelectorAll(".history-row .session-name")].map((e) => e.textContent);
+const asked = () => lines.filter((l) => l.includes("past_sessions"));
+const pending = () => held.filter((h) => !h.signal?.aborted);
+const button = (text: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === text)!;
+const click = (text: string) => tick(() => button(text).click());
+
+beforeEach(() => {
+  lines = [];
+  held = [];
+  limit = 20;
+  vi.useFakeTimers();
+  vi.stubGlobal("fetch", request);
+  vi.stubGlobal("WebSocket", vi.fn(function (url: string) { return new Socket(url); }));
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterEach(async () => {
+  await tick(() => root.unmount());
+  for (const { id } of [...app().connections].reverse()) app().removeConnection(id);
+  host.remove();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  useApp.setState(original);
+});
+
+it("asks nothing on connect, or for a list that isn't on screen", async () => {
+  limit = 3;
+  const connection = { id: "c", label: "c", url: "http://c.test", token: "t", clientId: "x", expiresAt: Date.now() + 3_600_000 };
+  vi.spyOn(platform, "loadConnections").mockResolvedValue([connection]);
+  vi.spyOn(platform, "defaultConnection").mockResolvedValue(null);
+  vi.spyOn(platform, "loadActiveId").mockReturnValue("c");
+  vi.spyOn(platform, "saveConnections").mockImplementation(() => {});
+  await tick(() => void app().init());
+  await tick(() => Socket.last.onopen?.());
+  await pass(5000);
+  app().switchTo("c");
+  await pass(5000);
+  expect(lines.filter((l) => l.includes("past_sessions") || l.endsWith("/core/projects"))).toEqual([]);
+});
+
+it("asks for one project's latest 20, after a moment, at low priority", async () => {
+  connect();
+  await list("alpha");
+  await pass(SHOWN_DELAY_MS - 1);
+  expect(asked()).toEqual([]);
+  await pass(1);
+  expect(asked()).toEqual([`h${n}.test /core/projects/alpha/past_sessions?limit=20`]);
+  expect(request.mock.calls.at(-1)![1]).toMatchObject({ priority: "low" });
+  expect(host.textContent).toContain("Loading…");
+  await held[0].answer(many("alpha", 2));
+  expect(names()).toEqual(["alpha0", "alpha1"]);
+  expect(host.textContent).not.toContain("Only the latest");
+});
+
+it("keeps and shows 20 even of an older service that ignores the limit", async () => {
+  connect();
+  await list("alpha");
+  await pass(SHOWN_DELAY_MS);
+  await held[0].answer(many("alpha", 300).reverse());
+  expect(names()).toEqual(many("alpha", 20).map((p) => p.id));
+  expect(app().history.projects.alpha.items).toHaveLength(20);
+  expect(host.textContent).toContain("latest 20");
+  expect(host.textContent).toContain("agentop past-session list --project alpha --limit 1000");
+});
+
+it("asks nothing for a project passed through, and ignores late replies across A, B, A", async () => {
+  connect();
+  await list("alpha");
+  await pass(SHOWN_DELAY_MS - 1);
+  await list("beta");
+  await pass(SHOWN_DELAY_MS - 1);
+  await list("alpha");
+  await pass(SHOWN_DELAY_MS);
+  expect(asked()).toHaveLength(1);
+
+  const first = held[0];
+  await list("beta");
+  await pass(SHOWN_DELAY_MS);
+  expect(first.signal?.aborted).toBe(true);
+  await list("alpha");
+  await pass(SHOWN_DELAY_MS);
+  expect(pending()).toHaveLength(1);
+  expect(held[1].signal?.aborted).toBe(true);
+  await held[2].answer(many("alpha", 1, "new"));
+  // Replies of the left requests, however late, change nothing.
+  await first.answer(many("alpha", 1, "old"));
+  await held[1].answer(many("beta", 1));
+  expect(names()).toEqual(["new0"]);
+  expect(app().history.projects.beta.items).toBeNull();
+  expect(app().history.projects.beta.loading).toBe(false);
+  await pass(60_000);
+  expect(asked()).toHaveLength(3);
+});
+
+it("uses no reply of a request it has left, even one that arrives all the same", async () => {
+  connect();
+  const replies: ((id: string) => Promise<void>)[] = [];
+  vi.spyOn(activeClient(app()), "pastSessions").mockImplementation((project) => new Promise((resolve) => {
+    replies.push((id) => tick(() => resolve([{ id, name: id, project, tool: "claude", cwd: "/w", description: "", session_id: id, last_active: 1 }])));
+  }));
+  await list("alpha");
+  await pass(SHOWN_DELAY_MS);
+  await list("beta");
+  await list("alpha");
+  await pass(SHOWN_DELAY_MS);
+  await replies[1]("new");
+  await replies[0]("old");
+  expect(names()).toEqual(["new"]);
+});
+
+it("keeps each service's lists apart across A, B, A", async () => {
+  const a = connect();
+  await list("alpha");
+  await pass(SHOWN_DELAY_MS);
+  const b = connect();
+  await pass(SHOWN_DELAY_MS);
+  expect(held[0].signal?.aborted).toBe(true);
+  await held[0].answer(many("alpha", 1, "stale"));
+  await held[1].answer(many("alpha", 1, "of-b"));
+  expect(names()).toEqual(["of-b0"]);
+  expect(app().connectionViews.get(a)!.history.projects.alpha.items).toBeNull();
+  show(a, []);
+  await pass(SHOWN_DELAY_MS);
+  await held[2].answer(many("alpha", 1, "of-a"));
+  expect(names()).toEqual(["of-a0"]);
+  // Back to B: its earlier list shows while it is read again.
+  show(b, []);
+  await pass(0);
+  expect(names()).toEqual(["of-b0"]);
+});
+
+it("has one request in flight, one follow-up for changes during it, and none for other projects' sessions", async () => {
+  const id = connect([session("s1", "alpha")]);
+  await list("alpha");
+  await pass(SHOWN_DELAY_MS);
+  show(id, [session("s2", "alpha")]);
+  await pass(CHANGED_DELAY_MS);
+  show(id, []);
+  await pass(CHANGED_DELAY_MS);
+  expect(asked()).toHaveLength(1);
+  await held[0].answer(many("alpha", 1));
+  await pass(CHANGED_DELAY_MS);
+  expect(asked()).toHaveLength(2);
+  await held[1].answer(many("alpha", 1));
+  await pass(60_000);
+  expect(asked()).toHaveLength(2);
+
+  show(id, [session("elsewhere", "beta")]);
+  await pass(60_000);
+  expect(asked()).toHaveLength(2);
+  show(id, [session("elsewhere", "beta"), session("s3", "alpha")]);
+  await pass(CHANGED_DELAY_MS);
+  expect(asked()).toHaveLength(3);
+});
+
+it("asks nothing while folded or while the page is hidden", async () => {
+  connect();
+  useApp.setState({ folded: ["history"] });
+  await list("alpha");
+  await pass(5000);
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  act(() => useApp.setState({ folded: [] }));
+  await tick(() => document.dispatchEvent(new Event("visibilitychange")));
+  await pass(5000);
+  expect(asked()).toEqual([]);
+  visibility.mockReturnValue("visible");
+  await tick(() => document.dispatchEvent(new Event("visibilitychange")));
+  await pass(SHOWN_DELAY_MS);
+  expect(asked()).toHaveLength(1);
+});
+
+it("keeps a bounded number of projects' lists", async () => {
+  connect();
+  for (let i = 0; i < KEEP_PROJECTS + 3; i++) {
+    await list(`p${i}`);
+    await pass(SHOWN_DELAY_MS);
+    await held[i].answer(many(`p${i}`, 1));
+  }
+  expect(Object.keys(app().history.projects)).toEqual(Array.from({ length: KEEP_PROJECTS }, (_, i) => `p${i + 3}`));
+});
+
+it("keeps a failure in the list, with the earlier rows and a retry", async () => {
+  const id = connect();
+  await list("alpha");
+  await pass(SHOWN_DELAY_MS);
+  await held[0].fail();
+  expect(host.querySelector('[role="alert"]')!.textContent).toContain("Couldn't load past sessions: Could not reach");
+  expect(app().error).toBeNull();
+  await click("Retry");
+  await pass(0);
+  await held[1].answer(many("alpha", 1));
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  show(id, [session("s1", "alpha")]);
+  await pass(CHANGED_DELAY_MS);
+  await held[2].answer({ detail: "boom" }, 500);
+  expect(host.textContent).toContain("may be out of date: boom");
+  expect(names()).toEqual(["alpha0"]);
+});
+
+it("signs out on a 401, as other requests do", async () => {
+  const id = connect();
+  await list("alpha");
+  await pass(SHOWN_DELAY_MS);
+  vi.spyOn(platform, "loadConnections").mockResolvedValue([]);
+  await held[0].answer({ detail: "expired" }, 401);
+  await pass(0);
+  expect(app().connections.find((c) => c.id === id)!.token).toBeFalsy();
+});
+
+it("has the service's limit before any history, and when history fails", async () => {
+  limit = 2;
+  connect([session("s1", "default"), session("s2", "default")]);
+  await render(createElement(SessionSections, { project: "default" }));
+  expect(host.querySelector(".session-count")!.textContent).toBe("2/2");
+  await pass(SHOWN_DELAY_MS);
+  await held[0].fail();
+  expect(host.querySelector(".session-count")!.textContent).toBe("2/2");
+  await render(createElement(PastSessionView, { historyId: "old", onClose: () => {} }));
+  await held[1].answer(detail("old"));
+  expect(button("Resume").disabled).toBe(true);
+});
+
+it("shows a tab's session from its own route when it isn't among the recent ones", async () => {
+  connect();
+  const close = vi.fn();
+  await render(createElement("div", null,
+    createElement(HistorySection, { project: "alpha" }),
+    createElement(PastSessionView, { historyId: "old", onClose: close }),
+    createElement(PastDetails, { historyId: "old" })));
+  expect(lines.filter((l) => l.endsWith("/core/past_sessions/old"))).toHaveLength(1);
+  await pass(SHOWN_DELAY_MS);
+  await held.find((h) => h.line.includes("limit=20"))!.answer(many("alpha", 20));
+  expect(host.textContent).not.toContain("no longer");
+  await held.find((h) => h.line.endsWith("/core/past_sessions/old"))!.answer(detail("old"));
+  expect(host.querySelector(".viewer-path")!.textContent).toContain("old");
+  expect(host.textContent).toContain("Prompts3");
+  expect(button("Resume").disabled).toBe(false);
+  expect(asked().filter((l) => l.includes("limit"))).toHaveLength(1);
+});
+
+it("says a session is gone only when the service says so", async () => {
+  connect();
+  const view = createElement(PastSessionView, { historyId: "old", onClose: () => {} });
+  await render(view);
+  await held[0].fail();
+  expect(host.textContent).toContain("Couldn't load this past session");
+  expect(host.textContent).not.toContain("no longer");
+  await click("Retry");
+  await held[1].answer({ detail: { message: "No past session called 'old'" } }, 404);
+  expect(host.textContent).toContain("no longer in Past sessions");
+});
+
+it("forgets a deleted session and reads its project's list again", async () => {
+  connect();
+  await list("alpha");
+  await pass(SHOWN_DELAY_MS);
+  await held[0].answer(many("alpha", 2));
+  const [item] = app().history.projects.alpha.items!;
+  vi.spyOn(app(), "act").mockResolvedValue({} as never);
+  await tick(() => void app().removeHistory(item));
+  expect(names()).toEqual(["alpha1"]);
+  await pass(0);
+  expect(asked()).toHaveLength(2);
+});
+
+it("asks once for each of many open tabs of older sessions, not round and round", async () => {
+  connect();
+  const open = Array.from({ length: 40 }, (_, i) => createElement(PastDetails, { key: i, historyId: `old${i}` }));
+  await render(createElement("div", null, ...open));
+  for (let i = 0; i < held.length && i < 200; i++) await held[i].answer(detail(`old${i}`));
+  await pass(5000);
+  expect(held).toHaveLength(40);
+});

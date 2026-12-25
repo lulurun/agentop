@@ -104,7 +104,8 @@ it("a failed refresh blocks neither the connection nor the saved catalogue", asy
   refreshes[0].done(false);
   await settle();
   await expect(models).resolves.toEqual([expect.objectContaining({ name: "codex" })]);
-  expect(order).toContain("GET b/core/projects");
+  expect(order).toContain("POST b/auth/ticket");
+  expect(order.filter((line) => line.includes("/core/projects"))).toEqual([]);
   expect(app().connectionViews.get("b")?.link.state).not.toBe("failed");
 });
 

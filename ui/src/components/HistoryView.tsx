@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
-import type { HistoryConversation, HistoryItem, HistoryStats } from "../api/client";
-import { activeCount, useApp } from "../store";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import type { HistoryConversation, HistoryItem } from "../api/client";
+import { activeCount, currentFeature, layoutReady, maxActive, useApp } from "../store";
+import { RECENT_PAST, type PastLookup } from "../pastSessions";
 import { ChatView } from "./Conversation";
 import { TokenRows } from "./DetailsPanel";
 import { KeyValueList, KeyValueRow } from "./KeyValue";
@@ -20,20 +21,44 @@ function short(seconds: number): string {
   return new Date(seconds * 1000).toLocaleString(undefined, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
-function days(seconds: number | null): string {
-  if (seconds == null) return "";
-  const d = Math.round(seconds / 86400);
-  return d === 1 ? "the last day" : `the last ${d} days`;
+function onVisibility(notify: () => void) {
+  document.addEventListener("visibilitychange", notify);
+  return () => document.removeEventListener("visibilitychange", notify);
 }
 
-/** The past session a tab shows, from the History list. */
-function useItem(historyId: string): HistoryItem | undefined {
-  return useApp((s) => s.history.items?.find((i) => i.id === historyId));
+/** The past session a tab shows, if a list of it is loaded. */
+export function listedPast(projects: Record<string, { items: HistoryItem[] | null }>, id: string): HistoryItem | undefined {
+  for (const { items } of Object.values(projects)) {
+    const found = items?.find((item) => item.id === id);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/**
+ * A tab's past session, which needn't be among the recent ones. With `verify` the service is asked
+ * about it each time this appears, so one resumed or deleted elsewhere is noticed.
+ */
+export function usePast(historyId: string | undefined, verify = false): { item?: HistoryItem; lookup?: PastLookup } {
+  const listed = useApp((s) => (historyId ? listedPast(s.history.projects, historyId) : undefined));
+  const lookup = useApp((s) => (historyId ? s.history.lookups[historyId] : undefined));
+  const connection = useApp((s) => s.activeId);
+  const linked = useApp((s) => s.link.state === "connected" || s.link.state === "reconnecting");
+  const lookPast = useApp((s) => s.lookPast);
+  const asked = !!listed || !!lookup;
+  useEffect(() => {
+    if (historyId && linked && (verify || !asked)) lookPast(historyId);
+  }, [historyId, connection, linked, verify, asked, lookPast]);
+  // Kept while asking again, so the view doesn't empty itself as a session drops out of the recent ones.
+  const last = useRef<HistoryItem | undefined>(undefined);
+  const item = lookup?.state === "gone" ? undefined : (listed ?? lookup?.item ?? (last.current?.id === historyId ? last.current : undefined));
+  last.current = item;
+  return { item, lookup };
 }
 
 /** Whether another session may be resumed now, and the limit. */
 function useLimit(): { atLimit: boolean; max: number } {
-  const max = useApp((s) => s.history.maxActive);
+  const max = useApp(maxActive);
   const active = useApp((s) => activeCount(s.sessions));
   return { atLimit: active >= max, max };
 }
@@ -41,38 +66,49 @@ function useLimit(): { atLimit: boolean; max: number } {
 export const LIMIT_MESSAGE = "Active sessions are at the limit. Close a session to resume this one.";
 
 /**
- * History, under the active sessions in Sessions' left panel: the past sessions
- * agentop started and used within the window, newest first.
+ * History, under the active sessions in Sessions' left panel: the project's most
+ * recently used past sessions, loaded only while this list is on screen.
  */
 export function HistorySection({ selected, project = "default" }: { selected?: string; project?: string }) {
-  const history = useApp((s) => s.history);
-  const loadHistory = useApp((s) => s.loadHistory);
+  const entry = useApp((s) => s.history.projects[project]);
+  const watchHistory = useApp((s) => s.watchHistory);
+  const reloadHistory = useApp((s) => s.reloadHistory);
   const openTab = useApp((s) => s.openTab);
-  const sessionIds = useApp((s) => Object.keys(s.sessions).sort().join("\n"));
+  const connection = useApp((s) => s.activeId);
+  const folded = useApp((s) => s.folded.includes("history"));
+  // After the layout and the sessions are there to use; a blocked socket never brings the sessions.
+  const usable = useApp((s) =>
+    layoutReady(s, currentFeature(s)) && (s.sessionsLoaded || (s.link.state === "reconnecting" && !!s.link.socketBlocked)));
+  const onScreen = useSyncExternalStore(onVisibility, () => document.visibilityState !== "hidden");
+  const sessionIds = useApp((s) =>
+    Object.values(s.sessions).filter((x) => (x.project ?? "default") === project).map((x) => x.id).sort().join("\n"));
   const [search, setSearch] = useState("");
   const [tool, setTool] = useState("");
+  const shown = !folded && usable && onScreen;
+
+  useEffect(() => (shown ? watchHistory(project) : undefined), [shown, connection, project, watchHistory]);
 
   // A closed session joins History, and a resumed one leaves it.
+  const seen = useRef({ view: "", sessionIds });
   useEffect(() => {
-    const timer = setTimeout(() => void loadHistory(), history.items === null ? 0 : 1500);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionIds, loadHistory]);
+    const view = `${connection}\n${project}`;
+    if (shown && seen.current.view === view && seen.current.sessionIds !== sessionIds) reloadHistory(project);
+    seen.current = { view: shown ? view : "", sessionIds };
+  }, [shown, connection, project, sessionIds, reloadHistory]);
 
-  const own = useMemo(() => history.items?.filter((i) => (i.project ?? "default") === project) ?? null, [history.items, project]);
-  const tools = useMemo(() => [...new Set((own ?? []).map((i) => i.tool))].sort(), [own]);
+  const items = entry?.items ?? null;
+  const tools = useMemo(() => [...new Set((items ?? []).map((i) => i.tool))].sort(), [items]);
   const needle = search.trim().toLowerCase();
   const rows = useMemo(
     () =>
-      (own ?? [])
-        .filter(
-          (i) =>
-            (!tool || i.tool === tool) &&
-            (!needle || `${i.name} ${i.title ?? ""} ${i.description} ${i.cwd}`.toLowerCase().includes(needle)),
-        )
-        .sort((a, b) => b.last_active - a.last_active),
-    [own, tool, needle],
+      (items ?? []).filter(
+        (i) =>
+          (!tool || i.tool === tool) &&
+          (!needle || `${i.name} ${i.title ?? ""} ${i.description} ${i.cwd}`.toLowerCase().includes(needle)),
+      ),
+    [items, tool, needle],
   );
+  const full = (items?.length ?? 0) >= RECENT_PAST;
 
   function open(item: HistoryItem, mode: "replace" | "tab") {
     openTab({ kind: "past", historyId: item.id }, "left", mode);
@@ -82,18 +118,26 @@ export function HistorySection({ selected, project = "default" }: { selected?: s
     <Section
       id="history"
       title="Past sessions"
-      hint={history.windowSeconds ? `Sessions agentop started, used in ${days(history.windowSeconds)}` : undefined}
-      extra={own && <span className="session-count">{own.length}</span>}
+      hint={`This project's ${RECENT_PAST} most recently used past sessions`}
+      extra={items && <span className="session-count">{full ? `latest ${items.length}` : items.length}</span>}
     >
       <div className="sidebar-actions history-tools">
-        <input type="search" aria-label="Filter history" placeholder="Filter history" value={search} onChange={(event) => setSearch(event.target.value)} />
+        <input type="search" aria-label="Filter history" placeholder={full ? "Filter these recent ones" : "Filter history"} value={search} onChange={(event) => setSearch(event.target.value)} />
         <Select aria-label="CLI" compact value={tool} onChange={setTool} options={[{ value: "", label: "All CLIs" }, ...tools.map((t) => ({ value: t, label: t }))]} />
       </div>
-      <nav className="session-list" aria-label="Past sessions">
-        {history.items === null ? (
-          <p className="session-empty">Loading…</p>
+      {entry?.error && (
+        <div className="history-error" role="alert">
+          <p className="form-error">
+            {items ? "Couldn't refresh, so this may be out of date" : "Couldn't load past sessions"}: {entry.error}
+          </p>
+          <button type="button" disabled={entry.loading} onClick={() => reloadHistory(project, true)}>Retry</button>
+        </div>
+      )}
+      <nav className="session-list" aria-label="Past sessions" aria-busy={entry?.loading || undefined}>
+        {items === null ? (
+          !entry?.error && <p className="session-empty">Loading…</p>
         ) : rows.length === 0 ? (
-          <p className="session-empty">{needle || tool ? "No past sessions match." : (history.windowSeconds ? `No sessions ended in ${days(history.windowSeconds)}.` : "No past sessions.")}</p>
+          <p className="session-empty">{needle || tool ? (full ? "No recent past sessions match." : "No past sessions match.") : "No past sessions."}</p>
         ) : (
           rows.map((item) => (
             <button
@@ -117,28 +161,43 @@ export function HistorySection({ selected, project = "default" }: { selected?: s
           ))
         )}
       </nav>
+      {full && (
+        <p className="history-more">
+          Only the latest {RECENT_PAST} are shown here. For older ones: <code>agentop past-session list --project {project} --limit 1000</code>
+        </p>
+      )}
     </Section>
   );
+}
+
+/** A tab whose past session isn't known: still asking, gone, or the service couldn't say. */
+function PastUnknown({ historyId, lookup, onClose }: { historyId: string; lookup?: PastLookup; onClose?(): void }) {
+  const lookPast = useApp((s) => s.lookPast);
+  if (lookup?.state === "gone") {
+    return (
+      <>
+        <p className="view-empty">This session is no longer in Past sessions: it was resumed or deleted.</p>
+        {onClose && <div className="stop-buttons"><button type="button" onClick={onClose}>Close tab</button></div>}
+      </>
+    );
+  }
+  if (lookup?.state === "error") {
+    return (
+      <>
+        <p className="view-empty" role="alert">Couldn't load this past session: {lookup.error}</p>
+        <div className="stop-buttons"><button type="button" onClick={() => lookPast(historyId)}>Retry</button></div>
+      </>
+    );
+  }
+  return <p className="view-empty">Loading…</p>;
 }
 
 /**
  * What a past session's transcript holds. Read when it is shown, and again
  * when the session was used since: the service reads the whole transcript.
  */
-function TranscriptStats({ item }: { item: HistoryItem }) {
-  const act = useApp((s) => s.act);
-  const [stats, setStats] = useState<HistoryStats | null | undefined>(undefined);
-  useEffect(() => {
-    let live = true;
-    setStats(undefined);
-    void act((client) => client.historyStats(item.id)).then((found) => {
-      if (live) setStats(found ?? null);
-    });
-    return () => {
-      live = false;
-    };
-  }, [act, item.id, item.last_active]);
-
+function TranscriptStats({ item, lookup }: { item: HistoryItem; lookup?: PastLookup }) {
+  const stats = lookup?.stats ?? (lookup?.state === "error" ? null : undefined);
   if (stats === undefined) return <p className="detail-empty">Reading the transcript…</p>;
   if (stats === null) return <p className="detail-empty">The transcript couldn't be read.</p>;
   const files = `${stats.files}${stats.truncated ? "+" : ""} ${stats.files === 1 ? "file" : "files"}`;
@@ -163,11 +222,11 @@ function TranscriptStats({ item }: { item: HistoryItem }) {
 
 /** The right panel while a past session's tab has focus: what it was, its transcript, its files. */
 export function PastDetails({ historyId }: { historyId: string }) {
-  const item = useItem(historyId);
+  const { item, lookup } = usePast(historyId, true);
   if (!item) {
     return (
       <Section id="details" title="Details">
-        <p className="detail-empty">This session is no longer in Past sessions.</p>
+        <PastUnknown historyId={historyId} lookup={lookup} />
       </Section>
     );
   }
@@ -186,7 +245,7 @@ export function PastDetails({ historyId }: { historyId: string }) {
         </KeyValueList>
       </Section>
       <Section id="transcript" title="Transcript">
-        <TranscriptStats item={item} />
+        <TranscriptStats item={item} lookup={lookup} />
       </Section>
       {item.cwd && <PluginSlot slot="right-panel" sessionId={item.id} />}
       {item.cwd && <FilesSection key={`files/${item.id}`} sessionId={item.id} tool={item.tool} />}
@@ -215,8 +274,7 @@ function useConversation(item: HistoryItem | undefined, reloads: number): Histor
 
 /** A past session in the main area: its conversation, with Resume and Delete above it. */
 export function PastSessionView({ historyId, onClose }: { historyId: string; onClose(): void }) {
-  const item = useItem(historyId);
-  const loaded = useApp((s) => s.history.items !== null);
+  const { item, lookup } = usePast(historyId, true);
   const resumeHistory = useApp((s) => s.resumeHistory);
   const removeHistory = useApp((s) => s.removeHistory);
   const { atLimit, max } = useLimit();
@@ -229,8 +287,7 @@ export function PastSessionView({ historyId, onClose }: { historyId: string; onC
   if (!item) {
     return (
       <section className="view past-session" aria-label="Past session">
-        <p className="view-empty">{loaded ? "This session is no longer in Past sessions: it was resumed, deleted, or last used too long ago." : "Loading…"}</p>
-        {loaded && <div className="stop-buttons"><button type="button" onClick={onClose}>Close tab</button></div>}
+        <PastUnknown historyId={historyId} lookup={lookup} onClose={onClose} />
       </section>
     );
   }

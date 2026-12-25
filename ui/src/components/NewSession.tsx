@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, type DirListing, type StartTool } from "../api/client";
 import { useStartSettings } from "../startSettings";
-import { activeCount, ownerOf, useActiveClient, useApp } from "../store";
+import { activeCount, ownerOf, useActiveClient, useApp, maxActive } from "../store";
 import { modelOptions } from "./ModelDefaults";
 import { SelectField } from "./Select";
 
@@ -13,8 +13,8 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 export function NewSession({ onClose }: { onClose(): void }) {
   const client = useActiveClient();
   const act = useApp((s) => s.act);
-  const maxActive = useApp((s) => s.history.maxActive);
-  const atLimit = useApp((s) => activeCount(s.sessions) >= s.history.maxActive);
+  const max = useApp(maxActive);
+  const atLimit = useApp((s) => activeCount(s.sessions) >= maxActive(s));
   const { settings, loading: settingsLoading, loadError } = useStartSettings(client);
   const [name, setName] = useState("");
   const [tools, setTools] = useState<StartTool[] | null>(null);
@@ -146,7 +146,7 @@ export function NewSession({ onClose }: { onClose(): void }) {
         {toolsError && <p className="form-error" role="alert">Couldn't load the harnesses: {toolsError}</p>}
         {loadError && <p className="form-error" role="alert">Couldn't load the default models: {loadError}</p>}
         {error && <p className="form-error" role="alert">{error}</p>}
-        {atLimit && <p className="form-error" role="status">{maxActive} sessions are active, the most allowed. Close one to start another.</p>}
+        {atLimit && <p className="form-error" role="status">{max} sessions are active, the most allowed. Close one to start another.</p>}
         <div className="dialog-actions">
           <button type="button" onClick={onClose}>Cancel</button>
           <button type="submit" className="primary" disabled={!ready}>{busy ? "Starting…" : "Start session"}</button>

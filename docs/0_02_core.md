@@ -210,6 +210,7 @@ class PastSession:
 ```
 
 - **History is what the record file keeps** (3.6): the sessions agentop started that have ended, newest first. A session resumed several times is listed once, by its newest record, and one whose conversation a running session holds is left out.
+- **Only what is asked for is read.** Duplicates and running conversations are decided over every record, then the records are narrowed to the project (or the id or name asked for) before any transcript is looked for, a tool's all together (`Harness.find_transcripts`). Agent session IDs never recorded are looked up for those records only: a session whose agent moved to another project's conversation without agentop seeing it moves the listing there once its own project is listed.
 - **Resume makes a new running session**, with a new id and the same conversation, project and work dir; the old record stays history.
 
 ### 3.5 Harness (`core/harness.py`, implemented in `agentop.harnesses`)

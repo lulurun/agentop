@@ -17,6 +17,7 @@ import {
 } from "./connections";
 import { platform } from "./platform";
 import { loadSettings, saveSettings, type Settings } from "./settings";
+import { createHistoryLoader, NO_HISTORY, type HistoryState } from "./pastSessions";
 import { themeRuntime } from "./theme/runtime";
 import * as tabs from "./tabs";
 import type { Area, Layout, OpenMode, Tab, TabContent } from "./tabs";
@@ -41,18 +42,6 @@ export type LinkState =
   | { state: "failed"; failure: ConnectFailure };
 
 type Dialog = "add-service" | "settings" | null;
-
-/** History, in Sessions' left panel: the past sessions agentop started, for the active connection. */
-export interface HistoryState {
-  /** Newest first. Null until loaded. */
-  items: HistoryItem[] | null;
-  /** How recently a session must have been used to be listed. */
-  windowSeconds: number | null;
-  /** How many sessions may be active at once. */
-  maxActive: number;
-}
-
-const NO_HISTORY: HistoryState = { items: null, windowSeconds: null, maxActive: 20 };
 
 interface ConnectionView {
   link: LinkState;
@@ -90,6 +79,12 @@ interface ConnectionRun {
   batch?: ReturnType<typeof setTimeout>;
   events: Event[];
   pluginLoad?: object;
+}
+
+/** How many sessions the service lets be active at once. */
+export function maxActive(state: Pick<AppState, "link">): number {
+  const { link } = state;
+  return (link.state === "connected" || link.state === "reconnecting" ? link.service.max_active_sessions : undefined) ?? 20;
 }
 
 /** The sessions that count towards the limit: the ones agentop started, unless their plugin says otherwise. */
@@ -177,7 +172,12 @@ export interface AppState {
   activateTabAt(index: number): void;
   /** The feature shown: close the active area's tab. */
   closeActiveTab(): void;
-  loadHistory(): Promise<void>;
+  /** A list of the project's past sessions is on screen, until the returned function is called. */
+  watchHistory(project: string): () => void;
+  /** Load the shown project's list again: its sessions changed, or (`now`) the owner asked. */
+  reloadHistory(project: string, now?: boolean): void;
+  /** Ask the service about one past session, as a tab of it needs. */
+  lookPast(id: string): void;
   /** Resume a past session; its tab becomes the new session's. */
   resumeHistory(item: HistoryItem): Promise<void>;
   /** Delete a past session's transcript from its tool, and close its tab. */
@@ -1253,6 +1253,7 @@ export const useApp = create<AppState>((set, get) => {
         || (!after.token && before.serviceToken !== after.serviceToken)) {
         const client = clients.get(before.id);
         if (client) closeTerminals(client);
+        history.drop(before.id);
         clients.delete(before.id);
         for (const key of toEnter.keys()) if (key.startsWith(`${before.id}\n`)) toEnter.delete(key);
         if (before.id !== preserveRun) closeLink(before.id);
@@ -1337,7 +1338,6 @@ export const useApp = create<AppState>((set, get) => {
     void openEvents(id, run, result.service);
     // Layouts also load when the metadata socket is blocked.
     if (get().activeId === id) loadVisible();
-    void loadHistoryFor(id);
   }
 
   async function syncCredentials(connecting?: { id: string; run: ConnectionRun }) {
@@ -1359,19 +1359,13 @@ export const useApp = create<AppState>((set, get) => {
     }
   }
 
-  async function loadHistoryFor(id: string) {
-    const client = clientFor(id);
-    const token = client.token;
-    try {
-      const listing = await client.history();
-      if (clients.get(id) === client) {
-        updateView(id, { history: { items: listing.items, windowSeconds: null, maxActive: listing.max_active } });
-      }
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 401) void expire(id, client, token);
-      else if (get().activeId === id && clients.get(id) === client) set({ error: error instanceof Error ? error.message : String(error) });
-    }
-  }
+  const history = createHistoryLoader({
+    client: clientFor,
+    isCurrent: (id, client) => clients.get(id) === client,
+    read: (id) => viewFor(id).history,
+    write: (id, next) => updateView(id, { history: next }),
+    unauthorized: (id, client, token) => void expire(id, client, token),
+  });
 
   async function renewOne(id: string) {
     const run = async () => {
@@ -1475,7 +1469,6 @@ export const useApp = create<AppState>((set, get) => {
       set({ activeId: id, ...activeFields(view), switcherOpen: false, error: null });
       if (view.link.state === "connected" || view.link.state === "reconnecting") {
         loadVisible();
-        void loadHistoryFor(id);
       } else if (!runs.has(id) || view.link.state === "failed") void connect(connection);
     },
 
@@ -1602,9 +1595,9 @@ export const useApp = create<AppState>((set, get) => {
     activateTabAt: (index) => updateLayout((layout) => tabs.activateAt(layout, index)),
     closeActiveTab: () => updateLayout((layout) => tabs.closeActive(layout)),
 
-    async loadHistory() {
-      await loadHistoryFor(get().activeId);
-    },
+    watchHistory: (project) => history.watch(get().activeId, project),
+    reloadHistory: (project, now) => history.changed(get().activeId, project, now ? 0 : undefined),
+    lookPast: (id) => void history.look(get().activeId, id),
 
     async resumeHistory(item) {
       // The past session's tab is in the view shown now; the reply may come after another is.
@@ -1615,7 +1608,7 @@ export const useApp = create<AppState>((set, get) => {
       const session: TabContent = { kind: "session", sessionId: created.id };
       const into = owner.project && item.project && owner.project !== item.project ? null : owner;
       if (into) updateLayoutIn(into, (layout) => tabs.open(tabs.mapContent(layout, (c) => (past(c) ? session : c)), session, "left"));
-      if (get().activeId === owner.connection) void get().loadHistory();
+      history.forget(owner.connection, item.id);
     },
 
     async removeHistory(item) {
@@ -1624,7 +1617,8 @@ export const useApp = create<AppState>((set, get) => {
       const done = await get().act((client) => client.deleteHistory(item.id));
       if (done === undefined || clients.get(owner.connection) !== client) return;
       updateLayoutIn(owner, (layout) => tabs.closeWhere(layout, (c) => c.kind === "past" && c.historyId === item.id));
-      await loadHistoryFor(owner.connection);
+      history.forget(owner.connection, item.id);
+      history.changed(owner.connection, item.project, 0);
     },
 
     setPanelWidth,

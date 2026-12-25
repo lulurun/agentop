@@ -1,7 +1,7 @@
 import { memo, useState } from "react";
 import type { Session } from "../api/client";
 import { PluginSlot } from "../plugins/Slot";
-import { activeCount, focusedPastId, selectedId, sessionSummary, sessionTitle, sortedSessions, useApp } from "../store";
+import { activeCount, focusedPastId, selectedId, sessionSummary, sessionTitle, sortedSessions, useApp, maxActive } from "../store";
 import { HistorySection } from "./HistoryView";
 import { StatusMark } from "./icons";
 import { Section } from "./Section";
@@ -107,7 +107,7 @@ export const SessionSections = memo(function SessionSections({ project }: { proj
   const sessions = useApp((s) => s.sessions);
   const selected = useApp(selectedId);
   const linked = useApp((s) => s.link.state === "connected" || s.link.state === "reconnecting");
-  const maxActive = useApp((s) => s.history.maxActive);
+  const max = useApp(maxActive);
   const pastOpen = useApp(focusedPastId);
   // Other projects' sessions, such as a dialogue's agents, are shown in their own feature.
   const managed = sortedSessions(sessions).filter(
@@ -117,7 +117,7 @@ export const SessionSections = memo(function SessionSections({ project }: { proj
   );
   const active = activeCount(sessions, project);
   // The limit is the service's, so every project's sessions fill it.
-  const full = activeCount(sessions) >= maxActive;
+  const full = activeCount(sessions) >= max;
   // The selected session is only marked while its tab, not a past session's, has focus.
   const current = pastOpen ? undefined : selected;
 
@@ -127,8 +127,8 @@ export const SessionSections = memo(function SessionSections({ project }: { proj
           <Section
             id="active"
             title="Active sessions"
-            hint={`This project's active sessions. At most ${maxActive} sessions started by agentop can be active at once, across all projects`}
-            extra={<span className="session-count" data-full={full || undefined}>{active}/{maxActive}</span>}
+            hint={`This project's active sessions. At most ${max} sessions started by agentop can be active at once, across all projects`}
+            extra={<span className="session-count" data-full={full || undefined}>{active}/{max}</span>}
           >
             <nav className="session-list" aria-label="Sessions">
               {managed.map((s) => (
