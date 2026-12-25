@@ -12,34 +12,12 @@ from agentop import procid
 from agentop.core import tmux
 from agentop.core.tmux import Session
 from agentop.plugins.relay import remains
-from tests.support.fixtures import tmux_server
+from tests.support.fixtures import own_processes, tmux_server
 
-__all__ = ['tmux_server']
+__all__ = ['own_processes', 'tmux_server']
 
-pytestmark = pytest.mark.skipif(not sys.platform.startswith('linux') or shutil.which('tmux') is None,
-                                reason='needs Linux and tmux')
-
-
-@pytest.fixture(autouse=True)
-def own_processes(tmp_path, monkeypatch):
-    """Show `find` this test's processes only: without a scope, a pane shares its cgroup with all that runs beside it."""
-    real, root = remains._about, os.path.realpath(tmp_path)
-
-    def about(pid):
-        if not (found := real(pid)):
-            return None
-        up = found
-        while up and up['pid'] != os.getpid():
-            up = real(up['parent']) if up['parent'] > 1 else None
-        if up:
-            return found
-        # What the tmux server started is no descendant, but works under the test's folder.
-        try:
-            return found if os.readlink(f'/proc/{pid}/cwd').startswith(f'{root}/') else None
-        except OSError:
-            return None
-
-    monkeypatch.setattr(remains, '_about', about)
+pytestmark = [pytest.mark.usefixtures('own_processes'),
+              pytest.mark.skipif(not sys.platform.startswith('linux') or shutil.which('tmux') is None, reason='needs Linux and tmux')]
 
 
 def wait(predicate, seconds=10):
@@ -63,6 +41,9 @@ class Terminal:
         if not private:
             # As an older tmux, or a machine without systemd: the pane shares its cgroup with the rest.
             self.mark['private'] = False
+        # A login shell still running its profile's commands has children, which closing now would leave behind.
+        tmux.run('send-keys', '-t', '=worker:', f'touch {folder}/ready', 'Enter')
+        wait(lambda: (folder / 'ready').exists())
 
     def start(self, command):
         file = self.folder / f'pid{len(self.pids)}'

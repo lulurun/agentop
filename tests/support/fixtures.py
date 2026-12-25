@@ -202,3 +202,27 @@ def signed_in(token, name="test"):
 def real_ask(monkeypatch):
     """Undo the guard against real models: these tools are shell commands."""
     monkeypatch.undo()
+
+
+@pytest.fixture
+def own_processes(tmp_path, monkeypatch):
+    """Show `find` this test's processes only: without a scope, a pane shares its cgroup with all that runs beside it."""
+    from agentop.plugins.relay import remains
+
+    real, root = remains._about, os.path.realpath(tmp_path)
+
+    def about(pid):
+        if not (found := real(pid)):
+            return None
+        up = found
+        while up and up['pid'] != os.getpid():
+            up = real(up['parent']) if up['parent'] > 1 else None
+        if up:
+            return found
+        # What the tmux server started is no descendant, but works under the test's folder.
+        try:
+            return found if os.readlink(f'/proc/{pid}/cwd').startswith(f'{root}/') else None
+        except OSError:
+            return None
+
+    monkeypatch.setattr(remains, '_about', about)
