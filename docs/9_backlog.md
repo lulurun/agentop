@@ -60,6 +60,15 @@ When a service already answers on the port, the app uses it (a dev checkout, a u
 - A listing still finds the transcripts of every ended session of the project to order by last use (about 50 ms for 2,000); paging and search cut what is sent, not that scan. Ordering by a stored last-use time would make a page cost its size.
 - A thread stuck on slow I/O can't be freed; only a restart does. Run listings in a process that can be killed if this is ever seen.
 
+### Hidden terminals: what is left
+
+From M4A3 (output nobody sees is paused at the service, [0_10_ui.md](0_10_ui.md)).
+
+- The bound relies on tmux discarding output for a client that can't keep up, which tmux has had since 3.1 as far as is known; measured only on tmux 3.7c. An older tmux would buffer a paused client's output without limit, as it does today for a slow browser.
+- A pane that is still writing fast when shown again gets tmux's redraws rather than every line until its output slows. If that is ever a problem, the only cure tmux offers is detaching and attaching again, which loses what the kept xterm is for.
+- After a return, a pane that never pauses its output for 50 ms drops copies (OSC 52) until it does, because only a quiet PTY past a tmux command shows that nothing from before the return is left. tmux exposes no count of what it still holds for a client that would allow better.
+- Measured in headless Chromium on Linux with the DOM renderer only. Not run: WebKitGTK (the desktop app), Safari, Firefox, macOS, a slower machine, and a background tab under Chrome's intensive throttling (after 5 minutes hidden), where a paused terminal's trickle (1 KiB a second) still has to be parsed.
+
 ### Small correctness fixes
 
 Each *read in code*; each rare, each small.

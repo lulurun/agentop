@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { ServiceClient } from "../api/client";
-import { connectTerminal, reconcileTerminals, terminalGuard } from "./transport";
+import { connectTerminal, PAUSE_DELAY_MS, reconcileTerminals, terminalGuard } from "./transport";
 
 class Socket {
   static OPEN = 1;
@@ -10,26 +10,33 @@ class Socket {
   onmessage?: (event: MessageEvent) => void;
   onclose?: (event: CloseEvent) => void;
   frames: { type: string; data: string; id: string }[] = [];
+  /** Pause and resume frames, in order. */
+  flow: { type: string; id?: string }[] = [];
   ack = true;
   send(value: string | Uint8Array) {
     if (typeof value !== "string") return;
     const frame = JSON.parse(value);
+    if (frame.type === "pause" || frame.type === "resume") this.flow.push(frame);
     if (frame.type !== "input") return;
     this.frames.push(frame);
     if (this.ack) queueMicrotask(() => this.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ type: "input-ack", id: frame.id, status: "accepted" }) })));
   }
   close() { this.readyState = 3; this.onclose?.(new CloseEvent("close")); }
-  open(ready = true) { this.readyState = 1; this.onopen?.(); if (ready) this.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ type: "ready", input_protocol: 1 }) })); }
+  open(ready = true, output = false) {
+    this.readyState = 1; this.onopen?.();
+    if (ready) this.receive({ type: "ready", input_protocol: 1, ...(output ? { output_protocol: 1 } : {}) });
+  }
+  receive(control: object) { this.onmessage?.(new MessageEvent("message", { data: JSON.stringify(control) })); }
 }
 const clients: ServiceClient[] = [];
-async function connection() {
+async function connection(output = false) {
   vi.stubGlobal("WebSocket", Socket);
   const client = new ServiceClient("https://host", "token");
   clients.push(client);
   vi.spyOn(client, "terminalUrl").mockResolvedValue("wss://host/api/v3/core/sessions/session/terminal?ticket=one");
   const transport = await connectTerminal(client, "session");
   const socket = transport.socket as unknown as Socket;
-  socket.open();
+  socket.open(true, output);
   return { transport, socket, client };
 }
 afterEach(() => { for (const client of clients.splice(0)) reconcileTerminals(client, new Set()); vi.unstubAllGlobals(); vi.useRealTimers(); });
@@ -117,4 +124,94 @@ it("keeps terminal capability replies out of draft tracking", async () => {
   transport.manual(new TextEncoder().encode("\x1b[?1;2c"));
   await transport.input("no draft", true, 0, () => {});
   expect(socket.frames).toHaveLength(2);
+});
+
+it("pauses output once nothing shows it, however long, and resumes with a catch-up only once shown again", async () => {
+  vi.useFakeTimers();
+  const { transport, socket } = await connection(true);
+  // A socket kept for SDK input alone, with no terminal, is paused too.
+  await vi.advanceTimersByTimeAsync(PAUSE_DELAY_MS);
+  expect(socket.flow).toEqual([{ type: "pause" }]);
+  const view = transport.attach();
+  const live: boolean[] = [];
+  view.onlive = (on) => live.push(on);
+  view.watch(true);
+  expect(socket.flow).toEqual([{ type: "pause" }, { type: "resume", id: "1" }]);
+  expect(transport.live).toBe(false);
+  socket.receive({ type: "caught-up", id: "1" });
+  expect(transport.live).toBe(true);
+  expect(live).toEqual([true]);
+
+  view.watch(false);
+  await vi.advanceTimersByTimeAsync(60 * 60_000);
+  expect(socket.flow.slice(2)).toEqual([{ type: "pause" }]);
+  expect(live).toEqual([true, false]);
+  view.close();
+});
+
+it("keeps output flowing while any listener shows it, and a quick hide and show sends nothing", async () => {
+  vi.useFakeTimers();
+  const { transport, socket } = await connection(true);
+  const one = transport.attach();
+  const two = transport.attach();
+  one.watch(true);
+  two.watch(true);
+  one.watch(false);
+  await vi.advanceTimersByTimeAsync(PAUSE_DELAY_MS * 4);
+  two.watch(false);
+  await vi.advanceTimersByTimeAsync(PAUSE_DELAY_MS - 1);
+  two.watch(true);
+  await vi.advanceTimersByTimeAsync(PAUSE_DELAY_MS * 4);
+  expect(socket.flow).toEqual([]);
+  expect(transport.live).toBe(true);
+  // `one` stopped showing it long ago: with `two` gone, nothing does.
+  two.close();
+  await vi.advanceTimersByTimeAsync(PAUSE_DELAY_MS);
+  expect(socket.flow).toEqual([{ type: "pause" }]);
+  one.close();
+});
+
+it("takes only the catch-up of the latest resume, not one sent before a later pause", async () => {
+  vi.useFakeTimers();
+  const { transport, socket } = await connection(true);
+  const view = transport.attach();
+  await vi.advanceTimersByTimeAsync(PAUSE_DELAY_MS);
+  view.watch(true);
+  view.watch(false);
+  await vi.advanceTimersByTimeAsync(PAUSE_DELAY_MS);
+  view.watch(true);
+  expect(socket.flow).toEqual([{ type: "pause" }, { type: "resume", id: "1" }, { type: "pause" }, { type: "resume", id: "2" }]);
+  socket.receive({ type: "caught-up", id: "1" });
+  expect(transport.live).toBe(false);
+  socket.receive({ type: "caught-up", id: "2" });
+  expect(transport.live).toBe(true);
+  view.close();
+});
+
+it("never pauses on a service that does not offer it", async () => {
+  vi.useFakeTimers();
+  const { transport, socket } = await connection(false);
+  const view = transport.attach();
+  view.watch(false);
+  await vi.advanceTimersByTimeAsync(60_000);
+  view.watch(true);
+  expect(socket.flow).toEqual([]);
+  expect(transport.live).toBe(true);
+  view.close();
+});
+
+it("pauses shown output while the page is in the background, and resumes when it returns", async () => {
+  vi.useFakeTimers();
+  const { transport, socket } = await connection(true);
+  const view = transport.attach();
+  view.watch(true);
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  document.dispatchEvent(new Event("visibilitychange"));
+  await vi.advanceTimersByTimeAsync(PAUSE_DELAY_MS);
+  expect(socket.flow).toEqual([{ type: "pause" }]);
+  visibility.mockReturnValue("visible");
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(socket.flow).toEqual([{ type: "pause" }, { type: "resume", id: "1" }]);
+  visibility.mockRestore();
+  view.close();
 });

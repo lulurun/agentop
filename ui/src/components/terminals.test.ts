@@ -5,7 +5,7 @@ import type { Session } from "../api/client";
 import type { Connection } from "../connections";
 import { connectionClient, useApp } from "../store";
 import { MAX_TERMINALS, poolCounts } from "../terminal/pool";
-import { connectTerminal } from "../terminal/transport";
+import { connectTerminal, PAUSE_DELAY_MS } from "../terminal/transport";
 import { platform } from "../platform";
 import { MainArea } from "./MainArea";
 import { SIGNED_OUT } from "../connections";
@@ -59,7 +59,10 @@ vi.mock("@xterm/xterm", () => ({
     loadAddon(addon: { activate?(t: unknown): void }) { addon.activate?.(this); }
     focus() { this.textarea?.focus(); }
     blur() { this.textarea?.blur(); }
-    write(data: Uint8Array) { this.written.push(new TextDecoder().decode(data)); }
+    write(data: Uint8Array, parsed?: () => void) {
+      if (data.length) this.written.push(new TextDecoder().decode(data));
+      if (parsed) queueMicrotask(parsed);
+    }
     reset() { this.written = []; }
     resize(cols: number, rows: number) { this.cols = cols; this.rows = rows; this.resized.forEach((r) => r()); }
     refresh() {}
@@ -825,6 +828,26 @@ describe("a terminal parked and shown again", () => {
     await draw({});
     await world.clipboard[0].writeText("", "seen");
     expect(copy.mock.calls).toEqual([["seen"]]);
+    copy.mockRestore();
+  });
+
+  it("drops a copy that comes with the catch-up after a pause, and keeps one after it", async () => {
+    const copy = vi.spyOn(platform, "copyText").mockResolvedValue();
+    const { draw } = await view();
+    const socket = socketsOf("a")[0];
+    socket.text({ type: "ready", input_protocol: 1, output_protocol: 1 });
+    await draw(null);
+    await act(() => new Promise((resolve) => setTimeout(resolve, PAUSE_DELAY_MS + 50)));
+    expect(socket.sent).toContain(JSON.stringify({ type: "pause" }));
+    await draw({});
+    const resume = socket.sent.filter((d): d is string => typeof d === "string").map((d) => JSON.parse(d)).find((d) => d.type === "resume");
+    expect(resume).toMatchObject({ type: "resume" });
+    await world.clipboard[0].writeText("", "held back");
+    expect(copy).not.toHaveBeenCalled();
+    socket.text({ type: "caught-up", id: resume.id });
+    await flush();
+    await world.clipboard[0].writeText("", "after");
+    expect(copy.mock.calls).toEqual([["after"]]);
     copy.mockRestore();
   });
 
