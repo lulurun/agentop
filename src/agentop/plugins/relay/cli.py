@@ -69,7 +69,7 @@ def register_cli(cli):
     upgraded.add_argument('--restart-roles', action='store_true',
                           help='Restart live roles now, resuming their conversations')
     for role, names in {'paxton': ('new-plan', 'append', 'edit', 'consult', 'answer', 'withdraw', 'budget', 'pause', 'resume', 'close'),
-                        'fox': ('execute', 'steer', 'continue', 'push-back', 'signoff', 'accept-worker', 'give-up', 'confirm', 'close', 'stop-worker', 'run-script'),
+                        'fox': ('execute', 'steer', 'continue', 'push-back', 'relaunch', 'signoff', 'accept-worker', 'give-up', 'confirm', 'close', 'stop-worker', 'run-script'),
                         'worker': ('report', 'tail')}.items():
         sub = commands.add_parser(role).add_subparsers(dest='operation', required=True)
         for name in names:
@@ -140,6 +140,11 @@ def register_cli(cli):
                                help='Variable added to the environment; repeatable')
                 p.add_argument('--cmd', nargs=argparse.REMAINDER, required=True,
                                help='Program and arguments, taken as they are; give it last')
+            elif name == 'relaunch':
+                p.description = ('Launch the current attempt of ACTION again after it did not start: the same Worker, '
+                                 'brief, worktree and lineage, and no push-back. Refused while its earlier launch '
+                                 'could still start')
+                p.add_argument('action')
             elif name == 'steer':
                 p.add_argument('action')
                 p.add_argument('--text', required=True, help='Instruction for the running turn')
@@ -385,6 +390,8 @@ def mutate(project, data, here, a):
             raise ValueError('Give --gap or --better')
         return engine.push_back(project, data, a.action, read(text), 'gap' if a.gap else 'better' if a.better else None,
                                 fresh=a.fresh)
+    if kind == 'relaunch':
+        return engine.retry_launch(project, data, a.action)
     if kind == 'steer':
         return engine.steer(project, data, a.action, read(a.text), worker=a.worker, plan_id=a.plan)
     if kind == 'continue':

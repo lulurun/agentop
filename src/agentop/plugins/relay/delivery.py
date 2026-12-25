@@ -4,17 +4,20 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sys
 import time
+import uuid
 from pathlib import Path
 
-from agentop import ops
+from agentop import ops, procid
 from agentop.core import (
     OpsError,
     Projects,
     PromptNotSubmitted,
     SessionNotFound,
     Sessions,
+    StartFailed,
     read_conversation,
 )
 from agentop.core.status import hooks
@@ -25,6 +28,8 @@ CONTINUE = 'Read FOX_SKILL.md completely, read PROJECT_GUIDE.md, run agentop rel
 
 # Longer than the helper can take: a job file it left behind, such as at a reboot, must not hold Fox's messages.
 CLEAR_TIMEOUT = 180
+# The launches this process has claimed and not yet settled (claimer_alive).
+_LAUNCHING: set[str] = set()
 
 
 def kick(project):
@@ -278,6 +283,8 @@ def dispatch(project, data, m):
     worker = data['workers'].get(m.get('worker'), {})
     if worker.get('launch') == 'replacement-pending':
         return
+    if target == worker.get('session') and worker.get('launch') in ('queued', 'starting', 'failed', 'uncertain'):
+        return
     if target == 'fox' and data.get('clear_requested'):
         return
     if m.get('continuation_since') is not None:
@@ -338,32 +345,205 @@ def dispatch(project, data, m):
         continuation_outcome(data, m['continuation'], 'submitted')
 
 
-def start_worker(project, data, w):
-    name = project.name
-    w['launch'] = 'starting'
-    engine.save(name, data)
+def claim_launch(project, data, w):
+    """Record that this process launches `w`, so no other starter begins it, and return what the launch needs.
+
+    The launch itself runs after the state lock is released (run_launch), and record_launch settles it.
+    """
+    claim = {'pid': os.getpid(), 'started': procid.started_of(os.getpid()), 'at': time.time(),
+             'token': uuid.uuid4().hex}
+    _LAUNCHING.add(claim['token'])
+    for key in ('error', 'launch_failure'):
+        w.pop(key, None)
+    w.update(launch='starting', launch_claim=claim)
+    params = relay.start_params(w)
+    if w.get('no_subagents'):
+        params['no_subagents'] = True
+    tree = data.get('worktrees', {}).get(w.get('worktree'))
+    return {'worker': w['id'], 'claim': claim, 'tool': w['tool'], 'session': w['session'], 'params': params,
+            'tree': dict(tree) if tree else None}
+
+
+def run_launch(project, plan):
+    """Make the worktree and start the session, holding no lock. Returns what record_launch needs."""
+    name, tree = project.name, plan['tree']
+    cwd = project.dir
     try:
-        cwd = project.dir
-        if tree := data.get('worktrees', {}).get(w.get('worktree')):
+        if tree:
             worktrees.create(tree)
             cwd = Path(tree['path'])
-            if tree['state'] == 'reserved':
-                tree['state'] = 'ready'
-                engine.event(data, 'worktree.created', worktree=tree['id'], worker=w['id'], path=tree['path'],
-                             branch=tree['branch'], base=tree['base'])
-        params = relay.start_params(w)
-        if w.get('no_subagents'):
-            params['no_subagents'] = True
-        relay.lock_input(name, w['session'])
-        started = ops.start(w['tool'], str(cwd), w['id'], params, name=w['session'], project=name)
-        w['launch_identity'] = {'pid': started.pid, 'started_at': started.agent_started}
-        if started.agent_session_id:
-            w['conversation'] = started.agent_session_id
-        w['launch'] = 'started'
+    except (relay.Conflict, OSError) as exc:
+        return {'failure': launch_failure(str(exc), 'worktree', True,
+                                          'The worktree could not be prepared, so no session was made.')}
+    try:
+        relay.lock_input(name, plan['session'])
+        started = ops.start(plan['tool'], str(cwd), plan['worker'], plan['params'], name=plan['session'], project=name)
+    except StartFailed as exc:
+        return {'tree_ready': bool(tree), 'failure': {**exc.record(), 'at': time.time()}}
     except (OpsError, OSError) as exc:
-        w.update(launch='uncertain', error=str(exc))
-        engine.queue(data, w['coordinator'], f'{w["id"]} startup is uncertain: {exc}. Inspect it, then give up if needed.')
-    engine.save(name, data)
+        # Before its tmux session exists nothing of it can run; after, its record may say otherwise.
+        made = relay.Session.has(plan['session'])
+        return {'tree_ready': bool(tree), 'failure': launch_failure(
+            str(exc), 'refused' if not made else 'interrupted', not made,
+            'No tmux session was made.' if not made else 'Its session exists; inspect it.')}
+    return {'tree_ready': bool(tree), 'started': {
+        'pid': started.pid, 'started_at': started.agent_started, 'conversation': started.agent_session_id,
+        'stages': getattr(started, 'stages', None)}}
+
+
+def launch_failure(message, reason, confirmed, why, evidence=None):
+    return {'reason': reason, 'confirmed': confirmed, 'why': why, 'message': message, 'evidence': evidence or {},
+            'at': time.time()}
+
+
+def record_launch(project, plan, outcome):
+    """Settle the launch this process claimed, unless something else has settled it since."""
+    name = project.name
+    with relay.locked(name):
+        data = engine.load(name)
+        w = data['workers'].get(plan['worker'])
+        if w is None or w.get('launch') != 'starting' or w.get('launch_claim') != plan['claim']:
+            return
+        settle_launch(data, w, outcome)
+        engine.save(name, data)
+
+
+def settle_launch(data, w, outcome):
+    w.pop('launch_claim', None)
+    tree = data.get('worktrees', {}).get(w.get('worktree'))
+    if tree and outcome.get('tree_ready') and tree['state'] == 'reserved':
+        tree['state'] = 'ready'
+        engine.event(data, 'worktree.created', worktree=tree['id'], worker=w['id'], path=tree['path'],
+                     branch=tree['branch'], base=tree['base'])
+    if started := outcome.get('started'):
+        w['launch_identity'] = {'pid': started['pid'], 'started_at': started['started_at']}
+        if started.get('conversation'):
+            w['conversation'] = started['conversation']
+        if started.get('stages'):
+            w['launch_seconds'] = started['stages']
+        w['launch'] = 'started'
+        return
+    failed(data, w, outcome['failure'])
+
+
+def failed(data, w, failure):
+    """Record a launch that did not start: confirmed when nothing of it runs or can start, else uncertain."""
+    failure = {**failure, 'evidence': trimmed(failure.get('evidence') or {})}
+    confirmed = bool(failure.get('confirmed'))
+    w.update(launch='failed' if confirmed else 'uncertain', error=failure['message'], launch_failure=failure)
+    engine.event(data, 'worker.launch-failed', worker=w['id'], action=w.get('action'), reason=failure['reason'],
+                 confirmed=confirmed)
+    retry = engine.retry_command(w)
+    remedies = ' '.join(failure['evidence'].get('remedies') or ())
+    if confirmed:
+        text = (f'{w["id"]} did not start: {failure["message"]}. Nothing of it runs or can still start: '
+                f'{failure["why"]} Its brief, worktree and lineage are kept.'
+                + (f' {remedies}' if remedies else '')
+                + (f' Once the cause is fixed, retry with `{retry}` (no push-back), or give it up.' if retry
+                   else ' Give it up, or dispatch again.'))
+    else:
+        text = (f'{w["id"]} startup is uncertain: {failure["message"]}. {failure["why"]} Relay adopts it if its '
+                'tool appears.' + (f' `{retry}` retries once nothing of this launch can still start; until then '
+                                   'it refuses. Inspect its session, or give it up.' if retry else
+                                   ' Inspect its session, then give it up if needed.'))
+    engine.queue(data, w['coordinator'], text)
+
+
+def trimmed(evidence):
+    """What a Worker record keeps of a failed launch's evidence: bounded, never the whole screen history."""
+    kept = {k: evidence[k] for k in ('stage', 'seconds', 'limits', 'shell', 'running', 'slow', 'exit_status', 'remedies')
+            if k in evidence}
+    if evidence.get('screen'):
+        kept['screen'] = list(evidence['screen'])[-15:]
+    return kept
+
+
+def claimer_alive(w):
+    """Whether the launch's claimer still runs it: in this process, only a launch still in flight here does."""
+    claim = w.get('launch_claim')
+    if not isinstance(claim, dict):
+        return False
+    if claim.get('pid') == os.getpid():
+        return claim.get('token') in _LAUNCHING
+    return procid.standing(procid.Claim(claim.get('pid'), claim.get('started'))) is procid.Standing.VERIFIED
+
+
+def recover_launch(project, data, w):
+    """Settle a launch whose starter has gone, as a restart leaves it: adopt the agent, or say what is certain."""
+    name = project.name
+    record = Sessions.settle_start(w['session'])
+    if record is None and Sessions.start_pending(w['session']):
+        return
+    status = (record or {}).get('status')
+    if status == 'running':
+        try:
+            session = Sessions.get(w['session'])
+            if session.project != name or session.tool != w['tool']:
+                raise OpsError('The recovered Worker identity differs')
+        except OpsError as exc:
+            failed(data, w, launch_failure(f'Interrupted by a restart: {exc}', 'interrupted', False,
+                                           'Its record says it started; inspect its session.'))
+            w.pop('launch_claim', None)
+            return
+        w.pop('launch_claim', None)
+        w.update(launch='started', launch_identity={'pid': session.pid, 'started_at': session.started_at})
+        engine.event(data, 'worker.launch-recovered', worker=w['id'])
+        return
+    w.pop('launch_claim', None)
+    if status == 'failed' and isinstance(record.get('failure'), dict):
+        failed(data, w, {**record['failure'], 'at': time.time()})
+    elif record is None:
+        failed(data, w, launch_failure('Interrupted by a restart before its session was made', 'interrupted', True,
+                                       'No session was recorded, so nothing was started.'))
+    else:
+        failed(data, w, launch_failure('Interrupted by a restart', 'interrupted', False,
+                                       'Its session may still start the tool; inspect it.'))
+
+
+def adopt_late(project, data, w):
+    """An uncertain launch whose tool has since appeared becomes the started attempt, rather than a second one."""
+    try:
+        session = Sessions.adopt(w['session'])
+    except OpsError:
+        return
+    if session is None or session.project != project.name or session.tool != w['tool']:
+        return
+    failure = w.pop('launch_failure', None)
+    w.pop('error', None)
+    w.update(launch='started', launch_identity={'pid': session.pid, 'started_at': session.started_at},
+             launch_adopted={'at': time.time(), 'failure': failure})
+    engine.event(data, 'worker.launch-adopted', worker=w['id'], action=w.get('action'))
+    engine.queue(data, w['coordinator'], f'{w["id"]} started after all: its tool appeared in {w["session"]}, so Relay '
+                 'adopted it. No new launch was made.')
+
+
+def launch_settled(project, w):
+    """End what is left of `w`'s earlier launch, unless it could still start; adopts a tool that appeared after all.
+
+    Returns 'adopted' or 'settled'. Raises Conflict while the earlier launch could still start, or something runs.
+    """
+    session = w['session']
+    live = relay.Session.list_all()
+    if live is None:
+        raise OpsError('Could not check tmux sessions. Retry once tmux is available')
+    if session not in live:
+        return 'settled'
+    if adopted := Sessions.adopt(session):
+        if adopted.project == project.name and adopted.tool == w['tool']:
+            return 'adopted'
+        raise relay.Conflict(f'{session} runs something else; inspect it')
+    withdrawn = False
+    if Sessions.start_pending(session):
+        withdrawn = Sessions.withdraw_start(session)
+        if not withdrawn:
+            raise relay.Conflict(f'The shell in {session} took the earlier launch, so its tool may still appear. '
+                                 'Inspect it; close its tmux session to retry')
+    # A confirmed failure's shell may still be in its startup files; nothing of the launch can start there.
+    certain = withdrawn or (w.get('launch_failure') or {}).get('confirmed') is True
+    if not certain and Sessions.pane_busy(session):
+        raise relay.Conflict(f'Something still runs in {session}. Inspect it; close its tmux session to retry')
+    relay.Session.kill(session)
+    return 'settled'
 
 
 def enforce_budgets(project, data):
@@ -392,7 +572,21 @@ def tick(name, *, timed=True, shared=None):
     project = Projects.find(name)
     if project is None:
         return
-    data = reconcile_records(project, timed, shared or relay.sweep())
+    shared = shared or relay.sweep()
+    try:
+        data, launches = reconcile_records(project, timed, shared)
+    except BaseException:
+        _LAUNCHING.clear()
+        raise
+    if launches:
+        # A slow shell must not hold the state lock: each launch was claimed under it, and is settled under it again.
+        try:
+            for plan in launches:
+                record_launch(project, plan, run_launch(project, plan))
+        finally:
+            _LAUNCHING.difference_update(plan['claim']['token'] for plan in launches)
+        shared.renew()
+        data, _ = reconcile_records(project, timed, shared)
     # Git work runs outside the state lock.
     worktrees.cleanup(project, data, engine.attempt_stopped)
 
@@ -423,21 +617,31 @@ def reconcile_records(project, timed, shared):
         for m in awaiting:
             reconcile(name, data, m, receipt_cache, shared, files)
         engine.save(name, data)
+        launches = []
         for w in data['workers'].values():
-            if w['status'] == 'open' and w.get('launch') == 'starting':
-                try:
-                    session = Sessions.get(w['session'])
-                    if session.project != name or session.tool != w['tool']:
-                        raise OpsError('The recovered Worker identity differs')
-                    w.update(launch='started', launch_identity={'pid': session.pid, 'started_at': session.started_at})
-                except OpsError as exc:
-                    w.update(launch='uncertain', error=str(exc))
-                    engine.queue(data, w['coordinator'], f'{w["id"]} launch was interrupted. Inspect its session and give up if it cannot continue.')
+            if w['status'] == 'open' and w.get('launch') == 'starting' and not claimer_alive(w):
+                recover_launch(project, data, w)
                 engine.save(name, data)
+            if (w['status'] == 'open' and w.get('launch') == 'uncertain'
+                    and not w['rounds'][-1].get('reported_at')):
+                adopt_late(project, data, w)
             if w['status'] == 'open' and w.get('launch') == 'queued':
-                start_worker(project, data, w)
+                launches.append(claim_launch(project, data, w))
+                engine.save(name, data)
             if w['status'] != 'open' and w.get('launch') == 'queued':
                 w['stopped'] = True
+            if w['status'] != 'open' and not w.get('stopped') and w.get('launch') in ('failed', 'uncertain'):
+                # Never started: its kept tmux session goes once nothing of the launch can start.
+                try:
+                    if launch_settled(project, w) == 'settled':
+                        w['stopped'] = True
+                    else:
+                        adopted = Sessions.get(w['session'])
+                        w.update(launch='started',
+                                 launch_identity={'pid': adopted.pid, 'started_at': adopted.started_at})
+                except (relay.Conflict, OpsError, OSError) as exc:
+                    w['stop_error'] = str(exc)
+                engine.save(name, data)
             if w['status'] != 'open' and not w.get('stopped'):
                 try:
                     identity = w.get('launch_identity')
@@ -458,7 +662,8 @@ def reconcile_records(project, timed, shared):
         engine.save(name, data)
         for w in data['workers'].values():
             if w['status'] == 'open' and w.get('replacement') and w['launch'] == 'queued':
-                start_worker(project, data, w)
+                launches.append(claim_launch(project, data, w))
+                engine.save(name, data)
         ending = data['run_state'] == 'closed' and any(not r.get('stopped') for r in data['roles'].values())
         # A clear or a stop ends a conversation, so it is metered up to then.
         if data.get('clear_requested') or ending or collection_scope(data) != collected:
@@ -476,7 +681,7 @@ def reconcile_records(project, timed, shared):
                     except (OpsError, OSError):
                         pass
             engine.save(name, data)
-            return data
+            return data, launches
         for m in list(data['messages'].values()):
             before = m.copy()
             try:
@@ -503,7 +708,7 @@ def reconcile_records(project, timed, shared):
                 pass
         engine.save(name, data)
         engine.render(project, data, shared.discovery.progress(name).rendered)
-        return data
+        return data, launches
 
 
 def main():

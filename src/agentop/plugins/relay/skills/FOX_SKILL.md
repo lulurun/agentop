@@ -22,6 +22,7 @@ Use the project settings shown by status. The defaults are decision_timeout 3600
 | A running Worker needs an instruction now | `agentop relay fox steer M1A2 --text TEXT [--worker W1] [--plan P1]`; it is typed into the current attempt's session when it is idle |
 | A planned phase boundary or progress worth keeping | `agentop relay fox continue M1A2 --checkpoint [--note TEXT]`; after a report it opens a new round without a push-back. Corrections go through push-back or steer |
 | Long context or a wrong track is spoiling the Worker | Add `--fresh` to push-back; the round is sealed and one linked replacement starts from a handoff. It counts as a push-back. `push-back M1A2 --fresh` alone retries a replacement which did not start |
+| A Worker did not start (status `launch_failures`, or Relay told you) | Read its reason, certainty and evidence. If confirmed, fix the cause it names, or have the owner fix it, then `agentop relay fox relaunch M1A2`: same brief, worktree and lineage, no push-back. If uncertain, inspect its session first; Relay adopts it if its tool appears, and relaunch refuses while the earlier launch could still start |
 | A criterion is missing or unproven | `agentop relay fox push-back M1A2 --gap TEXT`; name the precise missing evidence and required correction |
 | Criteria met, but a clearly better result is within reach | `agentop relay fox push-back M1A2 --better TEXT`; explain the concrete improvement |
 | All action criteria are satisfied | `agentop relay fox signoff M1A2 --checked TEXT`; record your checks and evidence |
