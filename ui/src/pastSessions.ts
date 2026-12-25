@@ -7,6 +7,7 @@ import {
   RECENT_PAST,
   type HistoryItem,
   type HistoryStats,
+  type PastPage,
   type ServiceClient,
 } from "./api/client";
 
@@ -248,6 +249,23 @@ export function createHistoryLoader(host: HistoryHost) {
     return { items, next, older: { ...older, items: [...kept.values()].sort(newestFirst) } };
   }
 
+  /** `send` for a view with a signal of its own, given up on in time, its refusal of the sign-in noted. */
+  async function forView<T>(connection: string, signal: AbortSignal, send: (client: ServiceClient, signal: AbortSignal) => Promise<T>): Promise<T> {
+    const client = host.client(connection);
+    const token = client.token;
+    const controller = new AbortController();
+    const leaving = () => controller.abort();
+    signal.addEventListener("abort", leaving);
+    try {
+      return await inTime(controller, () => send(client, controller.signal));
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401 && host.isCurrent(connection, client)) host.unauthorized(connection, client, token);
+      throw controller.signal.aborted && !signal.aborted ? new Error("The service did not answer in time") : error;
+    } finally {
+      signal.removeEventListener("abort", leaving);
+    }
+  }
+
   async function pageFlight<T>(
     watch: Watch,
     slot: "older" | "searching",
@@ -465,22 +483,16 @@ export function createHistoryLoader(host: HistoryHost) {
       void look(shown);
     },
     /** A shown session's conversation, read in turn after the rest. */
-    conversation(connection: string, id: string, signal: AbortSignal) {
-      const client = host.client(connection);
-      const token = client.token;
-      return inTurn(signal, async () => {
-        const controller = new AbortController();
-        const leaving = () => controller.abort();
-        signal.addEventListener("abort", leaving);
-        try {
-          return await inTime(controller, () => client.historyConversation(id, controller.signal));
-        } catch (error) {
-          if (error instanceof ApiError && error.status === 401 && host.isCurrent(connection, client)) host.unauthorized(connection, client, token);
-          throw controller.signal.aborted && !signal.aborted ? new Error("The service did not answer in time") : error;
-        } finally {
-          signal.removeEventListener("abort", leaving);
-        }
-      });
+    conversation: (connection: string, id: string, signal: AbortSignal) =>
+      inTurn(signal, () => forView(connection, signal, (client, signal) => client.historyConversation(id, signal))),
+    /** One page of a search of everything retained, for a view of its own: no project's list is loaded or changed by it. */
+    async find(connection: string, project: string, query: string, cursor: string | null, signal: AbortSignal): Promise<PastPage> {
+      try {
+        return await forView(connection, signal, (client, signal) => client.pastPage(project, { cursor, query }, signal));
+      } catch (error) {
+        if (error instanceof PagingUnsupported) throw new Error("This service is too old to search its past sessions");
+        throw error;
+      }
     },
     /** A tab needs this session's name, until the returned function is called. Reads no transcript. */
     name(connection: string, id: string): () => void {

@@ -272,17 +272,29 @@ describe("the way to a session", () => {
   const row = rowKey("worker", "j1", "p", "W1");
   const found = (state: string, report: string | null = null) => ({ project: "p", worker: "W1", state, session: "s-1", report });
 
-  async function open(state: string, report: string | null = null) {
+  async function open(state: string, report: string | null = null, only = false) {
     const switchTo = vi.fn((id: string) => useApp.setState({ activeId: id }));
     const openTabIn = vi.fn();
     const setProject = vi.fn(async (_f: string, project: string | null) => useApp.setState((s) => ({ scopes: { ...s.scopes, [s.activeId]: { "plugin:relay": project! } } })));
     const setFeature = vi.fn((feature) => useApp.setState((s) => ({ features: { ...s.features, [s.activeId]: feature } })));
     useApp.setState({ connections: [connection("j0"), connection("j1")], activeId: "j0", features: { j0: "plugin:relay" }, scopes: {}, switchTo, openTabIn, setProject, setFeature, focusAreaIn: vi.fn() });
-    const done = openWorker("j1", "p", "W1", row);
+    const done = openWorker("j1", "p", "W1", row, only);
     await flush();
     expect(last("j1").url.pathname).toBe("/api/v3/plugin/relay/projects/p/workers/W1/session");
     return { done, switchTo, openTabIn, answer: () => last("j1").answer(found(state, report)) };
   }
+
+  it("opens the report alone when that is asked for, though the Worker still runs", async () => {
+    const some = await open("running", "results/r.md", true);
+    await some.answer();
+    await some.done;
+    expect(some.openTabIn.mock.calls[0]).toContainEqual({ kind: "file", file: { sessionId: "p", source: "project", path: "results/r.md" } });
+    const none = await open("running", null, true);
+    await none.answer();
+    await none.done;
+    expect(none.openTabIn).not.toHaveBeenCalled();
+    expect(useOverview.getState().opening?.error).toContain("no report");
+  });
 
   it.each([
     ["running", null, { kind: "session", sessionId: "s-1" }],

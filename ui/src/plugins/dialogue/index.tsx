@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
+import { once, useIsBusy } from "../../sessionActions";
 import { sessionIdsKey, useActiveClient, useApp } from "../../store";
 import { formatBytes } from "../../components/format";
 import { Section } from "../../components/Section";
@@ -8,16 +9,19 @@ import { PluginWarning } from "../../components/PluginWarning";
 import { TerminalView } from "../../terminal/TerminalView";
 import type { PluginClient, PluginContext, UiPlugin } from "../types";
 import { NewDialogue } from "./NewDialogue";
+import { palette } from "./palette";
 import {
   dialoguePath,
-  forgetDialogue,
+  dialogueKey,
   openHostFor,
   openFile,
   openWizard,
-  refreshDialogues,
+  removeDialogue,
+  removeWords,
   registerSessions,
   selectDialogue,
   splitKey,
+  stopDialogue,
   useCurrentDialogue,
   useDialogue,
   useDialogueList,
@@ -316,56 +320,32 @@ function FileLinks({ id, files }: { id: string; files: DialogueFile[] }) {
 }
 
 function Actions({ plugin, d }: { plugin: PluginContext; d: DialogueDetail }) {
-  const act = useApp((s) => s.act);
   const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState(false);
-
-  async function run(action: (client: PluginClient) => Promise<unknown>, after?: () => void) {
-    setBusy(true);
-    const done = await act(() => action(plugin.client));
-    setBusy(false);
-    setConfirming(false);
-    if (done !== undefined) after?.();
-    await refreshDialogues(plugin.client);
-  }
-
-  async function openHost() {
-    setBusy(true);
-    await openHostFor(d.id, plugin.client);
-    setBusy(false);
-  }
+  const busy = useIsBusy(dialogueKey(d.id));
 
   return (
     <div className="details-actions">
       <p className="stop-buttons">
-        <button type="button" disabled={busy} title="Design, start, stop and sum up dialogues with it" onClick={() => void openHost()}>
+        <button type="button" disabled={busy} title="Design, start, stop and sum up dialogues with it" onClick={() => void once(dialogueKey(d.id), () => openHostFor(d.id, plugin.client))}>
           Open the Host
         </button>
       </p>
       {d.running && (
         <p className="stop-buttons">
-          <button type="button" disabled={busy} onClick={() => void run((c) => c.post(`${dialoguePath(d.id)}/stop`))}>
+          <button type="button" disabled={busy} onClick={() => void stopDialogue(d.id, plugin.client)}>
             Stop dialogue
           </button>
         </p>
       )}
       {confirming ? (
         <PluginWarning
-          message={
-            <>
-              Remove this dialogue and everything in it: the brief, both transcripts, the log and every artifact.
-              {d.running && " Both agents are stopped first."} This can't be undone.
-            </>
-          }
+          message={removeWords(d.running)}
           actions={
             <>
               <button type="button" disabled={busy} onClick={() => setConfirming(false)}>
                 Keep
               </button>
-              <button type="button" className="primary" disabled={busy} onClick={() => {
-                const connection = useApp.getState().activeId;
-                void run((c) => c.delete(dialoguePath(d.id)), () => forgetDialogue(d.id, connection));
-              }}>
+              <button type="button" className="primary" disabled={busy} onClick={() => void removeDialogue(d.id, plugin.client).then(() => setConfirming(false))}>
                 {busy ? "Removing…" : "Remove for good"}
               </button>
             </>
@@ -542,6 +522,7 @@ function fileLabel(viewKey: string): string {
 
 export const plugin: UiPlugin = {
   registerSessions,
+  palette,
   feature: {
     label: "Dialogues",
     projects: true,

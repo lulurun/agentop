@@ -2,6 +2,7 @@
  * The layout's keys (docs/0_10_ui.md, Keys): Ctrl+Shift and a physical key, so plain
  * keys stay the terminal's (Ctrl+B is the tmux prefix) on any keyboard layout.
  */
+import { loadSettings } from "./settings";
 
 export type PanelOrArea = "left-panel" | "left-area" | "right-area" | "right-panel";
 
@@ -15,7 +16,8 @@ export type LayoutAction =
   | { do: "focus"; target: PanelOrArea }
   | { do: "tab"; index: number }
   | { do: "close-tab" }
-  | { do: "toggle-input" };
+  | { do: "toggle-input" }
+  | { do: "palette" };
 
 /** How many features the nav's keys reach, Ctrl+Shift+3 to 6. */
 export const FEATURE_KEYS = 4;
@@ -42,6 +44,7 @@ export function layoutAction(event: KeyboardEvent): LayoutAction | null {
   if (tab >= 0) return { do: "tab", index: tab };
   if (code === "KeyM") return { do: "toggle-input" };
   if (code === "KeyL") return { do: "close-tab" };
+  if (code === loadSettings().paletteKey) return { do: "palette" };
   return null;
 }
 

@@ -1,6 +1,7 @@
 import type { ComponentType } from "react";
 import type { SessionRegistration } from "../sdk";
 import type { ClientToken, PluginInfo, Session } from "../api/client";
+import type { PaletteSource } from "../palette/types";
 import type { FileRef } from "../tabs";
 
 /** The UI slots a plugin can fill. They match `ui` in a plugin's plugin.toml. */
@@ -103,6 +104,8 @@ export interface UiPlugin {
   registerSessions?(hostId: string, sessions: Record<string, Session>): readonly SessionRegistration[];
   sessionBadge?: ComponentType<{ session: Session; plugin: PluginContext }>;
   feature?: PluginFeature;
+  /** Its entries in the command palette, for each saved service where it is enabled. */
+  palette?: PaletteSource;
   /**
    * A section in a session's right panel, titled with the plugin's name, with a reload button that bumps `reload`.
    * `session` is the live session; a past one has only `sessionId`, its History ID.
