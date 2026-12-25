@@ -32,6 +32,7 @@ from agentop.service.v3.common.stream import SessionStream
 from agentop.service.v3.conn import routes as conn_routes
 from agentop.service.v3.core import routes as core_routes
 from agentop.service.v3.core import sockets as core_sockets
+from agentop.service.v3.ops import finish_accepted
 from agentop.service.v3.ops import routes as ops_routes
 from agentop.service.v3.plugin import routes as plugin_routes
 
@@ -108,6 +109,7 @@ def create_app(
         # A plugin's register() may change session records; publish them before serving.
         await stream.refresh()
         yield
+        await finish_accepted(ctx)
         await plugins.shutdown()
         await stream.shutdown()
 
