@@ -1,4 +1,4 @@
-"""Whether a process is the one agentop started, and signals sent only to it. See docs/0_06_security.md."""
+"""Whether a process is the one agentop started, and signals sent only to it. See docs/0_12_02_dialogue.md 5.1."""
 
 from __future__ import annotations
 
@@ -10,7 +10,8 @@ from enum import Enum
 
 import psutil
 
-# create_time is boot time plus clock ticks, and the boot time it adds drifts by a second or so when the clock is set.
+# create_time is the start ticks plus the current boot time, which moves when the clock is set: a wall-clock
+# start time is only a hint. Where /proc has them, the boot ID and start ticks are the identity.
 START_TOLERANCE = 2.0
 
 
@@ -30,8 +31,25 @@ class Claim:
     argv_tail: tuple[str, ...] = ()
 
 
-def started_of(pid: int) -> float | None:
-    """The start time to save for a process just started, or None if it cannot be read."""
+def _proc_token(pid: int) -> str | None:
+    """`proc:<boot id>:<start ticks>` from /proc, which no clock change moves; None where there is no /proc, or it cannot be read."""
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            stat = f.read()
+        with open("/proc/sys/kernel/random/boot_id") as f:
+            boot = f.read().strip()
+        # The name in parentheses may hold spaces and parentheses: the fields follow its last one.
+        ticks = stat.rsplit(")", 1)[1].split()[19]
+        return f"proc:{boot}:{int(ticks)}" if boot else None
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def started_of(pid: int) -> str | float | None:
+    """The start identity to save for a process just started: a /proc token, else its start time; None if unreadable."""
+    token = _proc_token(pid)
+    if token:
+        return token
     try:
         return psutil.Process(pid).create_time()
     except psutil.Error:
@@ -42,32 +60,42 @@ def _number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
 
 
+def _tail(argv: list[str], tail: tuple[str, ...]) -> bool:
+    return bool(tail) and len(argv) >= len(tail) and tuple(argv[-len(tail):]) == tail
+
+
 def _look(claim: Claim) -> tuple[Standing, psutil.Process | None]:
-    pid = claim.pid
+    pid, saved = claim.pid, claim.started
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 1:
         return Standing.UNVERIFIABLE, None
-    if claim.started is not None and not _number(claim.started):
+    token = isinstance(saved, str) and saved.startswith("proc:")
+    if saved is not None and not token and not _number(saved):
         return Standing.UNVERIFIABLE, None
     try:
         process = psutil.Process(pid)
         started = process.create_time()
         if process.status() == psutil.STATUS_ZOMBIE:
             return Standing.GONE, None
-        if claim.started is not None:
-            same = abs(started - claim.started) <= START_TOLERANCE
-            return (Standing.VERIFIED, process) if same else (Standing.REPLACED, None)
-        if not claim.argv_tail:
-            return Standing.UNVERIFIABLE, None
-        argv = process.cmdline()
+        if token:
+            now = _proc_token(pid)
+            if now is None:
+                return Standing.UNVERIFIABLE, None
+            return (Standing.VERIFIED, process) if now == saved else (Standing.REPLACED, None)
+        if _number(saved) and abs(started - saved) <= START_TOLERANCE:
+            return Standing.VERIFIED, process
+        # No start time, or a wall-clock one that a clock change may have moved: the command line decides.
+        argv = process.cmdline() if claim.argv_tail else []
+        # A process on its way out reads an empty command line before it is a zombie.
+        if claim.argv_tail and not argv and process.status() == psutil.STATUS_ZOMBIE:
+            return Standing.GONE, None
     except psutil.NoSuchProcess:
         return Standing.GONE, None
     except psutil.Error:
         return Standing.UNVERIFIABLE, None
-    # Only for a record with no start time: the command line is then the one evidence that the process is ours.
-    n = len(claim.argv_tail)
-    if len(argv) >= n and tuple(argv[-n:]) == claim.argv_tail:
+    if _tail(argv, claim.argv_tail):
         return Standing.VERIFIED, process
-    return Standing.UNVERIFIABLE, None
+    # A start time that differs while another command line runs there: ours has ended. Without a start time, we cannot tell.
+    return (Standing.REPLACED, None) if _number(saved) and argv else (Standing.UNVERIFIABLE, None)
 
 
 def standing(claim: Claim) -> Standing:
@@ -126,6 +154,7 @@ def _wait_gone(claim: Claim, seconds: float, poll: float) -> Standing:
     deadline = time.monotonic() + seconds
     while True:
         found = standing(claim)
-        if found is not Standing.VERIFIED or time.monotonic() >= deadline:
+        # Unverifiable here is a process just signalled, no longer readable as it exits: wait it out, never signal it.
+        if found not in (Standing.VERIFIED, Standing.UNVERIFIABLE) or time.monotonic() >= deadline:
             return found
         time.sleep(poll)

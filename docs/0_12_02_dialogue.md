@@ -186,7 +186,7 @@ Each dialogue gets a directory at `~/.agentop/projects/<scenario>_<brief>_<id>/`
 
 | File | Contents |
 |------|----------|
-| `meta.json` | ID, agent names, tmux sessions, status, the orchestrator's PID and its start time (`pid_started`), start and end time |
+| `meta.json` | ID, agent names, tmux sessions, status, the orchestrator's PID and its start identity (`pid_started`), start and end time |
 | `brief.md` | Copy of the `--brief` file |
 | `scenario.toml` | Copy of the scenario file used |
 | `turns.jsonl` | One line per message an agent sent: `turn`, `side` (`a` or `b`), `name`, `status` (`continue` or `complete`), `body`, `at`. The transcript the app shows. Dialogues from before it was kept (2026-11-15) are read from `dialogue.log` instead |
@@ -196,20 +196,22 @@ Each dialogue gets a directory at `~/.agentop/projects/<scenario>_<brief>_<id>/`
 
 ### 5.1 Process identity: what Stop and Remove signal
 
-A PID alone is not the orchestrator: once it ends, the system may give the number to any other process. So the PID is saved with the process's start time (`pid_started`, from `psutil`, as `agent_gone` does for sessions) when the orchestrator is started, and `agentop/procid.py` checks both before every signal: at SIGTERM, again after the 5-second wait, and right before SIGKILL. On Linux the check is made on a pidfd opened before it, so the number cannot change hands between check and signal; elsewhere `psutil` rechecks the start time as it sends. Stop, Remove, bulk removal, turning the plugin off, and a Stop during launch all go through it.
+A PID alone is not the orchestrator: once it ends, the system may give the number to any other process. So the PID is saved with the process's start identity (`pid_started`), and `agentop/procid.py` checks both before every signal: at SIGTERM, again while waiting, and right before SIGKILL. On Linux the identity is `proc:<boot id>:<start ticks>` from `/proc`, which no clock change moves (psutil's `create_time` adds the current boot time, which NTP or a resume can shift); elsewhere it is the wall-clock start time, and a mismatch there counts as replaced only if the process's command line is not this dialogue's runner. Also on Linux the check is made on a pidfd opened before it, so the number cannot change hands between check and signal; elsewhere `psutil` rechecks as it sends. Stop, Remove, bulk removal, turning the plugin off, and a Stop during launch all go through it.
+
+The orchestrator records its own identity with its first write (`running`), and the launch records the one it started; whichever comes first, the other keeps it. `meta.json` writers take turns (a lock on the file) and each starts from what is on disk, so neither drops what the other saved; a write to a dialogue removed meanwhile does not bring it back, and a runner that finds its dialogue already stopped does not run. Only a stopped or removed dialogue makes the launch end the process it just started (through its `Popen`). A Stop or Remove that read the dialogue just before a PID was recorded ends that process as well, then finishes.
 
 | Standing | Meaning | What happens |
 |----------|---------|--------------|
 | verified | PID and start time match | signalled; SIGKILL if it ignores SIGTERM |
 | gone | no process at the PID, or a zombie | nothing to signal; Stop or Remove finishes |
 | replaced | the PID has another start time | the orchestrator ended; the newcomer is never signalled; Stop or Remove finishes |
-| unverifiable | malformed `pid`/`pid_started`, no access to read the process, or an old record the command line does not confirm | nothing is signalled; **the dialogue stays as it is** (status, PID, folder, tmux sessions) |
+| unverifiable | malformed `pid`/`pid_started`, no access to read the process, or an old record (no start identity) the command line does not confirm | nothing is signalled; **the dialogue stays as it is** (status, PID, folder, tmux sessions) |
 
 Stop and Remove then fail with the reason: the CLI prints it and exits 1, the API answers 409. Bulk removal and Turn off go on with the other dialogues and report what they left.
 
 **Old records.** A dialogue saved before `pid_started` existed has a PID and no start time. It is accepted only if the process's command line ends `-m agentop.plugins.dialogue.runner <this dialogue's folder name>`: no other process has that, and another dialogue's orchestrator names another folder. If the PID is gone it is treated as gone. Anything else is unverifiable. To recover, check `ps -p <pid> -o args=`: if it is not an agentop dialogue runner, the orchestrator is long gone, so set `"pid": null` and `"pid_started": null` in the dialogue's `meta.json`, then Stop or Remove as usual. If it is that dialogue's runner, kill it by hand first. A new record is never recovered this way: replaced and gone are decided by the start time, so only a malformed or unreadable one needs the edit.
 
-**tmux sessions.** Closing them does not depend on the PID. A session named in `meta.json` is closed only if it is a live session started in this dialogue's project; one of the same name that is not (another project's, or a plain tmux session) is left open, and Stop says so (`sessions_left`, and the CLI prints them). Sessions a launch just started itself are closed by name.
+**tmux sessions.** Closing them does not depend on the PID. A session named in `meta.json` is closed if agentop's session record puts it in this dialogue's project, whether its agent runs, has exited, or never came up (an interrupted launch). One of the same name that is not (another project's, or a plain tmux session) is left open. Stop and Remove, one or in bulk, return those as `sessions_left` and the CLI prints them; after Remove the record naming them is gone, so this is where they are told. Sessions a launch just started itself are closed by name.
 
 ## 6 Adding agents to a dialogue
 

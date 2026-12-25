@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import logging
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -83,6 +85,11 @@ def is_dialogue(name: str) -> bool:
     return bool(found and found.owner == OWNER and (Projects.folder(name) / "meta.json").is_file())
 
 
+def project_sessions(project: str) -> set[str]:
+    """The tmux sessions agentop's records put in the project, whether their agent runs, has exited or never came up."""
+    return {name for name, record in registry.load(closed=True)["sessions"].items() if record["project"] == project}
+
+
 def end_note(meta: "DialogueMeta") -> str:
     reason = f" ({meta.error})" if meta.error else ""
     return (
@@ -102,7 +109,7 @@ class DialogueMeta:
     start_time: str
     status: str
     pid: int | None = None
-    pid_started: float | None = None
+    pid_started: str | float | None = None
     error: str | None = None
     scenario_name: str = ""
     brief_name: str = ""
@@ -155,13 +162,39 @@ class DialogueMeta:
             )
         )
 
+    @contextmanager
+    def _locked(self):
+        """Writers of meta.json take turns, and each starts from what is on disk."""
+        try:
+            with open(self._meta_path()) as f:
+                fcntl.flock(f, fcntl.LOCK_EX)
+                yield
+        except FileNotFoundError:
+            yield
+
+    def _refresh(self) -> bool:
+        current = DialogueMeta.load(self._dir().name)
+        if current is None:
+            return False
+        self.__dict__.update(current.__dict__)
+        return True
+
     def update(self, fields: dict) -> None:
-        for k, v in fields.items():
-            setattr(self, k, v)
-        if self.status in FINISHED and not self.end_time:
-            self.end_time = _now()
-        LOG.info("%s %s", self.id, self.status)
-        self.save()
+        self.update_when(lambda current: True, fields)
+
+    def update_when(self, allowed, fields: dict) -> bool:
+        """Save fields onto the dialogue as it is on disk now, if `allowed(it)`. Others' writes since this was loaded are kept."""
+        with self._locked():
+            # Removed meanwhile: not brought back by a late write.
+            if not self._refresh() or not allowed(self):
+                return False
+            for k, v in fields.items():
+                setattr(self, k, v)
+            if self.status in FINISHED and not self.end_time:
+                self.end_time = _now()
+            LOG.info("%s %s", self.id, self.status)
+            self.save()
+            return True
 
     @classmethod
     def create(

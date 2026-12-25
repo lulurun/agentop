@@ -2,7 +2,9 @@
 
 import subprocess
 import sys
+import time
 
+import psutil
 import pytest
 
 SLEEP = "import time; time.sleep(120)"
@@ -17,6 +19,12 @@ def child():
     def spawn(code=SLEEP, *args):
         proc = subprocess.Popen([sys.executable, "-c", code, *args], stdout=subprocess.PIPE, text=True)
         started.append(proc)
+        if args:
+            # Right after the exec the command line can read empty for a moment.
+            for _ in range(200):
+                if psutil.Process(proc.pid).cmdline()[-len(args):] == list(args):
+                    break
+                time.sleep(0.01)
         if "ready" in code:
             assert proc.stdout.readline().strip() == "ready"
         return proc
@@ -35,3 +43,11 @@ def running(proc) -> bool:
     except subprocess.TimeoutExpired:
         return True
     return False
+
+
+def elsewhere(started):
+    """A start identity that is not the one given."""
+    if isinstance(started, str):
+        head, _, ticks = started.rpartition(":")
+        return f"{head}:{int(ticks) + 1000}"
+    return started - 3600
