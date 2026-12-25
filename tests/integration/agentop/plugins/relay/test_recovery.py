@@ -64,6 +64,7 @@ def r(world, monkeypatch):
         return ask(*args, **more)
     monkeypatch.setattr(core_tmux, 'run', run)
     monkeypatch.setattr(status_health, 'reset_time', lambda text, at: float(text))
+    monkeypatch.setattr(status_health, 'reset_words', lambda text: text)
     monkeypatch.setattr(recovery.quota, 'gather', lambda *a, **k: world.gather(*a, **k))
     world.data = lambda: engine.load('pilot')
     world.w = lambda wid='W1': world.data()['workers'][wid]
@@ -95,7 +96,7 @@ def r(world, monkeypatch):
 
     def limit(until):
         """Its usage limit is reached, and it says when that ends."""
-        world.screens[world.worker] = ScreenReading(limit='banner', input=True, excerpt="You've hit your limit",
+        world.screens[world.worker] = ScreenReading(limit='banner', input=True, wording="You've hit your usage limit",
                                                     resets=until and str(until))
         world.printed[world.worker] = world.now + 1
     world.limit = limit
@@ -374,7 +375,7 @@ def test_a_worker_which_goes_on_by_itself_is_not_told(r):
     r.limit(r.now + 600)
     r.service(passes=4)
     r.now += 600
-    r.screens[r.worker] = ScreenReading(working=True, timer=True, input=True, excerpt='Working (5s)')
+    r.screens[r.worker] = ScreenReading(working=True, timer=True, input=True)
     r.printed[r.worker] = r.now + 1
     for _ in range(12):
         r.printed[r.worker] = r.now + 11

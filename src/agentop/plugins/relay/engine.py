@@ -22,6 +22,7 @@ from . import (
     outcomes,
     providers,
     quota,
+    quotes,
     recommend,
     relay,
     role_instructions,
@@ -61,7 +62,7 @@ def event(data, kind, **fields):
 
 def queue(data, target, text, **scope):
     mid = uuid.uuid4().hex
-    data['messages'][mid] = {'id': mid, 'effect_id': mid, 'target': target, 'text': text, 'state': 'queued',
+    data['messages'][mid] = {'id': mid, 'effect_id': mid, 'target': target, 'text': quotes.text(text), 'state': 'queued',
                             'created_at': time.time(), 'submission': 'pending', 'disposition': 'active', **scope}
     return mid
 
@@ -1610,7 +1611,7 @@ def _plan_document(pid, milestones):
 
 
 def _executions(pid, entries):
-    return '\n\n'.join(f'## {heading}\n\n```json\n{json.dumps(record, indent=2)}\n```' for heading, record in entries)
+    return '\n\n'.join(f'## {heading}\n\n```json\n{json.dumps(quotes.record(record), indent=2)}\n```' for heading, record in entries)
 
 
 def render(project, data, memory=None):

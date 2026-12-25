@@ -28,6 +28,7 @@ from . import (
     engine,
     health,
     providers,
+    quotes,
     recovery,
     relay,
     remains,
@@ -333,7 +334,7 @@ def dispatch(project, data, m):
         return
     if session.input_problem() or stale(data, m):
         return
-    text = m['text']
+    text = quotes.text(m['text'])
     if entry and not entry.get('oriented'):
         text = relay.orientation(project, target) + '\n\n' + text
     payload = f'{marked_prompt(m)}\n{text}'

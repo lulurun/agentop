@@ -115,7 +115,7 @@ class AntigravityHarness(Harness):
         shown = foot[:-1] if len(foot) > 1 and re.match(r"\s{20,}\S.* · ", foot[-1]) else foot
         if _LIMIT_PANEL.search(" ".join(shown[:3])) and end is not None:
             resets = _RESETS.search(" ".join(shown))
-            return ScreenReading(limit="banner", resets=resets and resets[1], input=True, excerpt=screens.excerpt(shown[:2]))
+            return ScreenReading(limit="banner", resets=resets and resets[1], input=True, wording=screens.wording(screens.joined(shown[:2])))
         chosen = next((at for at, line in enumerate(shown) if re.match(r"\s*> \S", line)), None)
         if (chosen is not None or _DIALOGS[1][1].search(" ".join(shown))) and screens.key_help(
                 shown, screens.width_of(lines)) is not None:
@@ -125,15 +125,15 @@ class AntigravityHarness(Harness):
         body = lines[:top]
         if self.busy(screen):
             tasks = _RUNNING_TASKS.search(lines[-1])
-            return ScreenReading(working=not tasks, background=bool(tasks), input=True, excerpt=screens.excerpt(foot[-1:]))
+            return ScreenReading(working=not tasks, background=bool(tasks), input=True)
         entry = screens.last_entry(body, lambda line: re.match(r"[●○⚠>] ", line) is not None, lambda line: False)
         said = " ".join(" ".join(entry).split())
         if _LIMIT.match(said):
             resets = _RESETS.search(said)
-            return ScreenReading(limit="entry", resets=resets and resets[1], input=True, excerpt=screens.excerpt([said]))
+            return ScreenReading(limit="entry", resets=resets and resets[1], input=True, wording=screens.wording(said))
         if _SIGNED_OUT.match(said):
-            return ScreenReading(dialog="sign_in", input=True, excerpt=screens.excerpt([said]))
-        return ScreenReading(input=True, excerpt=screens.excerpt(foot[-1:] or [">"]))
+            return ScreenReading(dialog="sign_in", input=True, wording=screens.wording(said))
+        return ScreenReading(input=True)
 
     def input_problem(self, screen: str) -> str | None:
         # agy draws its placeholder grey rather than dim.

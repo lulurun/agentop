@@ -15,6 +15,8 @@ The terminal socket is remote code execution as the user, with agents running in
 4. **WebSockets use single-use tickets.** Browsers cannot set headers on WebSocket requests, and a token in a URL ends up in logs. `POST /api/v3/auth/ticket` returns a ticket valid for 30s, bound to one purpose (events, or terminal for one session).
 5. **File APIs are confined.** Paths are resolved, including symlinks, and must stay inside the session's working directory (or the other folders a route names, such as the tool's memory folder).
 
+6. **What Relay records and tells of an agent's health never quotes its screen.** A command waiting for approval can hold a secret, and no pattern finds one that is wrapped, cut or of unknown form, so evidence is made of fixed words ([0_04_sessions.md 7.4](0_04_sessions.md#74-what-evidence-says)). Older records did quote it and are shown safely, but stay in the state files ([0_13_01_relay.md 6.2](0_13_01_relay.md#62-worker-health)). This covers health alone: a live terminal, `agentop relay worker tail`, the transcripts, and what an agent itself writes in a report or message show what is there, and a failed start quotes its pane redacted ([0_04_sessions.md 6.3](0_04_sessions.md#63-evidence)).
+
 Because any origin must be able to connect, the origin doesn't decide access; the token does. So:
 
 - **CORS is open.** `/api/v3` answers any origin, without credentials mode, and the CORS layer sits outside auth so preflights succeed. A foreign page can read `/conn/health`, which says only that the service is up.

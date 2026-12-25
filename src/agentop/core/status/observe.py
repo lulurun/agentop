@@ -6,17 +6,15 @@ import subprocess
 import time
 import uuid
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 from agentop.core import harness as harnesses
 from agentop.core import tmux
-from agentop.core.launch import redact
 from agentop.core.models import ScreenReading
 from agentop.core.status import hooks
 from agentop.core.status.health import Health, Hook, Observation, classify
 from agentop.procid import Claim, standing
 
-EXCERPT_CHARS = 160
 # What is read of a session's hook events when first seen; later looks read only what was added.
 EVENT_TAIL = 64 * 1024
 _FIELDS = "#{pane_dead} #{window_activity} #{pane_id} #{pane_width}x#{pane_height}"
@@ -89,12 +87,7 @@ class HealthObserver:
         for target, text in zip(due, captures([rows[t.session][2] for t in due])):
             agent = harnesses.get(target.tool)
             reading = agent.read_screen(text) if agent and text is not None else None
-            self._screens[target.session] = _Seen(rows[target.session][3], now, reading and replace(
-                reading, excerpt=short(redact(reading.excerpt))))
-
-
-def short(text: str) -> str:
-    return text if len(text) <= EXCERPT_CHARS else text[:EXCERPT_CHARS - 1] + "…"
+            self._screens[target.session] = _Seen(rows[target.session][3], now, reading)
 
 
 def captures(panes: list[str]) -> list[str | None]:

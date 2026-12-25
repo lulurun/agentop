@@ -16,6 +16,8 @@ from agentop.paths import state_dir
 
 CLI_HOOK = Path(__file__).parents[2] / "cli_hook.py"
 EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest", "Stop")
+# Those only one tool has.
+TOOL_EVENTS = ("Notification", "StopFailure", "PostToolUseFailure", "Interrupt")
 
 
 def event_path(session: str) -> Path:
@@ -33,7 +35,7 @@ def launch_flags(tool: str, session: str) -> str:
     os.replace(temporary, path)
     # Without `|| true`, a script that has moved exits 2, which Claude Code takes as "block this tool call".
     command = f"{shlex.join([sys.executable, '-IS', str(CLI_HOOK), str(path), tool])} || true"
-    events = EVENTS + (("Notification", "StopFailure", "PostToolUseFailure") if tool == "claude" else ("Interrupt",))
+    events = EVENTS + (TOOL_EVENTS[:3] if tool == "claude" else TOOL_EVENTS[3:])
     if tool == "claude":
         settings = {"hooks": {event: [{"hooks": [{"type": "command", "command": command}]}] for event in events}}
         return " --settings " + shlex.quote(json.dumps(settings))

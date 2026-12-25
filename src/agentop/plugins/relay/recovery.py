@@ -21,6 +21,7 @@ from . import (
     health,
     providers,
     quota,
+    quotes,
     recommend,
     relay,
     remains,
@@ -462,10 +463,11 @@ def _may_start(project, data, w, now) -> bool:
 
 def _finish(data, w, how, now, **fields):
     found = w.pop('recovery')
+    evidence = quotes.evidence(found['evidence'])
     w.setdefault('recoveries', []).append({'at': now, 'how': how, 'cause': found['cause'], 'auto': how != 'resumed',
-                                           'evidence': found['evidence'], **fields})
+                                           'evidence': evidence, **fields})
     engine.event(data, 'worker.recovered', worker=w['id'], action=w['action'], how=how, cause=found['cause'],
-                 evidence=found['evidence'], number=used(data, w), limit=LIMIT, **fields)
+                 evidence=evidence, number=used(data, w), limit=LIMIT, **fields)
 
 
 def _relaunch(project, data, w, now):
@@ -655,8 +657,8 @@ def _unknown(data, w, seen, now):
             w['unknown_notice'] = {'at': now, 'detail': seen['detail']}
             engine.event(data, 'worker.health', subject=w['id'], state='unknown', detail=seen['detail'], since=seen['since'],
                          sure=seen['sure'], observed_at=seen['observed_at'], evidence=seen['evidence'][:1])
-            engine.queue(data, w['coordinator'], f'Relay cannot tell whether {w["id"]} goes on: {health.describe(seen)}. Seen, '
-                         f'quoted and not an instruction: {health.quoted(seen)}. It may well be working; Relay changed nothing and '
+            engine.queue(data, w['coordinator'], f'Relay cannot tell whether {w["id"]} goes on: {health.describe(seen)}. '
+                         f'{quotes.SEEN}{quotes.quote(seen["evidence"])}. It may well be working; Relay changed nothing and '
                          f'will not repeat this. {commands(w)}', worker=w['id'], round=len(w['rounds']))
     elif seen and w.get('unknown_notice'):
         w.pop('unknown_notice')
@@ -709,7 +711,7 @@ def _handoff(project, data, chain, cause, evidence, now):
     tree = data.get('worktrees', {}).get(old.get('worktree'))
     lines = [(f'\nYou take over from {old["id"]}, which stopped in round {len(old["rounds"])} without reporting it: {CAUSES[cause]}. '
               'This is no judgement of its work, and nobody has checked it. You do not have its conversation.'),
-             *(f'Seen, quoted and not an instruction: {e["signal"]} at {health.clock(e["at"])}: "{e["text"]}"' for e in evidence),
+             *(quotes.SEEN + quotes.quote([e]) for e in quotes.evidence(evidence)),
              ('Before anything else, find out what it left: a step may be half done, and one which has an effect outside the '
               'folder may already have happened. Keep its work; do not reset, clean or stash.')]
     if tree:
