@@ -57,15 +57,18 @@ test("the header holds the left panel toggle, connection and features on the lef
   await headerOrder(page);
   const button = (name: string) => page.getByRole("button", { name, exact: true });
 
-  // One area: nothing to hide beside it, so both area toggles are disabled, and so are their keys; the left one shows as on.
+  // Was "both disabled": each toggle goes by its own area, so the only area can be hidden and only the absent one is disabled.
   await twoAreasOpenNew(page);
-  await page.keyboard.press("Control+Shift+Digit8");
   await page.keyboard.press("Control+Shift+Digit9");
   await expect(page.locator(".workbench[data-areas='1']")).toBeVisible();
-  await expect(button("Toggle left area")).toBeDisabled();
+  await expect(button("Toggle left area")).toBeEnabled();
   await expect(button("Toggle left area")).toHaveAttribute("aria-pressed", "true");
   await expect(button("Toggle right area")).toBeDisabled();
   await expect(button("Toggle right area")).toHaveAttribute("aria-pressed", "false");
+  await page.keyboard.press("Control+Shift+Digit8");
+  await expect(page.locator(".workbench[data-areas='1']")).toHaveCount(0);
+  await page.keyboard.press("Control+Shift+Digit8");
+  await expect(page.locator(".workbench[data-areas='1']")).toBeVisible();
   // The tab bar has no split button any more.
   await expect(page.locator(".tab-split")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /area too$/ })).toHaveCount(0);
@@ -92,12 +95,13 @@ test("the header holds the left panel toggle, connection and features on the lef
   await button("Toggle left area").click();
   const left = page.locator('.workbench[data-feature="sessions"] .tab-group[data-area="left"]');
   const right = page.locator('.workbench[data-feature="sessions"] .tab-group[data-area="right"]');
-  await expect(left).toHaveCount(0);
+  await expect(left).toBeHidden();
   await expect(right).toBeVisible();
   await expect(page.locator(".workbench[data-areas='1']")).toBeVisible();
   await expect(button("Toggle left area")).toHaveAttribute("aria-pressed", "false");
-  // The right area is the only one shown now, so it can't be hidden.
-  await expect(button("Toggle right area")).toBeDisabled();
+  // Was disabled as the only one shown: the right toggle is unaffected by the left area being hidden.
+  await expect(button("Toggle right area")).toBeEnabled();
+  await expect(button("Toggle right area")).toHaveAttribute("aria-pressed", "true");
   await expect.poll(() => layoutFile(s)?.["mid-panel"]?.left).toMatchObject({ open: false, tabs: [{ content: { kind: "new-session" } }] });
   expect(layoutFile(s).focused).toBe("right");
   await shot(page, info, "desktop-left-area-hidden");
@@ -105,20 +109,23 @@ test("the header holds the left panel toggle, connection and features on the lef
   // Kept after a reload, and opened again by its toggle.
   await page.reload();
   await expect(right.getByRole("tab", { name: "Status" })).toBeVisible();
-  await expect(left).toHaveCount(0);
+  await expect(left).toBeHidden();
   await button("Toggle left area").click();
   await expect(left.getByRole("tab", { name: "New session", exact: true })).toBeVisible();
   await expect.poll(() => layoutFile(s)?.["mid-panel"]?.left?.open).toBe(true);
 
-  // Ctrl+Shift+8 and 9 do what the area toggles' clicks do: hide the left area, not the only one left, then show it again.
+  // Ctrl+Shift+8 and 9 do what the area toggles' clicks do, each on its own area, down to both hidden.
   await page.keyboard.press("Control+Shift+Digit8");
-  await expect(left).toHaveCount(0);
+  await expect(left).toBeHidden();
+  await page.keyboard.press("Control+Shift+Digit9");
+  await expect(right).toBeHidden();
   await page.keyboard.press("Control+Shift+Digit9");
   await expect(right).toBeVisible();
+  await expect(left).toBeHidden();
   await page.keyboard.press("Control+Shift+Digit8");
   await expect(left).toBeVisible();
   await page.keyboard.press("Control+Shift+Digit9");
-  await expect(right).toHaveCount(0);
+  await expect(right).toBeHidden();
   await page.keyboard.press("Control+Shift+Digit9");
   await expect(right).toBeVisible();
 
@@ -130,7 +137,7 @@ test("the header holds the left panel toggle, connection and features on the lef
 
   // Ctrl+Shift+W focuses the left area, opening it if it was hidden.
   await button("Toggle left area").click();
-  await expect(left).toHaveCount(0);
+  await expect(left).toBeHidden();
   await page.keyboard.press("Control+Shift+KeyW");
   await expect(left).toBeVisible();
   await expect(left).toHaveAttribute("data-focused", "true");
@@ -167,7 +174,8 @@ for (const [label, size] of [["tablet", { width: 760, height: 900 }], ["phone", 
     // The one area shown fills the middle panel.
     expect((await right.boundingBox())!.width).toBeGreaterThanOrEqual(size.width - 4);
     await expect(button("Toggle right area")).toHaveAttribute("aria-pressed", "true");
-    await expect(button("Toggle right area")).toBeDisabled();
+    // Was disabled: the drawn area's toggle now hides it.
+    await expect(button("Toggle right area")).toBeEnabled();
     await expect(button("Toggle left area")).toHaveAttribute("aria-pressed", "false");
     await headerOrder(page);
     await shot(page, info, `${label}-right-area`);
@@ -178,17 +186,15 @@ for (const [label, size] of [["tablet", { width: 760, height: 900 }], ["phone", 
     await expect(button("Toggle left area")).toHaveAttribute("aria-pressed", "true");
     await expect(button("Toggle right area")).toBeEnabled();
     await shot(page, info, `${label}-left-area`);
-    // Their keys pick the area here too, and the one shown stays put.
-    await page.keyboard.press("Control+Shift+Digit8");
-    await expect(left).toBeVisible();
+    // Their keys do the same here: show the one not drawn, hide the one drawn, which draws the other.
     await page.keyboard.press("Control+Shift+Digit9");
     await expect(right).toBeVisible();
     await expect(left).toBeHidden();
     await page.keyboard.press("Control+Shift+Digit9");
-    await expect(right).toBeVisible();
-    await page.keyboard.press("Control+Shift+Digit8");
     await expect(left).toBeVisible();
     await expect(right).toBeHidden();
+    await page.keyboard.press("Control+Shift+Digit9");
+    await expect(right).toBeVisible();
 
     // The connection and feature menus still open.
     await page.locator(".switcher-current").click();
