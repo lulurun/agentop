@@ -314,7 +314,7 @@ def start(tool: str, work_dir: str, *, project: str = records.DEFAULT_PROJECT, n
                                                              confirmed=False, why="Inspect the session.").record()})
         raise
     records.upsert_session(result.name, {
-        "status": "running", "error": None, "failure": None, "starter": None,
+        "status": "running", "error": None, "failure": None, "starter": None, "stop_asked": None,
         "agent_session_id": result.agent_session_id or resume,
         "agent_pid": result.pid, "agent_started": result.agent_started, "agent_identity": result.identity,
         "launch_seconds": result.stages,
@@ -448,6 +448,8 @@ def stop_agent(tmux: str, *, pane: StopPane | None = None, agent_alive: Callable
     alive = agent_alive or (lambda: agent_running(tmux))
     # Read first: once the agent has quit, the service's tracker may close the session before this does.
     present = TmuxSession.has(tmux)
+    if present and tmux in records.load()["sessions"]:
+        records.upsert_session(tmux, {"stop_asked": time.time()})
     quitted = quit_agent(tmux, pane=pane, agent_alive=alive, guard=guard)
     exited = quitted.exited
 

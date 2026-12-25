@@ -47,6 +47,7 @@ class Status:
     event: str = ""
     tool: str = ""
     active: bool = False
+    cause: str = ""  # the event which set the state; a later notification changes only `event`
 
     def apply(self, item: dict) -> None:
         event = item.get("event", "")
@@ -65,15 +66,16 @@ class Status:
         elif event in ("Stop", "Interrupt", "StopFailure"):
             state = "done"
         if state != self.state or event in ("UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest", "Stop", "Interrupt", "StopFailure"):
-            self.state, self.at = state, item.get("at", time.time())
+            self.state, self.at, self.cause = state, item.get("at", time.time()), event
         self.event, self.tool = event, tool
 
 
 class EventReader:
-    """Replay existing events once, then read only complete appended records."""
+    """Replay existing events once, or only the last `tail` bytes of them, then read only complete appended records."""
 
-    def __init__(self, session: str):
+    def __init__(self, session: str, tail: int | None = None):
         self.path = event_path(session)
+        self.tail = tail
         self.identity: tuple[int, int] | None = None
         self.offset = 0
         self.status = Status()
@@ -87,6 +89,11 @@ class EventReader:
                     self.identity = identity
                     self.offset = 0
                     self.status = Status()
+                    if self.tail is not None and info.st_size > self.tail:
+                        stream.seek(info.st_size - self.tail)
+                        # The first line is most likely cut.
+                        stream.readline()
+                        self.offset = stream.tell()
                 stream.seek(self.offset)
                 while line := stream.readline():
                     if not line.endswith(b"\n"):

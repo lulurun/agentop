@@ -22,7 +22,19 @@ from agentop.core import (
 )
 from agentop.core.status import hooks
 
-from . import budget, discovery, engine, relay, scripts, telemetry, worktrees
+from . import (
+    budget,
+    discovery,
+    engine,
+    health,
+    providers,
+    recovery,
+    relay,
+    remains,
+    scripts,
+    telemetry,
+    worktrees,
+)
 
 CONTINUE = 'Read FOX_SKILL.md completely, read PROJECT_GUIDE.md, run agentop relay status --json, read the current track DISCUSSION.md, and pursue the next eligible action. Do not wait for acknowledgement of clearing.'
 
@@ -315,7 +327,9 @@ def dispatch(project, data, m):
             and (session.pid, session.started_at, session.tool) != (identity['pid'], identity['started_at'], worker['tool'])):
         raise relay.Conflict('The recipient Worker identity changed')
     status = hooks.read_status(sid)
-    if status and (status.state == 'working' or time.time() < status.at + session.harness.turn_end_settle):
+    # Codex reports no end of a turn cut off by its limit: that turn is over, as the limit was seen after its last event.
+    cut_off = status and m.get('kind') == 'resume' and status.at <= m.get('after_limit', 0)
+    if status and not cut_off and (status.state == 'working' or time.time() < status.at + session.harness.turn_end_settle):
         return
     if session.input_problem() or stale(data, m):
         return
@@ -353,7 +367,7 @@ def claim_launch(project, data, w):
     claim = {'pid': os.getpid(), 'started': procid.started_of(os.getpid()), 'at': time.time(),
              'token': uuid.uuid4().hex}
     _LAUNCHING.add(claim['token'])
-    for key in ('error', 'launch_failure'):
+    for key in ('error', 'launch_failure', 'writer_hold', 'process_mark'):
         w.pop(key, None)
     w.update(launch='starting', launch_claim=claim)
     params = relay.start_params(w)
@@ -379,6 +393,10 @@ def run_launch(project, plan):
                                           'The worktree could not be prepared, so no session was made.')}
     if not still_wanted(project, plan):
         return {'tree_ready': bool(tree), 'ended': True}
+    if refused := policy_refusal(project, plan):
+        return {'tree_ready': bool(tree), 'failure': refused}
+    if held := second_writer(project, plan):
+        return {'tree_ready': bool(tree), 'held': held}
     try:
         relay.lock_input(name, plan['session'])
         started = ops.start(plan['tool'], str(cwd), plan['worker'], plan['params'], name=plan['session'], project=name)
@@ -392,7 +410,8 @@ def run_launch(project, plan):
             'No tmux session was made.' if not made else 'Its session exists; inspect it.')}
     return {'tree_ready': bool(tree), 'started': {
         'pid': started.pid, 'started_at': started.agent_started, 'conversation': started.agent_session_id,
-        'stages': getattr(started, 'stages', None)}}
+        'stages': getattr(started, 'stages', None),
+        'mark': remains.mark(started.pid, getattr(started, 'identity', None) or started.agent_started)}}
 
 
 def ending(w):
@@ -406,6 +425,33 @@ def still_wanted(project, plan):
     with relay.locked(project.name):
         w = engine.load(project.name)['workers'].get(plan['worker'])
         return bool(w and w.get('launch') == 'starting' and w.get('launch_claim') == plan['claim'] and not ending(w))
+
+
+def policy_refusal(project, plan):
+    """Under the lock, right before the session is made: why the provider policy no longer lets this launch start."""
+    with relay.locked(project.name):
+        data = engine.load(project.name)
+        return providers.launch_refusal(project, data, data['workers'][plan['worker']])
+
+
+def second_writer(project, plan):
+    """Under the lock, right before the session is made: why starting it could give its action a second writer."""
+    with relay.locked(project.name):
+        data = engine.load(project.name)
+        return recovery.blocked(project, data, data['workers'][plan['worker']])
+
+
+def begin(project, data, w, launches):
+    """Claim a queued launch, or settle it as not started when the provider policy has excluded its tool since."""
+    if recovery.launch_waits(w):
+        return
+    if refused := providers.launch_refusal(project, data, w):
+        failed(data, w, refused)
+    elif held := recovery.blocked(project, data, w):
+        recovery.hold_launch(data, w, held)
+    else:
+        launches.append(claim_launch(project, data, w))
+    engine.save(project.name, data)
 
 
 def launch_failure(message, reason, confirmed, why, evidence=None):
@@ -444,7 +490,14 @@ def settle_launch(data, w, outcome):
         tree['state'] = 'ready'
         engine.event(data, 'worktree.created', worktree=tree['id'], worker=w['id'], path=tree['path'],
                      branch=tree['branch'], base=tree['base'])
+    if held := outcome.get('held'):
+        w['launch'] = 'withdrawn' if ending(w) else 'queued'
+        if not ending(w):
+            recovery.hold_launch(data, w, held)
+        return
     if started := outcome.get('started'):
+        if started.get('mark'):
+            w['process_mark'] = started['mark']
         w['launch_identity'] = {'pid': started['pid'], 'started_at': started['started_at']}
         if started.get('conversation'):
             w['conversation'] = started['conversation']
@@ -470,6 +523,7 @@ def failed(data, w, failure):
         text = (f'{w["id"]} did not start: {failure["message"]}. Nothing of it runs or can still start: '
                 f'{failure["why"]} Its brief, worktree and lineage are kept.'
                 + (f' {remedies}' if remedies else '')
+                + (recovery.launch_advice(data, w) or '')
                 + (f' Once the cause is fixed, retry with `{retry}` (no push-back), or give it up.' if retry
                    else ' Give it up, or dispatch again.'))
     else:
@@ -524,6 +578,7 @@ def recover_launch(project, data, w):
             return
         w.pop('launch_claim', None)
         w.update(launch='started', launch_identity={'pid': session.pid, 'started_at': session.started_at})
+        recovery.note_mark(w)
         engine.event(data, 'worker.launch-recovered', worker=w['id'])
         return
     w.pop('launch_claim', None)
@@ -549,6 +604,7 @@ def adopt_late(project, data, w):
     w.pop('error', None)
     w.update(launch='started', launch_identity={'pid': session.pid, 'started_at': session.started_at},
              launch_adopted={'at': time.time(), 'failure': failure})
+    recovery.note_mark(w)
     engine.event(data, 'worker.launch-adopted', worker=w['id'], action=w.get('action'))
     engine.queue(data, w['coordinator'], f'{w["id"]} started after all: its tool appeared in {w["session"]}, so Relay '
                  'adopted it. No new launch was made.')
@@ -666,6 +722,9 @@ def tick(name, *, timed=True, shared=None):
     if project is None:
         return
     shared = shared or relay.sweep()
+    if timed:
+        health.look(project, shared)
+        recovery.look(project, shared)
     data, launches = passed(project, timed, shared)
     while launches:
         # A slow shell must not hold the state lock: each launch was claimed under it, and is settled under it again.
@@ -732,8 +791,7 @@ def reconcile_records(project, timed, shared):
                     and not w['rounds'][-1].get('reported_at')):
                 adopt_late(project, data, w)
             if w['status'] == 'open' and w.get('launch') == 'queued' and not earlier_in_flight(data, w):
-                launches.append(claim_launch(project, data, w))
-                engine.save(name, data)
+                begin(project, data, w, launches)
             if w['status'] != 'open' and w.get('launch') == 'queued':
                 w['stopped'] = True
             if (w['status'] != 'open' and not w.get('stopped')
@@ -772,8 +830,7 @@ def reconcile_records(project, timed, shared):
         for w in data['workers'].values():
             if (w['status'] == 'open' and w.get('replacement') and w['launch'] == 'queued'
                     and not earlier_in_flight(data, w)):
-                launches.append(claim_launch(project, data, w))
-                engine.save(name, data)
+                begin(project, data, w, launches)
         roles_ending = data['run_state'] == 'closed' and any(not r.get('stopped') for r in data['roles'].values())
         # A clear or a stop ends a conversation, so it is metered up to then.
         if data.get('clear_requested') or roles_ending or collection_scope(data) != collected:
@@ -816,6 +873,9 @@ def reconcile_records(project, timed, shared):
                         r['escalated_at'] = time.time()
             except (OpsError, OSError):
                 pass
+        if timed:
+            health.record(project, data, shared)
+            recovery.advance(project, data, shared)
         engine.save(name, data)
         engine.render(project, data, shared.discovery.progress(name).rendered)
         return data, launches

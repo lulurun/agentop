@@ -322,6 +322,11 @@ def ensure_role(project: Project, data: dict, role: str, *, defer_prompt: bool =
         else:
             return previous
 
+    from . import providers
+
+    # The caller's copy may be from before the owner chose another tool.
+    project = Projects.find(name) or project
+    providers.require_role(project, data, role)
     selection = selected(project, role)
     pair(**selection)
     role_instructions.write(project)
@@ -330,7 +335,8 @@ def ensure_role(project: Project, data: dict, role: str, *, defer_prompt: bool =
     label = ROLE_NAMES[role]
     session = agent.new_session_name(label)
     resume = record.get("agent_session_id") if record.get("tool") == tool else None
-    resume = resume or previous.get("resume_from")
+    if record.get("tool") in (None, tool):
+        resume = resume or previous.get("resume_from")
     can_resume = bool(resume and agent.get_resume_cmd(resume))
     entry = {"session": session, "generation": session, "ready": False, "resume_from": resume,
              "oriented": not defer_prompt and can_resume and previous.get("oriented", False)}
@@ -450,6 +456,7 @@ def _summarize(data: dict) -> dict:
         return {
             'run_state': data['run_state'],
             'open_questions': sum(not q.get('answer') and not engine.cancelled(q) for q in data['questions'].values()),
+            'policy_record': data.get('provider_policy'),
             'role_tools': {role: entry['tool'] for role, entry in data['roles'].items() if 'tool' in entry},
         }
     except (AttributeError, KeyError, TypeError) as exc:
@@ -504,14 +511,51 @@ def _summary(project: Project) -> dict:
 
 def status_summary(project: Project) -> dict:
     """What the app shows of a project's status, read without its history."""
+    from . import health, providers
+
     found = _summary(project)
+    read = providers.read(project.settings, {providers.RECORD: found['policy_record']})
+    policy = 'lost' if read.problem and read.token == 'none' else read.token
+    seen = health.view(project) if found['run_state'] != 'closed' else {}
     return {
+        # Present only with a policy; when it changes, the app reads the policy again.
+        **({'provider_policy': policy} if policy != 'none' else {}),
+        **({'health': health.section(seen)} if seen else {}),
         'run_state': found['run_state'],
         'open_questions': found['open_questions'],
         'roles': {role: {'tool': found['role_tools'].get(role, project.settings[role]['tool']),
                          'effective_model': project.settings[role].get('model') or 'Configured default'}
                   for role in ROLE_NAMES},
     }
+
+
+def state_stamp(project: Project) -> tuple | None:
+    return _stamp_at(project.meta_dir / 'relay.json')
+
+
+_TOP_LEVEL = re.compile(rb'\n  "(run_state|workers|questions|messages|events)": (?:"([a-z]+)")?')
+
+
+def closed_by_head(project: Project, *, schema: bool = False) -> bool:
+    """Whether the start of the state says the project is closed, reading none of its Workers, messages or events.
+
+    False also when it can't tell. A JSON string holds no raw newline, so in an indented file only a top-level key
+    follows one and two spaces. With `schema`, only a state this version writes counts.
+    """
+    text = b''
+    try:
+        with (project.meta_dir / 'relay.json').open('rb') as file:
+            while chunk := file.read(1 << 16):
+                text += chunk
+                if found := _TOP_LEVEL.search(text, max(0, len(text) - len(chunk) - 64)):
+                    if found[1] == b'run_state' and found.end() >= len(text):
+                        text += file.read(64)
+                        found = _TOP_LEVEL.search(text, found.start())
+                    known = re.match(rb'\{\n  "schema_version": %d,' % STATE_SCHEMA, text)
+                    return found[1] == b'run_state' and found[2] == b'closed' and bool(known or not schema)
+    except OSError:
+        pass
+    return False
 
 
 def _forget_summaries(live: set[str]) -> None:
@@ -527,7 +571,7 @@ def list_projects(*, closed: bool = False) -> list[Project]:
     projects = []
     for project in found:
         try:
-            if (_summary(project)["run_state"] == "closed") == closed:
+            if (closed_by_head(project, schema=True) or _summary(project)["run_state"] == "closed") == closed:
                 projects.append(project)
         except (UnsupportedState, OSError) as exc:
             LOG.warning("Cannot list Relay %s: %s", project.name, exc)
@@ -535,6 +579,7 @@ def list_projects(*, closed: bool = False) -> list[Project]:
 
 
 def reopen_project(name: str) -> dict:
+    from . import providers
     from .engine import supersede_message
 
     project = Projects.find(name)
@@ -546,6 +591,7 @@ def reopen_project(name: str) -> dict:
             raise Conflict(f'{name} is not closed')
         for role in ROLE_NAMES:
             pair(**project.settings[role])
+            providers.require_role(project, data, role)
         for mid, message in data.get('messages', {}).items():
             if message['state'] not in ('sent', 'dropped'):
                 message.setdefault('id', mid)

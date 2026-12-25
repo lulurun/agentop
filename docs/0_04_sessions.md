@@ -1,6 +1,6 @@
 # Sessions: models and tidying
 
-How agentop learns which models each installed agent tool supports, the owner's default model for each tool, how Relay's recommend picks a tool and model, how Sessions (the `default` project) closes sessions left idle, and how a session starts and what is kept when it does not. Where it sits in agentop is in [0_00_design.md section 4.7](0_00_design.md#47-models-and-tidying).
+How agentop learns which models each installed agent tool supports, the owner's default model for each tool, how Relay's recommend picks a tool and model, how Sessions (the `default` project) closes sessions left idle, how a session starts and what is kept when it does not, and how the health of a started one is told. Where it sits in agentop is in [0_00_design.md section 4.7](0_00_design.md#47-models-and-tidying).
 
 ## 1 What was decided
 
@@ -37,13 +37,14 @@ The app's **New session** page preselects them. A start that names no model does
 
 ## 4 Relay's recommend
 
-`agentop relay fox execute ACTION --tier T` and `paxton consult` use the chooser (`plugins/relay/chooser.py`). `--tool` or `--model` override it: nothing is read and the choice is deterministic. Otherwise the evidence is gathered before the state lock (`plugins/relay/quota.py`), and the chosen tool is the first listed model of the tier on:
+`agentop relay fox execute ACTION --tier T` and `paxton consult` use the chooser (`plugins/relay/chooser.py`). A project's provider preferences, when it has some, decide first which tools are allowed and in what order ([0_13_01_relay.md 7.8](0_13_01_relay.md#78-provider-preferences)); what follows is the choice without them. `--tool` overrides it: no quota is read and the choice is deterministic. `--model` alone is a constraint: Relay uses a tool which lists that model, choosing by the rules below when several do, or refuses with the reason. Otherwise the evidence is gathered before the state lock (`plugins/relay/quota.py`), and the chosen tool is the first listed model of the tier on:
 
 1. **Available providers only.** A tool is left out, with the reason, when it isn't installed.
 2. **Measured quota**, read now without a model turn: Codex `app-server` `account/rateLimits/read` (else the newest rollout's `rate_limits`), Claude `claude -p /usage`, Antigravity `agy usage --json`. A reading is **unknown**, with a reason, when the read fails or is auth-gated, it is over 15 minutes old, a window has reset since it was taken, it belongs to another account than the Workers sign in with, or Workers use an API key. A limit scoped to some models counts only for them. 90% or a provider refusal is **exhausted**; among measured tools, one in a clearly lower 20-point band is preferred.
-3. **Observed history** rotates among the rest, unknown quota included, over the project's last 24 hours: a failed launch in the past hour with no success since goes last; then fewest admissions; then least metered noncached tokens (only when every candidate's samples are all measured); then least recently chosen; then codex, claude, antigravity. Unknown is never given a percentage, and token counts are never turned into one.
+3. **Past outcomes** set aside a model which clearly fewer of the project's comparable Workers got signed off with in the first round. With few or old samples they change nothing. The rules are in [0_13_01_relay.md 7.9](0_13_01_relay.md#79-how-a-model-is-recommended).
+4. **Observed history** rotates among the rest, unknown quota included, over the project's last 24 hours: a failed launch in the past hour with no success since goes last (before outcomes are looked at); then fewest admissions; then least metered noncached tokens (only when every candidate's samples are all measured); then least recently chosen; then codex, claude, antigravity. Unknown is never given a percentage, and token counts are never turned into one.
 
-When every provider of the tier is exhausted or none lists a model of it, the nearest tier with room is used and the reason says so; with no room anywhere, the lowest measured use. The reason and the full basis are kept on the Worker (`selection_basis`, shown by `agentop relay status W1`), with a `provider.quota-observed` event per provider; accounts appear only as hashes. History is per Relay project, and quota is read per hire with a 20-second bound on each command.
+When every provider of the tier is exhausted or none lists a model of it, the nearest tier with room is used and the reason says so; with no room anywhere, the lowest measured use. The reason and the full basis are kept on the Worker (`selection_basis`, shown by `agentop relay status W1`; its `choice` holds the explanation), with a `provider.quota-observed` event per provider; accounts appear only as hashes. History is per Relay project, and quota is read per hire with a 20-second bound on each command.
 
 ## 5 Tidying
 
@@ -109,3 +110,55 @@ A running session's record keeps `agent_identity` (the `/proc` boot ID and start
 
 Measured with the fake agent on this machine, a start took 0.13 s (bash, zsh, sh) and 0.08 s (fish), against 0.28 s before: the stage polls are shorter.
 
+## 7 Health after a start
+
+Section 6 ends when a start succeeds, fails or stays uncertain. From then on, health says whether the running agent can go on. An attempt that never started has a launch outcome and no health; one that did start keeps its outcome and has health.
+
+`core/status/health.py` decides, from one `Observation`, without reading or running anything itself. `core/status/observe.py` makes the observations, and each harness reads its own tool's screen (`Harness.read_screen`). Relay is the one user so far ([0_13_01_relay.md 6.2](0_13_01_relay.md#62-worker-health)). **Nothing here answers a dialog, types, stops or restarts**: health is only reported. Relay's recovery of Workers reads it and acts on proof of its own ([0_13_01_relay.md 7.10](0_13_01_relay.md#710-recovering-a-worker)).
+
+| State | Means | `detail` |
+|---|---|---|
+| `active` | It works, or its turn is over and it waits for the next message | `working`, `background`, `idle`, `limit_over` |
+| `waiting_permission` | A dialog is open that only a person should answer | `trust`, `imports`, `permission` (a tool call), `plan`, `question`, `sign_in`, `startup`, `other` |
+| `quota_exhausted` | Its usage limit is reached; `resets` as shown, `resets_at` when that can be read | `usage_limit` |
+| `possibly_stalled` | There is evidence that a turn stopped moving | `screen_frozen`, `turn_end_unreported` |
+| `disconnected` | The agent cannot be reached any more | `agent_gone`, `session_gone`, `pane_dead` |
+| `unknown` | The signals do not say | `not_observed`, `tmux_no_answer`, `no_screen`, `quiet_turn`, `unrecognised_screen` |
+
+A health also has `evidence` (the signal, a short redacted excerpt or fact, and its time; the deciding one first), `observed_at`, `since` (when the state began, kept across restarts), and `sure`: `certain`, `likely` or `possible`.
+
+### 7.1 Which signal wins
+
+In this order; the first that applies decides:
+
+1. The process, by its identity (`procid`): gone, or its PID taken by another, is `disconnected`, whatever else shows.
+2. tmux: no answer is `unknown`; an answer without the session, or with a dead pane, is `disconnected`. If two listings of the same moment disagree, that is no answer.
+3. An open dialog on the screen, over any hook.
+4. A turn's own marks on the screen, over a hook that says done.
+5. A usage limit. Its time over, it no longer counts. Words of a limit after a turn that ended with a normal `Stop` were printed by something else.
+6. A hook that says the tool waits for input, unless the input line is back.
+7. Work outside a turn (a shell, a subagent), then the input line, then the hooks alone.
+
+| Signal | Says nothing after |
+|---|---|
+| A look at the process, tmux and the screen | 30 s |
+| A hook alone, with no screen to confirm it | 120 s |
+| Anything saved, for a reader | 60 s: then `unknown`, with the last health under `last` |
+
+### 7.2 A quiet agent is not a stalled one
+
+Long commands, long model turns, subagents and background tasks are quiet. So `possibly_stalled` needs one of:
+
+- **`screen_frozen`**: the screen shows a turn with a running clock, the tool is known to redraw it every second (`Harness.ticks`: Claude Code and Codex, measured during model turns, commands and subagents), and nothing was printed for 3 minutes.
+- **`turn_end_unreported`** (only `possible`): the hooks say a turn is under way, while the screen has shown an idle input line, no work and no background task, for 3 minutes.
+
+A quiet turn without that evidence is `unknown`; Antigravity always is, as its redrawing was not measured. Silence alone is never a reason for attention.
+
+### 7.3 Reading a screen
+
+Agents quote prompts and limit messages, so words count only where the tool puts its own:
+
+- A dialog **replaces** the input line at the bottom, or for Antigravity opens under it, and ends the screen with its key help. Quoted text has the input line below it, and a dialog that was left has a shell prompt after it.
+- A limit is the tool's banner by the input line, or the conversation's **last** entry in the form the tool gives its errors.
+
+A reset time without a date is the first such time after the message appeared, so yesterday's "11:30 AM" is over. The layouts come from real captures of Claude Code 2.1.327 and 2.1.358, Codex 0.180 and Antigravity 1.6.4; `tests/support/agent_screens/README.md` says how they were made, and the tests mark the synthetic ones. Antigravity's trust, approval and expired sign-in screens, Codex's plan question and Claude Code's "Trust this repository?" are synthetic. A new layout a tool brings reads as `other` or `unknown`, not as a wrong state.

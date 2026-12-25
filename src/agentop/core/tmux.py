@@ -72,6 +72,21 @@ def first_panes(fmt: str, session: str | None = None) -> dict[str, str] | None:
     return first
 
 
+def panes() -> dict[str, dict[str, int]] | None:
+    """{tmux session: {pane ID: PID}} of every pane there is; None if tmux could not be asked."""
+    try:
+        r = run("list-panes", "-a", "-F", "#{session_name}\t#{pane_id}\t#{pane_pid}", timeout=3, text=True)
+    except _ERRORS:
+        return None
+    if r.returncode != 0:
+        return {} if "no server" in r.stderr or "No such file" in r.stderr else None
+    found: dict[str, dict[str, int]] = {}
+    for line in r.stdout.splitlines():
+        name, pane, pid = line.rsplit("\t", 2)
+        found.setdefault(name, {})[pane] = int(pid)
+    return found
+
+
 def agent_pane(session: str) -> str:
     """The ID of the session's first pane. Without one, a target no pane matches, so the command fails."""
     return (first_panes("#{pane_id}", session) or {}).get(session) or session_target(session)

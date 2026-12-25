@@ -118,10 +118,30 @@ export const listing = (() => {
   };
 })();
 
+export interface HealthEntry {
+  state: string;
+  detail: string;
+  sure: string;
+  /** Null when nobody looked. */
+  observed_at: number | null;
+  since: number | null;
+  resets_at?: number | null;
+  evidence: { signal: string; text: string; at: number | null }[];
+}
+
+export interface Health {
+  subjects: Record<string, HealthEntry>;
+  attention: string[];
+}
+
 interface Status {
+  /** Absent from an older service, and while nothing was looked at. */
+  health?: Health;
   run_state: string;
   open_questions: number;
   roles: Record<string, { tool: string; effective_model: string }>;
+  /** Names the saved provider policy; absent with none, or on an older service. */
+  provider_policy?: string;
 }
 
 /** Each service without `/status/summary`, and the run of it that lacked the route: an update restarts it. */
@@ -149,7 +169,8 @@ export async function readStatus(plugin: PluginContext, service: string, project
   const full = await plugin.client.get<Omit<Status, "open_questions"> & { decisions: { answer: string | null }[] }>(path, { signal });
   // Only now: a disabled plugin answers "Not Found" to both.
   withoutSummary.set(service, run);
-  return { ...full, open_questions: full.decisions.filter((q) => !q.answer).length };
+  // The full status holds the policy itself under this name, not its token.
+  return { ...full, provider_policy: undefined, open_questions: full.decisions.filter((q) => !q.answer).length };
 }
 
 export function registerSessions(hostId: string, sessions: Record<string, Session>) {

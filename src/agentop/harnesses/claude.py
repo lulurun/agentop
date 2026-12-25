@@ -13,6 +13,7 @@ from typing import Optional
 
 import psutil
 
+from agentop.core import ScreenReading
 from agentop.core.conversation import (
     TRANSCRIPT,
     Message,
@@ -22,7 +23,7 @@ from agentop.core.conversation import (
     texts,
 )
 from agentop.core.tmux import CapturePane, Session
-from agentop.harnesses import usage
+from agentop.harnesses import screens, usage
 from agentop.harnesses.base import (
     CliRunner,
     Harness,
@@ -189,6 +190,30 @@ def _initialize_models(stdout: str) -> tuple[tuple[Model, ...], Optional[str]]:
     raise RuntimeError("claude gave no initialize response")
 
 
+_DIALOGS = (
+    ("trust", re.compile(r"❯ (?:No, .*?Yes|Yes), I trust|Yes, I trust .*❯|❯ Yes, trust", re.IGNORECASE)),
+    ("imports", re.compile(r"Yes, allow external imports", re.IGNORECASE)),
+    ("sign_in", re.compile(r"Select login method|Paste code here", re.IGNORECASE)),
+    ("startup", re.compile(r"Yes, I accept|Do you want to use this API key", re.IGNORECASE)),
+    ("plan", re.compile(r"Would you like to proceed\?.*(?:auto mode|approve edits|Tell Claude what to change|keep planning)",
+                        re.IGNORECASE)),
+    ("permission", re.compile(r"(?:Do|Would) you (?:want|like) to .*\?.*❯? ?\d\. (?:Yes|No)\b", re.IGNORECASE)),
+    ("question", re.compile(r"enter to select", re.IGNORECASE)),
+)
+# Claude Code's own error lines, each the whole start of an entry.
+_LIMIT = re.compile(r"You've (?:hit|reached) your .*?limit|You're out of usage credits|Your org is out of usage", re.IGNORECASE)
+_SIGNED_OUT = re.compile(r"(?:Login reached its time limit|Not logged in|OAuth token has expired|Invalid API key)\b.*/login",
+                         re.IGNORECASE)
+_BANNER = re.compile(r"\s*⚠ Usage limit reached", re.IGNORECASE)
+_RESETS = re.compile(r"resets (.+?[ap]m(?: \([\w/+-]+\))?)", re.IGNORECASE)
+# "✶ Brewing… (17s · ↓ 9 tokens)": the spinner of a running turn; a finished one has no "…".
+_SPINNER = re.compile(r"[^\w\s]\s\S.*…(?P<timer> \((?:\d+[hms] ?)+)?")
+_INTERRUPT = re.compile(r"· esc to in\w*(?:…|$| )")
+_BACKGROUND = re.compile(r"· \d+ (?:shell|monitor|task|agent)s?\b|^\s*◯ ")
+_BACKGROUND_NOTE = re.compile(r"\S Waiting for \d+ .*\bto finish|\S .*· \d+ \w+ still running")
+_LIMIT_NOTE = re.compile(r"\S (?:Usage limit reached|Automatic continue cancelled)")
+
+
 class ClaudeHarness(Harness):
     name = "claude"
     add_dir_flag = "--add-dir"
@@ -200,6 +225,41 @@ class ClaudeHarness(Harness):
     def __init__(self, home: Optional[Path] = None) -> None:
         super().__init__(home)
         self._lookup = Lookup()
+
+    ticks = True
+
+    def read_screen(self, screen: str) -> ScreenReading:
+        lines = screens.lines_of(screen)
+        rules = [at for at, line in enumerate(lines) if screens.is_rule(line)]
+        # The input line stands between two rules; a dialog takes its place, so quoted dialogs have it below them.
+        top = next((at for at in reversed(rules) if at + 1 < len(lines) and lines[at + 1].startswith("❯")), None)
+        end = next((at for at in rules if top is not None and at > top), None)
+        if top is None or end is None:
+            shown = lines[rules[-1] + 1:] if rules else lines
+            if screens.key_help(shown, screens.width_of(lines)) is None or not any(re.match(r"\s*❯ ", line) for line in shown):
+                return ScreenReading()
+            return screens.dialog(_DIALOGS, shown)
+        body, foot = lines[:top], lines[end + 1:]
+
+        spinner = next((found for line in body[-6:] if (found := _SPINNER.match(line))), None)
+        interrupt = next((line for line in foot if _INTERRUPT.search(line)), None)
+        if interrupt or (spinner and spinner["timer"]):
+            shown = [spinner[0].rstrip() + (")" if spinner["timer"] else "")] if spinner else [interrupt]
+            return ScreenReading(working=True, timer=bool(spinner and spinner["timer"]), input=True,
+                                 excerpt=screens.excerpt(shown))
+        entry = screens.last_entry(body, lambda line: re.match(r"❯ |● |⏺ |\s*⎿ ", line) is not None,
+                                   lambda line: _LIMIT_NOTE.match(line) is not None)
+        said = " ".join(" ".join(entry).split()).removeprefix("⎿ ")
+        limited, banner = _LIMIT.match(said), [line for line in foot if _BANNER.match(line)]
+        if limited or banner:
+            resets = _RESETS.search(said if limited else " ".join(" ".join(foot).split()))
+            shown = said[:resets.end() if resets else limited.end()] if limited else screens.excerpt(banner)
+            return ScreenReading(limit="banner" if banner else "entry", resets=resets and resets[1], input=True, excerpt=shown)
+        if _SIGNED_OUT.match(said):
+            return ScreenReading(dialog="sign_in", input=True, excerpt=_SIGNED_OUT.match(said)[0])
+        waits = [line for line in foot if _BACKGROUND.search(line)] + [
+            line for line in body[-4:] if _BACKGROUND_NOTE.match(line)]
+        return ScreenReading(background=bool(waits), input=True, excerpt=screens.excerpt(waits[:1] or foot[:1] or ["❯"]))
 
     def input_problem(self, screen: str) -> str | None:
         # An empty input draws the cursor over the placeholder's first letter, which alone isn't dim.

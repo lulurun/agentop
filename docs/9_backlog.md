@@ -38,6 +38,8 @@ From the launch stages work (2026-12-25, [0_04_sessions.md 6](0_04_sessions.md#6
 
 - **Relay's roles still start under the state lock.** Workers are claimed, launched without the lock and recorded; Paxton and Fox (`relay.ensure_role`, from `dispatch`) still launch inside the pass, within a 30 s total budget, as before the shell stage. A role whose shell needs pyenv's 60 s therefore fails (confirmed, retried after 120 s) where a Worker would start. Give roles the Workers' claim, launch, record steps.
 - **The service's Relay sweep waits for a Worker's launch.** The sweep thread runs each project's pass in turn; a slow shell in one project delays the others' passes (not their commands). A launch in a helper process, as delivery's `kick` already runs one, would free it.
+- **Recovery of Workers off Linux is manual.** Relay finds what an ended agent left running from `/proc` and cgroups ([0_13_01_relay.md 7.10](0_13_01_relay.md#710-recovering-a-worker)). On macOS it cannot tell, so every replacement of an ended Worker needs `fox recover` with the owner's statement; launches which did not start are still retried. `libproc` and a process's environment through `sysctl` could give part of it.
+- **Recovery of Workers has not met a real usage limit.** The wait, the message to go on and the move to another tool are tested with fake tools and recorded screens. Watch the first real ones, Codex's above all: its cut-off turn sends no Stop hook.
 - **A core session whose uncertain start later succeeds** is adopted by Relay and by a restart, but the app's row for a plain session stays `failed` until the next restart. The tracker could adopt it on its tick.
 - **macOS.** The launch line, `/proc` identity fallbacks and the process sampling are tested on Linux only; macOS has no `/proc`, so the start identity is the wall-clock one there.
 
@@ -67,6 +69,15 @@ When a service already answers on the port, the app uses it (a dev checkout, a u
 
 - A listing still finds the transcripts of every ended session of the project to order by last use (about 50 ms for 2,000); paging and search cut what is sent, not that scan. Ordering by a stored last-use time would make a page cost its size.
 - A thread stuck on slow I/O can't be freed; only a restart does. Run listings in a process that can be killed if this is ever seen.
+
+### Hidden terminals: what is left
+
+From M4A3 (output nobody sees is paused at the service, [0_10_ui.md](0_10_ui.md)).
+
+- The bound relies on tmux discarding output for a client that can't keep up, which tmux has had since 3.1 as far as is known; measured only on tmux 3.7c. An older tmux would buffer a paused client's output without limit, as it does today for a slow browser.
+- A pane that is still writing fast when shown again gets tmux's redraws rather than every line until its output slows. If that is ever a problem, the only cure tmux offers is detaching and attaching again, which loses what the kept xterm is for.
+- After a return, a pane that never pauses its output for 50 ms drops copies (OSC 52) until it does, because only a quiet PTY past a tmux command shows that nothing from before the return is left. tmux exposes no count of what it still holds for a client that would allow better.
+- Measured in headless Chromium on Linux with the DOM renderer only. Not run: WebKitGTK (the desktop app), Safari, Firefox, macOS, a slower machine, and a background tab under Chrome's intensive throttling (after 5 minutes hidden), where a paused terminal's trickle (1 KiB a second) still has to be parsed.
 
 ### Small correctness fixes
 
@@ -110,9 +121,11 @@ From [0_10_ui.md](0_10_ui.md) and [0_12_03_memory.md 6](0_12_03_memory.md#6-the-
 ### Features
 
 - **Relay**: the open questions in [0_13_01_relay.md 13](0_13_01_relay.md#13-open-questions): judging transcripts beyond the counted metrics and a trend for them, the blind comparison, and further project types. Give `plugins/relay/progress.py`'s reading of old track layouts direct tests again.
+- **Relay's model choice** ([0_13_01_relay.md 7.9](0_13_01_relay.md#79-how-a-model-is-recommended)) compares one model per tool, the first listed for the tier, and past Workers by tier alone. Fox's `stop-worker` does not say whether the Worker or something else was the cause. A reason on `give-up` and `stop-worker` would let more Workers count.
+- **An agent out of quota looks busy** in the session list: Codex sends no Stop hook when it hits its usage limit, so the session's state stays `working`, and Relay holds messages to such a Fox or Paxton until someone prompts it. Relay's health does show and report it ([0_13_01_relay.md 6.2](0_13_01_relay.md#62-worker-health)); the session list could use the same classifier.
+- **Agent screens not captured for real** ([0_04_sessions.md 7.3](0_04_sessions.md#73-reading-a-screen)): Antigravity's trust, approval and expired sign-in, Codex's plan question, Claude Code's "Trust this repository?", and every tool on macOS. Replace the synthetic ones in `test_screens.py` when a capture can be had.
 - **Phone header overflows while an update is offered**: at 430 px, with a long service name and "New commits on main" shown, the header controls overlap and the area toggles can't be used (`header.spec.ts` and `area-toggles.spec.ts` phone cases fail if the service is let see a newer commit). *Proven* in the browser tests.
 - **`history_window` does nothing**: History has no age limit, but the setting is still read into `Config` (`service/v3/common/instance.py`) and tested. Remove it.
-- **An agent out of quota looks busy**: Codex sends no Stop hook when it hits its usage limit, so the session's state stays `working`. Relay then neither reminds nor reports that Worker, and holds messages to such a Fox or Paxton until someone prompts it.
 - A merged session list across services, and a window per service (client-only; a non-goal in [design 2.2](0_00_design.md#22-non-goals) for now).
 - An offline app shell for the web app, so it survives its service stopping.
 - Colour in the File viewer's diff view.

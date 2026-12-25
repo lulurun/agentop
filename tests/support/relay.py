@@ -45,12 +45,12 @@ def local(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("SHELL", "/bin/sh")
     # A supervisor starts its delivery helper through tmux: a socket with no server keeps it off the real one.
     monkeypatch.setenv("AGENTOP_TMUX_SOCKET", f"relay-test-{os.getpid()}")
+    # This process outlives a test which claims a launch and never settles it.
+    monkeypatch.setattr(delivery, "_LAUNCHING", set())
     here = SimpleNamespace(session=None, fail_prompt=False, drop_brief=False, drop_wake=False, transcript=False, clear_mode='confirm')
     live, launches, prompts, wakes, stops = {}, [], {}, [], []
     drafts, status, messages, cleared = {}, {}, {}, {}
     conversations, clears, restores = {}, [], []
-    # Process-wide: a test which leaves a launch in flight must not leave it to the next one.
-    monkeypatch.setattr(delivery, '_LAUNCHING', set())
     monkeypatch.setattr(Session, "current", lambda: here.session)
     monkeypatch.setattr(Session, "list_all", lambda: live.copy())
 
@@ -177,7 +177,7 @@ def local(tmp_path, monkeypatch, capsys):
         return FakeSession(sid)
 
     monkeypatch.setattr(Sessions, 'get', get)
-    monkeypatch.setattr(Sessions, 'list', lambda **_: [FakeSession(sid) for sid in live if sid in registry.load()['sessions']])
+    monkeypatch.setattr(Sessions, 'list', lambda **_: [FakeSession(sid) for sid in list(live) if sid in registry.load()['sessions']])
     monkeypatch.setattr(delivery, 'kick', lambda name: None)
     monkeypatch.setattr(ops, 'stop_session', stop)
     monkeypatch.setattr(ops, 'clear_after_turn', lambda sid, project=None, **kwargs: clears.append(sid))

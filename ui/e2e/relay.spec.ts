@@ -236,3 +236,83 @@ test("Relay Progress Viewer displays new records and read-only old history", asy
   expect(JSON.parse(readFileSync(join(project, ".project/relay.json"), "utf8"))).toEqual(state);
   expect(readFileSync(join(project, "track/1/PLAN.md"), "utf8")).toBe("# Historical plan\n");
 });
+
+test("Relay Progress Viewer says why a Worker's model was chosen", async ({ page }, info) => {
+  const s = new Service("relay-choice");
+  services.push(s);
+  const project = join(s.root, "state/projects/choice");
+  mkdirSync(join(project, ".project"), { recursive: true });
+  mkdirSync(join(s.root, "state/state"), { recursive: true });
+  writeFileSync(join(s.root, "state/state/plugins.json"), JSON.stringify({ relay: { enabled: true } }));
+  writeFileSync(join(project, ".project/project.json"), JSON.stringify({ owner: "relay", settings: {
+    paxton: { tool: "codex", model: null }, fox: { tool: "codex", model: null },
+  } }));
+  const action = { id: "M1A1", title: "Action", goal: "Result", acceptance: ["Verified"], depends_on: [], status: "done", push_backs: 0, allowance: 0 };
+  const past = { counted: 10, needed: 8, first_round: 9 };
+  const sentence = "claude (opus) for standard work: codex set aside on past outcomes";
+  const worker = { id: "W1", plan: "P1", action: "M1A1", coordinator: "fox", session: "w1", project: "choice", tool: "claude", model: "opus",
+    selection: "the long line", brief: "Do it", goal: "Result", acceptance: ["Verified"], artifact: "results/w1.md", launch: "started", status: "accepted",
+    opened_at: 1_700_000_000, closed_at: 1_700_000_100, rounds: [{ round: 1, sent_at: 1_700_000_000, reported_at: 1_700_000_050, summary: "Done" }],
+    selection_basis: { mode: "auto", tier: "standard", chosen_tier: "standard", providers: {}, choice: { sentence, decided_by: "outcomes", considered: [
+      { provider: "claude", model: "opus", outcome: "chosen", reason: null, detail: "at 12%", quota: { used_percent: 12, age_seconds: 4 }, outcomes: past },
+      { provider: "codex", model: "gpt", outcome: "not-needed", reason: "weaker-outcomes", detail: "at 15%, set aside on past outcomes",
+        quota: { used_percent: 15, age_seconds: 4 }, outcomes: { ...past, first_round: 2 } }] } } };
+  writeFileSync(join(project, ".project/relay.json"), JSON.stringify({ schema_version: 2, roles: {},
+    plans: { P1: { id: "P1", direction: "Choice", milestones: [{ id: "M1", title: "One", actions: [action] }] } },
+    current_plan: "P1", queued_plan: null, run_state: "complete", workers: { W1: worker }, questions: {}, messages: {}, events: [], fox_usage: {} }));
+  mkdirSync(join(project, "track/1"), { recursive: true });
+  await s.start();
+  await page.goto(s.signedInUrl);
+  await expect(page.locator(".link-connected")).toBeVisible();
+  await feature(page, "Relay");
+  await left(page).getByRole("button", { name: "choice", exact: true }).click();
+  const row = page.locator(".progress-row", { hasText: "W1" });
+  // What is above the row is still loading, and can move it between the press and the release.
+  await expect(async () => {
+    if (await row.getAttribute("aria-expanded") !== "true") await row.click();
+    await page.waitForTimeout(300);
+    await expect(row).toHaveAttribute("aria-expanded", "true", { timeout: 500 });
+  }).toPass({ timeout: 15_000 });
+  await expect(page.getByText(sentence, { exact: true })).toBeVisible();
+  await expect(page.getByText("codex (gpt): not needed · at 15%, set aside on past outcomes · quota read 4 s before · 2 of 10 past Workers signed off first time")).toBeVisible();
+  await page.locator(".progress-detail").screenshot({ path: info.outputPath("relay-choice.png") });
+});
+
+test("Relay provider preferences are set, refused, kept and read back", async ({ page }, info) => {
+  const s = new Service("relay-providers");
+  services.push(s);
+  const meta = join(s.root, "state/projects/pilot/.project");
+  mkdirSync(meta, { recursive: true });
+  mkdirSync(join(s.root, "state/state"), { recursive: true });
+  writeFileSync(join(s.root, "state/state/plugins.json"), JSON.stringify({ relay: { enabled: true } }));
+  const roles = { paxton: { tool: "claude", model: null }, fox: { tool: "claude", model: null } };
+  writeFileSync(join(meta, "project.json"), JSON.stringify({ owner: "relay", settings: roles }));
+  const saved = () => JSON.parse(readFileSync(join(meta, "project.json"), "utf8")).settings;
+  await s.start();
+  await page.goto(s.signedInUrl);
+  await expect(page.locator(".link-connected")).toBeVisible();
+  await feature(page, "Relay");
+  await left(page).getByRole("button", { name: "pilot", exact: true }).click();
+  const policy = page.getByRole("complementary", { name: "Right panel" }).getByRole("group", { name: "Provider preferences" });
+  await expect(policy).toContainText("Relay chooses among every installed tool");
+  await policy.getByRole("button", { name: "Edit provider preferences" }).click();
+  await pick(policy.getByLabel("claude", { exact: true }), "excluded");
+  await policy.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(policy.getByRole("alert")).toContainText("Paxton is set to claude");
+  expect(saved()).toEqual(roles);
+  await pick(policy.getByLabel("claude", { exact: true }), "preferred");
+  await pick(policy.getByLabel("codex", { exact: true }), "fallback");
+  await pick(policy.getByLabel("antigravity", { exact: true }), "excluded");
+  await page.screenshot({ path: info.outputPath("relay-providers-edit.png") });
+  await policy.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(policy).toContainText("antigravity: Excluded");
+  const wanted = { prefer: ["claude"], fallback: ["codex"], exclude: ["antigravity"] };
+  expect(saved()).toEqual({ ...roles, providers: wanted });
+  expect(JSON.parse(s.cli(["relay", "providers", "--project", "pilot", "--json"]))).toMatchObject(wanted);
+  // A change made elsewhere shows without a reload; a reload shows the same.
+  s.cli(["relay", "providers", "--fallback", "none", "--project", "pilot", "--json"]);
+  await expect(policy).toContainText("codex: No preference", { timeout: 15_000 });
+  await page.reload();
+  await expect(policy).toContainText("claude: Preferred");
+  await page.screenshot({ path: info.outputPath("relay-providers.png") });
+});

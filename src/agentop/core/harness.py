@@ -23,7 +23,7 @@ from agentop.core import launch as launcher
 from agentop.core.conversation import Reader
 from agentop.core.tmux import PasteError, PromptPane, Session
 from agentop.paths import state_dir
-from agentop.core.models import OpsError, StartFailed, StartResult
+from agentop.core.models import OpsError, ScreenReading, StartFailed, StartResult
 
 ProgressCallback = Callable[[str], None]
 
@@ -168,6 +168,13 @@ class Harness:
         """Whether a plain capture shows work still under way, even if the screen has stopped changing."""
         lines = [line for line in screen.splitlines() if line.strip()]
         return any(self.busy_marker in line.lower() for line in lines[-6:])
+
+    # Whether a turn's clock is known to redraw every second, so a still one means the tool stopped drawing.
+    ticks: bool = False
+
+    def read_screen(self, screen: str) -> ScreenReading:
+        """What a capture shows of dialogs, limits and work. It only reads: nothing here answers a dialog."""
+        return ScreenReading()
 
     def input_problem(self, screen: str) -> str | None:
         """Why a capture with escapes doesn't show an idle, empty input line, or None when it does."""

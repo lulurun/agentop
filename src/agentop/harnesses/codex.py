@@ -15,10 +15,10 @@ from typing import Optional
 
 import psutil
 
-from agentop.core import StartResult, tmux
+from agentop.core import ScreenReading, StartResult, tmux
 from agentop.core.conversation import TRANSCRIPT, Message, Reader, epoch, json_lines, texts
 from agentop.core.tmux import CapturePane
-from agentop.harnesses import usage
+from agentop.harnesses import screens, usage
 from agentop.harnesses.base import (
     Harness,
     CliRunner,
@@ -167,6 +167,22 @@ class _Usage:
         }
 
 
+_DIALOGS = (
+    ("trust", re.compile(r"Trust this folder\?|Do you trust the contents|Trust and continue", re.IGNORECASE)),
+    ("sign_in", re.compile(r"Sign in with ChatGPT", re.IGNORECASE)),
+    ("plan", re.compile(r"Implement this plan\?", re.IGNORECASE)),
+    ("permission", re.compile(r"Would you like to (?:run|make|grant|allow)|needs your approval|Allow .*\?", re.IGNORECASE)),
+    ("question", re.compile(r"enter to (?:submit|select)|Question \d", re.IGNORECASE)),
+)
+_OPTION = re.compile(r"[›>] \d+\. ")
+_LIMIT = re.compile(r"■ You(?:['’]ve| have) (?:hit|reached) your usage limit", re.IGNORECASE)
+_SIGNED_OUT = re.compile(r"■ .*\bsign in again", re.IGNORECASE)
+_RESETS = re.compile(r"try again at (.+?[ap]m)\b", re.IGNORECASE)
+# "• Working (5s • esc to interrupt)", cut anywhere on a narrow pane.
+_WORKING = re.compile(r"• \S.* \((?:\d+[hms] ?)+(?: • |$|…)")
+_BACKGROUND = re.compile(r"\d+ background terminals? running")
+
+
 class CodexHarness(Harness):
     name = "codex"
     add_dir_flag = "--add-dir"
@@ -188,6 +204,44 @@ class CodexHarness(Harness):
     prompt_tail = re.compile(r"\S[^·]* · [~/][^·]*(?: · .*)?")
     banner = ">_ OpenAI Codex"
     _RESUME_RE = re.compile(r"\bresume\s+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b")
+
+    ticks = True
+
+    def read_screen(self, screen: str) -> ScreenReading:
+        lines = screens.lines_of(screen)
+        top = self._input_line(lines)
+        if top is None:
+            option = next((at for at in range(len(lines) - 1, -1, -1) if _OPTION.match(lines[at])), None)
+            if option is None or screens.key_help(lines, screens.width_of(lines)) is None:
+                return ScreenReading()
+            # The question stands above its options, below the prompt or activity line it interrupts.
+            start = next((at + 1 for at in range(option - 1, -1, -1) if re.match(r"›|•|\s*▸|\s*>_", lines[at])), 0)
+            return screens.dialog(_DIALOGS, lines[start:])
+        body = lines[:top]
+        for line in body[-4:]:
+            if _WORKING.match(line):
+                return ScreenReading(working=True, timer=True, input=True, excerpt=screens.excerpt([line]))
+        entry = screens.last_entry(body, lambda line: re.match(r"[›•■⚠] |\s*▸ ", line) is not None,
+                                   lambda line: _BACKGROUND.search(line) is not None)
+        said = " ".join(" ".join(entry).split())
+        if _LIMIT.match(said):
+            resets = _RESETS.search(said)
+            return ScreenReading(limit="entry", resets=resets and resets[1], input=True, excerpt=screens.excerpt([said]))
+        if _SIGNED_OUT.match(said):
+            return ScreenReading(dialog="sign_in", input=True, excerpt=screens.excerpt([said]))
+        waits = [line for line in body[-3:] if _BACKGROUND.search(line)]
+        return ScreenReading(background=bool(waits), input=True, excerpt=screens.excerpt(waits or ["›"]))
+
+    @staticmethod
+    def _input_line(lines: list[str]) -> int | None:
+        """Where the input line is, or the rule above it: closed by a rule or the status line, unlike a dialog's option."""
+        for at in range(len(lines) - 1, -1, -1):
+            if not lines[at].startswith("›"):
+                continue
+            ruled = at > 0 and screens.is_rule(lines[at - 1])
+            closed = any(screens.is_rule(line) or CodexHarness.prompt_tail.fullmatch(line.strip()) for line in lines[at + 1:])
+            return (at - 1 if ruled else at) if closed and (ruled or not _OPTION.match(lines[at])) else None
+        return None
 
     def __init__(self, home: Optional[Path] = None) -> None:
         super().__init__(home)

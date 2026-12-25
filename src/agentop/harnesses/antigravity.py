@@ -14,8 +14,9 @@ from typing import Optional
 
 import psutil
 
+from agentop.core import ScreenReading
 from agentop.core.conversation import TRANSCRIPT, Message, Reader, epoch, json_lines
-from agentop.harnesses import oneshot
+from agentop.harnesses import oneshot, screens
 from agentop.harnesses.base import CliRunner, Harness, Model, ModelList, infer_tier
 from agentop.harnesses.models import SavedSession, saved_session
 
@@ -76,6 +77,19 @@ def messages(record: dict, context: dict) -> Iterator[Message]:
         )
 
 
+_DIALOGS = (
+    ("trust", re.compile(r"Yes, I trust this folder|Do you trust the contents", re.IGNORECASE)),
+    ("sign_in", re.compile(r"Select login method|authorization code", re.IGNORECASE)),
+    ("plan", re.compile(r"\bplan\b.*\?.*\b(?:proceed|approve)", re.IGNORECASE)),
+    ("permission", re.compile(r"Run this command\?|Allow (?:access|calling|creation)|Requesting permission|Do you want to proceed\?"
+                              r"|requires approval", re.IGNORECASE)),
+)
+_LIMIT = re.compile(r"⚠ You've reached your .*?limit", re.IGNORECASE)
+_LIMIT_PANEL = re.compile(r"Quota limit reached\b", re.IGNORECASE)
+_SIGNED_OUT = re.compile(r"\S? ?Authentication expired\. Please log back in", re.IGNORECASE)
+_RESETS = re.compile(r"resets (.+?[ap]m)\b", re.IGNORECASE)
+
+
 class AntigravityHarness(Harness):
     name = "antigravity"
     idle_seconds = 15.0
@@ -89,6 +103,37 @@ class AntigravityHarness(Harness):
         # agy backgrounds a long command and shows an idle footer and a still screen until it ends.
         lines = [line for line in screen.splitlines() if line.strip()]
         return super().busy(screen) or bool(lines and _RUNNING_TASKS.search(lines[-1]))
+
+    def read_screen(self, screen: str) -> ScreenReading:
+        lines = screens.lines_of(screen)
+        rules = [at for at, line in enumerate(lines) if screens.is_rule(line)]
+        top = next((at for at in reversed(rules) if at + 1 < len(lines) and re.match(r">(?: |$)", lines[at + 1])), None)
+        end = next((at for at in rules if top is not None and at > top), None)
+        # Its panels open below the input line; before a conversation there is no input line at all.
+        foot = lines if end is None else lines[end + 1:]
+        # The mode line, on the right, can follow the key help.
+        shown = foot[:-1] if len(foot) > 1 and re.match(r"\s{20,}\S.* · ", foot[-1]) else foot
+        if _LIMIT_PANEL.search(" ".join(shown[:3])) and end is not None:
+            resets = _RESETS.search(" ".join(shown))
+            return ScreenReading(limit="banner", resets=resets and resets[1], input=True, excerpt=screens.excerpt(shown[:2]))
+        chosen = next((at for at, line in enumerate(shown) if re.match(r"\s*> \S", line)), None)
+        if (chosen is not None or _DIALOGS[1][1].search(" ".join(shown))) and screens.key_help(
+                shown, screens.width_of(lines)) is not None:
+            return screens.dialog(_DIALOGS, shown)
+        if end is None:
+            return ScreenReading()
+        body = lines[:top]
+        if self.busy(screen):
+            tasks = _RUNNING_TASKS.search(lines[-1])
+            return ScreenReading(working=not tasks, background=bool(tasks), input=True, excerpt=screens.excerpt(foot[-1:]))
+        entry = screens.last_entry(body, lambda line: re.match(r"[●○⚠>] ", line) is not None, lambda line: False)
+        said = " ".join(" ".join(entry).split())
+        if _LIMIT.match(said):
+            resets = _RESETS.search(said)
+            return ScreenReading(limit="entry", resets=resets and resets[1], input=True, excerpt=screens.excerpt([said]))
+        if _SIGNED_OUT.match(said):
+            return ScreenReading(dialog="sign_in", input=True, excerpt=screens.excerpt([said]))
+        return ScreenReading(input=True, excerpt=screens.excerpt(foot[-1:] or [">"]))
 
     def input_problem(self, screen: str) -> str | None:
         # agy draws its placeholder grey rather than dim.

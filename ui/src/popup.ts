@@ -65,7 +65,8 @@ export function useDismiss(open: boolean, close: () => void, { inside, capture =
       if (!inside!.current?.contains(event.target as Node)) latest.current();
     };
     const key = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") latest.current();
+      // The command palette may lie over an open popup, and has Esc for itself.
+      if (event.key === "Escape" && !(event.target instanceof Element && event.target.closest(".palette"))) latest.current();
     };
     if (inside) window.addEventListener("pointerdown", away, true);
     window.addEventListener("keydown", key, capture);

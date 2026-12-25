@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { featureKey, layoutAction } from "./hotkeys";
+import { loadSettings, saveSettings } from "./settings";
 
 const key = (code: string, mods: Partial<KeyboardEventInit> = { ctrlKey: true, shiftKey: true }) => new KeyboardEvent("keydown", { code, ...mods });
 
@@ -33,5 +34,24 @@ describe("layout keys", () => {
     expect(layoutAction(key("Slash"))).toBeNull();
     expect(layoutAction(key("KeyA", { ctrlKey: true }))).toBeNull();
     expect(layoutAction(key("KeyA", { ctrlKey: true, shiftKey: true, altKey: true }))).toBeNull();
+  });
+});
+
+describe("the command palette's key", () => {
+  afterEach(() => localStorage.clear());
+
+  it("is Ctrl+Shift+O, and only that: Ctrl+O and the rest stay the terminal's", () => {
+    expect(layoutAction(key("KeyO"))).toEqual({ do: "palette" });
+    for (const mods of [{}, { ctrlKey: true }, { shiftKey: true }, { altKey: true }, { ctrlKey: true, shiftKey: true, metaKey: true }]) expect(layoutAction(key("KeyO", mods))).toBeNull();
+    expect(layoutAction(key("KeyP"))).toBeNull();
+  });
+
+  it("can be changed or given up in Settings", () => {
+    saveSettings({ ...loadSettings(), paletteKey: "KeyP" });
+    expect(layoutAction(key("KeyP"))).toEqual({ do: "palette" });
+    expect(layoutAction(key("KeyO"))).toBeNull();
+    saveSettings({ ...loadSettings(), paletteKey: "none" });
+    expect(layoutAction(key("KeyP"))).toBeNull();
+    expect(layoutAction(key("KeyO"))).toBeNull();
   });
 });

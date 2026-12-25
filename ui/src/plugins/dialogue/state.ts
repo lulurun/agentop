@@ -7,6 +7,7 @@ import { useEffect } from "react";
 import { create } from "zustand";
 import { activeClient, isShown, layoutIn, layoutOf, ownerOf, refreshSessionRegistry, useApp, type ViewOwner } from "../../store";
 import type { Session } from "../../api/client";
+import { busyKey, once } from "../../sessionActions";
 import { areasOf, focusArea, focusedTab, open, type Layout, type TabContent } from "../../tabs";
 import type { PluginClient } from "../types";
 
@@ -103,7 +104,7 @@ interface DialogueState {
 
 export const useDialogues = create<DialogueState>(() => ({ items: null, selected: null }));
 
-const registeredDialogues = new Map<string, DialogueSummary[]>();
+export const registeredDialogues = new Map<string, DialogueSummary[]>();
 
 export function registerSessions(hostId: string, sessions: Record<string, Session>) {
   return (registeredDialogues.get(hostId) ?? []).flatMap((dialogue) => Object.values(sessions)
@@ -114,6 +115,9 @@ export function registerSessions(hostId: string, sessions: Record<string, Sessio
         : session.id === dialogue.session_b ? dialogue.name_b : session.display_name })));
 }
 
+/** The dialogues of a service as last listed, shown now or not. */
+export const knownDialogues = (connection: string) => registeredDialogues.get(connection) ?? [];
+
 let watchers = 0;
 let timer: ReturnType<typeof setInterval> | undefined;
 let polled: PluginClient | null = null;
@@ -123,8 +127,8 @@ export async function refreshDialogues(client: PluginClient): Promise<void> {
   const items = await client.get<DialogueSummary[]>("/dialogues").catch(() => null);
   // A reply for a service the app has since left is dropped.
   if (items && client === polled && hostId === useApp.getState().activeId) {
-    useDialogues.setState({ items });
     registeredDialogues.set(hostId, items);
+    useDialogues.setState({ items });
     refreshSessionRegistry();
   }
 }
@@ -239,6 +243,32 @@ export function forgetDialogue(id: string, connection: string): void {
   if (app.activeId !== connection) return;
   if (useDialogues.getState().selected === id) useDialogues.setState({ selected: null });
   if (app.scopes[connection]?.[FEATURE] === id) void app.setProject(FEATURE, null);
+}
+
+/** One action at a time on a dialogue, whether from its buttons or the command palette. */
+export const dialogueKey = (id: string, connection?: string) => busyKey("dialogue", id, connection);
+
+/** Of the service shown: `polled` may still be the one just left. */
+const shownClient = () => activeClient(useApp.getState()).plugin(PLUGIN_ID);
+
+export async function stopDialogue(id: string, client: PluginClient = shownClient()): Promise<void> {
+  await once(dialogueKey(id), async () => {
+    await useApp.getState().act(() => client.post(`${dialoguePath(id)}/stop`));
+    await refreshDialogues(client);
+  });
+}
+
+export const removeWords = (running: boolean) =>
+  `Remove this dialogue and everything in it: the brief, both transcripts, the log and every artifact.${running ? " Both agents are stopped first." : ""} This can't be undone.`;
+
+/** Remove a dialogue, which its owner has confirmed. */
+export async function removeDialogue(id: string, client: PluginClient = shownClient()): Promise<void> {
+  await once(dialogueKey(id), async () => {
+    const connection = useApp.getState().activeId;
+    const done = await useApp.getState().act(() => client.delete(dialoguePath(id)));
+    if (done !== undefined) forgetDialogue(id, connection);
+    await refreshDialogues(client);
+  });
 }
 
 /** The dialogue the right panel is about: the focused tab's, or else the one shown. */

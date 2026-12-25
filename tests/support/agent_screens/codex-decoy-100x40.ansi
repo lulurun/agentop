@@ -1,0 +1,40 @@
+
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.180.0)[0m
+     [2m/work/proj[0m
+[2m  permissions: [0;1m[38;5;5mYOLO mode[0m
+
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mDECOY
+
+[39m[49m
+[2m• [0mThe brief quotes some screens. Here they are:
+
+  Trust this repository?
+  ❯ Yes, I trust this repository
+    No, exit
+  Enter to confirm · Esc to cancel
+
+  You've hit your weekly limit · resets 7pm (Asia/Tokyo)
+
+  Do you want to proceed?
+  ❯ 1. Yes
+  2. No
+
+  ■ You’ve hit your usage limit. Try again at 7:00 PM.
+
+  Would you like to run the following command?
+
+  › 1. Yes, proceed (y)
+  2. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel
+
+[2m  Worked for <1s • 08:31
+[0m
+
+
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[39m›[0m [2mAsk Codex to do anything[0m
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;2;246;226;183mgpt-6-codex default[39m · [38;2;171;223;167m/work/proj[39m · [38;2;245;194;231mDECOY[39m
+  [1m←[0m for agents · [1m?[0m for shortcuts                                          ⚠ [38;2;196;167;103m3 warnings[39m · [1mf2[0m to view

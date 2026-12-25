@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { HistoryConversation, HistoryItem } from "../api/client";
 import { activeCount, currentFeature, layoutReady, maxActive, useApp } from "../store";
+import { deleteWords, LIMIT_MESSAGE, pastKey, removePast, resumePast, resumeRefusal, useIsBusy } from "../sessionActions";
 import { PAST_QUERY_MAX } from "../api/client";
 import { newestFirst, projectRows, RECENT_PAST, type PastLookup, type ProjectHistory } from "../pastSessions";
 import { ChatView } from "./Conversation";
@@ -92,15 +93,6 @@ function usePast(historyId: string, onScreen = true): { item?: HistoryItem; look
   last.current = item;
   return { item, lookup };
 }
-
-/** Whether another session may be resumed now, and the limit. */
-function useLimit(): { atLimit: boolean; max: number } {
-  const max = useApp(maxActive);
-  const active = useApp((s) => activeCount(s.sessions));
-  return { atLimit: active >= max, max };
-}
-
-export const LIMIT_MESSAGE = "Active sessions are at the limit. Close a session to resume this one.";
 
 /**
  * History, under the active sessions in Sessions' left panel: the project's most recently used
@@ -412,11 +404,10 @@ function useConversation(item: HistoryItem | undefined, reloads: number, onScree
 /** A past session in the main area: its conversation, with Resume and Delete above it. */
 export function PastSessionView({ historyId, onClose, onScreen = true }: { historyId: string; onClose(): void; onScreen?: boolean }) {
   const { item, lookup } = usePast(historyId, onScreen);
-  const resumeHistory = useApp((s) => s.resumeHistory);
-  const removeHistory = useApp((s) => s.removeHistory);
-  const { atLimit, max } = useLimit();
+  const refusal = useApp((s) => (item ? resumeRefusal(item, s) : null));
+  const atLimit = useApp((s) => activeCount(s.sessions) >= maxActive(s));
   const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const busy = useIsBusy(pastKey(historyId));
   const [reloads, setReloads] = useState(0);
   const chat = useConversation(item, reloads, onScreen);
   useEffect(() => setConfirming(false), [historyId]);
@@ -429,17 +420,6 @@ export function PastSessionView({ historyId, onClose, onScreen = true }: { histo
     );
   }
 
-  async function run(action: () => Promise<void>) {
-    setBusy(true);
-    try {
-      await action();
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const resumable = !!item.cwd && !atLimit;
-  const why = !item.cwd ? "Its directory isn't known, so it can't be resumed" : atLimit ? `${LIMIT_MESSAGE} (at most ${max})` : "Resume this session in a new terminal";
   return (
     <section className="viewer past-session" aria-label={`Past session ${item.name}`}>
       <div className="viewer-bar">
@@ -450,13 +430,13 @@ export function PastSessionView({ historyId, onClose, onScreen = true }: { histo
         {chat && <span className="viewer-meta">{chat.total} {chat.total === 1 ? "message" : "messages"}</span>}
         {confirming ? (
           <>
-            <span className="viewer-confirm">Delete its transcript from {item.tool}? It can't be resumed afterwards.</span>
+            <span className="viewer-confirm">{deleteWords(item)}</span>
             <button type="button" onClick={() => setConfirming(false)}>Keep</button>
-            <button type="button" className="primary" disabled={busy} onClick={() => void run(() => removeHistory(item))}>Delete for good</button>
+            <button type="button" className="primary" disabled={busy} onClick={() => void removePast(item)}>Delete for good</button>
           </>
         ) : (
           <>
-            <button type="button" className="primary" title={why} disabled={!resumable || busy} onClick={() => void run(() => resumeHistory(item))}>
+            <button type="button" className="primary" title={refusal ?? "Resume this session in a new terminal"} disabled={!!refusal || busy} onClick={() => void resumePast(item)}>
               Resume
             </button>
             <button type="button" onClick={() => setConfirming(true)}>Delete</button>
