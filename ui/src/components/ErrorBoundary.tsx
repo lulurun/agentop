@@ -1,4 +1,4 @@
-import { Component, useState, type ReactNode } from "react";
+import { Component, useEffect, useRef, useState, type ReactNode } from "react";
 import { copyText, describeError, isChunkError, shortMessage } from "../recovery";
 
 export interface Failure {
@@ -52,19 +52,35 @@ export function FailureNotice({
   retry,
   onDismiss,
   className,
+  takeFocus,
 }: {
   title: string;
   failure: Failure;
   retry(): void;
   onDismiss?: () => void;
   className?: string;
+  /** For a notice the user's own action brought up, such as a dialog that failed to open. */
+  takeFocus?: boolean;
 }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (takeFocus) box.current?.focus();
+  }, [takeFocus]);
   const [copied, setCopied] = useState<"" | "copied" | "failed">("");
   const chunk = isChunkError(failure.error);
   const details = describeError(failure.error, failure.stack);
   return (
-    <div className={`failure${className ? ` ${className}` : ""}`} role="alert" data-failure>
-      <p className="failure-title">{title}</p>
+    <div
+      ref={box}
+      tabIndex={takeFocus ? -1 : undefined}
+      className={`failure${className ? ` ${className}` : ""}`}
+      role="alert"
+      data-failure
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && onDismiss) onDismiss();
+      }}
+    >
+      <p className="failure-title" title={title}>{title}</p>
       <p className="failure-text">{chunk ? "Part of this page could not be loaded. It may have been updated; reloading the page loads the new version." : shortMessage(failure.error)}</p>
       <div className="failure-actions">
         {chunk ? (
@@ -92,15 +108,23 @@ export function RegionBoundary({
   resetKeys,
   onDismiss,
   className,
+  overlay,
 }: {
   name: string;
   children?: ReactNode;
   resetKeys?: unknown[];
   onDismiss?: () => void;
   className?: string;
+  /** Drawn over the page, so the notice takes no room from the panes: for a dialog. */
+  overlay?: boolean;
 }) {
   return (
-    <ErrorBoundary resetKeys={resetKeys} fallback={(failure, retry) => <FailureNotice title={`${name} failed to load`} failure={failure} retry={retry} onDismiss={onDismiss} className={className} />}>
+    <ErrorBoundary
+      resetKeys={resetKeys}
+      fallback={(failure, retry) => (
+        <FailureNotice title={`${name} failed to load`} failure={failure} retry={retry} onDismiss={onDismiss} className={overlay ? "failure-overlay" : className} takeFocus={overlay} />
+      )}
+    >
       {children}
     </ErrorBoundary>
   );

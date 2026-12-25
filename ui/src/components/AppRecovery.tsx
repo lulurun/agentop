@@ -21,10 +21,12 @@ const quiet: CSSProperties = { margin: "0 0 12px", color: "var(--quiet, #93a0af)
  * The last resort when the app itself fails. Retry draws the app again, Reload loads the page again, and
  * nothing here does either on its own, so a failure that recurs on every load cannot loop.
  */
-export function AppFailure({ failure, retry, storage }: { failure: Failure; retry(): void; storage?: Pick<Storage, "getItem" | "setItem" | "removeItem"> }) {
+export function AppFailure({ failure, retry, storage }: { failure: Failure; retry?: () => void; storage?: Pick<Storage, "getItem" | "setItem" | "removeItem"> }) {
   const [copied, setCopied] = useState("");
   const [asking, setAsking] = useState(false);
   const [reset, setReset] = useState<string>("");
+  // Once cleared, the app still in memory would write the old tabs back on Retry: only Reload is honest.
+  const [cleared, setCleared] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
   const details = describeError(failure.error, failure.stack);
@@ -34,7 +36,12 @@ export function AppFailure({ failure, retry, storage }: { failure: Failure; retr
   const doReset = () => {
     const result = store ? resetSavedLayout(store) : { ok: false, backedUp: false };
     if (!result.ok) return setReset("The saved tabs could not be cleared: this browser's storage is not available.");
-    setReset(result.backedUp ? "Saved tabs cleared. A copy is kept in this browser. Reload to start with an empty layout." : "Saved tabs cleared, without a copy: there was no room to keep one. Reload to start with an empty layout.");
+    setCleared(true);
+    setReset(
+      result.empty ? "Nothing was saved in this browser, so nothing was cleared. Reload to try again."
+      : result.backedUp ? "Saved tabs cleared. A copy is kept in this browser (agentop.layout.backup keeps the last 3). Reload to start with an empty layout."
+      : "Saved tabs cleared, without a copy: there was no room to keep one. Reload to start with an empty layout.",
+    );
   };
 
   return (
@@ -43,11 +50,11 @@ export function AppFailure({ failure, retry, storage }: { failure: Failure; retr
         <h1 ref={heading} tabIndex={-1} style={{ margin: "0 0 6px", fontSize: 18 }}>Something went wrong</h1>
         <p style={quiet}>
           {chunk ? "Part of the app could not be loaded. It may have been updated. " : "The page stopped drawing. "}
-          Your sessions keep running on the service, and your saved tabs are untouched.
+          Your sessions keep running on the service{cleared ? ". The saved tabs in this browser were cleared." : ", and your saved tabs are untouched."}
         </p>
         <p style={{ margin: "0 0 12px", wordBreak: "break-word" }}>{shortMessage(failure.error, 300)}</p>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-          <button type="button" style={button} onClick={retry}>Retry</button>
+          {retry && !cleared && <button type="button" style={button} onClick={retry}>Retry</button>}
           <button type="button" style={button} onClick={() => location.reload()}>Reload</button>
           <button type="button" style={button} onClick={() => void copyText(details).then((ok) => setCopied(ok ? "Copied" : "Could not copy: select the details below"))}>Copy details</button>
         </div>
@@ -64,12 +71,14 @@ export function AppFailure({ failure, retry, storage }: { failure: Failure; retr
               <p style={quiet}>
                 This clears the open tabs, panel sizes and chosen features saved in this browser, for every service. Sessions, the service's own
                 project layouts and your service sign-ins are not touched. A copy of what is cleared is kept in this browser under the key
-                agentop.layout.backup.
+                agentop.layout.backup, where the last 3 copies are kept.
               </p>
-              <div style={{ display: "flex", gap: 8 }}>
-                <button type="button" style={button} onClick={doReset}>Clear saved tabs</button>
-                <button type="button" style={button} onClick={() => setAsking(false)}>Cancel</button>
-              </div>
+              {!cleared && (
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button type="button" style={button} onClick={doReset}>Clear saved tabs</button>
+                  <button type="button" style={button} onClick={() => setAsking(false)}>Cancel</button>
+                </div>
+              )}
               {reset && <p role="status" style={{ ...quiet, margin: "8px 0 0" }}>{reset}</p>}
             </>
           )}

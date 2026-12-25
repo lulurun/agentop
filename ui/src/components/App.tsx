@@ -333,8 +333,8 @@ export function App() {
         </aside>
       )}
       {(showLeft || showRight) && <div className="scrim" onClick={() => { if (showLeft) toggleLeft(); if (showRight) toggleRight(); }} />}
-      {dialog === "add-service" && <RegionBoundary name="This dialog" onDismiss={() => setDialog(null)}><AddServiceDialog /></RegionBoundary>}
-      {dialog === "settings" && <RegionBoundary name="Settings" onDismiss={() => setDialog(null)}><SettingsDialog /></RegionBoundary>}
+      {dialog === "add-service" && <RegionBoundary overlay name="This dialog" onDismiss={() => setDialog(null)}><AddServiceDialog /></RegionBoundary>}
+      {dialog === "settings" && <RegionBoundary overlay name="Settings" onDismiss={() => setDialog(null)}><SettingsDialog /></RegionBoundary>}
       {error && (
         <div className="toast" role="alert">
           {error}

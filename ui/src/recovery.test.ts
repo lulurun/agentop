@@ -9,9 +9,10 @@ import { featuresFor } from "./features";
 import { PluginPanel, PluginSlot, PluginTab, TerminalInputs } from "./plugins/Slot";
 import { UI_PLUGINS } from "./plugins/registry";
 import type { UiPlugin } from "./plugins/types";
-import { describeError, redact, resetSavedLayout } from "./recovery";
+import { describeError, layoutCleared, redact, resetSavedLayout } from "./recovery";
+import { fromFile } from "./layoutfile";
 import { LAYOUT_BACKUP_KEY, LAYOUT_KEYS } from "./storageKeys";
-import { tabSession, useApp } from "./store";
+import { loadScopes, parseLayouts, tabSession, useApp } from "./store";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -246,7 +247,11 @@ describe("app recovery", () => {
     await press("Clear saved tabs");
     expect(store.data.has("agentop.tabs")).toBe(false);
     expect(store.data.has("agentop.connections")).toBe(true);
-    expect(JSON.parse(store.data.get(LAYOUT_BACKUP_KEY)!).keys["agentop.tabs"]).toContain("sessions");
+    expect(JSON.parse(store.data.get(LAYOUT_BACKUP_KEY)!).copies[0].keys["agentop.tabs"]).toContain("sessions");
+    expect(button("Clear saved tabs")).toBeUndefined();
+    expect(button("Retry")).toBeUndefined();
+    expect(host.textContent).toContain("were cleared");
+    expect(host.textContent).not.toContain("untouched");
   });
 
   it("explains when storage is unavailable instead of failing again", async () => {
@@ -285,5 +290,78 @@ describe("error text", () => {
     expect(host.textContent).toContain("failed");
     expect(host.textContent).not.toContain("topsecretvalue");
     expect(describeError(new Error("bad Bearer topsecretvalue"))).not.toContain("topsecretvalue");
+  });
+});
+
+describe("reset and load-time recovery", () => {
+  const memory = (initial: Record<string, string>) => {
+    const data = new Map(Object.entries(initial));
+    return { data, getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => void data.set(k, v), removeItem: (k: string) => void data.delete(k) };
+  };
+
+  it("an empty reset never replaces an earlier copy, and a later reset keeps it beside the new one", () => {
+    const store = memory({ "agentop.tabs": "{}" });
+    expect(resetSavedLayout(store)).toEqual({ ok: true, backedUp: true });
+    const first = store.data.get(LAYOUT_BACKUP_KEY);
+    expect(resetSavedLayout(store)).toEqual({ ok: true, backedUp: false, empty: true });
+    expect(store.data.get(LAYOUT_BACKUP_KEY)).toBe(first);
+    store.data.set("agentop.splits", "{}");
+    resetSavedLayout(store);
+    const { copies } = JSON.parse(store.data.get(LAYOUT_BACKUP_KEY)!);
+    expect(copies).toHaveLength(2);
+    expect(JSON.stringify(copies[1])).toBe(JSON.stringify(JSON.parse(first!).copies[0]));
+  });
+
+  it("reads a copy kept by the earlier single-copy format", () => {
+    const store = memory({ "agentop.tabs": "{}", [LAYOUT_BACKUP_KEY]: JSON.stringify({ at: "then", keys: { "agentop.tabs": "old" } }) });
+    resetSavedLayout(store);
+    expect(JSON.parse(store.data.get(LAYOUT_BACKUP_KEY)!).copies.map((c: { at: string }) => c.at)).toContain("then");
+  });
+
+  it("stops the store writing the old layout back once reset", () => {
+    resetSavedLayout(memory({ "agentop.tabs": "{}" }));
+    expect(layoutCleared()).toBe(true);
+    localStorage.removeItem("agentop.tabs");
+    // saveKey is what store.ts writes layout keys with
+    return import("./recovery").then(({ saveKey }) => {
+      saveKey("agentop.tabs", "x");
+      expect(localStorage.getItem("agentop.tabs")).toBeNull();
+    });
+  });
+
+  it("offers no Retry for a failure that has no way to retry", async () => {
+    await show(createElement(AppFailure, { failure: { error: new Error("import failed"), stack: null } }));
+    expect(button("Retry")).toBeUndefined();
+    expect(button("Reload")).toBeDefined();
+  });
+
+  it("ignores only the bad part of malformed saved values", () => {
+    for (const bad of [null, [null], { x: null }, "text", 5, []]) {
+      expect(() => parseLayouts(bad as never)).not.toThrow();
+    }
+    expect(loadScopes({ getItem: () => JSON.stringify({ c: { "plugin:relay": "p", "plugin:x": null }, d: null, e: 5 }) })).toEqual({ c: { "plugin:relay": "p" } });
+    expect(loadScopes({ getItem: () => "null" })).toEqual({});
+    expect(fromFile({ version: 1, "mid-panel": { left: { tabs: [null, 5, { id: null, content: null }, { id: "a", content: { kind: "status" } }], active: "zz" }, right: { tabs: "x" } }, "left-panel": 5, "right-panel": [] })).not.toBeNull();
+    for (const bad of [null, [], "x", 5, { version: 1, "mid-panel": null, "left-panel": null, focused: null }]) expect(() => fromFile(bad)).not.toThrow();
+  });
+});
+
+describe("failure notices over the page", () => {
+  it("a dialog failure is an overlay that Escape dismisses and Retry can clear", async () => {
+    let dismissed = 0;
+    function Dialog() {
+      if (broken.on) throw new Error("showModal failed");
+      return createElement("dialog", { id: "ok" });
+    }
+    broken.on = true;
+    await show(createElement(RegionBoundary, { name: "Settings", overlay: true, onDismiss: () => dismissed++ }, createElement(Dialog)));
+    const notice = host.querySelector<HTMLElement>("[data-failure]")!;
+    expect(notice.className).toContain("failure-overlay");
+    expect(document.activeElement).toBe(notice);
+    await act(async () => notice.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(dismissed).toBe(1);
+    broken.on = false;
+    await press("Retry");
+    expect(host.querySelector("#ok")).not.toBeNull();
   });
 });

@@ -23,6 +23,7 @@ import * as tabs from "./tabs";
 import type { Area, Layout, OpenMode, Tab, TabContent } from "./tabs";
 import { guarded } from "./plugins/guarded";
 import { UI_PLUGINS } from "./plugins/registry";
+import { saveKey } from "./recovery";
 import { FEATURE_KEY, FOLDED_KEY, LAYOUT_KEY, NO_PROJECT_KEY, SCOPES_KEY, SELECTED_KEY, SPLITS_KEY, TABS_KEY } from "./storageKeys";
 import { FIXED_PROJECT, isKnownFeature, isProjectFeature, isStaleTab, pluginOf, featuresFor, type FeatureId } from "./features";
 import { defaultView, fromFile, LayoutSync, sameView, toFile, withoutSizes, type ProjectView } from "./layoutfile";
@@ -209,6 +210,11 @@ export interface AppState {
 }
 
 
+/** A saved value that is an object, else empty: a hand-edited or damaged value loses only itself. */
+function asObject(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
 function loadFolded(): string[] {
   try {
     const saved = JSON.parse(localStorage.getItem(FOLDED_KEY) ?? "[]");
@@ -220,8 +226,12 @@ function loadFolded(): string[] {
 /** The chosen project per connection and feature. */
 export function loadScopes(storage: Pick<Storage, "getItem"> = localStorage): AppState["scopes"] {
   try {
-    const saved = JSON.parse(storage.getItem(SCOPES_KEY) ?? "null");
-    return saved && typeof saved === "object" ? saved : {};
+    const scopes: AppState["scopes"] = {};
+    for (const [connection, byFeature] of Object.entries(asObject(JSON.parse(storage.getItem(SCOPES_KEY) ?? "null")))) {
+      const kept = Object.fromEntries(Object.entries(asObject(byFeature)).filter(([, project]) => typeof project === "string"));
+      if (Object.keys(kept).length) scopes[connection] = kept as AppState["scopes"][string];
+    }
+    return scopes;
   } catch {
     return {};
   }
@@ -266,8 +276,8 @@ function loadLayouts(): Layouts {
     }
   };
   const layouts = parseLayouts(read(TABS_KEY));
-  for (const [id, byFeature] of Object.entries(read(NO_PROJECT_KEY) as Record<string, Record<string, unknown>>)) {
-    for (const [feature, value] of Object.entries(byFeature ?? {})) {
+  for (const [id, byFeature] of Object.entries(asObject(read(NO_PROJECT_KEY)))) {
+    for (const [feature, value] of Object.entries(asObject(byFeature))) {
       const layout = isKnownFeature(feature) && isProjectFeature(feature) && feature !== "sessions" ? tabs.parseLayout(value) : null;
       if (layout) layouts[id] = { ...layouts[id], [feature]: tabs.closeWhere(layout, isStaleTab) };
     }
@@ -277,8 +287,8 @@ function loadLayouts(): Layouts {
 
 function loadFeatures(): Record<string, FeatureId> {
   try {
-    const saved = JSON.parse(localStorage.getItem(FEATURE_KEY) ?? "{}");
-    return saved && typeof saved === "object" ? saved : {};
+    const saved = asObject(JSON.parse(localStorage.getItem(FEATURE_KEY) ?? "{}"));
+    return Object.fromEntries(Object.entries(saved).filter(([, feature]) => typeof feature === "string")) as Record<string, FeatureId>;
   } catch {
     return {};
   }
@@ -518,7 +528,8 @@ export function focusedPastId(state: LayoutState): string | undefined {
 
 function loadSelected(): Record<string, string> {
   try {
-    return JSON.parse(localStorage.getItem(SELECTED_KEY) ?? "{}");
+    const saved = asObject(JSON.parse(localStorage.getItem(SELECTED_KEY) ?? "{}"));
+    return Object.fromEntries(Object.entries(saved).filter(([, id]) => typeof id === "string")) as Record<string, string>;
   } catch {
     return {};
   }
@@ -528,7 +539,8 @@ function loadSelected(): Record<string, string> {
 function savedPanels(): { leftOpen: boolean; rightOpen: boolean } | null {
   try {
     const saved = JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? "null");
-    return saved && typeof saved.leftOpen === "boolean" && typeof saved.rightOpen === "boolean" ? { leftOpen: saved.leftOpen, rightOpen: saved.rightOpen } : null;
+    const panels = asObject(saved);
+    return typeof panels.leftOpen === "boolean" && typeof panels.rightOpen === "boolean" ? { leftOpen: panels.leftOpen, rightOpen: panels.rightOpen } : null;
   } catch {
     return null;
   }
@@ -546,7 +558,7 @@ function loadLayout(): BrowserPanels {
   let widths: { leftWidth?: number; rightWidth?: number } = {};
   try {
     const saved = JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? "null");
-    widths = { leftWidth: readSide(saved?.leftWidth), rightWidth: readSide(saved?.rightWidth) };
+    widths = { leftWidth: readSide(asObject(saved).leftWidth), rightWidth: readSide(asObject(saved).rightWidth) };
   } catch {
     // The defaults.
   }
@@ -555,7 +567,7 @@ function loadLayout(): BrowserPanels {
 
 function saveLayout({ leftOpen, rightOpen, leftWidth, rightWidth }: BrowserPanels) {
   try {
-    localStorage.setItem(LAYOUT_KEY, JSON.stringify({ leftOpen, rightOpen, leftWidth, rightWidth }));
+    saveKey(LAYOUT_KEY, JSON.stringify({ leftOpen, rightOpen, leftWidth, rightWidth }));
   } catch {
     // Only a convenience.
   }
@@ -565,8 +577,8 @@ function loadSplits(): AppState["splits"] {
   try {
     const saved = JSON.parse(localStorage.getItem(SPLITS_KEY) ?? "{}");
     const splits: AppState["splits"] = {};
-    for (const [connection, features] of Object.entries(saved && typeof saved === "object" ? saved : {})) {
-      for (const [feature, share] of Object.entries(features && typeof features === "object" ? features : {})) {
+    for (const [connection, features] of Object.entries(asObject(saved))) {
+      for (const [feature, share] of Object.entries(asObject(features))) {
         const split = readSplit(share);
         if (split !== undefined) splits[connection] = { ...splits[connection], [feature]: split };
       }
@@ -929,7 +941,7 @@ export const useApp = create<AppState>((set, get) => {
   function saveScopes(scopes: AppState["scopes"]) {
     set({ scopes });
     try {
-      localStorage.setItem(SCOPES_KEY, JSON.stringify(scopes));
+      saveKey(SCOPES_KEY, JSON.stringify(scopes));
     } catch {
       // Only a convenience.
     }
@@ -1004,9 +1016,9 @@ export const useApp = create<AppState>((set, get) => {
             Object.fromEntries(Object.entries(byFeature ?? {}).filter(([f]) => noProject === (f !== "sessions" && isProjectFeature(f as FeatureId)))),
           ]),
         );
-      localStorage.setItem(TABS_KEY, JSON.stringify(split(false)));
-      localStorage.setItem(NO_PROJECT_KEY, JSON.stringify(split(true)));
-      localStorage.setItem(SELECTED_KEY, JSON.stringify(selected));
+      saveKey(TABS_KEY, JSON.stringify(split(false)));
+      saveKey(NO_PROJECT_KEY, JSON.stringify(split(true)));
+      saveKey(SELECTED_KEY, JSON.stringify(selected));
     } catch {
       // Only a convenience.
     }
@@ -1022,7 +1034,7 @@ export const useApp = create<AppState>((set, get) => {
     const features = { ...state.features, [state.activeId]: feature };
     set({ features });
     try {
-      localStorage.setItem(FEATURE_KEY, JSON.stringify(features));
+      saveKey(FEATURE_KEY, JSON.stringify(features));
     } catch {
       // Only a convenience.
     }
@@ -1194,7 +1206,7 @@ export const useApp = create<AppState>((set, get) => {
   function saveSelected(selected: Record<string, string>) {
     set({ selected });
     try {
-      localStorage.setItem(SELECTED_KEY, JSON.stringify(selected));
+      saveKey(SELECTED_KEY, JSON.stringify(selected));
     } catch {
       // Only a convenience.
     }
@@ -1239,7 +1251,7 @@ export const useApp = create<AppState>((set, get) => {
     const splits = { ...state.splits, [connection]: { ...state.splits[connection], [feature]: share } };
     set({ splits });
     try {
-      localStorage.setItem(SPLITS_KEY, JSON.stringify(splits));
+      saveKey(SPLITS_KEY, JSON.stringify(splits));
     } catch {
       // Only a convenience.
     }
@@ -1644,7 +1656,7 @@ export const useApp = create<AppState>((set, get) => {
       const folded = get().folded.filter((s) => s !== section).concat(shut ? [section] : []);
       set({ folded });
       try {
-        localStorage.setItem(FOLDED_KEY, JSON.stringify(folded));
+        saveKey(FOLDED_KEY, JSON.stringify(folded));
       } catch {
         // Only a convenience.
       }

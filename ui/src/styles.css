@@ -1849,6 +1849,18 @@ button.progress-result-name:hover { text-decoration: underline; }
 .failure-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .failure-details { max-height: 160px; margin: 4px 0 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--code); font-size: 11px; }
 .failure-area { flex: 1; align-self: flex-start; min-width: 0; }
-.failure-inline { margin: 0 4px; padding: 2px 8px; flex-direction: row; align-items: center; }
-.failure-inline .failure-text { display: none; }
-.failure-inline .failure-actions { margin-top: 0; }
+.failure-inline { flex: 0 1 auto; min-width: 0; max-width: 100%; margin: 0 4px; padding: 2px 8px; flex-direction: row; align-items: center; overflow: hidden; }
+.failure-inline .failure-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.failure-inline .failure-text, .failure-inline .failure-actions button:not(:first-child) { display: none; }
+.failure-inline .failure-actions { flex: none; flex-wrap: nowrap; margin-top: 0; }
+.failure-overlay {
+  position: fixed;
+  z-index: 60;
+  top: 50%;
+  left: 50%;
+  width: min(420px, calc(100vw - 24px));
+  margin: 0;
+  transform: translate(-50%, -50%);
+  background: var(--raised);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+}

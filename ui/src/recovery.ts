@@ -39,9 +39,33 @@ export function isChunkError(error: unknown): boolean {
   return /dynamically imported module|Importing a module script failed|Loading chunk|Unable to preload|error loading dynamically/i.test(text);
 }
 
-export type ResetResult = { ok: boolean; backedUp: boolean };
+export type ResetResult = { ok: boolean; backedUp: boolean; empty?: boolean };
 
-/** Remove the saved layout from this browser, after keeping a copy under one key. The service's project layouts are untouched. */
+const KEPT_COPIES = 3;
+let cleared = false;
+
+/** Whether the saved layout was reset in this page: the store, still holding the old one in memory, must not write it back. */
+export const layoutCleared = () => cleared;
+
+/** Write a layout key unless the saved layout was just reset. */
+export function saveKey(key: string, value: string): void {
+  if (!cleared) localStorage.setItem(key, value);
+}
+
+function earlierCopies(storage: Pick<Storage, "getItem">): unknown[] {
+  try {
+    const saved = JSON.parse(storage.getItem(LAYOUT_BACKUP_KEY) ?? "null");
+    if (Array.isArray(saved?.copies)) return saved.copies;
+    return saved?.keys ? [saved] : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Remove the saved layout from this browser, after keeping a copy (the last few are kept, newest first). With nothing saved
+ * there is nothing to copy, and an earlier copy is left as it was. The service's project layouts are untouched.
+ */
 export function resetSavedLayout(storage: Pick<Storage, "getItem" | "setItem" | "removeItem">): ResetResult {
   try {
     const copy: Record<string, string> = {};
@@ -49,14 +73,20 @@ export function resetSavedLayout(storage: Pick<Storage, "getItem" | "setItem" | 
       const value = storage.getItem(key);
       if (value !== null) copy[key] = value;
     }
+    if (!Object.keys(copy).length) {
+      cleared = true;
+      return { ok: true, backedUp: false, empty: true };
+    }
     let backedUp = false;
     try {
-      storage.setItem(LAYOUT_BACKUP_KEY, JSON.stringify({ at: new Date().toISOString(), keys: copy }));
+      const copies = [{ at: new Date().toISOString(), keys: copy }, ...earlierCopies(storage)].slice(0, KEPT_COPIES);
+      storage.setItem(LAYOUT_BACKUP_KEY, JSON.stringify({ copies }));
       backedUp = true;
     } catch {
       // Without room for a copy the reset still goes ahead, since the user asked for it, and the screen says so.
     }
     for (const key of LAYOUT_KEYS) storage.removeItem(key);
+    cleared = true;
     return { ok: true, backedUp };
   } catch {
     return { ok: false, backedUp: false };

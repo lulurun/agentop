@@ -55,7 +55,11 @@ async function copyWithFallback(text: string) {
 
 export const webPlatform: Platform = {
   kind: "web",
-  loadConnections: async () => read<Connection[]>(localStorage, SAVED_KEY) ?? [],
+  loadConnections: async () => {
+    const saved = read<unknown>(localStorage, SAVED_KEY);
+    const usable = (c: unknown): c is Connection => !!c && typeof c === "object" && typeof (c as Connection).id === "string" && typeof (c as Connection).url === "string";
+    return Array.isArray(saved) ? saved.filter(usable) : [];
+  },
   saveConnections: (connections) => write(localStorage, SAVED_KEY, connections),
   // A page can't start a service, however close the service is.
   async defaultConnection() {
