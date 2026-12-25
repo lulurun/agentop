@@ -176,6 +176,8 @@ test("E7 E8 settled packaged fonts refit an open composer once and preserve its 
   await expect.poll(() => sent.resizes.length).toBe(1);
   const composer = page.locator(".composer textarea");
   await composer.fill("the current draft ".repeat(18));
+  // The taller composer resizes the terminal too, a moment later.
+  await expect.poll(() => sent.resizes.length).toBe(2);
   const before = sent.counts();
   await install(page, fontTheme());
   await confirm(page);

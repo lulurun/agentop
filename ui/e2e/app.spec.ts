@@ -241,11 +241,13 @@ test("the service installs its skills for claude as it starts", async () => {
 
 test("a failed start shows why, and what can be done", async ({ page }) => {
   const s = await service("alpha");
+  // The service finds agy, but the shell's own startup file sets a PATH without it.
+  writeFileSync(join(s.root, ".profile"), "PATH=/usr/bin:/bin\n");
   await page.goto(s.signedInUrl);
   await startSessionFromForm(page, { cwd: join(s.root, "project"), name: "broken", tool: "antigravity", wait: false });
   await expect(page.getByRole("region", { name: "New session", exact: true }).getByRole("alert")).toContainText("agy is not installed", { timeout: 15_000 });
   await row(page, "broken").click();
-  await expect(terminalText(page)).toContainText("command not found");
+  await expect(terminalText(page)).toContainText(/agy: (command )?not found/);
   await page.getByRole("button", { name: "Dismiss" }).click();
   await expect(row(page, "broken")).toBeHidden();
 });
