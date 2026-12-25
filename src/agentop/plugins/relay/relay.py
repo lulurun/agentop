@@ -202,22 +202,24 @@ def _read_state(path: Path, data=None, *, view=None, recover=False) -> dict:
 
 @MEASURES.timed('relay_state_load')
 def load(project: str, *, view=None) -> dict:
-    from . import journal
+    from . import journal, reuse
 
     path = Projects.meta_dir(project) / 'relay.json'
-    held = _held(project)
+    held, copy = _held(project), None
     try:
-        with path.open() as file:
+        with path.open('rb') as file:
             stamp = _stamp(os.fstat(file.fileno()))
-            raw = json.loads(file.read())
-        data = _read_state(path, raw, view=view, recover=held)
+            if view is None:
+                data, copy = reuse.CACHE.read(path, file, lambda raw: _read_state(path, raw, recover=held), locked=held)
+            else:
+                data = _read_state(path, json.loads(file.read().decode()), view=view, recover=held)
     except FileNotFoundError:
         journal.require_no_missing_pointer(path)
         return fresh()
     if held and view is None and stamp == _stamp_at(path):
         if not isinstance(data, Loaded):
             data = Loaded(data)
-        data.stored = stamp, snapshot.copy(data)
+        data.stored = stamp, snapshot.copy(data) if copy is None else copy
     return data
 
 
@@ -232,7 +234,7 @@ def state(project: str) -> dict:
 
 def save(project: str, data: dict) -> None:
     """Replace relay.json unless it already holds `data`."""
-    from . import journal
+    from . import journal, reuse
 
     path = Projects.meta_dir(project) / 'relay.json'
     check_schema(data)
@@ -243,6 +245,7 @@ def save(project: str, data: dict) -> None:
         if snapshot.same(data, stored[1]):
             return
         check_optional_fields(data)
+        reuse.CACHE.forget(path)
         if isinstance(data, journal.State):
             journal.commit(path, data)
         else:

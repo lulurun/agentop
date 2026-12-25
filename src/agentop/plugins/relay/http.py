@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict
 
 from agentop.core import OpsError, Project, ProjectError, Projects
 
-from . import activity, cli, decisions, engine, overview, progress, providers, relay
+from . import activity, cli, decisions, engine, overview, progress, providers, relay, reuse
 
 
 def register_routes(api) -> None:
@@ -100,6 +100,10 @@ def register_routes(api) -> None:
         found = await call(decisions.record, name, question, body.model_dump())
         await asyncio.to_thread(board.changed, name)
         return found
+
+    @api.routes.get("/reuse")
+    async def read_reuse():
+        return await call(reuse.CACHE.report)
 
     @api.routes.get("/projects")
     async def listing():

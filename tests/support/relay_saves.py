@@ -6,7 +6,7 @@ import os
 import pytest
 
 from agentop.core import Projects
-from agentop.plugins.relay import engine, journal, relay
+from agentop.plugins.relay import engine, journal, relay, reuse
 
 # Not json.loads and json.dumps: tests count and replace those.
 _decode, _encode = json.JSONDecoder().decode, json.JSONEncoder(sort_keys=True).encode
@@ -63,3 +63,30 @@ def verified_saves(request, monkeypatch):
 
     monkeypatch.setattr(relay, 'save', save)
     monkeypatch.setattr(engine, 'save', save)
+
+
+def verified_reads(monkeypatch):
+    """Compare every state a cache hands out, and the copy that goes with it, with what is decoded afresh."""
+    real = reuse.Cache._take
+
+    def take(self, path, entry):
+        found = real(self, path, entry)
+        if found:
+            wanted = json.JSONEncoder().encode(_on_disk(path))
+            for got in found:
+                assert json.JSONEncoder().encode(got) == wanted, f'{path} was not what is stored'
+        return found
+
+    monkeypatch.setattr(reuse.Cache, '_take', take)
+
+
+@pytest.fixture(autouse=True)
+def private_reuse(monkeypatch):
+    """Each test has its own cache. AGENTOP_TEST_REUSE=1 turns it on everywhere, as in the service, and checks each hit."""
+    cache = reuse.Cache()
+    monkeypatch.setattr(reuse, 'CACHE', cache)
+    if os.environ.get('AGENTOP_TEST_REUSE'):
+        cache.on = True
+        monkeypatch.setattr(journal, 'SETTLE_NS', 0)
+        verified_reads(monkeypatch)
+    return cache

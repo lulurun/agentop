@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sqlite3
+import time
 from contextlib import closing
 from pathlib import Path
 from uuid import uuid4
@@ -18,6 +19,8 @@ from . import archive, artifacts, engine, relay, storage
 SCHEMA = 3
 ROOT = 'relay-storage'
 DB = 'records.sqlite3'
+# Longer than any clock tick a filesystem stamps with, and shorter than the pause between two passes.
+SETTLE_NS = 1_500_000_000
 GENERATION = re.compile(r'[0-9a-f]{32}')
 MAPS = frozenset({
     'plans', 'workers', 'questions', 'messages', 'fox_usage', 'usage_v1', 'budget_revisions',
@@ -38,10 +41,12 @@ POINTER_ROOT = ('roles', 'run_state', 'current_plan', 'queued_plan', 'next_direc
 class State(relay.Loaded):
     """Full schema-2 API data tied to the exact on-disk generation and revision."""
 
-    def __init__(self, data, pointer, baseline):
+    def __init__(self, data, pointer, baseline, storage=None):
+        """`baseline` is None for reused state: the records are then read when it is saved, from the same `storage`."""
         super().__init__(data)
         self.pointer = pointer
         self.baseline = baseline
+        self.storage = storage
 
 
 def _records(data):
@@ -117,6 +122,29 @@ def _generation(pointer):
 
 def _directory(path, generation):
     return path.parent / ROOT / generation
+
+
+def database(path, raw):
+    """Where the records are which a schema-3 pointer names, or None for any other state."""
+    if isinstance(raw, dict) and raw.get('schema_version') == SCHEMA and 'storage_generation' in raw:
+        return _directory(path, _generation(raw)[0]) / DB
+    return None
+
+
+def storage_stamp(path):
+    """The database file's identity, or None when an interrupted write may have to be rolled back first."""
+    try:
+        if path.with_name(path.name + '-journal').exists():
+            return None
+        info = path.stat()
+    except OSError:
+        return None
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def settled(stamp):
+    """Whether the next change must get another ctime, which no copy or tool can set."""
+    return time.time_ns() - stamp[-1] > SETTLE_NS
 
 
 def _connect(path, *, readonly=False):
@@ -267,9 +295,25 @@ def save(path, pointer, data):
     commit(path, data)
 
 
+def _reread(path, data):
+    """The records of reused state, which is only as good as the database it was decoded from."""
+    file = _directory(path, data.pointer[0]) / DB
+    try:
+        with _connect(file, readonly=True) as db:
+            db.execute('BEGIN')
+            rows = _rows(db, *data.pointer)
+    except sqlite3.Error as exc:
+        raise relay.UnsupportedState(f'Cannot read committed Relay history: {exc}') from exc
+    if data.storage is None or storage_stamp(file) != data.storage:
+        raise relay.Conflict('Relay storage changed during this operation. Reload and retry.')
+    return rows
+
+
 def commit(path, data):
     """Stage the records which changed and publish their revision. The caller knows `data.pointer` is on disk."""
     generation, revision = data.pointer
+    if data.baseline is None:
+        data.baseline = _reread(path, data)
     rows = flatten(data, data.stored and data.stored[1], data.baseline)
     if rows == data.baseline:
         return

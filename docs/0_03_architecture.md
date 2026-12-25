@@ -90,7 +90,8 @@ src/agentop/
 ui/                      The app: React and TypeScript, built by Vite; ui/src/plugins/ holds plugin UIs
 webdist/                 The built app (ui/, by scripts/build-ui.sh), served at / (not committed)
 desktop/                 The Tauri desktop app: runs this computer's service, shows its UI
-scripts/                 Build and release: build-ui.sh, build-app.sh, release.sh; self-update.sh, run by the service
+scripts/                 Build and release: build-ui.sh, build-app.sh, release.sh; self-update.sh, run by the service;
+                         bench-relay-loads.py (loads of Relay state against an earlier revision)
 .github/workflows/       desktop.yml (vX.0.0 tags: builds and publishes agentop-desktop)
 ```
 
