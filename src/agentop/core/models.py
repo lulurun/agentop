@@ -24,12 +24,39 @@ class OpsError(Exception):
         self.matches = matches or []
 
 
-class StartFailed(OpsError):
-    """A start that failed. `name` is the tmux session kept so its screen shows the error, or None if none was made."""
+class StartFailure:
+    """Why a start failed: stable reasons, recorded with the session and shown by Relay (docs/0_04_sessions.md 6)."""
 
-    def __init__(self, message: str, name: str | None = None):
+    REFUSED = "refused"  # checked before anything was made
+    SESSION_EXISTS = "session_exists"  # a tmux session of that name, which may run the tool, is in the way
+    NOT_PREPARED = "not_prepared"  # no tmux session, or no launch script
+    SHELL_NOT_READY = "shell_not_ready"
+    SHELL_EXITED = "shell_exited"
+    TOOL_MISSING = "tool_missing"
+    AGENT_EXITED = "agent_exited"
+    AGENT_NOT_SEEN = "agent_not_seen"
+    SESSION_ENDED = "session_ended"
+    INTERRUPTED = "interrupted"
+
+
+class StartFailed(OpsError):
+    """A start that failed. `name` is the tmux session kept so its screen shows the error, or None if none was made.
+
+    `confirmed` means nothing agentop started runs or can still start, and `why` says why that is certain, or why not.
+    """
+
+    def __init__(self, message: str, name: str | None = None, *, reason: str = StartFailure.REFUSED,
+                 confirmed: bool = True, why: str = "Nothing was started.", evidence: dict | None = None):
         super().__init__(message)
         self.name = name
+        self.reason = reason
+        self.confirmed = confirmed
+        self.why = why
+        self.evidence = evidence or {}
+
+    def record(self) -> dict:
+        return {"reason": self.reason, "confirmed": self.confirmed, "why": self.why, "message": str(self),
+                "evidence": self.evidence}
 
 
 @dataclass(frozen=True)
@@ -38,6 +65,8 @@ class StartResult:
     pid: int
     agent_started: float | None = None  # with pid, tells this process from a later one given the same pid
     agent_session_id: str | None = None  # the tool's own session ID, when known at launch
+    identity: str | float | None = None  # procid.started_of: unmoved by a clock change
+    stages: dict | None = None  # seconds spent in each launch stage
 
 
 @dataclass(frozen=True)

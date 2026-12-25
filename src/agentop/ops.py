@@ -140,7 +140,8 @@ def first_prompt(name: str, prompt: str, display_name: str | None = None) -> Non
 
 
 def _started(session: Session) -> StartResult:
-    return StartResult(session.id, session.pid, session.started_at, session.record.get("agent_session_id"))
+    return StartResult(session.id, session.pid, session.started_at, session.record.get("agent_session_id"),
+                       session.record.get("agent_identity"), session.record.get("launch_seconds"))
 
 
 def start(

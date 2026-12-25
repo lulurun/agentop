@@ -25,7 +25,7 @@ from agentop.paths import state_dir
 from . import events
 from . import records as registry
 from .models import StateInfo
-from .session import Session, agent_gone
+from .session import Session, agent_gone, settle_interrupted
 from .sessions import Sessions
 from .status import feed as status_feed
 from .status.monitor import Monitor
@@ -115,7 +115,9 @@ def merge_sessions(
         if failed or (alive and (record.get("managed") or record.get("status"))):
             row = _base_row(session_id, record, tmux_sessions)
             if failed:
-                row.update(status="failed", error=record.get("error"))
+                row.update(status="failed", error=record.get("error"), failure=record.get("failure"))
+            elif record.get("status") == "starting":
+                row.update(status="starting", step=record.get("step"))
             rows[session_id] = row
 
     for session_id, row in rows.items():
@@ -239,16 +241,15 @@ class SessionTracker:
             self.feed.clear()
 
     async def _reconcile_interrupted_starts(self) -> None:
-        """A start cannot survive a restart: its record says `starting`, with nothing running it."""
+        """Settle each start whose record says `starting` and whose starter has gone, as a service restart leaves it."""
         records = (await asyncio.to_thread(registry.load))["sessions"]
-        interrupted = [k for k, v in records.items() if v.get("status") == "starting"]
-        for session_id in interrupted:
-            if self._rows.get(session_id, {}).get("pid"):
-                fields = {"status": "running", "step": None}
-            else:
-                fields = {"status": "failed", "step": None, "error": "Interrupted by a service restart"}
-            await asyncio.to_thread(registry.upsert_session, session_id, fields)
-        if interrupted:
+        settled = False
+        for session_id, record in records.items():
+            fields = await asyncio.to_thread(settle_interrupted, session_id, record)
+            if fields:
+                await asyncio.to_thread(registry.upsert_session, session_id, fields)
+                settled = True
+        if settled:
             await self.refresh()
 
     async def _tick_loop(self) -> None:

@@ -147,7 +147,7 @@ A failed session stays listed until it is dismissed, even if its tmux session ha
 | `starting` | Create and launch in progress; `step` gives detail | Loading state |
 | `running` | Agent process alive | Terminal |
 | `exited` | Agent quit, its tmux session about to be closed; it lasts only when agentop has no record of the agent's process | Terminal, with a banner offering Resume or Close |
-| `failed` | Start did not succeed; `error` says why | Error message, plus the terminal if tmux exists, so the user sees `command not found` |
+| `failed` | Start did not succeed; `error` says why, `failure` gives the reason, its certainty and evidence | Error message with details, plus the terminal if tmux exists |
 | `ended` | tmux session gone | Removed from the list; appears in Past sessions |
 
 Sessions agentop started are **managed**. Agents found running outside agentop (`managed: false`) are in `GET /api/v3/core/projects/{name}/sessions` and `agentop list`, but the app doesn't show them. Only managed sessions can be stopped or sent prompts. The plugin that starts a session can make it `readonly` (watched only, takes no prompts) or not `counted` (outside `max_active_sessions`), as a dialogue's agents are.
@@ -170,9 +170,9 @@ UI                          Service                       tmux
 - Validation errors (unknown tool, missing directory, bad name) answer 400 at once. The 201 comes once the agent runs; a start that fails answers 409 naming its tmux session, which stays `failed` with its terminal, so the user sees why.
 - `Harness` takes an optional `on_progress(step)` callback and keeps its synchronous contract, so `agentop start` and dialogues use the same code.
 - `post_start_hook` stops as soon as the agent is ready (its ready marker, the input prompt, is on screen), not only when it sees a trust prompt. A 10s timeout is the fallback. With real Claude Code, `POST` returns in about 40ms and the session is `running` at about 1.4s.
-- Start timeout: 30s without an agent process sets `failed`, or within a second or so when the shell reports the command is missing. The tmux session stays open for inspection until the user closes it.
+- Starting has stages with their own limits: the shell taking a one-time launch (90s), then the agent process appearing (30s). A shell ready too late finds the launch withdrawn and starts nothing. A failure has a stable reason, says whether it is certain, and keeps evidence (stage times, what ran in a slow shell, the pane's last lines). The tmux session stays open for inspection until the user closes it ([0_04_sessions.md 6](0_04_sessions.md#6-starting-a-session)).
 - Resume is `POST /api/v3/core/past_sessions/{id}/resume`, the same flow with the tool's resume command.
-- If the service restarts during a start, the record is marked `failed` on boot, unless reconciliation finds the agent alive.
+- If the service restarts during a start, it settles the record on boot once the start's own process has gone: the agent, if it runs, is adopted; a launch no shell took is withdrawn.
 - Every Claude session runs with `--dangerously-skip-permissions`, and in the `default` project also with `--remote-control`. Every Codex session runs with `--dangerously-bypass-approvals-and-sandbox`: Codex's own sandbox would leave an unattended agent without network or tmux, and no one to approve a way out ([0_06_security.md 3.1](0_06_security.md#31-what-the-service-allows)).
 
 ### 4.3 SessionTracker and SessionStream

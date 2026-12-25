@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import os
 import subprocess
 import time
 from collections.abc import Callable
@@ -12,6 +13,7 @@ import psutil
 
 from agentop.core import events, project_records, records, tmux, transcripts
 from agentop.core import harness as harnesses
+from agentop.core import launch as launcher
 from agentop.core.conversation import Message
 from agentop.core.events import Event
 from agentop.core.harness import Harness
@@ -24,6 +26,7 @@ from agentop.core.models import (
     SessionNotFound,
     SessionState,
     StartFailed,
+    StartFailure,
     StartResult,
     StateInfo,
     StopResult,
@@ -31,6 +34,7 @@ from agentop.core.models import (
 from agentop.core.status import feed, hooks
 from agentop.core.tmux import CapturePane, PasteError, StopPane
 from agentop.core.tmux import Session as TmuxSession
+from agentop.procid import Claim, Standing, standing, started_of
 
 # Ctrl-C clears what's typed in the agent's input (and interrupts a running
 # turn), so /exit lands on an empty line instead of joining someone's draft.
@@ -280,10 +284,12 @@ def start(tool: str, work_dir: str, *, project: str = records.DEFAULT_PROJECT, n
         raise ProjectNotFound(f"No project called {project}")
     name = name or tool_harness.new_session_name(display_name)
     if TmuxSession.has(name):
-        raise StartFailed(f"A tmux session called {name} already exists")
+        raise StartFailed(f"A tmux session called {name} already exists", reason=StartFailure.SESSION_EXISTS,
+                          confirmed=False, why="Nothing new was started, but that session may run the tool.")
     record = {"managed": True, "tool": tool, "work_dir": work_dir, "created_at": time.time(), "step": None,
               "display_name": display_name or name, "description": description or None, "model": model,
-              "readonly": True if readonly else None, "counted": False if not counted else None}
+              "readonly": True if readonly else None, "counted": False if not counted else None,
+              "status": "starting", "error": None, "failure": None, "starter": starter_identity()}
     if resume:
         # In the first record, so a resumed locked conversation is never seen unlocked.
         record.update(records.input_policy(tool, resume, project, name=name))
@@ -300,11 +306,18 @@ def start(tool: str, work_dir: str, *, project: str = records.DEFAULT_PROJECT, n
         else:
             result = tool_harness.start_session(work_dir, display_name, params, name=name, on_progress=on_progress)
     except StartFailed as exc:
-        records.upsert_session(name, {"status": "failed", "error": str(exc)})
+        records.upsert_session(name, {"status": "failed", "error": str(exc), "failure": exc.record(), "starter": None})
+        raise
+    except BaseException:
+        records.upsert_session(name, {"status": "failed", "error": "The start broke off", "starter": None,
+                                      "failure": StartFailed("The start broke off", name, reason="interrupted",
+                                                             confirmed=False, why="Inspect the session.").record()})
         raise
     records.upsert_session(result.name, {
-        "status": "running", "error": None, "agent_session_id": result.agent_session_id or resume,
-        "agent_pid": result.pid, "agent_started": result.agent_started,
+        "status": "running", "error": None, "failure": None, "starter": None,
+        "agent_session_id": result.agent_session_id or resume,
+        "agent_pid": result.pid, "agent_started": result.agent_started, "agent_identity": result.identity,
+        "launch_seconds": result.stages,
     })
     saved = records.load(closed=True)["sessions"][result.name]
     session = Session(saved, {"name": result.name, "tool": tool, "pid": result.pid, "cwd": work_dir,
@@ -450,17 +463,72 @@ def stop_agent(tmux: str, *, pane: StopPane | None = None, agent_alive: Callable
 
 
 def agent_gone(record: dict) -> bool:
-    """Whether a session that started has lost the agent process its record names. One still starting, or failed, hasn't."""
-    pid, started = record.get("agent_pid"), record.get("agent_started")
+    """Whether a session that started has lost the agent process its record names. One still starting, or failed, hasn't.
+
+    An older record has only the wall-clock start time, which a clock change moves: unverifiable then, not gone.
+    """
+    pid = record.get("agent_pid")
+    started = record.get("agent_identity") or record.get("agent_started")
     if not record.get("managed") or record.get("status") != "running" or not pid or not started:
         return False
-    try:
-        process = psutil.Process(pid)
-        return process.create_time() != started or process.status() == psutil.STATUS_ZOMBIE
-    except psutil.NoSuchProcess:
-        return True
-    except psutil.Error:
+    found = standing(Claim(pid, started))
+    if found is Standing.UNVERIFIABLE and not isinstance(started, str):
+        # A start time a clock change may have moved: whether the tool still runs at the pid decides.
+        tool_harness = harnesses.get(record.get("tool") or "")
+        try:
+            process = psutil.Process(pid)
+            return tool_harness is not None and not tool_harness.matches(process.name(), " ".join(process.cmdline()))
+        except psutil.NoSuchProcess:
+            return True
+        except psutil.Error:
+            return False
+    return found in (Standing.GONE, Standing.REPLACED)
+
+
+def adopt(name: str) -> Session | None:
+    """The running session `name` once its agent is seen, with its record made to say so; None while it isn't."""
+    found = next((s for s in running() if s.id == name), None)
+    if found is None:
+        return None
+    record = records.load(closed=True)["sessions"].get(name) or {}
+    if record.get("status") != "running" or record.get("agent_pid") != found.pid:
+        try:
+            started = psutil.Process(found.pid).create_time()
+        except psutil.Error:
+            return None
+        records.upsert_session(name, {"status": "running", "error": None, "failure": None, "starter": None, "agent_pid": found.pid,
+                                      "agent_started": started, "agent_identity": started_of(found.pid)})
+        launcher.Offer(name).remove()
+        found = next((s for s in running() if s.id == name), None)
+    return found
+
+
+def starter_identity() -> dict:
+    """This process, as a record of who runs a start, so a later reader can tell a running start from an interrupted one."""
+    return {"pid": os.getpid(), "started": started_of(os.getpid())}
+
+
+def starter_alive(record: dict) -> bool:
+    starter = record.get("starter")
+    if not isinstance(starter, dict):
         return False
+    return standing(Claim(starter.get("pid"), starter.get("started"))) is Standing.VERIFIED
+
+
+def settle_interrupted(name: str, record: dict) -> dict | None:
+    """The fields that settle a start whose starter is gone, or None while it still runs. Adopts an agent that started."""
+    if record.get("status") != "starting" or starter_alive(record):
+        return None
+    tool_harness = harnesses.get(record.get("tool") or "")
+    if tool_harness is None:
+        failure = StartFailed("Interrupted by a restart", name, reason="interrupted", confirmed=False,
+                              why=f"{record.get('tool')} is not a known tool, so its process was not looked for.")
+        return {"status": "failed", "step": None, "error": str(failure), "failure": failure.record(), "starter": None}
+    found = launcher.recover(tool_harness, name)
+    if isinstance(found, StartResult):
+        return {"status": "running", "step": None, "error": None, "failure": None, "starter": None,
+                "agent_pid": found.pid, "agent_started": found.agent_started, "agent_identity": found.identity}
+    return {"status": "failed", "step": None, "error": str(found), "failure": found.record(), "starter": None}
 
 
 def agent_running(tmux: str) -> bool:

@@ -23,6 +23,21 @@ export interface TokenUsage {
   cache_read_input_tokens: number;
 }
 
+/** Why a start failed, and whether that is certain (docs/0_04_sessions.md 6). */
+export interface StartFailure {
+  reason: string;
+  confirmed: boolean;
+  why: string;
+  message: string;
+  evidence: {
+    stage?: string;
+    seconds?: Record<string, number>;
+    slow?: { name: string; seconds: number }[];
+    remedies?: string[];
+    screen?: string[];
+  };
+}
+
 /** A row of the events socket's `session` topic (docs/0_09_api.md 8.1). */
 export interface Session {
   id: string;
@@ -32,6 +47,7 @@ export interface Session {
   status: "starting" | "running" | "exited" | "failed";
   step: "creating" | "launching" | "waiting" | "confirming" | null;
   error: string | null;
+  failure?: StartFailure | null;
   managed: boolean;
   project?: string | null;
   readonly: boolean;

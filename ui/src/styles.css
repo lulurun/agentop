@@ -520,6 +520,10 @@ button.app-outdated:hover { background: var(--line); }
 }
 .banner span { flex: 1; min-width: 0; }
 .banner-failed span { color: var(--failed); }
+.banner-body { flex: 1; min-width: 0; }
+.start-failure { color: var(--text); margin-top: 4px; }
+.start-failure p { margin: 4px 0; }
+.start-failure pre { margin: 4px 0; max-height: 12em; overflow: auto; white-space: pre-wrap; font-size: 12px; }
 
 .placard {
   margin: auto;
