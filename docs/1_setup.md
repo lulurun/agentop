@@ -233,7 +233,7 @@ First, once per checkout: Python 3.13 with `pip install -e '.[dev]'`, `npm ci` i
 | `api` | `ui/openapi.json` and `ui/src/api/schema.d.ts` are what the service generates now | `ci` |
 | `rust` | `cargo test` | `ci` |
 | `rust-service` | The ignored Rust test which starts and stops a real service, with its own `HOME`, `AGENTOP_HOME` and `TMUX_TMPDIR` | `ci` |
-| `browser-smoke` | The browser specs `app`, `remote`, `input`, `relay`, `history` and `views` | `ci` |
+| `browser-smoke` | The browser specs `app`, `remote`, `input`, `views`, `history`, `palette`, `relay`, `relay-overview`, `relay-decisions` and `leftovers`. `SMOKE` and `FULL_ONLY` in the script list every spec; a new one must be added to one of them | `ci` |
 | `browser-full` | Every browser spec | `browser`: nightly, and on request (Actions, Run workflow) |
 | `native` | A few packaging, service and harness tests (`NATIVE` in the script) | `ci`, on macOS; on Linux they are part of `python` |
 

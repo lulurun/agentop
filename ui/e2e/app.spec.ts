@@ -601,7 +601,8 @@ test("dragging over the terminal copies the text from tmux", async ({ page, cont
   const s = await service("alpha");
   await page.goto(s.signedInUrl);
   await startSession(page, s, "demo");
-  const line = terminalText(page).getByText("fake agent ready");
+  // The row, not the text: tmux leaves out the cell under the pointer, so the drag has to end past the last letter.
+  const line = terminalText(page).locator("> div", { hasText: "fake agent ready" });
   await expect(line).toBeVisible({ timeout: 15_000 });
   await page.evaluate(() => navigator.clipboard.writeText("before"));
   // tmux has the mouse, so this drag selects in tmux, which copies it out over OSC 52.

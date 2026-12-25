@@ -20,7 +20,12 @@ CRATE = DESKTOP / "src-tauri"
 WORKERS = min(8, os.cpu_count() or 1)
 
 # Sign-in, updates and the app, two Relay and history files: the quick set for a change.
-SMOKE = ["app", "remote", "input", "relay", "history", "views"]
+# Every spec is in one of the two, so that a new one is placed by a decision.
+SMOKE = ["app", "remote", "input", "views", "history", "palette", "relay", "relay-overview", "relay-decisions", "leftovers"]
+FULL_ONLY = [
+    "area-toggles", "components", "control", "header", "hidden-output", "login", "pool", "recovery", "relay-health", "resize",
+    "select", "tabclose", "tabs", "theme", "theme-canvas", "theme-panels", "theme-runtime", "theme-settings",
+]
 # What runs on macOS as well as Linux.
 NATIVE = [
     "tests/unit/agentop/test_plugin_packaging.py",
@@ -180,6 +185,9 @@ def rust_service(run: Run) -> None:
 
 
 def browser(run: Run, specs: list[str]) -> None:
+    unplaced = {p.name.removesuffix(".spec.ts") for p in (UI / "e2e").glob("*.spec.ts")} ^ {*SMOKE, *FULL_ONLY}
+    if unplaced:
+        raise Failed(f"add to SMOKE or FULL_ONLY in scripts/check.py, or take out: {', '.join(sorted(unplaced))}")
     run.need_tmux()
     run.need("node", "npx", "git", folders=(UI / "node_modules",))
     run.own_agentop()
