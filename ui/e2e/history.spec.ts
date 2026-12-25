@@ -225,3 +225,51 @@ test("past tabs read no transcript for their labels, and a held read leaves the 
   await echo(page);
   await select(page, "two");
 });
+
+test("hidden areas stay hidden through reload and project switching while history is unanswered, and a past tab in one is not read", async ({ page }) => {
+  test.setTimeout(120_000);
+  const { s } = await setUp(page);
+  await page.goto(s.signedInUrl);
+  await select(page, "one");
+  await expect(rows(page)).toHaveCount(20);
+  await history(page).getByRole("button", { name: /default2\b/ }).click({ modifiers: ["Control"] });
+  await page.getByRole("tab", { name: "default2" }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Move to the right area" }).click();
+  const toggle = (side: "left" | "right") => page.getByRole("button", { name: `Toggle ${side} area`, exact: true });
+  const bench = page.locator(".workbench:not([hidden])");
+  await expect(bench.locator('.tab-group[data-area="right"]')).toBeVisible();
+
+  const asked: string[] = [];
+  await page.route(/\/past_(sessions|names)/, (route) => void asked.push(route.request().url()));
+  await toggle("right").click();
+  await toggle("left").click();
+  const hidden = page.getByRole("heading", { name: "Both areas are hidden" });
+  await expect(hidden).toBeVisible();
+  asked.length = 0;
+  await page.reload();
+  await expect(hidden).toBeVisible();
+  await expect(history(page)).toContainText("Loading…");
+  await page.waitForTimeout(1500);
+  expect(asked.filter((url) => !url.includes("past_sessions?"))).toEqual([]);
+
+  await feature(page, "Relay");
+  for (const name of ["red", "blue", "red"]) {
+    await page.locator(".project-pick", { hasText: name }).click();
+    await expect(page.getByRole("tab", { name: `Paxton: ${name}` })).toBeVisible();
+  }
+  await toggle("left").click();
+  await expect(toggle("left")).toHaveAttribute("aria-pressed", "false");
+  await feature(page, "Sessions");
+  await expect(hidden).toBeVisible();
+  expect(asked.filter((url) => !url.includes("past_sessions?"))).toEqual([]);
+
+  // The left area back: a live terminal, with the past session beside it still hidden and unread.
+  await toggle("left").click();
+  await echo(page);
+  await expect(toggle("right")).toHaveAttribute("aria-pressed", "false");
+  await page.waitForTimeout(1000);
+  expect(asked.filter((url) => url.includes("/core/past_sessions/"))).toEqual([]);
+  await toggle("right").click();
+  await expect.poll(() => asked.filter((url) => url.includes("/core/past_sessions/default-past-2")).length).toBeGreaterThan(0);
+  await echo(page);
+});
