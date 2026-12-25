@@ -27,6 +27,8 @@ type Status = "connecting" | "live" | "reconnecting" | "detached" | "ended";
 
 const RETRY_MS = { first: 500, max: 10_000 };
 const WS_NO_SESSION = 4404;
+/** A font request can hang: past this the terminal opens with the fallback, and is fitted again if the font comes. */
+const FONT_WAIT_MS = 3_000;
 
 function terminalTokens() {
   const style = getComputedStyle(document.documentElement);
@@ -487,16 +489,29 @@ class Instance implements PooledTerminal {
   private onSize: (size: { cols: number; rows: number }) => void = () => {};
 
   private start() {
-    void themeRuntime.fontsReady().then(async () => {
-      // Asked for by name: `fonts.ready` does not wait for a font nothing has used yet, and the fallback's cell is another size.
+    // Asked for by name: `fonts.ready` does not wait for a font nothing has used yet, and the fallback's cell is another size.
+    const loaded = themeRuntime.fontsReady().then(async () => {
       const { fontFamily, fontSize } = this.terminal.options;
       await Promise.allSettled(["", "bold "].map((weight) => document.fonts.load(`${weight}${fontSize}px ${fontFamily}`)));
       await document.fonts.ready;
+    });
+    const refit = () => {
       if (this.disposed) return;
-      measuredFonts.delete(fontFamily!);
+      measuredFonts.delete(this.terminal.options.fontFamily!);
       this.stale = true;
       this.fitBox();
+    };
+    let late = false;
+    const timer = setTimeout(() => {
+      late = true;
+      refit();
       void this.attach();
+    }, FONT_WAIT_MS);
+    this.cleanup.push(() => clearTimeout(timer));
+    void loaded.then(() => {
+      clearTimeout(timer);
+      refit();
+      if (!late) void this.attach();
     });
   }
 

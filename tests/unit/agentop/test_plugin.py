@@ -69,7 +69,7 @@ def test_an_enabled_plugin_adds_its_command_without_running_init(env, capsys):
 
 def test_a_disabled_plugin_keeps_its_command_and_says_how_to_enable_it(env):
     write_cli_plugin(env, "p-greet", GREET, cli=["greet"])
-    with pytest.raises(SystemExit, match="disabled.*Settings → Plugins"):
+    with pytest.raises(SystemExit, match="disabled.*Status page"):
         run(env, "greet", "anything", "--at-all", flags={"p-greet": {"enabled": False}})
 
 

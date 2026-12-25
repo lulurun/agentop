@@ -13,7 +13,9 @@ from agentop.measure import MEASURES, PREFLIGHT, UNMATCHED, WEB_APP
 def _route(scope: Scope) -> tuple[str | None, str]:
     """The method and template of the route that answered. What the client sent never becomes a name."""
     route = scope.get("route")
-    template = getattr(route, "path", None)
+    # A newer FastAPI leaves the included route without its prefix, and keeps the whole template beside it.
+    whole = scope.get("fastapi", {}).get("effective_route_context")
+    template = getattr(whole, "path", None) or getattr(route, "path", None)
     if template is None:
         if isinstance(scope.get("endpoint"), StaticFiles):
             return None, WEB_APP

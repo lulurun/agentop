@@ -349,6 +349,7 @@ pub fn health(bin: &Path, port: u16) -> Health {
     Health::from_output(health_command(bin, port, Duration::ZERO).output())
 }
 
+#[cfg(test)]
 fn read_owner() -> Option<Owner> {
     Owner::from_line(&std::fs::read_to_string(pid_path()?).ok()?)
 }

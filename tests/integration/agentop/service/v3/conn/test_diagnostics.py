@@ -49,6 +49,15 @@ def read(client):
     return answer.json()
 
 
+def templates(routes, prefix=""):
+    """Every route's whole template; a newer FastAPI keeps an included router as one entry."""
+    found = set()
+    for r in routes:
+        inner = getattr(r, "original_router", None)
+        found |= templates(inner.routes, prefix + r.include_context.prefix) if inner else {prefix + r.path}
+    return found
+
+
 def route(report, method, name):
     return next((r for r in report["requests"]["routes"] if (r["method"], r["route"]) == (method, name)), None)
 
@@ -99,9 +108,10 @@ def test_nothing_a_request_carries_is_told(client, monkeypatch):
     report = json.loads(text)
     known = {"(unmatched)", "(preflight)", "(web app)", "(other routes)"}
     for app in (client.app, next(r.app for r in client.app.routes if getattr(r, "path", "") == V3)):
-        known |= {r.path for r in app.routes}
+        known |= templates(app.routes)
     assert {r["route"] for r in report["requests"]["routes"]} <= known
     assert {s["name"].split(" ")[-1] for s in report["slow"] if not s["name"].startswith("(")} <= known
+    assert route(report, "GET", "/plugin/files/list") and route(report, "GET", "/ui/dirs")
     assert route(report, None, "(unmatched)")["samples"] > 4 and route(report, None, "(preflight)")
 
 
