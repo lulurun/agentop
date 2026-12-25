@@ -209,6 +209,8 @@ test("Ctrl+B reaches tmux", async ({ page }) => {
 test("collapsing a column refits the terminal", async ({ page }) => {
   const s = await service("alpha");
   await page.goto(s.signedInUrl);
+  // TerminalView's first fit can measure the fallback font: nothing has asked for this one yet, so fonts.ready doesn't wait.
+  await page.evaluate(() => document.fonts.load('13px "JetBrains Mono"'));
   await startSession(page, s, "demo");
   await expect(terminalText(page)).toContainText("fake agent ready", { timeout: 15_000 });
   const session = s.tmux("list-sessions", "-F", "#S").split("\n").find((n) => n.startsWith("demo-"))!;
