@@ -1,5 +1,5 @@
-import { connectionName } from "./connections";
-import type { AppState } from "./store";
+import { connectionName, hasLiveToken, type Connection } from "./connections";
+import type { AppState, LinkState } from "./store";
 
 const hostOf = (url: string) => {
   try {
@@ -23,4 +23,20 @@ export function serviceNames(state: Pick<AppState, "connections" | "connectionVi
     const twins = alike.filter((other) => other.url === url);
     return [id, `${name} (${url}${twins.length > 1 ? `, saved ${twins.findIndex((other) => other.id === id) + 1} of ${twins.length}` : ""})`];
   }));
+}
+
+/** How a service stands, in words; empty when connected. */
+export function linkWords(connection: Connection, link: LinkState | undefined): string {
+  if (link?.state === "connected") return "";
+  if (link?.state === "reconnecting") return "reconnecting";
+  if (link?.state === "failed") {
+    switch (link.failure.kind) {
+      case "unreachable": return "can't be reached";
+      case "stopped": return "stopped";
+      case "not_agentop": return "not an agentop service";
+      case "rate_limited": return "refused for now";
+      default: return "signed out";
+    }
+  }
+  return hasLiveToken(connection) || connection.serviceToken ? "not connected yet" : "signed out";
 }

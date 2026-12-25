@@ -70,6 +70,11 @@ export interface PluginView {
   Component: ComponentType<{ plugin: PluginContext; viewKey?: string }>;
   /** The session whose terminal the tab shows instead of `Component` while there is one, as a Relay project's Paxton. */
   session?(viewKey: string, sessions: Record<string, Session>): string | undefined;
+  /**
+   * A saved layout (docs/0_10_ui.md, Saved layouts) may keep its tabs. Only for a view whose `viewKey` is nothing but IDs
+   * and paths, never a person's or an agent's words; `project` names the project a key belongs to. Without it they are left out.
+   */
+  saved?: { project?(viewKey: string): string };
 }
 
 /**

@@ -72,6 +72,10 @@ These are the tests that need a real person at a real PC: a display, a keyboard,
 | C9c | Command palette, in Chrome, Firefox, Safari and the desktop app: Ctrl+Shift+O with a terminal focused, type, Esc | Opens over the browser's own shortcut; nothing reaches the terminal; the terminal has the keyboard again | Headless Chromium only |
 | C9d | In the palette, type Japanese with the IME: compose, convert, Enter to commit, Enter again; press Ctrl+Shift+O during a composition in a terminal | The first Enter only commits, the second chooses; during a composition nothing opens | Simulated in Chromium only |
 | C9e | Open the palette with a screen reader on, type and move | Field, count, chosen row and its position are read out | Not run |
+| C9f | Save a layout on a wide window, then restore it with the same browser on a phone or tablet (or its split view), by touch; turn the device | The preview scrolls and its buttons stay reachable; no on-screen keyboard comes up by itself; both areas are there; Undo is reachable above the system's bars | Headless Chromium at 360 px only |
+| C9g | Restore a layout in Firefox, Safari and the desktop app, reload, press Undo | It goes back as before the restore | Headless Chromium only |
+| C9h | Open a saved layout's preview with a screen reader on | The summary, each tab with what happens to it, and the notice after Restore are read out | Not run |
+| C9i | Close the laptop's lid with the preview open, open it again and press Restore | Either it restores, or it says what changed and restores nothing | Services stopped and started in Chromium only |
 | C10 | Click a URL printed in the terminal | Opens in a new tab | Not run |
 | C11 | Restart the service while a terminal is open | "Reconnecting…", then the terminal comes back by itself | Not run |
 | C12 | Leave a terminal open while the PC sleeps, then wake it | The terminal reconnects | Not run |

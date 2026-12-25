@@ -1023,6 +1023,36 @@ body[data-resizing] iframe { pointer-events: none; }
   transform: translateX(-50%);
 }
 
+/* Saved layouts (docs/0_10_ui.md) */
+.dialog:has(.layouts) { width: min(640px, calc(100vw - 24px)); }
+.layouts ul { margin: 0; padding: 0; list-style: none; }
+.layouts p { overflow-wrap: anywhere; }
+.layouts small { font-size: calc(var(--font-size-base) - 2px); font-weight: 400; opacity: 0.85; }
+.layouts .layouts-list { max-height: 50dvh; overflow-y: auto; }
+.layouts .layouts-list li { padding: 8px 2px; border-bottom: 1px solid var(--line); }
+.layouts-row, .layouts-undo { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.layouts-undo { justify-content: space-between; margin-bottom: 8px; }
+.layouts-name { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
+.layouts-name small { display: block; }
+.layouts-ask { margin-top: 8px; }
+.layouts-ask p { margin: 0; }
+.layouts .layouts-left { margin: 0 0 12px; padding-left: 18px; list-style: disc; max-height: 9em; overflow-y: auto; overflow-wrap: anywhere; }
+.layouts-preview { max-height: 60dvh; overflow-y: auto; outline: none; }
+.layouts-preview p { margin: 0 0 8px; }
+.layouts-preview .layouts-view { margin: 8px 0 0; }
+.layouts-preview h3 { margin: 12px 0 4px; font-size: var(--font-size-base); overflow-wrap: anywhere; }
+.layouts-preview h4 { margin: 8px 0 2px; font-size: calc(var(--font-size-base) - 1px); font-weight: 500; overflow-wrap: anywhere; }
+.layouts-preview li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; padding: 3px 0 3px 10px; border-left: 2px solid var(--running); }
+.layouts-preview li + li { margin-top: 2px; }
+.layouts-preview li[data-verdict="past"], .layouts-preview li[data-verdict="unsure"] { border-left-color: var(--starting); }
+.layouts-preview li[data-verdict="out"] { border-left-color: var(--failed); }
+.layouts-tab { min-width: 0; overflow-wrap: anywhere; }
+.layouts-why { grid-column: 1 / -1; }
+.toast.restored { border-color: var(--control-line); width: max-content; }
+.toast.restored p { margin: 4px 0 0; }
+.toast.restored button { flex: none; }
+.toast[role="alert"] ~ .restored { bottom: 72px; }
+
 @media (max-width: 899px) {
   .switcher { position: static; }
   .switcher-menu { top: 50px; left: 8px; right: 8px; width: auto; max-width: none; }

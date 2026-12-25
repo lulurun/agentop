@@ -8,6 +8,7 @@ export const usePalette = create<{ open: boolean }>(() => ({ open: false }));
 const down = new Set<string>();
 const held = new Set<string>();
 let guarding = false;
+let dialogs = 0;
 
 export const keyIsHeld = (code: string) => held.has(code);
 
@@ -39,12 +40,23 @@ function guard() {
 }
 
 function relax() {
-  if (!guarding || held.size || usePalette.getState().open) return;
+  if (!guarding || held.size || dialogs || usePalette.getState().open) return;
   guarding = false;
   down.clear();
   window.removeEventListener("keydown", onKeyDown, true);
   window.removeEventListener("keyup", onKeyUp, true);
   window.removeEventListener("blur", onBlur);
+}
+
+/** For a dialog that leads to a terminal: a key still down as it closes types nowhere until it is let go. Returns its end. */
+export function guardKeys(): () => void {
+  dialogs++;
+  guard();
+  return () => {
+    dialogs--;
+    for (const code of down) held.add(code);
+    relax();
+  };
 }
 
 /** What had the keyboard, and what was selected there. */
