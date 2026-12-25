@@ -214,3 +214,17 @@ def test_past_sessions_can_be_limited_to_the_newest(api, tmp_path, monkeypatch):
     assert [row["id"] for row in listed("?limit=1000")[1]] == newest[:20]
     assert listed("?limit=0")[0] == 422 and listed("?limit=x")[0] == 422
     assert api("GET", "/projects/nowhere/past_sessions?limit=3").status_code == 404
+
+
+def test_past_session_pages_validate_their_input_and_leave_the_plain_listing_as_it_was(api):
+    Projects.create("alpha", owner="core", fresh=True)
+    assert api("GET", "/projects/alpha/past_sessions").json() == []
+    assert api("GET", "/projects/alpha/past_sessions", params={"limit": 500}).json() == []
+    page = api("GET", "/projects/alpha/past_sessions/page")
+    assert page.status_code == 200 and page.json() == {"items": [], "next_cursor": None}
+    assert api("GET", "/projects/alpha/past_sessions/page", params={"q": "x y", "limit": 20}).json()["items"] == []
+    assert api("GET", "/projects/nobody/past_sessions/page").status_code == 404
+    for bad in ({"limit": 0}, {"limit": 21}, {"q": "x" * 101}, {"cursor": "x" * 1025}):
+        assert api("GET", "/projects/alpha/past_sessions/page", params=bad).status_code == 422, bad
+    refused = api("GET", "/projects/alpha/past_sessions/page", params={"cursor": "garbage"})
+    assert refused.status_code == 400 and "cursor" in refused.json()["detail"]["message"]

@@ -20,6 +20,7 @@ from ..common.models import (
     CoreCreateProject,
     CoreDeletedPastSession,
     CorePastConversation,
+    CorePastPage,
     CorePastSession,
     CorePastName,
     CorePastSessionDetail,
@@ -33,25 +34,35 @@ from ..common.models import (
     CoreStartSession,
     CoreStopped,
 )
+from .listing import gate
 
 router = APIRouter(prefix="/core", dependencies=AUTHED)
 
 # The most a limited listing of past sessions answers with.
 PAST_SESSIONS_LIMIT = 20
+PAST_QUERY_LIMIT = 100
+PAST_QUERY_WORDS = 8
+
+
+def _http(exc: Exception) -> HTTPException | None:
+    """404 not found, 409 not now or ambiguous, 400 otherwise; None for an error that isn't the op's to explain."""
+    if isinstance(exc, SessionNotFound | ProjectNotFound):
+        return HTTPException(404, {"message": str(exc)})
+    if isinstance(exc, StartFailed):
+        return HTTPException(409, {"message": str(exc), "tmux": exc.name})
+    if isinstance(exc, NotReady):
+        return HTTPException(409, {"message": str(exc)})
+    if isinstance(exc, OpsError):
+        return HTTPException(409 if exc.matches else 400, {"message": str(exc), "matches": exc.matches})
+    return None
 
 
 async def _run(op: Callable, *args, **kwargs):
-    """The op in a thread, its errors as HTTP: 404 not found, 409 not now or ambiguous, 400 otherwise."""
+    """The op in a thread, its errors as HTTP."""
     try:
         return await asyncio.to_thread(op, *args, **kwargs)
-    except (SessionNotFound, ProjectNotFound) as exc:
-        raise HTTPException(404, {"message": str(exc)}) from exc
-    except StartFailed as exc:
-        raise HTTPException(409, {"message": str(exc), "tmux": exc.name}) from exc
-    except NotReady as exc:
-        raise HTTPException(409, {"message": str(exc)}) from exc
-    except OpsError as exc:
-        raise HTTPException(409 if exc.matches else 400, {"message": str(exc), "matches": exc.matches}) from exc
+    except Exception as exc:
+        raise (_http(exc) or exc) from exc
 
 
 @router.get("/projects", response_model=list[CoreProject])
@@ -117,18 +128,37 @@ async def rename_session(session: str, body: CoreRenameSession, project: str | N
     return await _run(ops.rename_session, session, body.name, project)
 
 
+async def _listed(request: Request, project: str, key: tuple, op: Callable, *args):
+    """A listing through the gate: its errors as `_run`'s, and 503 when listings can't be taken now (docs/0_09_api.md)."""
+    try:
+        return await gate(request).run(request, project, key, lambda: op(*args))
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise (_http(exc) or exc) from exc
+
+
 @router.get("/projects/{name}/past_sessions", response_model=list[CorePastSession])
 async def past_sessions(name: str, request: Request, limit: int | None = Query(None, ge=1)):
     """The project's ended sessions agentop started, newest first, whose conversation can still be resumed.
 
-    All of them, or the newest `limit`, at most 20.
+    All of them, or the newest `limit`, at most 20. Older ones: `past_sessions/page`.
     """
-    # One listing at a time, so listings never fill the threads other requests need.
-    async with _turn(request, "past_sessions_turn"):
-        # Given up on while it waited for its turn.
-        if await request.is_disconnected():
-            return []
-        return await _run(ops.list_past_sessions, name, None if limit is None else min(limit, PAST_SESSIONS_LIMIT))
+    limit = None if limit is None else min(limit, PAST_SESSIONS_LIMIT)
+    return await _listed(request, name, ("list", limit), ops.list_past_sessions, name, limit)
+
+
+@router.get("/projects/{name}/past_sessions/page", response_model=CorePastPage)
+async def past_sessions_page(
+    name: str,
+    request: Request,
+    limit: int = Query(PAST_SESSIONS_LIMIT, ge=1, le=PAST_SESSIONS_LIMIT),
+    cursor: str | None = Query(None, max_length=1024),
+    q: str = Query("", max_length=PAST_QUERY_LIMIT),
+):
+    """A page of the project's ended sessions, newest first: after `cursor`, matching `q` in their records only."""
+    query = " ".join(q.split()[:PAST_QUERY_WORDS])
+    return await _listed(request, name, ("page", limit, cursor, query), ops.past_session_page, name, limit, cursor, query)
 
 
 def _turn(request: Request, name: str) -> asyncio.Lock:

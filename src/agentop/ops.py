@@ -666,6 +666,12 @@ def list_past_sessions(project: str, limit: int | None = None) -> list[dict]:
     return [past_info(p) for p in Sessions.list_past(project=_project(project).name, limit=limit)]
 
 
+def past_session_page(project: str, limit: int, cursor: str | None = None, query: str = "") -> dict:
+    """One page of a project's ended sessions, newest first, from `cursor`, matching `query` against their records."""
+    found, next_cursor = Sessions.past_page(_project(project).name, limit=limit, cursor=cursor, query=query)
+    return {"items": [past_info(p) for p in found], "next_cursor": next_cursor}
+
+
 def past_session_names(ids: list[str]) -> list[dict]:
     """What to call ended sessions, by id: from their records, so it costs no transcript."""
     return Sessions.past_names(ids)

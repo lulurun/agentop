@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -65,6 +67,39 @@ def ended(*, project: str | None = None, tool: str | None = None, limit: int | N
                   (project is None or its_project == project) and (tool is None or its_tool == tool), limit=limit)
 
 
+def page(project: str, *, limit: int, cursor: str | None = None, query: str = "") -> tuple[list[PastSession], str | None]:
+    """A project's ended sessions, newest first: `limit` of them after `cursor`, matching `query`, and the cursor of the next page.
+
+    Raises OpsError for a cursor that isn't this project's and query's.
+    """
+    after = _after(cursor, project, query)
+    found = _ended(lambda _id, its_project, _name, _tool: its_project == project, limit=limit + 1, query=query, after=after)
+    more = len(found) > limit
+    found = found[:limit]
+    return found, (_cursor(project, query, found[-1]) if more and found else None)
+
+
+def _cursor(project: str, query: str, last: PastSession) -> str:
+    raw = json.dumps([1, project, query, last.last_active, last.id], separators=(",", ":"))
+    return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+
+
+def _after(cursor: str | None, project: str, query: str) -> tuple[float, str] | None:
+    if cursor is None:
+        return None
+    try:
+        if len(cursor) > 1024:
+            raise ValueError
+        version, its_project, its_query, at, id_ = json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
+        if version != 1 or not isinstance(at, int | float) or isinstance(at, bool) or not isinstance(id_, str):
+            raise ValueError
+    except (ValueError, TypeError):
+        raise OpsError("Not a cursor this service gave") from None
+    if its_project != project or its_query != query:
+        raise OpsError("That cursor belongs to another project or search")
+    return float(at), id_
+
+
 def names(ids: list[str]) -> list[dict]:
     """The id, name and folder of each ended session among `ids`, from its record alone."""
     running = {s.id for s in session.running()}
@@ -76,6 +111,8 @@ def find(wanted: Callable[[str, str, str], bool]) -> list[PastSession]:
     return _ended(lambda id, project, name, _tool: wanted(id, project, name))  # noqa: A006
 
 
-def _ended(wanted: Callable[[str, str, str, str], bool] | None = None, *, limit: int | None = None) -> list[PastSession]:
+def _ended(wanted: Callable[[str, str, str, str], bool] | None = None, *, limit: int | None = None,
+           query: str = "", after: tuple[float, str] | None = None) -> list[PastSession]:
     running = [{"id": s.id, "session_id": s.row.get("session_id")} for s in session.running()]
-    return [PastSession.of(i) for i in history.past_sessions(running, math.inf, wanted=wanted, limit=limit)]
+    return [PastSession.of(i) for i in history.past_sessions(running, math.inf, wanted=wanted, limit=limit,
+                                                             query=query, after=after)]
