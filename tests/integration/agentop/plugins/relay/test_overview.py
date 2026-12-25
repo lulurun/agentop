@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 
 from agentop.core import Projects, SessionNotFound, Sessions
 from agentop.core.tmux import Session
-from agentop.plugins.relay import budget, engine, health, http, journal, overview, relay
+from agentop.plugins.relay import budget, health, http, journal, overview, relay
 from tests.support.relay import local
 
 __all__ = ['local']
@@ -208,7 +208,7 @@ def test_unknown_usage_is_never_zero_or_complete(board):
 
 
 def test_one_bad_project_neither_empties_nor_hides_the_others(board):
-    good, _ = make('good')
+    make('good')
     breaks, _ = make('breaks', statuses=('done',))
     older, _ = make('older')
     (older.meta_dir / 'relay.json').write_text('{"schema_version": 1, "plans": {}}')
