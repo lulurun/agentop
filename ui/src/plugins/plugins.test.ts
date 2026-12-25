@@ -65,7 +65,7 @@ describe("PluginBoundary", () => {
   let container: HTMLDivElement;
   afterEach(() => container?.remove());
 
-  it("hides a plugin that throws and keeps the rest", () => {
+  it("hides an inline plugin piece that throws and keeps the rest", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     container = document.createElement("div");
     document.body.append(container);
@@ -78,7 +78,7 @@ describe("PluginBoundary", () => {
         createElement(
           "div",
           null,
-          createElement(PluginBoundary, { id: "bad", children: createElement(Throws) }),
+          createElement(PluginBoundary, { id: "bad", inline: true, children: createElement(Throws) }),
           createElement(PluginBoundary, { id: "good", children: createElement(Fine) }),
         ),
       );

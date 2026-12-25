@@ -1,28 +1,31 @@
-import { Component, Fragment, useEffect, useMemo, useState, type MutableRefObject, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useState, type MutableRefObject, type ReactNode } from "react";
 import type { PluginInfo, Session } from "../api/client";
 import { onPluginEvent, useActiveClient, useApp } from "../store";
 import type { FileRef } from "../tabs";
 import { ReloadIcon } from "../components/icons";
+import { ErrorBoundary, FailureNotice, type Failure } from "../components/ErrorBoundary";
 import { Section } from "../components/Section";
 import { pluginsFor, UI_PLUGINS } from "./registry";
 import type { PluginContext, Slot, TerminalInputControl, UiPlugin } from "./types";
 
-/** A plugin component that throws hides itself. The rest of the page keeps rendering. */
-export class PluginBoundary extends Component<{ id: string; children: ReactNode; onFail?: () => void }, { failed: boolean }> {
-  state = { failed: false };
+function PluginFailure({ id, failure, retry }: { id: string; failure: Failure; retry(): void }) {
+  const name = useApp((s) => s.plugins.find((p) => p.id === id)?.name) ?? id;
+  return <FailureNotice title={`${name} failed`} failure={failure} retry={retry} className="failure-plugin" />;
+}
 
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-
-  componentDidCatch(error: unknown) {
-    console.error(`Plugin ${this.props.id} failed to render`, error);
-    this.props.onFail?.();
-  }
-
-  render() {
-    return this.state.failed ? null : this.props.children;
-  }
+/**
+ * A plugin component that throws is replaced by a notice naming the plugin, with Retry; `inline` ones, such as a
+ * badge, hide instead. The rest of the page keeps rendering. `onFail` hears of each failure, to give back what the piece took.
+ */
+export function PluginBoundary({ id, children, onFail, inline }: { id: string; children: ReactNode; onFail?: () => void; inline?: boolean }) {
+  return (
+    <ErrorBoundary
+      onError={() => onFail?.()}
+      fallback={(failure, retry) => (inline ? null : <PluginFailure id={id} failure={failure} retry={retry} />)}
+    >
+      {children}
+    </ErrorBoundary>
+  );
 }
 
 /** The context a plugin's components get, for the active connection. */
@@ -50,7 +53,9 @@ function RightPanelPiece({ info, ui, sessionId, session }: { info: PluginInfo; u
         </button>
       }
     >
-      <Panel sessionId={sessionId} session={session} reload={reload} plugin={plugin} />
+      <PluginBoundary id={info.id}>
+        <Panel sessionId={sessionId} session={session} reload={reload} plugin={plugin} />
+      </PluginBoundary>
     </Section>
   );
 }
@@ -154,7 +159,7 @@ export function PluginSlot({ slot, session, sessionId, only }: { slot: Slot; ses
     <>
       {pieces.map(({ info, ui }) => (
         <Fragment key={info.id}>
-          <PluginBoundary id={info.id}>
+          <PluginBoundary id={info.id} inline={slot === "session-badge"}>
             <Piece info={info} ui={ui} slot={slot} session={session} sessionId={sessionId} />
           </PluginBoundary>
         </Fragment>

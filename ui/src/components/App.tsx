@@ -5,6 +5,7 @@ import { keyHint, layoutAction, type PanelOrArea } from "../hotkeys";
 import { currentFeature, layoutOf, layoutReady, panelsOf, useApp, widthsOf } from "../store";
 import { visibleTab, type Area } from "../tabs";
 import { DEFAULT_LEFT, DEFAULT_RIGHT, fitSides, MAX_SIDE, MIN_MIDDLE, MIN_SIDE } from "../sizes";
+import { RegionBoundary } from "./ErrorBoundary";
 import { Splitter } from "./Splitter";
 import { watchThemeCommit } from "../theme/apply";
 import { pluginOf, featuresFor } from "../features";
@@ -210,6 +211,17 @@ function AreaToggle({ area, docked, linked }: { area: Area; docked: boolean; lin
   );
 }
 
+let started: Promise<void> | undefined;
+
+/** Retry after an app-level failure draws App again: the connections and sockets it opened must not be opened twice. */
+function initOnce(): Promise<void> {
+  started ??= useApp.getState().init().catch((error) => {
+    started = undefined;
+    throw error;
+  });
+  return started;
+}
+
 export function App() {
   // Each field on its own, so a change elsewhere in the store, such as a session's, doesn't draw the app again.
   const leftOpen = useApp((s) => panelsOf(s).leftOpen);
@@ -240,7 +252,7 @@ export function App() {
   const fit = fitSides(windowWidth, showLeft ? leftWidth : null, showRight ? rightWidth : null, chrome);
 
   useEffect(() => {
-    void useApp.getState().init();
+    void initOnce();
   }, []);
 
   useEffect(() => {
@@ -266,10 +278,9 @@ export function App() {
           <ToolbarIcon side="left" filled={showLeft} />
         </button>
         <div className="header-title">
-          <ServiceSwitcher />
-          {linked && <FeatureNav />}
-          <AppOutdated />
-          <UpdateBadge />
+          <RegionBoundary name="Services" className="failure-inline"><ServiceSwitcher /></RegionBoundary>
+          {linked && <RegionBoundary name="Features" className="failure-inline"><FeatureNav /></RegionBoundary>}
+          <RegionBoundary name="Update notice" className="failure-inline"><AppOutdated /><UpdateBadge /></RegionBoundary>
         </div>
         <div className="header-tools" role="group" aria-label="Settings and layout">
           <button type="button" className="icon" aria-label="Settings" title="Settings (Ctrl+Shift+7)" onClick={() => setDialog("settings")}>
@@ -284,7 +295,9 @@ export function App() {
       </header>
       {showLeft && (
         <aside className="sidebar" aria-label="Left panel" tabIndex={-1}>
-          {current.id === "sessions" ? <Sidebar /> : plugin && <div className="sidebar-scroll"><PluginPanel pluginId={plugin} side="left" /></div>}
+          <RegionBoundary name="The left panel" resetKeys={[current.id]}>
+            {current.id === "sessions" ? <Sidebar /> : plugin && <div className="sidebar-scroll"><PluginPanel pluginId={plugin} side="left" /></div>}
+          </RegionBoundary>
         </aside>
       )}
       {docked && showLeft && (
@@ -314,12 +327,14 @@ export function App() {
       )}
       {showRight && (
         <aside className="details" aria-label="Right panel" tabIndex={-1}>
-          {current.id === "sessions" ? <DetailsPanel /> : plugin && <PluginPanel pluginId={plugin} side="right" />}
+          <RegionBoundary name="The right panel" resetKeys={[current.id]}>
+            {current.id === "sessions" ? <DetailsPanel /> : plugin && <PluginPanel pluginId={plugin} side="right" />}
+          </RegionBoundary>
         </aside>
       )}
       {(showLeft || showRight) && <div className="scrim" onClick={() => { if (showLeft) toggleLeft(); if (showRight) toggleRight(); }} />}
-      {dialog === "add-service" && <AddServiceDialog />}
-      {dialog === "settings" && <SettingsDialog />}
+      {dialog === "add-service" && <RegionBoundary name="This dialog" onDismiss={() => setDialog(null)}><AddServiceDialog /></RegionBoundary>}
+      {dialog === "settings" && <RegionBoundary name="Settings" onDismiss={() => setDialog(null)}><SettingsDialog /></RegionBoundary>}
       {error && (
         <div className="toast" role="alert">
           {error}

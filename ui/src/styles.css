@@ -1831,3 +1831,24 @@ button.progress-result-name:hover { text-decoration: underline; }
     transition: none !important;
   }
 }
+
+.failure {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px;
+  padding: calc(8px - var(--border-extra)) calc(12px - var(--border-extra));
+  background: var(--raised);
+  border: var(--border-width) solid var(--control-line);
+  border-left: 3px solid var(--failed);
+  border-radius: var(--radius-md);
+  font-size: calc(var(--font-size-base) - 1px);
+}
+.failure-title { margin: 0; font-weight: var(--weight-strong); }
+.failure-text { margin: 0; color: var(--quiet); overflow-wrap: anywhere; }
+.failure-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.failure-details { max-height: 160px; margin: 4px 0 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--code); font-size: 11px; }
+.failure-area { flex: 1; align-self: flex-start; min-width: 0; }
+.failure-inline { margin: 0 4px; padding: 2px 8px; flex-direction: row; align-items: center; }
+.failure-inline .failure-text { display: none; }
+.failure-inline .failure-actions { margin-top: 0; }

@@ -21,7 +21,9 @@ import { createHistoryLoader, NO_HISTORY, type HistoryState } from "./pastSessio
 import { themeRuntime } from "./theme/runtime";
 import * as tabs from "./tabs";
 import type { Area, Layout, OpenMode, Tab, TabContent } from "./tabs";
+import { guarded } from "./plugins/guarded";
 import { UI_PLUGINS } from "./plugins/registry";
+import { FEATURE_KEY, FOLDED_KEY, LAYOUT_KEY, NO_PROJECT_KEY, SCOPES_KEY, SELECTED_KEY, SPLITS_KEY, TABS_KEY } from "./storageKeys";
 import { FIXED_PROJECT, isKnownFeature, isProjectFeature, isStaleTab, pluginOf, featuresFor, type FeatureId } from "./features";
 import { defaultView, fromFile, LayoutSync, sameView, toFile, withoutSizes, type ProjectView } from "./layoutfile";
 import { createAgentop, type SessionRef, type SessionView, type Snapshot, type SnapshotState } from "./sdk";
@@ -206,9 +208,6 @@ export interface AppState {
   act<T>(action: (client: ServiceClient) => Promise<T>): Promise<T | undefined>;
 }
 
-const LAYOUT_KEY = "agentop.layout";
-const SPLITS_KEY = "agentop.splits";
-const FOLDED_KEY = "agentop.folded";
 
 function loadFolded(): string[] {
   try {
@@ -218,10 +217,6 @@ function loadFolded(): string[] {
     return [];
   }
 }
-const SELECTED_KEY = "agentop.selected";
-const TABS_KEY = "agentop.tabs";
-const FEATURE_KEY = "agentop.workspace";
-const SCOPES_KEY = "agentop.scopes";
 /** The chosen project per connection and feature. */
 export function loadScopes(storage: Pick<Storage, "getItem"> = localStorage): AppState["scopes"] {
   try {
@@ -261,7 +256,6 @@ export function parseLayouts(saved: Record<string, unknown>): Layouts {
 }
 
 /** A project feature's tabs while it shows no project, as Status or the New dialogue wizard; kept apart from the old mixed ones. */
-const NO_PROJECT_KEY = "agentop.tabs.noproject";
 
 function loadLayouts(): Layouts {
   const read = (key: string) => {
@@ -321,7 +315,8 @@ export function selectionKey(activeId: string, feature: FeatureId, project?: str
 export function tabSession(sessions: Record<string, Session>, content: TabContent): string | undefined {
   const own = tabs.sessionOf(content);
   if (own || content.kind !== "plugin" || !content.key) return own;
-  return UI_PLUGINS[content.plugin]?.feature?.views[content.view]?.session?.(content.key, sessions);
+  const standsFor = UI_PLUGINS[content.plugin]?.feature?.views[content.view]?.session;
+  return standsFor && guarded(content.plugin, "session of a view", () => standsFor(content.key!, sessions), undefined);
 }
 
 /**

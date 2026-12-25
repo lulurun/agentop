@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ServiceClient, Session } from "../api/client";
+import { guarded } from "../plugins/guarded";
 import { UI_PLUGINS } from "../plugins/registry";
 import { FileTab, PluginTab } from "../plugins/Slot";
 import { activeConnection, layoutOf, layoutReady, ownerOf, sessionTitle, splitOf, tabSession, useApp, viewOf } from "../store";
@@ -14,10 +15,20 @@ import { tabTag, TerminalTab } from "../terminal/pool";
 import { NewSession } from "./NewSession";
 import { AreaHidden } from "../terminal/areaHidden";
 import { keyHint } from "../hotkeys";
+import { ErrorBoundary, RegionBoundary } from "./ErrorBoundary";
 import { StatusView } from "./StatusView";
 
 function baseName(path: string): string {
   return path.split("/").filter(Boolean).pop() ?? path;
+}
+
+/** A plugin view's tab label and title. A plugin's own functions may throw: the view's plain name stands in. */
+export function pluginTabLabel(plugin: string, viewId: string, key?: string): { label: string; title: string } {
+  const view = UI_PLUGINS[plugin]?.feature?.views[viewId];
+  const label = guarded(plugin, "view label", () => view?.label || viewId, viewId);
+  if (!key) return { label, title: label };
+  const named = view?.tabLabel ? guarded(plugin, "tab label", () => view.tabLabel!(key), undefined) : undefined;
+  return { label: named ?? `${label}: ${key}`, title: named ?? label };
 }
 
 function useTabLabel(tab: Tab, onScreen: boolean): { label: string; title: string; status?: string } {
@@ -31,11 +42,7 @@ function useTabLabel(tab: Tab, onScreen: boolean): { label: string; title: strin
   if (content.kind === "new-session") return { label: "New session", title: `New session on ${service}` };
   if (content.kind === "past") return { label: past?.name ?? "Past session", title: past ? `Past session in ${past.cwd}` : "Past session" };
   if (content.kind === "plugin") {
-    const view = UI_PLUGINS[content.plugin]?.feature?.views[content.view];
-    const label = view?.label ?? content.view;
-    if (!content.key) return { label, title: label };
-    const named = view?.tabLabel?.(content.key);
-    return { label: named ?? `${label}: ${content.key}`, title: named ?? label, status: session?.status };
+    return { ...pluginTabLabel(content.plugin, content.view, content.key), ...(content.key ? { status: session?.status } : {}) };
   }
   if (content.kind === "session") {
     return session
@@ -145,6 +152,18 @@ function TabButton({ feature, tab, area, active, onScreen }: { feature: FeatureI
   );
 }
 
+/** What a tab shows when drawing it fails: a plain name, and the same ways to open and close it. */
+function BrokenTab({ feature, tab, area, active }: { feature: FeatureId; tab: Tab; area: Area; active: boolean }) {
+  const activateTab = useApp((s) => s.activateTab);
+  const closeTab = useApp((s) => s.closeTab);
+  return (
+    <div className="tab" role="presentation" data-active={active || undefined} data-kind={tab.content.kind} data-broken>
+      <button type="button" role="tab" className="tab-label" aria-selected={active} onClick={() => activateTab(feature, area, tab.id)}>Tab</button>
+      {!tab.pinned && <button type="button" className="tab-close" aria-label="Close tab" title="Close" onClick={() => closeTab(feature, area, tab.id)}>×</button>}
+    </div>
+  );
+}
+
 function TabBar({ feature, group, area, onScreen }: { feature: FeatureId; group: Group; area: Area; onScreen: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -171,7 +190,9 @@ function TabBar({ feature, group, area, onScreen }: { feature: FeatureId; group:
     <div className="tab-bar">
       <div ref={ref} className="tab-list" role="tablist" aria-label={area === "left" ? "Left area tabs" : "Right area tabs"}>
         {group.tabs.map((tab) => (
-          <TabButton key={tab.id} feature={feature} tab={tab} area={area} active={tab.id === group.active} onScreen={onScreen} />
+          <ErrorBoundary key={tab.id} fallback={() => <BrokenTab feature={feature} tab={tab} area={area} active={tab.id === group.active} />}>
+            <TabButton feature={feature} tab={tab} area={area} active={tab.id === group.active} onScreen={onScreen} />
+          </ErrorBoundary>
         ))}
       </div>
     </div>
@@ -318,32 +339,36 @@ function GroupView({
           return (
             <div key={`${fileScope}/${k.sessionId}`} className="tab-pane" hidden={!visible || undefined} aria-hidden={!visible || undefined}>
               <TerminalTab.Provider value={tabTag(connection, view, k.tabId)}>
-                <SessionSlot
-                  sessionId={k.sessionId}
-                  tabKey={k.sessionId}
-                  focused={focused && visible}
-                  visible={visible}
-                  onScreen={visible && !hidden}
-                  onClose={() => closeTab(feature, area, k.tabId)}
-                  renderSession={renderSession}
-                />
+                <RegionBoundary name="This session's pane" resetKeys={[k.sessionId]}>
+                  <SessionSlot
+                    sessionId={k.sessionId}
+                    tabKey={k.sessionId}
+                    focused={focused && visible}
+                    visible={visible}
+                    onScreen={visible && !hidden}
+                    onClose={() => closeTab(feature, area, k.tabId)}
+                    renderSession={renderSession}
+                  />
+                </RegionBoundary>
               </TerminalTab.Provider>
             </div>
           );
         })}
         <FilePanes key={fileScope} group={group} />
-        {tab?.content.kind === "session" || shown
-          ? null
-          : tab?.content.kind === "file" ? null
-          : tab?.content.kind === "status" ? <StatusView key={tab.id} onClose={() => closeTab(feature, area, tab.id)} />
-          : tab?.content.kind === "new-session" ? <NewSession key={tab.id} onClose={() => closeTab(feature, area, tab.id)} />
-          : tab?.content.kind === "past" ? <PastSessionView key={tab.id} onScreen={!hidden} historyId={tab.content.historyId} onClose={() => closeTab(feature, area, tab.id)} />
-          : tab?.content.kind === "plugin" ? (
-            <TerminalTab.Provider key={tab.id} value={tabTag(connection, view, tab.id)}>
-              <PluginTab pluginId={tab.content.plugin} view={tab.content.view} viewKey={tab.content.key} />
-            </TerminalTab.Provider>
-          )
-          : null}
+        <RegionBoundary name="This tab" resetKeys={[tab?.id]}>
+          {tab?.content.kind === "session" || shown
+            ? null
+            : tab?.content.kind === "file" ? null
+            : tab?.content.kind === "status" ? <StatusView key={tab.id} onClose={() => closeTab(feature, area, tab.id)} />
+            : tab?.content.kind === "new-session" ? <NewSession key={tab.id} onClose={() => closeTab(feature, area, tab.id)} />
+            : tab?.content.kind === "past" ? <PastSessionView key={tab.id} onScreen={!hidden} historyId={tab.content.historyId} onClose={() => closeTab(feature, area, tab.id)} />
+            : tab?.content.kind === "plugin" ? (
+              <TerminalTab.Provider key={tab.id} value={tabTag(connection, view, tab.id)}>
+                <PluginTab pluginId={tab.content.plugin} view={tab.content.view} viewKey={tab.content.key} />
+              </TerminalTab.Provider>
+            )
+            : null}
+        </RegionBoundary>
       </div>
       </AreaHidden.Provider>
       </AreaContext.Provider>
@@ -381,8 +406,8 @@ export function Workbench({
   const drawn = all.filter(([area, group]) => !group.hidden || seen.current.areas.has(area));
   const box = () => ref.current?.getBoundingClientRect() ?? new DOMRect();
   const views = drawn.map(([area, group]) => (
+    <RegionBoundary key={area} name={`The ${area} area`} className="failure-area">
     <GroupView
-      key={area}
       feature={feature}
       group={group}
       area={area}
@@ -393,6 +418,7 @@ export function Workbench({
       shut={!!group.hidden}
       renderSession={renderSession}
     />
+    </RegionBoundary>
   ));
   if (views.length && areas.length === 2) {
     views.splice(1, 0, (

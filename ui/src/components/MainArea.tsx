@@ -8,6 +8,7 @@ import { PluginPanel, TerminalInputs } from "../plugins/Slot";
 import { activeConnection, currentFeature, ownerOf, selectedId, useActiveClient, useApp, type AppState } from "../store";
 import { TerminalView } from "../terminal/TerminalView";
 import { pluginOf } from "../features";
+import { RegionBoundary } from "./ErrorBoundary";
 import { Workbench, type SessionPaneProps } from "./Workbench";
 import { inputProtected, useInputLock } from "../inputLock";
 import { InputLock } from "./InputLock";
@@ -305,6 +306,7 @@ export const MainArea = memo(function MainArea() {
   const client = useActiveClient();
   const linked = linkState === "connected" || linkState === "reconnecting";
   const feature = useApp(currentFeature);
+  const activeId = useApp((s) => s.activeId);
   const socketBlocked = useApp((s) => s.link.state === "reconnecting" && s.link.socketBlocked);
   const showTerminal = linked && attachable && status !== "starting";
 
@@ -335,18 +337,22 @@ export const MainArea = memo(function MainArea() {
       ) : linked ? (
         <>
           {/* Sessions stays on the page under the other features, so its terminals keep their connection. */}
-          <Workbench
-            feature="sessions"
-            hidden={feature !== "sessions"}
-            renderSession={renderSession}
-            background={null}
-          />
-          {feature !== "sessions" && (
+          <RegionBoundary name="Sessions" resetKeys={[activeId]}>
             <Workbench
-              feature={feature}
+              feature="sessions"
+              hidden={feature !== "sessions"}
               renderSession={renderSession}
-              background={pluginOf(feature) ? <PluginPanel pluginId={pluginOf(feature)!} side="background" /> : null}
+              background={null}
             />
+          </RegionBoundary>
+          {feature !== "sessions" && (
+            <RegionBoundary name="This feature" resetKeys={[feature, activeId]}>
+              <Workbench
+                feature={feature}
+                renderSession={renderSession}
+                background={pluginOf(feature) ? <PluginPanel pluginId={pluginOf(feature)!} side="background" /> : null}
+              />
+            </RegionBoundary>
           )}
         </>
       ) : (

@@ -4,6 +4,7 @@
  * layout: an optional left and right panel, and a main area of tabs.
  */
 import type { PluginInfo } from "./api/client";
+import { guarded } from "./plugins/guarded";
 import { pluginsFor, UI_PLUGINS } from "./plugins/registry";
 import type { TabContent } from "./tabs";
 
@@ -27,10 +28,10 @@ export function featuresFor(plugins: PluginInfo[]): FeatureInfo[] {
     ...CORE,
     ...pluginsFor("feature", plugins).map(({ info, ui }) => ({
       id: `plugin:${info.id}` as const,
-      label: ui.feature!.label,
+      label: guarded(info.id, "feature label", () => ui.feature!.label || info.name, info.name),
       plugin: info.id,
-      left: !!ui.feature!.left,
-      right: !!ui.feature!.right,
+      left: guarded(info.id, "left panel", () => !!ui.feature!.left, false),
+      right: guarded(info.id, "right panel", () => !!ui.feature!.right, false),
     })),
   ];
 }
