@@ -110,10 +110,12 @@ export class Service {
   process: ChildProcess | null = null;
   private readonly children: ChildProcess[] = [];
 
-  constructor(
-    readonly name: string,
-    readonly port = freePort(),
-  ) {
+  port: number;
+  private readonly portGiven: boolean;
+
+  constructor(readonly name: string, port?: number) {
+    this.portGiven = port !== undefined;
+    this.port = port ?? freePort();
     live.add(this);
     const bin = join(this.root, "bin");
     mkdirSync(bin);
@@ -176,6 +178,30 @@ export class Service {
   }
 
   async start(webDir = process.env.AGENTOP_E2E_WEB_DIR) {
+    // Another worker can take a port between its probe and this service's bind.
+    for (let tries = 1; !(await this.launch(webDir)); tries++) {
+      await this.stop();
+      if (this.portGiven || tries === 3) throw new Error("service did not start");
+      this.port = freePort();
+    }
+    return this;
+  }
+
+  /** Whether what answers on the port is this service: health doesn't say who, and only this one takes its token. */
+  private async answers() {
+    if (!(await fetch(`${this.url}/api/v3/conn/health`)).ok) return false;
+    const made = await fetch(`${this.url}/api/v3/auth`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "harness" }),
+    });
+    if (made.status !== 201) return false;
+    const { token } = await made.json();
+    await fetch(`${this.url}/api/v3/ops/signout`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+    return true;
+  }
+
+  private async launch(webDir: string | undefined) {
     const command = webDir
       ? ["-c", "import os; from pathlib import Path; import agentop.api as api; api.WEB_DIR = Path(os.environ['AGENTOP_E2E_WEB_DIR']); from agentop.service.v3.common import instance; instance.WEB_INDEX = api.WEB_DIR / 'index.html'; from agentop.cli import main; main()"]
       : ["-m", "agentop.cli"];
@@ -185,13 +211,14 @@ export class Service {
     });
     for (let i = 0; i < 100; i++) {
       try {
-        if ((await fetch(`${this.url}/api/v3/conn/health`)).ok) return this;
+        if (await this.answers()) return true;
       } catch {
         // Not up yet.
       }
+      if (this.process.exitCode !== null) return false;
       await new Promise((r) => setTimeout(r, 100));
     }
-    throw new Error("service did not start");
+    return false;
   }
 
   cli(args: string[], session?: string): string {
@@ -234,7 +261,7 @@ export class Service {
   async stop() {
     const process = this.process;
     this.process = null;
-    if (!process) return;
+    if (!process || process.exitCode !== null || process.signalCode !== null) return;
     const exited = new Promise((r) => process.once("exit", r));
     process.kill();
     await exited;
