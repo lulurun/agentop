@@ -181,16 +181,20 @@ START = """
 import sys, time
 from agentop.core import harness, Sessions
 from tests.support.launch_shells import Agent
-harness.register(Agent(shell_timeout=60, start_timeout=60, launch={launch!r}))
+agent = Agent(shell_timeout=60, start_timeout=60, launch={launch!r})
+if {hold!r}:
+    # Killed once its agent runs, before the start records it.
+    agent.post_start_hook = lambda name: time.sleep(60)
+harness.register(agent)
 Sessions.start("fakeagent", {cwd!r}, name={name!r})
 print("STARTED", flush=True)
 time.sleep(60)
 """
 
 
-def interrupted(tmp_path, name, launch, at):
+def interrupted(tmp_path, name, launch, at, hold=False):
     """Start in a child process and kill it when `at(record)` holds, as a service restart would. Returns the record."""
-    child = starter(START.format(launch=launch, cwd=str(tmp_path), name=name))
+    child = starter(START.format(launch=launch, cwd=str(tmp_path), name=name, hold=hold))
     try:
         assert wait_until(lambda: at(records.load(closed=True)["sessions"].get(name) or {}), timeout=20), child
     finally:
@@ -227,9 +231,8 @@ def test_a_start_killed_once_the_agent_runs_is_adopted(shell, tmp_path, monkeypa
         pytest.skip("bash and zsh")
     register_agent(monkeypatch)
     shell.open_gate()
-    record = interrupted(tmp_path, "cut-agent", "fakeagent", lambda r: agents_in("cut-agent"))
-    if record.get("status") == "running":
-        pytest.skip("the child recorded the start before it was killed")
+    record = interrupted(tmp_path, "cut-agent", "fakeagent", lambda r: agents_in("cut-agent"), hold=True)
+    assert record["status"] == "starting"
     fields = settle_interrupted("cut-agent", record)
     assert fields["status"] == "running" and fields["agent_pid"] == agents_in("cut-agent")[0]
     assert fields["agent_identity"]
@@ -254,7 +257,7 @@ def test_a_running_starter_is_never_settled(shell, tmp_path, monkeypatch):
     if shell.name != "bash":
         pytest.skip("one shell is enough")
     register_agent(monkeypatch)
-    child = starter(START.format(launch="fakeagent", cwd=str(tmp_path), name="busy"))
+    child = starter(START.format(launch="fakeagent", cwd=str(tmp_path), name="busy", hold=False))
     try:
         assert wait_until(lambda: (records.load(closed=True)["sessions"].get("busy") or {}).get("status") == "starting")
         assert settle_interrupted("busy", records.load(closed=True)["sessions"]["busy"]) is None
