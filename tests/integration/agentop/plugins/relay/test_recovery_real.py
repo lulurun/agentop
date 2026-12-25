@@ -19,13 +19,14 @@ from tests.integration.agentop.plugins.relay.test_launch_ends import (
     system_path,
     tmux_sessions,
 )
-from tests.support.fixtures import tmux_server
+from tests.support.fixtures import own_processes, tmux_server
 from tests.support.launch_shells import Agent, agents_in, shell
 from tests.support.relay import local, pilot, relay_command
 
-__all__ = ['local', 'shell', 'system_path', 'tmux_server']
+__all__ = ['local', 'own_processes', 'shell', 'system_path', 'tmux_server']
 
-pytestmark = [pytest.mark.skipif(not sys.platform.startswith('linux'), reason='needs /proc'),
+pytestmark = [pytest.mark.usefixtures('own_processes'),
+              pytest.mark.skipif(not sys.platform.startswith('linux'), reason='needs /proc'),
               pytest.mark.parametrize('shell', ['bash'], indirect=True)]
 
 WRITER = ('import os, sys, time\n'
@@ -102,7 +103,7 @@ def leave_writer(real, session, path):
     """What an agent leaves when it starts a command which leaves its terminal: a daemon that goes on writing."""
     script = path.parent / 'writer.py'
     script.write_text(WRITER)
-    tmux.run('split-window', '-d', '-t', tmux.agent_pane(session), f'{sys.executable} {script} {path}; sleep 60')
+    tmux.run('split-window', '-d', '-c', str(path.parent), '-t', tmux.agent_pane(session), f'{sys.executable} {script} {path}; sleep 60')
     pid = int(wait(lambda: (f := path.with_name(path.name + '.pid')).exists() and f.read_text()))
     real.left.append(pid)
     return pid
@@ -111,7 +112,14 @@ def leave_writer(real, session, path):
 def kill_agent(real, wid='W1'):
     pid = real.w(wid)['launch_identity']['pid']
     psutil.Process(pid).kill()
-    wait(lambda: not psutil.pid_exists(pid) or psutil.Process(pid).status() == psutil.STATUS_ZOMBIE)
+
+    def gone():
+        try:
+            return psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
+        except psutil.NoSuchProcess:
+            return True
+
+    wait(gone)
 
 
 def test_a_killed_agent_is_replaced_in_its_worktree_with_everything_in_place(real, shell):

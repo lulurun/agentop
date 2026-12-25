@@ -21,7 +21,8 @@ const sessions = (s: Service, name = "pilot") => Object.fromEntries(Object.entri
   JSON.parse(readFileSync(join(s.root, "state/state/sessions.json"), "utf8")).sessions as Record<string, SessionRecord>,
 ).filter(([, row]) => row.project === name));
 
-async function relayFlow(page: Page, info: TestInfo, { expectNoTrack }: { expectNoTrack: boolean }) {
+test("Relay gating, independent creation, Paxton-first browsing, progress and new-plan starts Fox", async ({ page }, info) => {
+  test.setTimeout(180_000);
   const s = await new Service("relay-box").start();
   services.push(s);
   await page.goto(s.signedInUrl);
@@ -59,7 +60,7 @@ async function relayFlow(page: Page, info: TestInfo, { expectNoTrack }: { expect
   })).toBe(paxton);
   await expect(left(page).getByRole("navigation", { name: "Sessions", exact: true })).toContainText("Paxton");
   await expect(page.getByRole("complementary", { name: "Right panel" })).toContainText("gpt-6.2-sol");
-  if (expectNoTrack) await expect(page.getByText("No track yet.", { exact: true })).toBeVisible();
+  await expect(page.getByText("No track yet.", { exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByRole("tab", { name: "Paxton: pilot", exact: true })).toBeVisible();
   expect(Object.keys(sessions(s))).toEqual([paxton]);
@@ -150,18 +151,6 @@ async function relayFlow(page: Page, info: TestInfo, { expectNoTrack }: { expect
     const host = window.agentop.getHosts().find((host) => host.connected)!;
     return window.agentop.getSession(host.id, "Paxton", { where: "Relay", project: "pilot" });
   })).toBeUndefined();
-}
-
-test("Relay gating, independent creation, Paxton-first browsing, progress and new-plan starts Fox", async ({ page }, info) => {
-  test.setTimeout(180_000);
-  await relayFlow(page, info, { expectNoTrack: true });
-});
-
-// Companion for U1 (a new project's Progress shows missing-file notices instead of "No track yet."): the original above stays
-// raw at that line; this one runs the creation selects, Fox lock, Worker and the rest of the flow without that one assertion.
-test("Relay flow after the new-project notice line (companion for the unresolved No track yet. regression)", async ({ page }, info) => {
-  test.setTimeout(180_000);
-  await relayFlow(page, info, { expectNoTrack: false });
 });
 
 test("Relay narrow-screen creation submits from selects and keeps independent role defaults", async ({ page }, info) => {

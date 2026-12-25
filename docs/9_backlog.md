@@ -14,15 +14,19 @@ Review findings keep the review's status: *read in code* (the mechanism is in th
 
 ## P1
 
-### CI on every push
+### Tests for the parts an agent CLI update breaks
 
-Nothing runs the tests: `.github/workflows/desktop.yml` only builds and releases on `v*` tags. The agent CLIs update often, and the parts that depend on them break silently: `send_text` (paste then Enter, `harnesses/base.py`), the trust prompt (`harnesses/claude.py`), idle detection (`actor.py`), the screen parsers.
+[CI runs the checks](1_setup.md#checks), but the agent CLIs update often, and the parts that depend on them break silently: `send_text` (paste then Enter, `harnesses/base.py`), the trust prompt (`harnesses/claude.py`), idle detection (`actor.py`), the screen parsers.
 
-- A workflow on every push: pytest, vitest, `tsc`, `cargo test`. Playwright nightly.
 - Idea: a scheduled job that starts each installed CLI in tmux and checks its ready marker and a paste, to catch CLI updates.
-- Then the missing tests, first from screens captured from each CLI: `scanner.py`, `actor.py`, the session-meta parsing in `claude.py` and `antigravity.py`, the dialogue `parser.py`, `ClientStore` concurrency. vitest covers pure modules only; the Rust start/stop/adoption test is `#[ignore]` (`desktop/src-tauri/src/service.rs`); the `tmux_server` fixture is opt-in, not autouse.
+- Missing tests, first from screens captured from each CLI: `scanner.py`, `actor.py`, the session-meta parsing in `claude.py` and `antigravity.py`, the dialogue `parser.py`, `ClientStore` concurrency. vitest covers pure modules only; the `tmux_server` fixture is opt-in, not autouse.
+- macOS runs only the `native` suite; whether the whole Python and browser suites pass there is not known.
 
 ## P2
+
+### Guarded prompts need tmux 3.7, and nothing says so
+
+`PromptPane` (`core/tmux.py`) reads `#{bracket_paste_flag}`, which tmux has from 3.7. With an older one, Ubuntu 24.04's 3.4 included, it is empty, so `PromptPane.active` never finds a pane and every guarded write (Relay's typing into its sessions) is deferred for good. *Proven* by the tests on 3.4 and 3.5a. Either require 3.7 where agentop is set up, or find another sign that the input takes a paste.
 
 ### Slow starts: what M1A2 left
 
@@ -115,9 +119,10 @@ From [0_10_ui.md](0_10_ui.md) and [0_12_03_memory.md 6](0_12_03_memory.md#6-the-
 - **Relay**: the open questions in [0_13_01_relay.md 13](0_13_01_relay.md#13-open-questions): judging transcripts beyond the counted metrics and a trend for them, the blind comparison, and further project types. Give `plugins/relay/progress.py`'s reading of old track layouts direct tests again.
 - **Relay's passes over large states** ([0_13_01_relay.md 9](0_13_01_relay.md#9-records-and-guidance-files)): unchanged state is no longer decoded, but each pass still unpacks a copy, compares the whole state with it about ten times, and walks every record. A closed project is still decoded on every pass: keeping it would cost memory for every closed project, and skipping its pass would miss usage that arrives late. A schema-2 save still writes the whole file.
 - **Relay's model choice** ([0_13_01_relay.md 7.9](0_13_01_relay.md#79-how-a-model-is-recommended)) compares one model per tool, the first listed for the tier, and past Workers by tier alone. Fox's `stop-worker` does not say whether the Worker or something else was the cause. A reason on `give-up` and `stop-worker` would let more Workers count.
-- **Browser tests outside CI are out of date**: `header`, `resize`, `views` and `tabs` still expect the old New tab, the Projects feature or `/api/v2`. CI runs `app`, `remote` and `input`.
 - **An agent out of quota looks busy** in the session list: Codex sends no Stop hook when it hits its usage limit, so the session's state stays `working`, and Relay holds messages to such a Fox or Paxton until someone prompts it. Relay's health does show and report it ([0_13_01_relay.md 6.2](0_13_01_relay.md#62-worker-health)); the session list could use the same classifier.
 - **Agent screens not captured for real** ([0_04_sessions.md 7.3](0_04_sessions.md#73-reading-a-screen)): Antigravity's trust, approval and expired sign-in, Codex's plan question, Claude Code's "Trust this repository?", and every tool on macOS. Replace the synthetic ones in `test_screens.py` when a capture can be had.
+- **Phone header overflows while an update is offered**: at 430 px, with a long service name and "New commits on main" shown, the header controls overlap and the area toggles can't be used (`header.spec.ts` and `area-toggles.spec.ts` phone cases fail if the service is let see a newer commit). *Proven* in the browser tests.
+- **`history_window` does nothing**: History has no age limit, but the setting is still read into `Config` (`service/v3/common/instance.py`) and tested. Remove it.
 - A merged session list across services, and a window per service (client-only; a non-goal in [design 2.2](0_00_design.md#22-non-goals) for now).
 - An offline app shell for the web app, so it survives its service stopping.
 - Colour in the File viewer's diff view.

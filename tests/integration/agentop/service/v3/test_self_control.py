@@ -42,8 +42,15 @@ class ByHand:
         self.home = tmp_path / "state"
         # Its own home too: serve installs skills under ~/.claude as it starts.
         (tmp_path / "home").mkdir(exist_ok=True)
+        # serve won't start without an agent tool: stand-ins, so the host's own are never needed or run.
+        tools = tmp_path / "tools"
+        tools.mkdir(exist_ok=True)
+        for name in ("claude", "codex", "agy"):
+            (tools / name).write_text("#!/bin/sh\n")
+            (tools / name).chmod(0o755)
         self.env = {
             **os.environ,
+            "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
             "HOME": str(tmp_path / "home"),
             "AGENTOP_HOME": str(self.home),
             "AGENTOP_TMUX_SOCKET": f"agentop-self-{os.getpid()}-{tmp_path.name}",
@@ -125,6 +132,17 @@ class ByHand:
             time.sleep(0.02)
         raise AssertionError("the service did not go down")
 
+    def wait_restarted(self, since: float, timeout: float = 20) -> float:
+        """Until the service answering started after `since`: the one being replaced answers for a moment too."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            with contextlib.suppress(httpx.HTTPError):
+                started = self.http.get("/conn/info").json()["started_at"]
+                if started > since:
+                    return started
+            time.sleep(0.05)
+        raise AssertionError(f"the service did not restart:\n{self.errors()}")
+
     def close(self):
         try:
             if self.http is not None:
@@ -199,15 +217,7 @@ def test_the_cli_restarts_and_stops_it_through_the_service(by_hand):
     assert cli("start").returncode != 0
     before = s.http.get("/conn/info").json()["started_at"]
     assert cli("restart").returncode == 0
-    deadline = time.monotonic() + 15
-    while time.monotonic() < deadline:
-        try:
-            if s.http.get("/conn/info").json()["started_at"] != before:
-                break
-        except httpx.HTTPError:
-            pass
-        time.sleep(0.1)
-    assert s.http.get("/conn/info").json()["started_at"] != before
+    s.wait_restarted(before)
     assert cli("stop").returncode == 0
     assert s.process.wait(15) == 0
     assert "Nothing is answering" in cli("status").stdout
@@ -222,15 +232,15 @@ def stand_in(tmp_path: Path, body: str) -> Path:
 def test_an_update_restarts_it_and_ends(by_hand, tmp_path):
     marker = tmp_path / "restarted"
     script = stand_in(tmp_path, f'eval "$AGENTOP_RESTART_CMD" && touch {marker}')
-    s = by_hand(AGENTOP_UPDATE_SCRIPT=str(script))
+    # A narrow terminal's COLUMNS, which ps would cut the service's command line to.
+    s = by_hand(AGENTOP_UPDATE_SCRIPT=str(script), COLUMNS="20")
     before = s.http.get("/conn/info").json()["started_at"]
     assert s.http.post("/ops/update").status_code == 202
     deadline = time.monotonic() + 20
     while not marker.exists() and time.monotonic() < deadline:
         time.sleep(0.1)
     assert marker.exists()
-    s.wait_up()
-    assert s.http.get("/conn/info").json()["started_at"] > before
+    s.wait_restarted(before)
     # The updater was this process's child before the restart. It is reaped, not left running.
     deadline = time.monotonic() + 10
     while s.http.get("/ops/update").json()["running"] and time.monotonic() < deadline:

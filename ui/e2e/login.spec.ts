@@ -2,9 +2,8 @@ import { expect, test } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { freePort, Service } from "./service";
+import { freePort, PYTHON, Service } from "./service";
 
-const PYTHON = `${process.env.HOME}/.pyenv/versions/3.13.9/bin/python`;
 
 let s: Service;
 let smtp: ChildProcess | null = null;

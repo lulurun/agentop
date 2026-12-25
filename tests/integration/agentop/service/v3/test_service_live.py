@@ -356,9 +356,11 @@ def test_connect_cycles_leak_nothing(service):
             ws.recv(timeout=5)
 
     deadline = time.monotonic() + 5
-    while time.monotonic() < deadline and _resources()[1] > before_children:
-        time.sleep(0.1)
     fds, children = _resources()
+    # One sample for the wait and the checks: the service's scan has its own tmux child and pipes now and then.
+    while time.monotonic() < deadline and (children > before_children or fds > before_fds + 5):
+        time.sleep(0.02)
+        fds, children = _resources()
     assert children <= before_children
     assert fds <= before_fds + 5
     # The service's scan runs tmux all the time, so a child may just have exited: a leaked zombie stays.

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -43,9 +44,30 @@ def test_managed_restart_is_accepted_and_runs(api, systemctl):
     systemctl.pid.write_text(str(os.getpid()))
     info = api.get("/conn/info").json()
     assert info["manager"] == "systemd" and info["capabilities"]["restart"]
+    def restarted():
+        return any("restart --no-block" in call for call in systemctl.calls())
+
     with api:
         assert api.post("/ops/restart").status_code == 202
-    assert any("restart --no-block" in call for call in systemctl.calls())
+        # After the answer: the service has to stay up until it has run.
+        deadline = time.monotonic() + 10
+        while not restarted() and time.monotonic() < deadline:
+            time.sleep(0.01)
+    assert restarted()
+
+
+@pytest.mark.parametrize("action", ["restart", "stop"])
+def test_an_accepted_action_still_happens_when_the_service_shuts_down_at_once(systemctl, monkeypatch, action):
+    from agentop.api import create_app
+    from agentop.service.v3.common.instance import Config, Identity
+
+    # Far past the shutdown: only finishing what was accepted can run it.
+    monkeypatch.setattr(v3_ops, "LIFECYCLE_DELAY_SECONDS", 1)
+    systemctl.pid.write_text(str(os.getpid()))
+    app = create_app(Config(), Identity("t", "i", "box"), clients=signed_in("t"))
+    with TestClient(app, headers={"Authorization": "Bearer t"}) as client:
+        assert client.post(f"/api/v3/ops/{action}").status_code == 202
+    assert any(f"{action} --no-block" in call for call in systemctl.calls())
 
 
 def test_a_running_update_is_not_started_twice(api, systemctl, monkeypatch):

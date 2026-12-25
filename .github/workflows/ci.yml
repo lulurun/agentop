@@ -1,0 +1,141 @@
+# Checks each pull request and push to main. Every check is a suite of scripts/check.py, so a
+# run here and a local one can't drift apart; this file only installs what a suite needs.
+# No secrets and read-only permissions, so a pull request from a fork is safe.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # A newer push to a pull request replaces its run; every commit on main keeps its own.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      # Each shell the launch tests run; a missing one fails the suite.
+      - run: sudo apt-get update && sudo apt-get install -y zsh fish
+      - run: bash scripts/ci-install-tmux.sh
+      - run: python -m pip install -e '.[dev]'
+      - run: python scripts/check.py python --pytest-workers 4
+
+  ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: python -m pip install -e '.[dev]'
+      - run: npm ci --no-audit --no-fund
+        working-directory: ui
+      # Type check, build and vitest; then the generated API schema.
+      - run: python scripts/check.py ui api
+
+  desktop:
+    # The release build's image (desktop.yml).
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y tmux libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev librsvg2-dev libayatana-appindicator3-dev
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+      - run: python -m pip install -e '.[dev]'
+      - run: npm ci --no-audit --no-fund
+        working-directory: desktop
+      - run: python scripts/check.py rust rust-service
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: bash scripts/ci-install-tmux.sh
+      - run: python -m pip install -e '.[dev]'
+      - run: npm ci --no-audit --no-fund
+        working-directory: ui
+      - run: npx playwright install --with-deps chromium
+        working-directory: ui
+      - run: python scripts/check.py browser-smoke --browser-workers 4
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-smoke-report
+          path: |
+            ui/playwright-report
+            ui/test-results
+          retention-days: 7
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: brew list tmux || brew install tmux
+      - run: python -m pip install -e '.[dev]'
+      - run: python scripts/check.py native

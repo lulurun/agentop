@@ -48,11 +48,14 @@ struct ServiceInfo {
 /// The service on this machine, if there is one.
 #[tauri::command]
 fn read_service_info() -> Option<ServiceInfo> {
-    let dir = service::data_dir()?;
+    service_info_in(&service::data_dir()?)
+}
+
+fn service_info_in(dir: &std::path::Path) -> Option<ServiceInfo> {
     let service: ServiceFile =
         serde_json::from_str(&std::fs::read_to_string(dir.join("service.json")).ok()?).ok()?;
     Some(ServiceInfo {
-        url: service::local_url(&service::read_config()),
+        url: service::local_url(&service::config_in(dir)),
         token: service.token,
         name: service.name,
     })
@@ -291,12 +294,9 @@ fn main() {
 mod tests {
     use super::*;
 
-    /// Tests share the process environment, so they take turns.
-    static HOME_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
+    /// A folder of this test's own, never named in the environment: tests in one process share that.
     fn with_home(service: Option<&str>, config: Option<&str>) -> Option<ServiceInfo> {
-        let _guard = HOME_LOCK.lock().unwrap();
-        let dir = std::env::temp_dir().join(format!("agentop-test-{:?}", std::thread::current().id()));
+        let dir = std::env::temp_dir().join(format!("agentop-test-{}-{:?}", std::process::id(), std::thread::current().id()));
         std::fs::create_dir_all(&dir).unwrap();
         for (name, body) in [("service.json", service), ("config.toml", config)] {
             let _ = std::fs::remove_file(dir.join(name));
@@ -304,9 +304,7 @@ mod tests {
                 std::fs::write(dir.join(name), body).unwrap();
             }
         }
-        std::env::set_var("AGENTOP_HOME", &dir);
-        let info = read_service_info();
-        std::env::remove_var("AGENTOP_HOME");
+        let info = service_info_in(&dir);
         std::fs::remove_dir_all(&dir).unwrap();
         info
     }

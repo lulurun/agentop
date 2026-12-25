@@ -195,16 +195,16 @@ One JSON file, `~/.agentop/state/sessions.json`, keyed by tmux session name, und
 
 ### 4.5 Past sessions
 
-The app's Past sessions lists only what is worth reopening: sessions agentop started, used recently.
+The app's Past sessions lists only what is worth reopening: sessions agentop started, the most recently used first.
 
-- **What is listed.** A past session is a managed one, not `readonly`, no longer live, whose tool still has its transcript, last written within `history_window` (`config.toml`, default `"30d"`). The tools' own files don't say who started a session, so agentop's registry marks a session as agentop's, with the tool's own session ID (`agent_session_id`):
+- **What is listed.** A past session is a managed one, not `readonly`, no longer live, whose tool still has its transcript. There is no age limit. The tools' own files don't say who started a session, so agentop's registry marks a session as agentop's, with the tool's own session ID (`agent_session_id`):
   - Claude is started with an ID agentop picks (`--session-id <uuid>`), recorded at launch.
   - Codex and Antigravity take no ID at launch. agentop records the agent's pid and start time; while it runs the store reads its ID from the tool, and if it ended unseen (the service was down), the past-session listing finds it from the tool's own records, which outlive the process: Codex's `logs_2.sqlite`, and the Antigravity CLI log of that run.
   - A resume records the ID it resumes. The record keeps the latest ID the tool reports, so `/clear` is followed.
 - **Resuming keeps the name**: the session comes back under the same record and name. If a live session in the project has taken the name meanwhile, Resume asks for another.
 - **What a transcript holds** (`GET /api/v3/core/past_sessions/{id}`): the prompts and replies of the main conversation, tokens summed over every file the tool keeps for it, subagents included, and the files' size on disk, from the Memory archive when the tool has deleted them. Each tool's `Harness.token_usage` reads its own records.
 - **The active-session limit.** At most `max_active_sessions` (default 20) counted sessions agentop started are active at once, in every state until closed. `/conn/info` reports it as `max_active_sessions`; `/api/v3` starts don't apply it yet. A start from Sessions' start buffer first closes the `default` session idle longest ([4.7](#47-starting-from-a-prompt)).
-- `agentop past-session` (the CLI) and `/api/v3/core/past_sessions` list, show, resume and delete the same sessions, one project at a time and without the `history_window` limit: the record file keeps only the newest ended sessions anyway. The app asks for the newest 20 of the project it shows, and older pages and a search of the records only when the user asks ([0_09_api.md 4](0_09_api.md#4-projects-and-sessions-core)). Their resume takes a free variant of a taken name (`dev-2`) instead of asking ([0_09_api.md 4](0_09_api.md#4-projects-and-sessions-core)).
+- `agentop past-session` (the CLI) and `/api/v3/core/past_sessions` list, show, resume and delete the same sessions, one project at a time: the record file keeps only the newest ended sessions anyway. The app asks for the newest 20 of the project it shows, and older pages and a search of the records only when the user asks ([0_09_api.md 4](0_09_api.md#4-projects-and-sessions-core)). Their resume takes a free variant of a taken name (`dev-2`) instead of asking ([0_09_api.md 4](0_09_api.md#4-projects-and-sessions-core)).
 
 How History looks in the app is in [0_10_ui.md](0_10_ui.md#sessions).
 

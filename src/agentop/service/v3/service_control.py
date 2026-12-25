@@ -85,8 +85,9 @@ class SelfManager:
         again = shlex.join([sys.executable, *sys.orig_argv[1:]])
         logs_dir().mkdir(parents=True, exist_ok=True)
         log = shlex.quote(str(logs_dir() / "serve.log"))
+        # -ww: with COLUMNS set, ps cuts the arguments there, and `serve` can be past it.
         return (
-            f"if ps -o args= -p {pid} | grep -q serve && kill -{name} {pid}; then "
+            f"if ps -ww -o args= -p {pid} | grep -q serve && kill -{name} {pid}; then "
             'for _ in $(seq 100); do curl -fsSk -m 1 "$HEALTH_URL" >/dev/null 2>&1 || break; sleep 0.1; done; '
             f"else (cd {shlex.quote(os.getcwd())} && nohup {again} >>{log} 2>&1 </dev/null &); fi"
         )

@@ -214,6 +214,41 @@ services set to `update_from = "release"` update to; others follow `main`.
 The `desktop` workflow needs the repository secret `TAURI_SIGNING_PRIVATE_KEY`, the
 private half of the updater key whose public half is in `tauri.conf.json`.
 
+## Checks
+
+`scripts/check.py` runs what CI runs: the workflows only install the tools and call it, so add or change a check there.
+
+```bash
+python scripts/check.py                  # everything a pull request is checked with, suites side by side
+python scripts/check.py python api       # only these suites
+python scripts/check.py browser-full     # the whole browser suite
+```
+
+First, once per checkout: Python 3.13 with `pip install -e '.[dev]'`, `npm ci` in `ui/` and `desktop/`, `npx playwright install chromium` in `ui/`, a Rust toolchain with the desktop app's [build dependencies](#building-and-releasing), and git, bash, zsh, fish and tmux 3.7 or later (Ubuntu 24.04 ships 3.4: CI builds it with `scripts/ci-install-tmux.sh`). Run it with the Python that has the dependencies; it uses this checkout's `src/`, and refuses any other copy of agentop. Every test has a home, data folder, ports and tmux server of its own, so it can run beside a live service.
+
+| Suite | What it runs | Where CI runs it |
+|---|---|---|
+| `python` | All of pytest | `ci`: each pull request and push to `main` |
+| `ui` | Type check, build, vitest | `ci` |
+| `api` | `ui/openapi.json` and `ui/src/api/schema.d.ts` are what the service generates now | `ci` |
+| `rust` | `cargo test` | `ci` |
+| `rust-service` | The ignored Rust test which starts and stops a real service, with its own `HOME`, `AGENTOP_HOME` and `TMUX_TMPDIR` | `ci` |
+| `browser-smoke` | The browser specs `app`, `remote`, `input`, `views`, `history`, `palette`, `relay`, `relay-overview`, `relay-decisions`, `relay-activity` and `leftovers`. `SMOKE` and `FULL_ONLY` in the script list every spec; a new one must be added to one of them | `ci` |
+| `browser-full` | Every browser spec | `browser`: nightly, and on request (Actions, Run workflow) |
+| `native` | A few packaging, service and harness tests (`NATIVE` in the script) | `ci`, on macOS; on Linux they are part of `python` |
+
+`--pytest-workers` and `--browser-workers` default to 8, or the number of CPUs if fewer. Browser reports and traces of failures are left in `ui/playwright-report/<suite>/` and `ui/test-results/<suite>/`; CI keeps them as artifacts.
+
+**Nothing skips unnoticed.** A missing tool fails its suite before any test runs. pytest lists each skipped test and its reason: the launch tests skip the shell cases that would repeat another, and a test needing something this machine lacks (no `/proc` on macOS, running as root) says so. The one browser skip is in `remote.spec.ts`, on a machine with no address but loopback. Two ignored Rust tests are not in `rust`: `starts_and_stops_a_real_service` runs as `rust-service`, and `setup_installs` installs from GitHub for real and is run by hand.
+
+**A flaky test** is a failed one: there are no retries. Find the cause before changing anything:
+
+1. Repeat it until the rate is known: `pytest --count 500` (with `pytest-repeat`), `npx playwright test <spec> --repeat-each 20`, or the Rust test binary in a loop. The browser report's trace shows what the page did.
+2. Fix the cause: wait for the state the next step needs (not for a length of time), and give each test its own files, ports and environment. A longer timeout alone is not a fix.
+3. Repeat it as often again, enough that the old rate would have shown.
+
+Only if a test can't be fixed at once, and hides other results, skip it with the reason in the skip, so it is listed, and add it to [9_backlog.md](9_backlog.md).
+
 ## Exposing a service
 
 `agentop serve` binds `127.0.0.1` unless told otherwise, and that is the safe

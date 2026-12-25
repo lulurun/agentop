@@ -1,4 +1,5 @@
 import json
+import threading
 import time
 
 import httpx
@@ -257,3 +258,26 @@ def test_dialogues_from_before_projects_move_into_projects_of_their_own(service)
     assert Projects.get("debate_old_abc12345").owner == "dialogue"
     assert not old.parent.exists()
     assert registry.load()["sessions"]["diaabc1a-x"]["project"] == "debate_old_abc12345"
+
+
+def test_a_new_dialogue_answers_before_its_host_boots_and_starts_only_one(service, fake_agents, monkeypatch):
+    monkeypatch.setattr(type(fake_agents["fakeagent"]), "boot_seconds", 4.0)
+    body = {"scenario": "shelf/pm-sde", "values": {"title": "T", "brief_text": "B"},
+            "agent_a": "fakeagent", "agent_b": "fakeagent"}
+    asked = time.monotonic()
+    dialogue_id = service.http.post(BASE, json=body).json()["id"]
+    assert time.monotonic() - asked < 2, "the request waited for the Host to boot"
+
+    # "Open the Host" while the first is still booting gets that one.
+    host = service.http.post(f"{BASE}/{dialogue_id}/host", timeout=20)
+    assert host.status_code == 202, host.text
+    from agentop.core import records
+
+    hosts = [name for name, r in records.load()["sessions"].items()
+             if r.get("project") == dialogue_id and r.get("display_name") == "Host"]
+    assert hosts == [host.json()["id"]]
+
+    for thread in threading.enumerate():
+        if thread.name.startswith("dialogue-launch-"):
+            thread.join(20)
+    assert service.http.delete(f"{BASE}/{dialogue_id}").status_code == 200

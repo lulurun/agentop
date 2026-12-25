@@ -190,6 +190,8 @@ class Instance implements PooledTerminal {
   /** Copies (OSC 52) reach the clipboard: only once what was sent while hidden has been parsed. */
   private copies = false;
   private watches = 0;
+  /** The next fit must measure a cell again: the one xterm has is of another font, or of no box. */
+  private stale = false;
   private fitBox = () => {};
   private sendSize = () => {};
   private cleanup: (() => void)[] = [];
@@ -401,13 +403,12 @@ class Instance implements PooledTerminal {
       terminal.onResize(() => this.sendSize()),
     ];
 
-    let remeasureWhenShown = false;
     this.fitBox = () => {
       if (this.disposed || !root.offsetWidth || !root.offsetHeight) return;
-      if (remeasureWhenShown) {
-        remeasureWhenShown = false;
+      if (this.stale) {
+        this.stale = false;
         const family = terminal.options.fontFamily;
-        // A DOM-based xterm metric probe can keep the old size until the host has a box.
+        // xterm measures again only when the font option changes.
         terminal.options.fontFamily = `${family}, monospace`;
         terminal.options.fontFamily = family;
         terminal.clearTextureAtlas();
@@ -436,7 +437,7 @@ class Instance implements PooledTerminal {
         const fontFamily = token("code");
         if (geometryChanged) measuredFonts.delete(fontFamily);
         if (terminal.options.fontFamily !== fontFamily) {
-          remeasureWhenShown = !root.offsetWidth || !root.offsetHeight;
+          this.stale = !root.offsetWidth || !root.offsetHeight;
           terminal.options.fontFamily = fontFamily;
         }
         const colors = themeFromTokens(token);
@@ -486,8 +487,14 @@ class Instance implements PooledTerminal {
   private onSize: (size: { cols: number; rows: number }) => void = () => {};
 
   private start() {
-    void Promise.all([document.fonts.ready, themeRuntime.fontsReady()]).then(() => {
+    void themeRuntime.fontsReady().then(async () => {
+      // Asked for by name: `fonts.ready` does not wait for a font nothing has used yet, and the fallback's cell is another size.
+      const { fontFamily, fontSize } = this.terminal.options;
+      await Promise.allSettled(["", "bold "].map((weight) => document.fonts.load(`${weight}${fontSize}px ${fontFamily}`)));
+      await document.fonts.ready;
       if (this.disposed) return;
+      measuredFonts.delete(fontFamily!);
+      this.stale = true;
       this.fitBox();
       void this.attach();
     });

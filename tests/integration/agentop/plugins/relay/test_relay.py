@@ -994,3 +994,18 @@ def test_status_keeps_open_decisions_and_expert_evidence_actionable(local):
     assert recorded_answer['answers'][0]['text'] == 'Use B'
     assert superseded['id'] == pending and superseded['superseded']
     assert relay_command(local, 'status', pending)['record'] == superseded
+
+
+def test_progress_lists_no_direction_until_one_is_written(local):
+    p = pilot(local, count=1)
+    (p.folder / 'track/2').mkdir()
+    (p.folder / 'track/2/DISCUSSION.md').write_text('# Weighing the next direction\n')
+    assert progress.read('pilot')['generations'] == [1]
+
+    relay_command(local, 'create', 'fresh', *PAIR_ARGS)
+    assert (Projects.folder('fresh') / 'track/1/DISCUSSION.md').is_file()
+    view = progress.read('fresh')
+    assert view['generations'] == [] and view['missing']['track'] and not view['legacy']
+
+    (Projects.folder('fresh') / 'track/1/DIRECTION.md').write_text('## Direction\n\nDrafted\n')
+    assert progress.read('fresh')['generations'] == [1]

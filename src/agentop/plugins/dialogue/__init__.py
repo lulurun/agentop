@@ -68,28 +68,29 @@ def register(api) -> None:
             except Exception:
                 api.log.exception("Dialogue %s failed to launch", meta.id)
 
-        # Starting both agents takes as long as they take to boot: the request returns now, and the
-        # dialogue shows as `starting` until its orchestrator runs.
+        def launch_host():
+            from . import host
+
+            try:
+                host.ensure(meta._dir().name, api.sessions)
+            except Exception:
+                api.log.exception("Dialogue %s: its Host didn't start", meta.id)
+
+        # Starting the agents and the Host takes as long as they take to boot: the request returns now,
+        # and the dialogue shows as `starting` until its orchestrator runs.
         threading.Thread(target=launch, name=f"dialogue-launch-{meta.id}", daemon=True).start()
-        try:
-            await start_host(meta._dir().name)
-        except Exception:
-            api.log.exception("Dialogue %s: its Host didn't start", meta.id)
+        threading.Thread(target=launch_host, name=f"dialogue-host-{meta.id}", daemon=True).start()
         return {"id": meta._dir().name}
-
-    async def start_host(name: str) -> dict | None:
-        from . import host
-
-        session_id = await asyncio.to_thread(host.ensure, name, api.sessions())
-        return session_id and (api.session(session_id) or {"id": session_id})
 
     @api.routes.post("/dialogues/{dialogue_id}/host", status_code=202)
     async def dialogue_host(dialogue_id: str):
         """The dialogue's Host, running or started now."""
-        row = await start_host(exact_name(dialogue_id))
-        if row is None:
+        from . import host
+
+        session_id = await asyncio.to_thread(host.ensure, exact_name(dialogue_id), api.sessions)
+        if session_id is None:
             raise HTTPException(409, "No agent tool is installed")
-        return row
+        return api.session(session_id) or {"id": session_id}
 
     @api.routes.get("/dialogues/{dialogue_id}/turns")
     async def dialogue_turns(dialogue_id: str):

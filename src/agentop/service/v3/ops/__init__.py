@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 
 from fastapi import HTTPException
@@ -15,9 +16,20 @@ from ..common.instance import REPO_ROOT
 LIFECYCLE_DELAY_SECONDS = 0.3
 
 
+LOG = logging.getLogger(__name__)
+
+
 async def _after_responding(action) -> None:
     await asyncio.sleep(LIFECYCLE_DELAY_SECONDS)
-    await asyncio.to_thread(action)
+    try:
+        await asyncio.to_thread(action)
+    except Exception:
+        LOG.exception("The accepted %s failed", action.__name__)
+
+
+async def finish_accepted(ctx: Context) -> None:
+    """At shutdown: what was answered 202 still happens, though its delay hasn't passed."""
+    await asyncio.gather(*ctx.background)
 
 
 async def lifecycle(ctx: Context, action: str) -> dict:

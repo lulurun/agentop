@@ -9,6 +9,7 @@ from pathlib import Path
 from agentop.core import Projects
 
 from . import engine, journal, relay, results, track
+from .role_instructions import DISCUSSION
 
 MAX_DOC_BYTES = 1_000_000
 MAX_STATE_BYTES = 64_000_000
@@ -66,11 +67,13 @@ def _open_key(row: dict):
 
 
 def generations(reader: _Reader, project: str) -> list[int]:
+    """The directions written under track/: a folder holding only its discussion is not one yet."""
     folder = track.root(project)
     if reader.inside(folder) is None or not folder.is_dir():
         return []
     return sorted((int(p.name) for p in folder.iterdir()
-                   if re.fullmatch(_N, p.name) and int(p.name) > 0 and p.is_dir() and reader.inside(p) is not None),
+                   if re.fullmatch(_N, p.name) and int(p.name) > 0 and p.is_dir() and reader.inside(p) is not None
+                   and any(f.name != DISCUSSION for f in p.iterdir())),
                   reverse=True)
 
 
