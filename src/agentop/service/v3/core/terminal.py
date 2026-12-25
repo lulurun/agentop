@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import pty
+import select
 import signal
 import struct
 import termios
@@ -29,8 +30,9 @@ _TERMINATE_WAIT = 2.0
 # Paused, one small read a second keeps tmux's client writing, so its exit is still seen.
 _PAUSED_READ = 1024
 _PAUSED_INTERVAL = 1.0
-# After a resume, output may predate it until the PTY is quiet or this much more than tmux
-# buffers for a client that can't keep up (8 bytes a cell) has passed.
+# After a resume, output may predate it until the PTY is quiet and stays so past a command to
+# tmux, or until this much more than tmux buffers for a client that can't keep up (8 bytes a
+# cell) has passed.
 _CATCH_UP_IDLE = 0.05
 _CATCH_UP_SLACK = 1 << 17
 
@@ -74,7 +76,8 @@ async def _write_all(fd: int, data: bytes) -> None:
             await asyncio.sleep(0.01)
 
 
-async def _pty_to_socket(ws: WebSocket, fd: int, flow: _Flow, exited: Callable[[], bool]) -> None:
+async def _pty_to_socket(ws: WebSocket, fd: int, flow: _Flow, exited: Callable[[], bool],
+                         settle: Callable[[], object]) -> None:
     """Forward output, reading the next chunk only once the last has been sent."""
     # That is the whole of the backpressure: a slow or paused client stops the reads, the PTY
     # fills, and tmux handles a client that can't keep up by discarding its output and redrawing,
@@ -105,7 +108,11 @@ async def _pty_to_socket(ws: WebSocket, fd: int, flow: _Flow, exited: Callable[[
                 try:
                     await asyncio.wait_for(flow.wake.wait(), _CATCH_UP_IDLE if flow.catch_up else None)
                 except TimeoutError:
-                    await _caught_up(ws, flow)
+                    # tmux writes what it holds for a client as the PTY drains, but may not have run
+                    # yet: once it has answered a command, it has, so a PTY still empty is caught up.
+                    await asyncio.to_thread(settle)
+                    if not select.select([fd], [], [], 0)[0]:
+                        await _caught_up(ws, flow)
                     continue
                 if throttled():
                     continue
@@ -254,7 +261,8 @@ async def bridge(ws: WebSocket, tmux_session: str, cols: int, rows: int, read_on
         readiness = asyncio.create_task(ready())
         flow = _Flow()
         tasks = [
-            asyncio.ensure_future(_pty_to_socket(ws, master, flow, lambda: proc.returncode is not None)),
+            asyncio.ensure_future(_pty_to_socket(ws, master, flow, lambda: proc.returncode is not None,
+                                                 lambda: Sessions.in_tmux(tmux_session))),
             asyncio.ensure_future(_socket_to_pty(ws, master, proc, read_only, tmux_session, client_tty, flow)),
         ]
         output_task = tasks[0]

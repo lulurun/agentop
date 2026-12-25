@@ -292,7 +292,8 @@ test("nothing typed or pasted reaches a hidden terminal, and typing works on ret
   await page.addInitScript(() => localStorage.setItem("agentop.input.mode", "terminal"));
   const sent: string[] = [];
   page.on("websocket", (socket) => {
-    if (/terminal/.test(socket.url())) socket.on("framesent", ({ payload }) => sent.push(payload.toString()));
+    // Pause and resume only say whether the output is shown.
+    if (/terminal/.test(socket.url())) socket.on("framesent", ({ payload }) => { if (!/^\{"type":"(pause|resume)"/.test(payload.toString())) sent.push(payload.toString()); });
   });
   const s = await open(page, "hidden-input");
   const cwd = join(s.root, "work");

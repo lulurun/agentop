@@ -1,8 +1,10 @@
 import asyncio
 import json
 import os
+import pty
 import re
 import time
+import tty
 
 import pytest
 
@@ -157,5 +159,35 @@ def test_a_resume_before_any_output_is_caught_up_once_the_pty_is_quiet(tmux_serv
         finally:
             socket.input.put_nowait({"type": "websocket.disconnect"})
             await bridge
+
+    asyncio.run(scenario())
+
+
+def test_caught_up_comes_after_what_tmux_still_held_when_the_pty_went_quiet():
+    async def scenario():
+        master, slave = pty.openpty()
+        tty.setraw(slave)
+        os.set_blocking(master, False)
+        held = [b"\x1b]52;;aGVsZA==\x07"]
+
+        def settle():
+            # As tmux does once it runs: it writes what it held before it answers the command.
+            if held:
+                os.write(slave, held.pop())
+
+        socket = Socket()
+        flow = terminal._Flow()
+        flow.resume("r", 80, 24)
+        os.write(slave, b"in the pty")
+        output = asyncio.create_task(terminal._pty_to_socket(socket, master, flow, lambda: False, settle))
+        try:
+            await eventually(lambda: control(socket, "caught-up"))
+            assert socket.text == b"in the pty\x1b]52;;aGVsZA==\x07"
+            assert control(socket, "caught-up") == {"type": "caught-up", "id": "r"}
+        finally:
+            output.cancel()
+            await asyncio.gather(output, return_exceptions=True)
+            os.close(slave)
+            os.close(master)
 
     asyncio.run(scenario())
