@@ -193,6 +193,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/core/past_names": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Past Names
+         * @description What to call these ended sessions, from their records alone; an id that isn't one is left out.
+         */
+        get: operations["past_names_core_past_names_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/core/past_sessions/{session}": {
         parameters: {
             query?: never;
@@ -858,6 +878,15 @@ export interface components {
              * @description How many messages it has; `messages` holds the last of them
              */
             total: number;
+        };
+        /** CorePastName */
+        CorePastName: {
+            /** Cwd */
+            cwd: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
         };
         /** CorePastSession */
         CorePastSession: {
@@ -1725,6 +1754,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConnInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    past_names_core_past_names_get: {
+        parameters: {
+            query: {
+                id: string[];
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorePastName"][];
                 };
             };
             /** @description Validation Error */

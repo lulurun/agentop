@@ -205,3 +205,44 @@ def test_the_route_lists_one_at_a_time_and_nothing_for_a_request_given_up_on(wor
     asyncio.run(scenario())
     assert calls == [("alpha", 5), ("beta", 20)]
     assert max(most) == 1
+
+
+def test_names_come_from_the_records_without_any_transcript(world, looked, monkeypatch):
+    names = past(world, "alpha", 3)
+    running = type("Running", (), {"id": names[1], "row": {}})()
+    monkeypatch.setattr(past_session.session, "running", lambda **_: [running])
+
+    found = ops.past_session_names([*names, "no-such"])
+
+    assert found == [{"id": names[n], "name": f"alpha{n}", "cwd": found[0]["cwd"]} for n in (0, 2)]
+    assert not looked
+
+
+@pytest.mark.parametrize("route, op", [("get_past_session", "get_past_session"),
+                                       ("past_session_conversation", "past_session_conversation")])
+def test_transcripts_are_read_one_at_a_time_and_not_for_a_request_given_up_on(world, monkeypatch, route, op):
+    running, most, calls = [], [], []
+    release = threading.Event()
+
+    def slow(session, project=None, **_):
+        calls.append(session)
+        running.append(1)
+        most.append(len(running))
+        release.wait(5)
+        running.pop()
+        return {}
+
+    monkeypatch.setattr(ops, op, slow)
+    state = type("State", (), {})()
+
+    async def scenario():
+        asks = [asyncio.create_task(getattr(routes, route)(name, Request(state, gone=name == "gone")))
+                for name in ("a", "gone", "b", "c")]
+        await asyncio.sleep(0.1)
+        assert calls == ["a"], "the others wait, holding no thread"
+        release.set()
+        return await asyncio.gather(*asks, return_exceptions=True)
+
+    answers = asyncio.run(scenario())
+    assert calls == ["a", "b", "c"] and max(most) == 1
+    assert answers[1].status_code == 408

@@ -61,6 +61,11 @@ class Sessions:
         return past_session.find(wanted)
 
     @staticmethod
+    def past_names(ids: _list[str]) -> _list[dict]:
+        """The name and folder of ended sessions, without looking for any transcript."""
+        return past_session.names(ids)
+
+    @staticmethod
     def get_past(id: str) -> PastSession:  # noqa: A002
         found = next(iter(Sessions.find_past(lambda its_id, _project, _name: its_id == id)), None)
         if found is None:

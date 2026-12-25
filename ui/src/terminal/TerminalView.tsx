@@ -1,3 +1,4 @@
+import { holdBack } from "./settled";
 import { displayTerminal, terminalGuard, type TerminalLease } from "./transport";
 import { register, takeParked, TerminalTab, hold, unregister, type PooledTerminal } from "./pool";
 import { ClipboardAddon } from "@xterm/addon-clipboard";
@@ -533,6 +534,7 @@ export function TerminalView({ client, sessionId, focusRequest, visible = true, 
   protectedRef.current = protectedInput;
   if (instance.current) instance.current.protectedInput = protectedInput;
   const [status, setStatus] = useState<Status>("connecting");
+  useEffect(() => (status === "connecting" ? holdBack() : undefined), [status]);
   const paneSearch = usePaneSearch(!locked, () => instance.current?.terminal.focus());
   const activeSearch = useRef("");
   activeSearch.current = paneSearch.opened ? paneSearch.query : "";

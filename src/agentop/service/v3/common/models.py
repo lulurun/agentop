@@ -258,6 +258,12 @@ class CorePastSession(BaseModel):
     last_active: float | None
 
 
+class CorePastName(BaseModel):
+    id: str
+    name: str
+    cwd: str
+
+
 class CorePastSessionDetail(CorePastSession):
     stats: dict = Field(description="What its transcript holds: prompts, replies, token usage, size on disk")
 

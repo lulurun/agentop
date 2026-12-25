@@ -1,4 +1,5 @@
 /** Past sessions, loaded per connection and project, only while a list or a tab shows them. */
+import { terminalsSettled } from "./terminal/settled";
 import { ApiError, RECENT_PAST, type HistoryItem, type HistoryStats, type ServiceClient } from "./api/client";
 
 export { RECENT_PAST };
@@ -21,17 +22,19 @@ export interface PastLookup {
 export interface HistoryState {
   projects: Record<string, ProjectHistory>;
   lookups: Record<string, PastLookup>;
+  /** What tabs are called: from the records alone. */
+  names: Record<string, { name: string; cwd: string }>;
 }
 
-export const NO_HISTORY: HistoryState = { projects: {}, lookups: {} };
+export const NO_HISTORY: HistoryState = { projects: {}, lookups: {}, names: {} };
 
 /** A list that has just appeared waits this long, so passing through a project asks nothing. */
 export const SHOWN_DELAY_MS = 150;
 export const CHANGED_DELAY_MS = 1500;
 const ANSWER_MS = 60_000;
 export const KEEP_PROJECTS = 8;
-// More than the tabs that can be on the page: fewer, and tabs would evict and ask for each other endlessly.
-const KEEP_LOOKUPS = 300;
+const KEEP_LOOKUPS = 20;
+const KEEP_NAMES = 500;
 
 export interface HistoryHost {
   client(connection: string): ServiceClient;
@@ -59,8 +62,32 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 
 export function createHistoryLoader(host: HistoryHost) {
   const watches = new Map<string, Watch>();
-  const lookups = new Map<string, AbortController>();
   const keyOf = (connection: string, part: string) => `${connection}\n${part}`;
+
+  const shownPasts = new Map<string, { connection: string; id: string; watchers: number; controller?: AbortController; timer?: ReturnType<typeof setTimeout> }>();
+  const wantedNames = new Map<string, Map<string, number>>();
+  const namings = new Map<string, { controller: AbortController; timer?: ReturnType<typeof setTimeout> }>();
+  let lastTurn: Promise<unknown> = Promise.resolve();
+
+  /** Transcript reads go one at a time, each once the terminals are connected. */
+  function inTurn<T>(signal: AbortSignal, run: () => Promise<T>): Promise<T> {
+    const turn = lastTurn.then(async () => {
+      await terminalsSettled(signal);
+      return run();
+    });
+    lastTurn = turn.catch(() => undefined);
+    return turn;
+  }
+
+  /** `send`, its request given up on if there is no answer in time. */
+  async function inTime<T>(controller: AbortController, send: () => Promise<T>): Promise<T> {
+    const late = setTimeout(() => controller.abort(), ANSWER_MS);
+    try {
+      return await send();
+    } finally {
+      clearTimeout(late);
+    }
+  }
 
   function setProject(connection: string, project: string, change: Partial<ProjectHistory>) {
     const history = host.read(connection);
@@ -120,6 +147,85 @@ export function createHistoryLoader(host: HistoryHost) {
     flight?.controller.abort();
   }
 
+  function leave(shown: { connection: string; id: string; controller?: AbortController; timer?: ReturnType<typeof setTimeout> }) {
+    clearTimeout(shown.timer);
+    const controller = shown.controller;
+    shown.controller = undefined;
+    if (!controller) return;
+    controller.abort();
+    const lookup = host.read(shown.connection).lookups[shown.id];
+    // What was known before stays; a first question left unanswered leaves nothing.
+    if (lookup?.state !== "loading") return;
+    if (lookup.item) setLookup(shown.connection, shown.id, { ...lookup, state: "found" });
+    else {
+      const history = host.read(shown.connection);
+      const { [shown.id]: _left, ...lookups } = history.lookups;
+      host.write(shown.connection, { ...history, lookups });
+    }
+  }
+
+  async function look(shown: { connection: string; id: string; controller?: AbortController }) {
+    const { connection, id } = shown;
+    if (shown.controller) return;
+    const controller = (shown.controller = new AbortController());
+    const client = host.client(connection);
+    const token = client.token;
+    const before = host.read(connection).lookups[id];
+    setLookup(connection, id, { ...before, state: "loading", error: undefined });
+    const current = () => shown.controller === controller && host.isCurrent(connection, client);
+    try {
+      const { item, stats } = await inTurn(controller.signal, () => inTime(controller, () => client.pastSession(id, controller.signal)));
+      if (current()) setLookup(connection, id, { state: "found", item, stats });
+    } catch (error) {
+      if (!current()) return;
+      if (error instanceof ApiError && error.status === 401) host.unauthorized(connection, client, token);
+      const gone = error instanceof ApiError && error.status === 404;
+      setLookup(connection, id, gone ? { state: "gone" }
+        : { ...before, state: "error", error: controller.signal.aborted ? "The service did not answer in time" : message(error) });
+    } finally {
+      if (shown.controller === controller) shown.controller = undefined;
+    }
+  }
+
+  /** One request for every name wanted and not yet known. */
+  function askNames(connection: string) {
+    if (namings.has(connection)) return;
+    const naming: { controller: AbortController; timer?: ReturnType<typeof setTimeout> } = { controller: new AbortController() };
+    namings.set(connection, naming);
+    const asked = new Set<string>();
+    const unasked = () => [...(wantedNames.get(connection)?.keys() ?? [])]
+      .filter((id) => !asked.has(id) && !host.read(connection).names[id]).slice(0, 100);
+    const run = async () => {
+      const client = host.client(connection);
+      const { signal } = naming.controller;
+      try {
+        await terminalsSettled(signal);
+        for (let ids = unasked(); ids.length; ids = unasked()) {
+          ids.forEach((id) => asked.add(id));
+          const found = await inTime(naming.controller, () => client.pastNames(ids, signal));
+          if (signal.aborted || !host.isCurrent(connection, client)) return;
+          const history = host.read(connection);
+          let names = history.names;
+          for (const { id, name, cwd } of found) names = bounded(names, id, { name, cwd }, KEEP_NAMES);
+          host.write(connection, { ...history, names });
+        }
+      } catch {
+        // An older service, or none: the tab has its name once it is shown.
+      } finally {
+        if (namings.get(connection) === naming) namings.delete(connection);
+      }
+    };
+    naming.timer = setTimeout(() => void run(), SHOWN_DELAY_MS);
+  }
+
+  function stopNames(connection: string) {
+    const naming = namings.get(connection);
+    if (!naming) return;
+    namings.delete(connection);
+    clearTimeout(naming.timer);
+    naming.controller.abort();
+  }
+
   return {
     /** A list of the project's past sessions is on screen, until the returned function is called. */
     watch(connection: string, project: string): () => void {
@@ -144,39 +250,73 @@ export function createHistoryLoader(host: HistoryHost) {
       const watch = watches.get(keyOf(connection, project));
       if (watch) schedule(watch, delay);
     },
-    /** Ask the service about one past session. One request at a time for each. */
-    async look(connection: string, id: string) {
+    /** A past session is on screen, until the returned function is called: ask the service about it. */
+    show(connection: string, id: string): () => void {
       const key = keyOf(connection, id);
-      if (lookups.has(key)) return;
-      const controller = new AbortController();
-      lookups.set(key, controller);
+      let shown = shownPasts.get(key);
+      if (!shown) shownPasts.set(key, (shown = { connection, id, watchers: 0 }));
+      const held = shown;
+      if (held.watchers++ === 0) held.timer = setTimeout(() => void look(held), SHOWN_DELAY_MS);
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        if (--held.watchers > 0 || shownPasts.get(key) !== held) return;
+        shownPasts.delete(key);
+        leave(held);
+      };
+    },
+    /** Ask again about one that is shown. */
+    look(connection: string, id: string) {
+      const shown = shownPasts.get(keyOf(connection, id));
+      if (!shown) return;
+      clearTimeout(shown.timer);
+      void look(shown);
+    },
+    /** A shown session's conversation, read in turn after the rest. */
+    conversation(connection: string, id: string, signal: AbortSignal) {
       const client = host.client(connection);
       const token = client.token;
-      const before = host.read(connection).lookups[id];
-      setLookup(connection, id, { ...before, state: "loading", error: undefined });
-      const current = () => lookups.get(key) === controller && host.isCurrent(connection, client);
-      const late = setTimeout(() => controller.abort(), ANSWER_MS);
-      try {
-        const { item, stats } = await client.pastSession(id, controller.signal);
-        if (current()) setLookup(connection, id, { state: "found", item, stats });
-      } catch (error) {
-        if (!current()) return;
-        if (error instanceof ApiError && error.status === 401) host.unauthorized(connection, client, token);
-        const gone = error instanceof ApiError && error.status === 404;
-        setLookup(connection, id, gone ? { state: "gone" }
-          : { ...before, state: "error", error: controller.signal.aborted ? "The service did not answer in time" : message(error) });
-      } finally {
-        clearTimeout(late);
-        if (lookups.get(key) === controller) lookups.delete(key);
-      }
+      return inTurn(signal, async () => {
+        const controller = new AbortController();
+        const leaving = () => controller.abort();
+        signal.addEventListener("abort", leaving);
+        try {
+          return await inTime(controller, () => client.historyConversation(id, controller.signal));
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 401 && host.isCurrent(connection, client)) host.unauthorized(connection, client, token);
+          throw controller.signal.aborted && !signal.aborted ? new Error("The service did not answer in time") : error;
+        } finally {
+          signal.removeEventListener("abort", leaving);
+        }
+      });
+    },
+    /** A tab needs this session's name, until the returned function is called. Reads no transcript. */
+    name(connection: string, id: string): () => void {
+      let wanted = wantedNames.get(connection);
+      if (!wanted) wantedNames.set(connection, (wanted = new Map()));
+      wanted.set(id, (wanted.get(id) ?? 0) + 1);
+      askNames(connection);
+      let released = false;
+      return () => {
+        if (released || wantedNames.get(connection) !== wanted) return;
+        released = true;
+        const left = wanted.get(id)! - 1;
+        if (left) wanted.set(id, left);
+        else wanted.delete(id);
+        if (wanted.size) return;
+        wantedNames.delete(connection);
+        stopNames(connection);
+      };
     },
     /** A resumed or deleted session leaves every list shown or kept. */
     forget(connection: string, id: string) {
       const history = host.read(connection);
       const projects = Object.fromEntries(Object.entries(history.projects).map(([name, entry]) =>
         [name, { ...entry, items: entry.items && entry.items.filter((item) => item.id !== id) }]));
-      const { [id]: _gone, ...rest } = history.lookups;
-      host.write(connection, { projects, lookups: rest });
+      const { [id]: _gone, ...lookups } = history.lookups;
+      const { [id]: _unnamed, ...names } = history.names;
+      host.write(connection, { projects, lookups, names });
     },
     /** The connection's client is replaced: its requests are no one's. */
     drop(connection: string) {
@@ -185,11 +325,13 @@ export function createHistoryLoader(host: HistoryHost) {
         watches.delete(key);
         stop(watch);
       }
-      for (const [key, controller] of lookups) {
-        if (!key.startsWith(`${connection}\n`)) continue;
-        lookups.delete(key);
-        controller.abort();
+      for (const [key, shown] of shownPasts) {
+        if (shown.connection !== connection) continue;
+        shownPasts.delete(key);
+        leave(shown);
       }
+      wantedNames.delete(connection);
+      stopNames(connection);
     },
   };
 }

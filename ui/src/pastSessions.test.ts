@@ -5,10 +5,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Session } from "./api/client";
 import { HistorySection, PastDetails, PastSessionView } from "./components/HistoryView";
 import { SessionSections } from "./components/Sidebar";
+import { Workbench } from "./components/Workbench";
 import type { Connection } from "./connections";
 import { CHANGED_DELAY_MS, KEEP_PROJECTS, SHOWN_DELAY_MS } from "./pastSessions";
 import { platform } from "./platform";
 import { activeClient, useApp } from "./store";
+import { holdBack } from "./terminal/settled";
 
 vi.mock("./plugins/registry", () => ({ UI_PLUGINS: {}, pluginsFor: () => [] }));
 vi.mock("./plugins/Slot", () => ({ PluginSlot: () => null }));
@@ -54,7 +56,7 @@ const request = vi.fn(async (input: string, init?: RequestInit): Promise<Respons
   if (path === "/core/projects") return Response.json([]);
   if (path.startsWith("/conn/harnesses")) return Response.json([]);
   if (path.startsWith("/ui/layout/")) return new Response(null, { status: 204 });
-  if (!path.startsWith("/core/past_sessions") && !path.includes("/past_sessions")) return new Response("{}", { status: 404 });
+  if (!/\/past_(sessions|names)/.test(path)) return new Response("{}", { status: 404 });
   return new Promise<Response>((resolve, reject) => {
     const signal = init?.signal ?? undefined;
     signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
@@ -106,11 +108,11 @@ function show(id: string, sessions: Session[]) {
   const view = app().connectionViews.get(id);
   act(() => useApp.setState((s) => ({
     activeId: id, link, sessions: map, sessionsLoaded: true, pluginsLoaded: true, plugins: [],
-    history: view?.history ?? { projects: {}, lookups: {} },
+    history: view?.history ?? { projects: {}, lookups: {}, names: {} },
     projectViews: { ...s.projectViews, [id]: { default: { ...readyView, ready: true } as never } },
     connectionViews: new Map(s.connectionViews).set(id, {
       link, sessions: map, sessionState: "ready", updatedAt: 1, plugins: [], pluginsLoaded: true,
-      history: view?.history ?? { projects: {}, lookups: {} },
+      history: view?.history ?? { projects: {}, lookups: {}, names: {} },
     }),
   })));
 }
@@ -131,6 +133,7 @@ beforeEach(() => {
   limit = 20;
   vi.useFakeTimers();
   vi.stubGlobal("fetch", request);
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   vi.stubGlobal("WebSocket", vi.fn(function (url: string) { return new Socket(url); }));
   host = document.createElement("div");
   document.body.append(host);
@@ -340,6 +343,7 @@ it("has the service's limit before any history, and when history fails", async (
   await held[0].fail();
   expect(host.querySelector(".session-count")!.textContent).toBe("2/2");
   await render(createElement(PastSessionView, { historyId: "old", onClose: () => {} }));
+  await pass(SHOWN_DELAY_MS);
   await held[1].answer(detail("old"));
   expect(button("Resume").disabled).toBe(true);
 });
@@ -351,8 +355,8 @@ it("shows a tab's session from its own route when it isn't among the recent ones
     createElement(HistorySection, { project: "alpha" }),
     createElement(PastSessionView, { historyId: "old", onClose: close }),
     createElement(PastDetails, { historyId: "old" })));
-  expect(lines.filter((l) => l.endsWith("/core/past_sessions/old"))).toHaveLength(1);
   await pass(SHOWN_DELAY_MS);
+  expect(lines.filter((l) => l.endsWith("/core/past_sessions/old"))).toHaveLength(1);
   await held.find((h) => h.line.includes("limit=20"))!.answer(many("alpha", 20));
   expect(host.textContent).not.toContain("no longer");
   await held.find((h) => h.line.endsWith("/core/past_sessions/old"))!.answer(detail("old"));
@@ -366,10 +370,12 @@ it("says a session is gone only when the service says so", async () => {
   connect();
   const view = createElement(PastSessionView, { historyId: "old", onClose: () => {} });
   await render(view);
+  await pass(SHOWN_DELAY_MS);
   await held[0].fail();
   expect(host.textContent).toContain("Couldn't load this past session");
   expect(host.textContent).not.toContain("no longer");
   await click("Retry");
+  await pass(0);
   await held[1].answer({ detail: { message: "No past session called 'old'" } }, 404);
   expect(host.textContent).toContain("no longer in Past sessions");
 });
@@ -387,11 +393,78 @@ it("forgets a deleted session and reads its project's list again", async () => {
   expect(asked()).toHaveLength(2);
 });
 
-it("asks once for each of many open tabs of older sessions, not round and round", async () => {
+const details = () => asked().filter((l) => /past_sessions\/[^/?]+$/.test(l));
+const transcripts = () => asked().filter((l) => !l.includes("limit="));
+const naming = () => held.filter((h) => h.line.includes("past_names"));
+const labels = () => [...host.querySelectorAll('[role="tab"]')].map((e) => e.textContent);
+const workbench = (hidden = false) =>
+  render(createElement(Workbench, { feature: "sessions", hidden, renderSession: () => null, background: null }));
+const openPast = (ids: string[]) =>
+  act(() => ids.forEach((historyId) => app().openTab({ kind: "past", historyId }, "left", "tab")));
+const namesFor = (ids: string[]) => ids.map((id) => ({ id, name: `name of ${id}`, cwd: "/w" }));
+const tabs = [...Array.from({ length: 20 }, (_, i) => `alpha${i}`), ...Array.from({ length: 10 }, (_, i) => `old${i}`)];
+
+it("reads no transcript for tab labels, inside the latest 20 or outside, and one for the tab shown", async () => {
   connect();
-  const open = Array.from({ length: 40 }, (_, i) => createElement(PastDetails, { key: i, historyId: `old${i}` }));
-  await render(createElement("div", null, ...open));
-  for (let i = 0; i < held.length && i < 200; i++) await held[i].answer(detail(`old${i}`));
+  openPast(tabs);
+  await workbench();
+  await pass(SHOWN_DELAY_MS);
+  expect(naming()).toHaveLength(1);
+  expect(tabs.every((id) => naming()[0].line.includes(`id=${id}`))).toBe(true);
+  expect(details()).toEqual([`h${n}.test /core/past_sessions/old9`]);
+  await naming()[0].answer(namesFor(tabs));
+  expect(labels()).toEqual(tabs.map((id) => `name of ${id}`));
+  await held.find((h) => h.line.endsWith("/old9"))!.answer(detail("old9"));
+  await pass(60_000);
+  expect(transcripts()).toEqual([`h${n}.test /core/past_sessions/old9`, `h${n}.test /core/past_sessions/old9/conversation`]);
+  expect(naming()).toHaveLength(1);
+});
+
+it("asks nothing for past tabs in a hidden feature", async () => {
+  connect();
+  openPast(tabs);
+  await workbench(true);
+  await pass(60_000);
+  expect(lines.filter((l) => l.includes("past_"))).toEqual([]);
+  await workbench(false);
+  await pass(SHOWN_DELAY_MS);
+  expect(details()).toHaveLength(1);
+});
+
+it("reads no transcript for labels of an older service, which has no names to give", async () => {
+  connect();
+  openPast(["old1", "old2"]);
+  await workbench();
+  await pass(SHOWN_DELAY_MS);
+  await naming()[0].answer({ detail: "Not Found" }, 404);
+  await pass(10_000);
+  expect(details()).toEqual([`h${n}.test /core/past_sessions/old2`]);
+  await held.find((h) => h.line.endsWith("/old2"))!.answer(detail("old2"));
+  expect(labels()).toEqual(["Past session", "old2"]);
+  expect(naming()).toHaveLength(1);
+});
+
+it("waits for a connecting terminal before reading a transcript or asking for names", async () => {
+  connect();
+  const connected = holdBack();
+  openPast(["old1"]);
+  await workbench();
   await pass(5000);
-  expect(held).toHaveLength(40);
+  expect(lines.filter((l) => l.includes("past_"))).toEqual([]);
+  await act(async () => connected());
+  await pass(0);
+  expect(details()).toHaveLength(1);
+});
+
+it("reads one transcript at a time, and none for a view left before its turn", async () => {
+  connect();
+  const view = (historyId: string) => createElement(PastSessionView, { key: historyId, historyId, onClose: () => {} });
+  await render(createElement("div", null, view("a"), view("b")));
+  await pass(SHOWN_DELAY_MS);
+  expect(transcripts()).toHaveLength(1);
+  await render(null);
+  await pass(60_000);
+  expect(held[0].signal?.aborted).toBe(true);
+  expect(transcripts()).toHaveLength(1);
+  expect(app().history.lookups).toEqual({});
 });

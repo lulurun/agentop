@@ -9,7 +9,7 @@ import { shownAreas, type Area, type Group, type Tab } from "../tabs";
 import { focusMenu, menuKeyDown, useDismiss, useFocusReturn } from "../popup";
 import type { FeatureId } from "../features";
 import { connectionName } from "../connections";
-import { PastSessionView, usePast } from "./HistoryView";
+import { PastSessionView, usePastName } from "./HistoryView";
 import { tabTag, TerminalTab } from "../terminal/pool";
 import { NewSession } from "./NewSession";
 import { StatusView } from "./StatusView";
@@ -18,11 +18,11 @@ function baseName(path: string): string {
   return path.split("/").filter(Boolean).pop() ?? path;
 }
 
-function useTabLabel(tab: Tab): { label: string; title: string; status?: string } {
+function useTabLabel(tab: Tab, onScreen: boolean): { label: string; title: string; status?: string } {
   const id = useApp((s) => tabSession(s.sessions, tab.content));
   const session = useApp((s) => (id ? s.sessions[id] : undefined));
   const historyId = tab.content.kind === "past" ? tab.content.historyId : undefined;
-  const past = usePast(historyId).item;
+  const past = usePastName(historyId, onScreen);
   const service = useApp((s) => connectionName(activeConnection(s), s.link.state === "connected" || s.link.state === "reconnecting" ? s.link.service.name : undefined));
   const { content } = tab;
   if (content.kind === "status") return { label: "Status", title: `Status of ${service}` };
@@ -86,8 +86,8 @@ export function Menu({ x, y, trigger, items, onClose }: { x: number; y: number; 
   );
 }
 
-function TabButton({ feature, tab, area, active }: { feature: FeatureId; tab: Tab; area: Area; active: boolean }) {
-  const { label, title, status } = useTabLabel(tab);
+function TabButton({ feature, tab, area, active, onScreen }: { feature: FeatureId; tab: Tab; area: Area; active: boolean; onScreen: boolean }) {
+  const { label, title, status } = useTabLabel(tab, onScreen);
   const activateTab = useApp((s) => s.activateTab);
   const closeTab = useApp((s) => s.closeTab);
   const moveTab = useApp((s) => s.moveTab);
@@ -143,7 +143,7 @@ function TabButton({ feature, tab, area, active }: { feature: FeatureId; tab: Ta
   );
 }
 
-function TabBar({ feature, group, area }: { feature: FeatureId; group: Group; area: Area }) {
+function TabBar({ feature, group, area, onScreen }: { feature: FeatureId; group: Group; area: Area; onScreen: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const list = ref.current;
@@ -169,7 +169,7 @@ function TabBar({ feature, group, area }: { feature: FeatureId; group: Group; ar
     <div className="tab-bar">
       <div ref={ref} className="tab-list" role="tablist" aria-label={area === "left" ? "Left area tabs" : "Right area tabs"}>
         {group.tabs.map((tab) => (
-          <TabButton key={tab.id} feature={feature} tab={tab} area={area} active={tab.id === group.active} />
+          <TabButton key={tab.id} feature={feature} tab={tab} area={area} active={tab.id === group.active} onScreen={onScreen} />
         ))}
       </div>
     </div>
@@ -302,7 +302,7 @@ function GroupView({
         if (!focused) focusArea(feature, area);
       }}
     >
-      <TabBar feature={feature} group={group} area={area} />
+      <TabBar feature={feature} group={group} area={area} onScreen={!hidden} />
       <AreaContext.Provider value={area}>
       <div className="tab-body" role="tabpanel">
         {kept.map((k) => {
@@ -329,7 +329,7 @@ function GroupView({
           : tab?.content.kind === "file" ? null
           : tab?.content.kind === "status" ? <StatusView key={tab.id} onClose={() => closeTab(feature, area, tab.id)} />
           : tab?.content.kind === "new-session" ? <NewSession key={tab.id} onClose={() => closeTab(feature, area, tab.id)} />
-          : tab?.content.kind === "past" ? <PastSessionView key={tab.id} historyId={tab.content.historyId} onClose={() => closeTab(feature, area, tab.id)} />
+          : tab?.content.kind === "past" ? <PastSessionView key={tab.id} onScreen={!hidden} historyId={tab.content.historyId} onClose={() => closeTab(feature, area, tab.id)} />
           : tab?.content.kind === "plugin" ? (
             <TerminalTab.Provider key={tab.id} value={tabTag(connection, view, tab.id)}>
               <PluginTab pluginId={tab.content.plugin} view={tab.content.view} viewKey={tab.content.key} />

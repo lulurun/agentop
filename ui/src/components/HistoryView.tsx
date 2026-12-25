@@ -35,20 +35,47 @@ export function listedPast(projects: Record<string, { items: HistoryItem[] | nul
   return undefined;
 }
 
-/**
- * A tab's past session, which needn't be among the recent ones. With `verify` the service is asked
- * about it each time this appears, so one resumed or deleted elsewhere is noticed.
- */
-export function usePast(historyId: string | undefined, verify = false): { item?: HistoryItem; lookup?: PastLookup } {
-  const listed = useApp((s) => (historyId ? listedPast(s.history.projects, historyId) : undefined));
-  const lookup = useApp((s) => (historyId ? s.history.lookups[historyId] : undefined));
+/** Whether a history request may be made now: after the layout and the sessions are there to use. */
+function useUsable(onScreen = true): boolean {
+  // A blocked socket never brings the sessions.
+  const usable = useApp((s) =>
+    layoutReady(s, currentFeature(s)) && (s.sessionsLoaded || (s.link.state === "reconnecting" && !!s.link.socketBlocked)));
+  const pageShown = useSyncExternalStore(onVisibility, () => document.visibilityState !== "hidden");
+  return onScreen && pageShown && usable;
+}
+
+/** What a past session's tab is called. Nothing is read from its transcript for this. */
+export function usePastName(historyId: string | undefined, onScreen: boolean): { name: string; cwd: string } | undefined {
+  const known = useApp((s) =>
+    historyId ? (listedPast(s.history.projects, historyId) ?? s.history.lookups[historyId]?.item ?? s.history.names[historyId]) : undefined);
   const connection = useApp((s) => s.activeId);
-  const linked = useApp((s) => s.link.state === "connected" || s.link.state === "reconnecting");
+  const pastName = useApp((s) => s.pastName);
+  const usable = useUsable(onScreen);
+  const wanted = !!historyId && usable && !known;
+  useEffect(() => (wanted ? pastName(historyId) : undefined), [wanted, historyId, connection, pastName]);
+  return known;
+}
+
+/**
+ * A past session shown on screen, which needn't be among the recent ones. The service is asked about
+ * it each time this appears, so one resumed or deleted elsewhere is noticed.
+ */
+function usePast(historyId: string, onScreen = true): { item?: HistoryItem; lookup?: PastLookup } {
+  const listed = useApp((s) => listedPast(s.history.projects, historyId));
+  const lookup = useApp((s) => s.history.lookups[historyId]);
+  const connection = useApp((s) => s.activeId);
+  const showPast = useApp((s) => s.showPast);
   const lookPast = useApp((s) => s.lookPast);
-  const asked = !!listed || !!lookup;
+  const usable = useUsable(onScreen);
+  useEffect(() => (usable ? showPast(historyId) : undefined), [usable, historyId, connection, showPast]);
+  // Used since it was last listed: its transcript is read again.
+  const stamp = useRef({ historyId, at: listed?.last_active });
   useEffect(() => {
-    if (historyId && linked && (verify || !asked)) lookPast(historyId);
-  }, [historyId, connection, linked, verify, asked, lookPast]);
+    const before = stamp.current;
+    const at = listed?.last_active ?? (before.historyId === historyId ? before.at : undefined);
+    stamp.current = { historyId, at };
+    if (usable && before.historyId === historyId && before.at !== undefined && at !== before.at) lookPast(historyId);
+  }, [usable, historyId, listed?.last_active, lookPast]);
   // Kept while asking again, so the view doesn't empty itself as a session drops out of the recent ones.
   const last = useRef<HistoryItem | undefined>(undefined);
   const item = lookup?.state === "gone" ? undefined : (listed ?? lookup?.item ?? (last.current?.id === historyId ? last.current : undefined));
@@ -76,15 +103,12 @@ export function HistorySection({ selected, project = "default" }: { selected?: s
   const openTab = useApp((s) => s.openTab);
   const connection = useApp((s) => s.activeId);
   const folded = useApp((s) => s.folded.includes("history"));
-  // After the layout and the sessions are there to use; a blocked socket never brings the sessions.
-  const usable = useApp((s) =>
-    layoutReady(s, currentFeature(s)) && (s.sessionsLoaded || (s.link.state === "reconnecting" && !!s.link.socketBlocked)));
-  const onScreen = useSyncExternalStore(onVisibility, () => document.visibilityState !== "hidden");
+  const usable = useUsable();
   const sessionIds = useApp((s) =>
     Object.values(s.sessions).filter((x) => (x.project ?? "default") === project).map((x) => x.id).sort().join("\n"));
   const [search, setSearch] = useState("");
   const [tool, setTool] = useState("");
-  const shown = !folded && usable && onScreen;
+  const shown = !folded && usable;
 
   useEffect(() => (shown ? watchHistory(project) : undefined), [shown, connection, project, watchHistory]);
 
@@ -222,7 +246,7 @@ function TranscriptStats({ item, lookup }: { item: HistoryItem; lookup?: PastLoo
 
 /** The right panel while a past session's tab has focus: what it was, its transcript, its files. */
 export function PastDetails({ historyId }: { historyId: string }) {
-  const { item, lookup } = usePast(historyId, true);
+  const { item, lookup } = usePast(historyId);
   if (!item) {
     return (
       <Section id="details" title="Details">
@@ -253,35 +277,45 @@ export function PastDetails({ historyId }: { historyId: string }) {
   );
 }
 
-/** A past session's conversation, read again when the session was used since. */
-function useConversation(item: HistoryItem | undefined, reloads: number): HistoryConversation | null | undefined {
-  const act = useApp((s) => s.act);
+/** A past session's conversation, read while it is shown, and again when it was used since. */
+function useConversation(item: HistoryItem | undefined, reloads: number, onScreen: boolean): HistoryConversation | null | undefined {
+  const pastConversation = useApp((s) => s.pastConversation);
+  const fail = useApp((s) => s.setError);
+  const connection = useApp((s) => s.activeId);
+  const usable = useUsable(onScreen);
   const [chat, setChat] = useState<HistoryConversation | null | undefined>(undefined);
   const id = item?.id;
-  const stamp = item?.last_active;
+  const wanted = id ? `${connection}\n${id}\n${item.last_active}\n${reloads}` : "";
+  const read = useRef("");
   useEffect(() => {
-    if (!id) return;
-    let live = true;
-    void act((client) => client.historyConversation(id)).then((found) => {
-      if (live) setChat(found ?? null);
-    });
-    return () => {
-      live = false;
-    };
-  }, [act, id, stamp, reloads]);
+    if (!id || !usable || read.current === wanted) return;
+    const controller = new AbortController();
+    pastConversation(id, controller.signal).then(
+      (found) => {
+        read.current = wanted;
+        setChat(found);
+      },
+      (error) => {
+        if (controller.signal.aborted) return;
+        setChat(null);
+        fail(error instanceof Error ? error.message : String(error));
+      },
+    );
+    return () => controller.abort();
+  }, [id, usable, wanted, pastConversation, fail]);
   return chat;
 }
 
 /** A past session in the main area: its conversation, with Resume and Delete above it. */
-export function PastSessionView({ historyId, onClose }: { historyId: string; onClose(): void }) {
-  const { item, lookup } = usePast(historyId, true);
+export function PastSessionView({ historyId, onClose, onScreen = true }: { historyId: string; onClose(): void; onScreen?: boolean }) {
+  const { item, lookup } = usePast(historyId, onScreen);
   const resumeHistory = useApp((s) => s.resumeHistory);
   const removeHistory = useApp((s) => s.removeHistory);
   const { atLimit, max } = useLimit();
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [reloads, setReloads] = useState(0);
-  const chat = useConversation(item, reloads);
+  const chat = useConversation(item, reloads, onScreen);
   useEffect(() => setConfirming(false), [historyId]);
 
   if (!item) {

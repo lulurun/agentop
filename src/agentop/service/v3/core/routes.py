@@ -21,6 +21,7 @@ from ..common.models import (
     CoreDeletedPastSession,
     CorePastConversation,
     CorePastSession,
+    CorePastName,
     CorePastSessionDetail,
     CoreProject,
     CoreRenameSession,
@@ -122,26 +123,44 @@ async def past_sessions(name: str, request: Request, limit: int | None = Query(N
 
     All of them, or the newest `limit`, at most 20.
     """
-    state = request.app.state
-    if not hasattr(state, "past_sessions_turn"):
-        state.past_sessions_turn = asyncio.Lock()
     # One listing at a time, so listings never fill the threads other requests need.
-    async with state.past_sessions_turn:
+    async with _turn(request, "past_sessions_turn"):
         # Given up on while it waited for its turn.
         if await request.is_disconnected():
             return []
         return await _run(ops.list_past_sessions, name, None if limit is None else min(limit, PAST_SESSIONS_LIMIT))
 
 
+def _turn(request: Request, name: str) -> asyncio.Lock:
+    state = request.app.state
+    if not hasattr(state, name):
+        setattr(state, name, asyncio.Lock())
+    return getattr(state, name)
+
+
+async def _read_transcript(request: Request, op: Callable, *args, **kwargs):
+    """`_run`, one transcript at a time: parsing holds the GIL, so many at once would stall the terminals."""
+    async with _turn(request, "transcript_turn"):
+        if await request.is_disconnected():
+            raise HTTPException(408, {"message": "Given up on"})
+        return await _run(op, *args, **kwargs)
+
+
+@router.get("/past_names", response_model=list[CorePastName])
+async def past_names(id: list[str] = Query(max_length=500)):  # noqa: A002
+    """What to call these ended sessions, from their records alone; an id that isn't one is left out."""
+    return await _run(ops.past_session_names, id)
+
+
 @router.get("/past_sessions/{session}", response_model=CorePastSessionDetail)
-async def get_past_session(session: str, project: str | None = None):
-    return await _run(ops.get_past_session, session, project)
+async def get_past_session(session: str, request: Request, project: str | None = None):
+    return await _read_transcript(request, ops.get_past_session, session, project)
 
 
 @router.get("/past_sessions/{session}/conversation", response_model=CorePastConversation)
-async def past_session_conversation(session: str, project: str | None = None, last: int = 5000):
+async def past_session_conversation(session: str, request: Request, project: str | None = None, last: int = 5000):
     """Its main conversation, the last `last` messages of it."""
-    return await _run(ops.past_session_conversation, session, project, last=max(1, min(last, 5000)))
+    return await _read_transcript(request, ops.past_session_conversation, session, project, last=max(1, min(last, 5000)))
 
 
 @router.post("/past_sessions/{session}/resume", response_model=CoreSession, status_code=201)

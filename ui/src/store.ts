@@ -3,7 +3,7 @@ import { closeTerminals, InputError, reconcileTerminals } from "./terminal/trans
 import { forgetTabs, tabTag } from "./terminal/pool";
 import { useMemo } from "react";
 import { create } from "zustand";
-import { ApiError, ServiceClient, type ClientToken, type HistoryItem, type PluginInfo, type Session, type ServiceInfo } from "./api/client";
+import { ApiError, ServiceClient, type ClientToken, type HistoryConversation, type HistoryItem, type PluginInfo, type Session, type ServiceInfo } from "./api/client";
 import {
   checkConnection,
   mergeCredentials,
@@ -178,6 +178,10 @@ export interface AppState {
   reloadHistory(project: string, now?: boolean): void;
   /** Ask the service about one past session, as a tab of it needs. */
   lookPast(id: string): void;
+  /** A past session is on screen, until the returned function is called. */
+  showPast(id: string): () => void;
+  pastName(id: string): () => void;
+  pastConversation(id: string, signal: AbortSignal): Promise<HistoryConversation>;
   /** Resume a past session; its tab becomes the new session's. */
   resumeHistory(item: HistoryItem): Promise<void>;
   /** Delete a past session's transcript from its tool, and close its tab. */
@@ -1597,7 +1601,10 @@ export const useApp = create<AppState>((set, get) => {
 
     watchHistory: (project) => history.watch(get().activeId, project),
     reloadHistory: (project, now) => history.changed(get().activeId, project, now ? 0 : undefined),
-    lookPast: (id) => void history.look(get().activeId, id),
+    lookPast: (id) => history.look(get().activeId, id),
+    showPast: (id) => history.show(get().activeId, id),
+    pastName: (id) => history.name(get().activeId, id),
+    pastConversation: (id, signal) => history.conversation(get().activeId, id, signal),
 
     async resumeHistory(item) {
       // The past session's tab is in the view shown now; the reply may come after another is.

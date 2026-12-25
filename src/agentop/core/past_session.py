@@ -65,6 +65,12 @@ def ended(*, project: str | None = None, tool: str | None = None, limit: int | N
                   (project is None or its_project == project) and (tool is None or its_tool == tool), limit=limit)
 
 
+def names(ids: list[str]) -> list[dict]:
+    """The id, name and folder of each ended session among `ids`, from its record alone."""
+    running = {s.id for s in session.running()}
+    return history.past_names([i for i in ids if i not in running])
+
+
 def find(wanted: Callable[[str, str, str], bool]) -> list[PastSession]:
     """The ended sessions `wanted(id, project, display_name)` picks. Only their transcripts are looked for."""
     return _ended(lambda id, project, name, _tool: wanted(id, project, name))  # noqa: A006

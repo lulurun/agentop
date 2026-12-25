@@ -666,6 +666,11 @@ def list_past_sessions(project: str, limit: int | None = None) -> list[dict]:
     return [past_info(p) for p in Sessions.list_past(project=_project(project).name, limit=limit)]
 
 
+def past_session_names(ids: list[str]) -> list[dict]:
+    """What to call ended sessions, by id: from their records, so it costs no transcript."""
+    return Sessions.past_names(ids)
+
+
 def get_past_session(target: str, project: str | None = None) -> dict:
     """An ended session, with what its transcript holds."""
     past = _past(target, project)

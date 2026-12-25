@@ -148,6 +148,13 @@ def record(name: str) -> dict | None:
     return {"id": name, "tool": found["tool"], "session_id": found["agent_session_id"], "cwd": found.get("work_dir") or ""}
 
 
+def past_names(ids: list[str]) -> list[dict]:
+    """The name and folder of each ended session among `ids`, from its record alone."""
+    records = registry.load()["sessions"]
+    return [{"id": i, "name": base_name(i, records[i]), "cwd": records[i].get("work_dir") or ""}
+            for i in ids if i in records and records[i].get("managed") and not records[i].get("readonly")]
+
+
 def past_sessions(
     rows: list[dict],
     window_seconds: float,

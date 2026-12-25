@@ -570,6 +570,29 @@
         "title": "CorePastConversation",
         "type": "object"
       },
+      "CorePastName": {
+        "properties": {
+          "cwd": {
+            "title": "Cwd",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "cwd"
+        ],
+        "title": "CorePastName",
+        "type": "object"
+      },
       "CorePastSession": {
         "properties": {
           "conversation_id": {
@@ -2766,6 +2789,70 @@
           }
         },
         "summary": "Info"
+      }
+    },
+    "/core/past_names": {
+      "get": {
+        "description": "What to call these ended sessions, from their records alone; an id that isn't one is left out.",
+        "operationId": "past_names_core_past_names_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 500,
+              "title": "Id",
+              "type": "array"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CorePastName"
+                  },
+                  "title": "Response Past Names Core Past Names Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Past Names"
       }
     },
     "/core/past_sessions/{session}": {

@@ -181,3 +181,47 @@ test("a tab of a session older than the latest 20 works after a reload, without 
   await view.getByRole("button", { name: "Delete for good" }).click();
   await expect(page.getByRole("main").getByRole("tab")).toHaveCount(0);
 });
+
+test("past tabs read no transcript for their labels, and a held read leaves the terminal live", async ({ page }) => {
+  test.setTimeout(120_000);
+  const { s } = await setUp(page);
+  await page.goto(s.signedInUrl);
+  await select(page, "one");
+  await expect(rows(page)).toHaveCount(20);
+  for (let n = 0; n < 6; n++) await history(page).getByRole("button", { name: new RegExp(`default${n}\\b`) }).click({ modifiers: ["Control"] });
+  const tab = (name: string) => page.getByRole("tab", { name, exact: true });
+  await expect(tab("default5")).toHaveAttribute("aria-selected", "true");
+  await tab("one").click();
+  // The first six fall out of the latest 20.
+  for (let n = 0; n < 6; n++) utimesSync(join(s.root, `.claude/projects/-past/default-thread-${n}.jsonl`), 1_700_000_000, 1_700_000_000);
+  await page.waitForTimeout(1000);
+
+  const reads: string[] = [];
+  const held: Route[] = [];
+  await page.route(/\/core\/past_sessions\//, (route) => {
+    reads.push(route.request().url());
+    held.push(route);
+  });
+  await page.reload();
+  await echo(page);
+  await expect(tab("default3")).toBeVisible();
+  await page.waitForTimeout(2000);
+  expect(reads).toEqual([]);
+
+  await tab("default3").click();
+  await expect.poll(() => reads.length).toBe(1);
+  await page.waitForTimeout(1000);
+  expect(reads).toHaveLength(1);
+  await tab("one").click();
+  await echo(page);
+  await page.reload();
+  await echo(page);
+
+  // A past tab shown in the other area, its reads held, beside a live terminal.
+  await tab("default4").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Move to the right area" }).click();
+  await expect.poll(() => reads.length).toBeGreaterThan(1);
+  await page.reload();
+  await echo(page);
+  await select(page, "two");
+});
