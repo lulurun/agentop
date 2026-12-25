@@ -22,7 +22,7 @@ from agentop.harnesses import get_agent
 
 from . import scenarios
 from .host import tell as tell_host
-from .model import FINISHED, OWNER, DialogueMeta, dialogue_names, end_note, project_sessions
+from .model import FINISHED, OWNER, DialogueMeta, Wrote, dialogue_names, end_note, project_sessions
 from .scenarios.reader import load as load_scenario
 from .status import DialogueStatus
 
@@ -138,9 +138,16 @@ def launch_dialogue(meta: DialogueMeta) -> dict:
     # The runner records its own identity too, so either may come first. Only a dialogue stopped or removed meanwhile
     # ends the process just started, through our Popen, the one handle that cannot go stale.
     identity = {"pid": proc.pid, "pid_started": procid.started_of(proc.pid)}
-    current.update_when(lambda m: m.status in (DialogueStatus.STARTING, DialogueStatus.RUNNING), identity)
-    gone = DialogueMeta.load(meta._dir().name)
-    if gone is None or gone.status == DialogueStatus.STOPPED:
+    wrote = current.update_when(lambda m: m.status in (DialogueStatus.STARTING, DialogueStatus.RUNNING), identity)
+    if wrote is Wrote.UNREADABLE:
+        # Not removed, and not stopped: nothing here shows either, so the process is left running.
+        return {
+            "ok": False,
+            "id": meta.id,
+            "error": f"The dialogue's meta.json cannot be read, so its orchestrator (PID {proc.pid}) was left running. "
+            f"Fix or remove {meta._meta_path()}, then stop it.",
+        }
+    if wrote is Wrote.MISSING or (wrote is Wrote.REFUSED and current.status == DialogueStatus.STOPPED):
         proc.terminate()
         try:
             proc.wait(5)
@@ -529,16 +536,34 @@ def _settle_orchestrator(dialogue_id: str) -> tuple[DialogueMeta | None, str | N
     Returns the dialogue as it is then, and why the orchestrator was left alone, if it was.
     """
     for _ in range(3):
-        meta = DialogueMeta.load(dialogue_id)
+        meta, state = DialogueMeta.read(dialogue_id)
         if meta is None:
-            return None, None
+            return None, _unreadable(dialogue_id) if state == "unreadable" else None
         problem = _end_orchestrator(meta)
         if problem:
             return meta, problem
-        now = DialogueMeta.load(dialogue_id)
+        now, state = DialogueMeta.read(dialogue_id)
+        if now is None and state == "unreadable":
+            return None, _unreadable(dialogue_id)
         if now is None or (now.pid, now.pid_started) == (meta.pid, meta.pid_started):
             return meta, None
     return meta, f"Dialogue {meta._dir().name} kept starting an orchestrator while it was being stopped; try again."
+
+
+def _unreadable(dialogue_id: str) -> str:
+    return (
+        f"Dialogue {dialogue_id}'s meta.json cannot be read, so nothing was signalled and nothing was removed. "
+        "Fix or restore it, or delete the dialogue's folder by hand once no orchestrator of it runs."
+    )
+
+
+def _remove_folder(meta: DialogueMeta) -> None:
+    """Delete the folder while holding its lock, so a writer cannot bring it back; once more if one filled it meanwhile."""
+    with meta.locked():
+        try:
+            shutil.rmtree(meta._dir())
+        except OSError:
+            shutil.rmtree(meta._dir(), ignore_errors=True)
 
 
 def remove_dialogue(dialogue_id: str) -> dict:
@@ -548,12 +573,12 @@ def remove_dialogue(dialogue_id: str) -> dict:
     its own, which stay open. One whose orchestrator cannot be shown to be its own is kept, with `unverified` set.
     """
     meta, problem = _settle_orchestrator(dialogue_id)
-    if meta is None:
-        return {"ok": False, "error": f"Dialogue {dialogue_id!r} not found"}
     if problem:
         return {"ok": False, "error": problem, "unverified": True}
+    if meta is None:
+        return {"ok": False, "error": f"Dialogue {dialogue_id!r} not found"}
     left = _close_open_sessions(meta)
-    shutil.rmtree(meta._dir())
+    _remove_folder(meta)
     return {"ok": True, "sessions_left": left}
 
 
@@ -590,10 +615,10 @@ def stop_running() -> tuple[list[str], dict[str, str]]:
 def stop_dialogue(dialogue_id: str) -> dict:
     for _ in range(3):
         meta, problem = _settle_orchestrator(dialogue_id)
-        if meta is None:
-            return {"ok": False, "error": f"Dialogue {dialogue_id!r} not found"}
         if problem:
             return {"ok": False, "error": problem, "unverified": True}
+        if meta is None:
+            return {"ok": False, "error": f"Dialogue {dialogue_id!r} not found"}
         ended = (meta.pid, meta.pid_started)
         # Written only if no orchestrator was recorded since the one just ended; else that one is ended first.
         if meta.update_when(lambda m: (m.pid, m.pid_started) == ended, {"status": "stopped", "pid": None, "pid_started": None}):

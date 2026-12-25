@@ -186,6 +186,7 @@ Each dialogue gets a directory at `~/.agentop/projects/<scenario>_<brief>_<id>/`
 
 | File | Contents |
 |------|----------|
+| `.meta.lock` | Empty; the lock `meta.json`'s writers take. Not listed in the app, not content |
 | `meta.json` | ID, agent names, tmux sessions, status, the orchestrator's PID and its start identity (`pid_started`), start and end time |
 | `brief.md` | Copy of the `--brief` file |
 | `scenario.toml` | Copy of the scenario file used |
@@ -198,7 +199,7 @@ Each dialogue gets a directory at `~/.agentop/projects/<scenario>_<brief>_<id>/`
 
 A PID alone is not the orchestrator: once it ends, the system may give the number to any other process. So the PID is saved with the process's start identity (`pid_started`), and `agentop/procid.py` checks both before every signal: at SIGTERM, again while waiting, and right before SIGKILL. On Linux the identity is `proc:<boot id>:<start ticks>` from `/proc`, which no clock change moves (psutil's `create_time` adds the current boot time, which NTP or a resume can shift); elsewhere it is the wall-clock start time, and a mismatch there counts as replaced only if the process's command line is not this dialogue's runner. Also on Linux the check is made on a pidfd opened before it, so the number cannot change hands between check and signal; elsewhere `psutil` rechecks as it sends. Stop, Remove, bulk removal, turning the plugin off, and a Stop during launch all go through it.
 
-The orchestrator records its own identity with its first write (`running`), and the launch records the one it started; whichever comes first, the other keeps it. `meta.json` writers take turns (a lock on the file) and each starts from what is on disk, so neither drops what the other saved; a write to a dialogue removed meanwhile does not bring it back, and a runner that finds its dialogue already stopped does not run. Only a stopped or removed dialogue makes the launch end the process it just started (through its `Popen`). A Stop or Remove that read the dialogue just before a PID was recorded ends that process as well, then finishes.
+The orchestrator records its own identity with its first write (`running`), and the launch records the one it started; whichever comes first, the other keeps it. `meta.json` is replaced whole on every write (never truncated in place, so a reader sees the old file or the new one, mode 0600), and writers take turns on a lock file of its own, `.meta.lock`, each starting from what is on disk, so neither drops what the other saved; a write to a dialogue removed meanwhile does not bring it back (Remove deletes the folder holding the lock), and a runner that finds its dialogue already stopped does not run. Only a stopped or removed dialogue, as the locked write itself reports it, makes the launch end the process it just started (through its `Popen`). A `meta.json` that cannot be read is neither: the launch leaves the process running and says so, and Stop and Remove refuse with "cannot be read" (409) instead of "not found". A Stop or Remove that read the dialogue just before a PID was recorded ends that process as well, then finishes.
 
 | Standing | Meaning | What happens |
 |----------|---------|--------------|

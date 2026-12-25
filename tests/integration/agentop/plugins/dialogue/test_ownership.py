@@ -16,6 +16,7 @@ from agentop import ops as agent_ops
 from agentop import procid
 from agentop.core import records
 from agentop.plugins.dialogue import scenarios
+from agentop.plugins.dialogue.model import LOCK_FILE, Wrote
 from agentop.core.tmux import Session
 from tests.support.children import IGNORE_TERM, elsewhere, running
 from tests.support.dialogue import seed_dialogue
@@ -437,7 +438,7 @@ def test_a_dialogue_removed_meanwhile_is_not_brought_back_by_a_late_write(tmux_s
     meta = ops.DialogueMeta.load(directory.name)
     ops.shutil.rmtree(directory)
 
-    assert meta.update_when(lambda m: True, {"status": "completed"}) is False
+    assert meta.update_when(lambda m: True, {"status": "completed"}) is Wrote.MISSING
     assert not directory.exists()
 
 
@@ -531,3 +532,75 @@ def test_the_command_prints_the_sessions_removal_left_open(tmux_server):
     seed_dialogue(status="stopped", session_a="diaabc12a-1", session_b="")
     many = agentop("dialogue", "remove", "--status", "stopped", "--yes")
     assert many.returncode == 0 and "left open" in many.stdout and "diaabc12a-1" in many.stdout
+
+
+# -- meta.json is replaced whole: a reader never sees half of it
+
+def test_a_read_in_the_middle_of_a_write_sees_the_old_meta(monkeypatch, tmux_server):
+    directory = seed_dialogue(status="running")
+    meta = ops.DialogueMeta.load(directory.name)
+    seen = []
+    real_dump = json.dump
+
+    def dump_with_a_reader(data, fp, **kw):
+        text = json.dumps(data, **kw)
+        fp.write(text[: len(text) // 2])
+        fp.flush()
+        seen.append(ops.DialogueMeta.read(directory.name))  # a reader arrives with the write half done
+        fp.write(text[len(text) // 2 :])
+
+    monkeypatch.setattr("agentop.jsonfile.json.dump", dump_with_a_reader)
+    assert meta.update_when(lambda m: True, {"status": "completed"}) is Wrote.SAVED
+    monkeypatch.setattr("agentop.jsonfile.json.dump", real_dump)
+
+    (found, state), = seen
+    assert state == "ok" and found.status == "running", "a reader saw a half-written meta.json"
+    assert saved(directory)["status"] == "completed"
+
+
+def test_the_lock_is_a_file_of_its_own_that_is_not_listed_nor_content(tmux_server):
+    directory = seed_dialogue(status="running")
+    (directory / "progress.md").write_text("notes")
+    meta = ops.DialogueMeta.load(directory.name)
+    assert meta.update_when(lambda m: True, {"status": "completed"})
+
+    assert (directory / LOCK_FILE).exists()
+    assert [row["path"] for row in ops.list_files(directory.name)] == ["brief.md", "progress.md"]
+    assert ops.read_file(directory.name, LOCK_FILE) is None
+    assert oct((directory / "meta.json").stat().st_mode & 0o777) == "0o600"
+    assert ops.DialogueMeta.load(directory.name).status == "completed"  # the owner reads it as before
+
+
+def test_a_late_write_neither_brings_back_a_removed_folder_nor_its_lock(tmux_server):
+    directory = seed_dialogue(status="completed")
+    meta = ops.DialogueMeta.load(directory.name)
+    assert ops.remove_dialogue(directory.name)["ok"]
+
+    assert meta.update_when(lambda m: True, {"status": "stopped"}) is Wrote.MISSING
+    assert not directory.exists()
+
+
+# -- unreadable is not removed
+
+def damage(directory):
+    (directory / "meta.json").write_text('{"id": "abc')
+
+
+def test_an_unreadable_meta_during_the_launch_check_does_not_end_the_orchestrator(monkeypatch, tmux_server, launched):
+    directory = seed_dialogue(status="starting")
+
+    result = launch(monkeypatch, launched, directory, in_the_window=lambda p: damage(directory))
+
+    assert result["ok"] is False and str(launched[0].pid) in result["error"] and "left running" in result["error"]
+    assert running(launched[0])
+
+
+@pytest.mark.parametrize("act", [ops.stop_dialogue, ops.remove_dialogue])
+def test_stop_and_remove_do_not_call_an_unreadable_dialogue_not_found(tmux_server, act):
+    directory = seed_dialogue(status="running")
+    damage(directory)
+
+    result = act(directory.name)
+
+    assert result["ok"] is False and result["unverified"] is True and "cannot be read" in result["error"]
+    assert directory.exists()
