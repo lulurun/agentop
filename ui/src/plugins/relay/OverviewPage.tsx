@@ -66,7 +66,7 @@ function Age({ times, time, before = "", left }: { times: Times | null; time: nu
 }
 
 /** Its area shown, in view and in a visible window. */
-function useOnScreen(ref: React.RefObject<HTMLElement | null>): boolean {
+export function useOnScreen(ref: React.RefObject<HTMLElement | null>): boolean {
   const areaHidden = useContext(AreaHidden);
   const [inView, setInView] = useState(true);
   const [visible, setVisible] = useState(() => document.visibilityState !== "hidden");

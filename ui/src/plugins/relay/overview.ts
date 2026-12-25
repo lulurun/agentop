@@ -141,7 +141,7 @@ const ANSWER_MS = 30_000;
 const LOOKUP_MS = 10_000;
 
 /** An unknown route, not Relay's own "No such project". */
-const noRoute = (error: unknown) => error instanceof ApiError && error.status === 404 && error.message === "Not Found";
+export const noRoute = (error: unknown) => error instanceof ApiError && error.status === 404 && error.message === "Not Found";
 
 interface Overview {
   services: Record<string, ServiceData>;
@@ -327,13 +327,23 @@ export function openProjectFrom(service: string, project: string, row: string, p
   return enter(service, project, row, null, paxton);
 }
 
-interface Found {
+export interface Found {
   project: string;
   worker: string;
   state: "running" | "past" | "missing";
   session: string;
   report: string | null;
 }
+
+/** What to open for a Worker: its terminal, else its past session, else its report. */
+export function workerTab(found: Found): TabContent | null {
+  if (found.state === "running") return { kind: "session", sessionId: found.session };
+  if (found.state === "past") return { kind: "past", historyId: found.session };
+  return found.report ? { kind: "file", file: { sessionId: found.project, source: "project", path: found.report } } : null;
+}
+
+export const nothingLeft = (found: Found) =>
+  `${found.worker} left nothing to open: its session ${found.session} is neither running nor kept as a past session, and it has no report.`;
 
 /** Open a Worker's terminal, else its past session, else its report; with none of them, say so on its row. */
 export async function openWorker(service: string, project: string, worker: string, row: string): Promise<void> {
@@ -362,9 +372,7 @@ export async function openWorker(service: string, project: string, worker: strin
     useOverview.setState({ opening: null });
     return;
   }
-  const content: TabContent | null = found.state === "running" ? { kind: "session", sessionId: found.session }
-    : found.state === "past" ? { kind: "past", historyId: found.session }
-    : found.report ? { kind: "file", file: { sessionId: project, source: "project", path: found.report } } : null;
+  const content = workerTab(found);
   if (content) await enter(service, project, row, content);
-  else fail(`${worker} left nothing to open: its session ${found.session} is neither running nor kept as a past session, and it has no report.`);
+  else fail(nothingLeft(found));
 }

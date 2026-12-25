@@ -4,6 +4,8 @@ import { Section } from "../../components/Section";
 import { SessionSections } from "../../components/Sidebar";
 import { useApp } from "../../store";
 import type { PluginContext, UiPlugin } from "../types";
+import { ActivityList } from "./Activity";
+import { openActivity } from "./activity";
 import { HealthList } from "./Health";
 import { NewProject } from "./NewProject";
 import { Overview } from "./OverviewPage";
@@ -81,6 +83,13 @@ function Left({ plugin }: { plugin: PluginContext }) {
           {projects && projects.length === 0 && <p className="session-empty">No projects yet.</p>}
         </nav>
       </Section>
+      {chosen && (
+        <div className="sidebar-actions">
+          <button type="button" className="sidebar-wide" title={`What was decided and what happened in ${chosen}, and why`} onClick={() => openActivity(service, chosen)}>
+            Activity
+          </button>
+        </div>
+      )}
       {chosen && <SessionSections project={chosen} />}
     </>
   );
@@ -168,6 +177,11 @@ export const plugin: UiPlugin = {
         label: "Progress Viewer",
         tabLabel: (project) => `Progress: ${project}`,
         Component: ({ plugin, viewKey }) => viewKey ? <ProgressViewer plugin={plugin} project={viewKey} /> : null,
+      },
+      activity: {
+        label: "Activity",
+        tabLabel: (project) => `Activity: ${project}`,
+        Component: ({ plugin, viewKey }) => viewKey ? <ActivityList key={viewKey} plugin={plugin} project={viewKey} /> : null,
       },
     },
     projects: true,
