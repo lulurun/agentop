@@ -1,9 +1,12 @@
 """Steering, checkpoints, fresh replacements and question revisions."""
 
+import errno
+import hashlib
 import json
+import os
 import time
 
-from agentop import ops
+from agentop import jsonfile, ops
 from agentop.core import OpsError, Projects
 from agentop.plugins.relay import delivery, engine
 from tests.support.relay import document, local, pilot, relay_command
@@ -61,6 +64,36 @@ def interactive_report(local, folder, wid):
     result.write_text(f'round {len(worker["rounds"])} of {wid}')
     local.here.session = worker['session']
     relay_command(local, 'worker', 'report', '--summary', f'round {len(worker["rounds"])}')
+
+
+def test_a_report_that_could_not_be_saved_can_be_made_again_with_more_in_its_result(local, monkeypatch):
+    p = pilot(local)
+    local.here.session = p.fox
+    wid = relay_command(local, 'fox', 'execute', 'M1A1', '--brief', 'Work')['worker']
+    delivery.tick('pilot')
+    worker = engine.load('pilot')['workers'][wid]
+    result = p.folder / worker['artifact']
+    result.parent.mkdir(exist_ok=True)
+    result.write_text('cut sh')
+    local.here.session = worker['session']
+    write = jsonfile.write_json_atomic
+
+    def full(path, *args, **kwargs):
+        if path.name == 'relay.json':
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        return write(path, *args, **kwargs)
+
+    monkeypatch.setattr(jsonfile, 'write_json_atomic', full)
+    local.run('relay', 'worker', 'report', '--summary', 'first', code=1)
+    assert not engine.load('pilot')['workers'][wid]['rounds'][0].get('reported_at')
+    monkeypatch.setattr(jsonfile, 'write_json_atomic', write)
+
+    result.write_text('whole')
+    relay_command(local, 'worker', 'report', '--summary', 'second')
+    found = engine.load('pilot')['workers'][wid]['rounds'][0]
+    assert found['summary'] == 'second' and (p.folder / found['artifact']).read_text() == 'whole'
+    assert found['sha256'] == hashlib.sha256(b'whole').hexdigest()
+    local.run('relay', 'worker', 'report', '--summary', 'third', code=3)
 
 
 def test_checkpoint_continues_without_a_push_back(local, monkeypatch):

@@ -51,6 +51,7 @@ def regular(directory_fd, name):
 
 
 def snapshot(base, relative, number):
+    """Copy a result file as the round's own. The caller holds the project's lock and has no report of this round yet."""
     source = Path(relative)
     target = f'{source.stem}_round{number}{source.suffix}'
     with directory(base, source.parent.parts) as folder:
@@ -58,9 +59,9 @@ def snapshot(base, relative, number):
             content = stream.read()
         try:
             with regular(folder, target) as (saved, _):
-                if saved.read() != content:
-                    raise ValueError('This round snapshot already exists with different content')
-            return source.with_name(target).as_posix(), hashlib.sha256(content).hexdigest()
+                # One which differs is of a report that could not be saved, so no state names it.
+                if saved.read() == content:
+                    return source.with_name(target).as_posix(), hashlib.sha256(content).hexdigest()
         except FileNotFoundError:
             pass
         temp = f'.report-{uuid4().hex}.tmp'

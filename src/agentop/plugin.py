@@ -242,7 +242,7 @@ def add_commands(
         taken.update(names)
         reason = incompatible_reason(manifest.plugin_api)
         if reason is None and not is_enabled(manifest, flags):
-            reason = f"The {manifest.name} plugin is disabled. Enable it in the app, under Settings → Plugins."
+            reason = f"The {manifest.name} plugin is disabled. Enable it in the app, on the Status page of this service."
         commands: dict[str, _Command] = {}
         if reason is None:
             try:
