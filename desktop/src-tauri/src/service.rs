@@ -41,11 +41,19 @@ pub struct ConfigFile {
 }
 
 pub fn read_config() -> ConfigFile {
-    data_dir()
-        .and_then(|dir| std::fs::read_to_string(dir.join("config.toml")).ok())
+    data_dir().map(|dir| config_in(&dir)).unwrap_or_default()
+}
+
+pub fn config_in(dir: &Path) -> ConfigFile {
+    std::fs::read_to_string(dir.join("config.toml"))
+        .ok()
         .and_then(|text| toml::from_str(&text).ok())
         .unwrap_or_default()
 }
+
+/// Held by every test that sets a variable of the process, which all of them share.
+#[cfg(test)]
+pub static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 /// Where this computer's service answers. Always loopback: the app starts it on
 /// 127.0.0.1, whatever `host` the config gives for `agentop serve` run by hand.
@@ -556,6 +564,7 @@ mod tests {
         std::fs::create_dir_all(&home).unwrap();
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         std::fs::write(home.join("config.toml"), format!("port = {port}\n")).unwrap();
+        let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         std::env::set_var("AGENTOP_HOME", &home);
 
         let service = Service::new();

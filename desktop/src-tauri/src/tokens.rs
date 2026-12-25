@@ -91,6 +91,7 @@ mod tests {
     #[test]
     fn set_get_delete_round_trip() {
         let home = std::env::temp_dir().join(format!("agentop-tokens-test-{}", std::process::id()));
+        let _env = crate::service::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         std::env::set_var("AGENTOP_HOME", &home);
         let id = format!("test-{}", std::process::id());
         set(&id, "secret").unwrap();
