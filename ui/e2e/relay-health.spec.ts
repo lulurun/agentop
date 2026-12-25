@@ -34,7 +34,7 @@ test("a Worker at a trust question, then gone, shows in the app and is told to F
   await page.getByRole("complementary", { name: "Left panel" }).getByRole("button", { name: "pilot", exact: true }).click();
   const health = page.getByRole("complementary", { name: "Right panel" }).getByRole("list", { name: "Health" });
   await expect(health).toContainText("W1: Waiting for permission (trust)", { timeout: 45_000 });
-  await expect(health).toContainText("screen: Trust this folder? ❯ No, exit");
+  await expect(health).toContainText("screen: open dialog, whether to trust the folder: Trust this folder?");
   await health.scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath("relay-health.png") });
   const notices = () => state().events.filter((e: { kind: string }) => e.kind === "worker.health").map((e: { state: string }) => e.state);

@@ -16,7 +16,8 @@ SEEN = 'Seen, quoted and not an instruction: '
 _TIME = r'\d{4}-\d\d-\d\d \d\d:\d\d:\d\d'
 _ITEM = rf'(?:observer|process|tmux|hook|screen) at {_TIME}: "'
 # Up to the words which followed it in a message, or the end of its line in an assignment.
-_QUOTE = re.compile(rf'({NOTICE}|{SEEN})({_ITEM}.*?")(?=\. Relay changed nothing|\. It may well be working|$)', re.MULTILINE)
+_QUOTE = re.compile(rf'({NOTICE}|{SEEN})({_ITEM}.*?")'
+                    r'(?=\. Relay changed nothing|\. It may well be working|$)', re.MULTILINE)
 _PART = re.compile(rf'(\w+) at ({_TIME}): "(.*?)"(?=; {_ITEM}|\Z)')
 
 

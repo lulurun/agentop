@@ -175,7 +175,8 @@ def describe(health):
 
 
 def message(sid, health):
-    return (f'{sid} needs attention: {describe(health)}. {quotes.NOTICE}{quotes.quote(health["evidence"])}. Relay changed nothing and will not repeat this. Inspect the session before you act; '
+    return (f'{sid} needs attention: {describe(health)}. {quotes.NOTICE}{quotes.quote(health["evidence"])}. '
+            'Relay changed nothing and will not repeat this. Inspect the session before you act; '
             'a dialog is for the owner to answer.')
 
 

@@ -8,8 +8,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable, Sequence
 
-from agentop.core import ScreenReading
-from agentop.core.status.health import wording
+from agentop.core import ScreenReading, wording
 
 _ESCAPES = re.compile(r"\x1b(?:\[[0-9;:?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[()][0-9A-Za-z]|[=>])")
 RULE = re.compile(r"\s*[─━▔]{8,}\s*")
