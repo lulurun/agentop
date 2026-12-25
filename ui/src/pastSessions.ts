@@ -71,6 +71,9 @@ export const NO_HISTORY: HistoryState = { projects: {}, lookups: {}, names: {} }
 export const SHOWN_DELAY_MS = 150;
 export const CHANGED_DELAY_MS = 1500;
 const ANSWER_MS = 60_000;
+/** A listing refused as busy is asked again on its own this many times, `Retry-After` apart (at most the cap). */
+export const BUSY_RETRIES = 3;
+const BUSY_DELAY_MAX_MS = 10_000;
 export const KEEP_PROJECTS = 8;
 const KEEP_LOOKUPS = 20;
 const KEEP_NAMES = 500;
@@ -91,6 +94,8 @@ interface Watch {
   flight?: { controller: AbortController; again: boolean };
   older?: AbortController;
   searching?: AbortController;
+  /** Refusals (503) answered by asking again on its own since the last answer or the owner's own ask. */
+  busy: number;
 }
 
 /** `record` with `key` set, as its newest, and only the newest `keep`. */
@@ -166,6 +171,7 @@ export function createHistoryLoader(host: HistoryHost) {
     setProject(connection, project, { loading: true });
     // Left, or replaced, while waiting: nothing of this reply is used.
     const current = () => watch.flight === flight && host.isCurrent(connection, client);
+    let retryIn: number | undefined;
     try {
       let page: { items: HistoryItem[]; next: string | null } | undefined;
       if (!unpaged.has(connection)) {
@@ -179,18 +185,27 @@ export function createHistoryLoader(host: HistoryHost) {
       const paged = !!page;
       const items = page ? page.items : await client.pastSessions(project, signal);
       if (current()) {
+        watch.busy = 0;
         const before = host.read(connection).projects[project];
         setProject(connection, project, { ...refreshed(before, items, page?.next ?? null), paged, loading: false, error: null });
       }
     } catch (error) {
       if (!current()) return;
       if (error instanceof ApiError && error.status === 401) host.unauthorized(connection, client, token);
-      setProject(connection, project, { loading: false, error: signal.aborted ? "The service did not answer in time" : message(error) });
+      if (error instanceof ApiError && error.status === 503 && watch.busy < BUSY_RETRIES) {
+        // Refused for now, not failed: ask again shortly, and show nothing unless it keeps being refused.
+        watch.busy++;
+        retryIn = Math.min((error.retryAfter ?? 2) * 1000, BUSY_DELAY_MAX_MS);
+        setProject(connection, project, { loading: false });
+      } else {
+        setProject(connection, project, { loading: false, error: signal.aborted ? "The service did not answer in time" : message(error) });
+      }
     } finally {
       clearTimeout(late);
       if (watch.flight === flight) {
         watch.flight = undefined;
-        if (flight.again) schedule(watch, CHANGED_DELAY_MS);
+        if (retryIn !== undefined) schedule(watch, retryIn);
+        else if (flight.again) schedule(watch, CHANGED_DELAY_MS);
       }
     }
   }
@@ -350,7 +365,7 @@ export function createHistoryLoader(host: HistoryHost) {
     watch(connection: string, project: string): () => void {
       const key = keyOf(connection, project);
       let watch = watches.get(key);
-      if (!watch) watches.set(key, (watch = { connection, project, watchers: 0 }));
+      if (!watch) watches.set(key, (watch = { connection, project, watchers: 0, busy: 0 }));
       const held = watch;
       if (held.watchers++ === 0) schedule(held, SHOWN_DELAY_MS);
       let released = false;
@@ -422,7 +437,9 @@ export function createHistoryLoader(host: HistoryHost) {
     /** The project's sessions changed, or the owner asked again. Nothing while no list of it is shown. */
     changed(connection: string, project: string, delay = CHANGED_DELAY_MS) {
       const watch = watches.get(keyOf(connection, project));
-      if (watch) schedule(watch, delay);
+      if (!watch) return;
+      watch.busy = 0;
+      schedule(watch, delay);
     },
     /** A past session is on screen, until the returned function is called: ask the service about it. */
     show(connection: string, id: string): () => void {

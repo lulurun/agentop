@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import math
 from collections.abc import Callable
@@ -79,8 +80,12 @@ def page(project: str, *, limit: int, cursor: str | None = None, query: str = ""
     return found, (_cursor(project, query, found[-1]) if more and found else None)
 
 
+def _scope(project: str, query: str) -> str:
+    return hashlib.sha256(json.dumps([project, query]).encode()).hexdigest()[:16]
+
+
 def _cursor(project: str, query: str, last: PastSession) -> str:
-    raw = json.dumps([1, project, query, last.last_active, last.id], separators=(",", ":"))
+    raw = json.dumps([1, _scope(project, query), last.last_active, last.id], separators=(",", ":"), ensure_ascii=False)
     return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
 
 
@@ -90,14 +95,16 @@ def _after(cursor: str | None, project: str, query: str) -> tuple[float, str] | 
     try:
         if len(cursor) > 1024:
             raise ValueError
-        version, its_project, its_query, at, id_ = json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
-        if version != 1 or not isinstance(at, int | float) or isinstance(at, bool) or not isinstance(id_, str):
+        version, scope, at, id_ = json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
+        if version != 1 or not isinstance(scope, str) or not isinstance(id_, str):
             raise ValueError
-    except (ValueError, TypeError):
+        if not isinstance(at, int | float) or isinstance(at, bool) or not math.isfinite(at := float(at)):
+            raise ValueError
+    except (ValueError, TypeError, OverflowError):
         raise OpsError("Not a cursor this service gave") from None
-    if its_project != project or its_query != query:
+    if scope != _scope(project, query):
         raise OpsError("That cursor belongs to another project or search")
-    return float(at), id_
+    return at, id_
 
 
 def names(ids: list[str]) -> list[dict]:

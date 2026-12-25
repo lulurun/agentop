@@ -7,7 +7,7 @@ import { HistorySection, PastDetails, PastSessionView } from "./components/Histo
 import { SessionSections } from "./components/Sidebar";
 import { Workbench } from "./components/Workbench";
 import type { Connection } from "./connections";
-import { CHANGED_DELAY_MS, KEEP_PROJECTS, SHOWN_DELAY_MS } from "./pastSessions";
+import { BUSY_RETRIES, CHANGED_DELAY_MS, KEEP_PROJECTS, SHOWN_DELAY_MS } from "./pastSessions";
 import { platform } from "./platform";
 import { activeClient, useApp } from "./store";
 import { holdBack } from "./terminal/settled";
@@ -25,7 +25,7 @@ const original = useApp.getState();
 interface Held {
   line: string;
   signal: AbortSignal | undefined;
-  answer(body: unknown, status?: number): Promise<void>;
+  answer(body: unknown, status?: number, headers?: Record<string, string>): Promise<void>;
   fail(): Promise<void>;
 }
 
@@ -71,7 +71,7 @@ const request = vi.fn(async (input: string, init?: RequestInit): Promise<Respons
     held.push({
       line,
       signal,
-      answer: (body, status = 200) => tick(() => resolve(Response.json(body, { status }))),
+      answer: (body, status = 200, headers) => tick(() => resolve(Response.json(body, { status, headers }))),
       fail: () => tick(() => reject(new TypeError("offline"))),
     });
   });
@@ -710,4 +710,58 @@ it("does not take a project's own 404 for an older service", async () => {
   expect(host.textContent).toContain("No project 'alpha'");
   expect(app().history.projects.alpha.paged).not.toBe(false);
   expect(asked().filter((l) => !l.includes("/page"))).toEqual([]);
+});
+
+const busy = { detail: { message: "Too many history listings are waiting", code: "busy" } };
+
+it("asks again by itself when the visible project's listing is refused as busy, and shows the error only if that goes on", async () => {
+  paging = true;
+  connect();
+  await list("alpha");
+  await pass(SHOWN_DELAY_MS);
+  await held[0].answer(busy, 503, { "Retry-After": "2" });
+  expect(host.querySelector(".history-error")).toBeNull();
+  await pass(1999);
+  expect(pageLines()).toHaveLength(1);
+  await pass(1);
+  expect(pageLines()).toHaveLength(2);
+  await newest(held).answer(busy, 503, { "Retry-After": "2" });
+  await pass(2000);
+  await newest(held).answer(busy, 503);
+  await pass(2000);
+  expect(pageLines()).toHaveLength(1 + BUSY_RETRIES);
+  expect(host.querySelector(".history-error")).toBeNull();
+  await newest(held).answer(busy, 503);
+  expect(host.textContent).toContain("Too many history listings are waiting");
+  await pass(60_000);
+  expect(pageLines()).toHaveLength(1 + BUSY_RETRIES);
+});
+
+it("shows the list when a refused listing is answered on the retry", async () => {
+  paging = true;
+  connect();
+  await list("alpha");
+  await pass(SHOWN_DELAY_MS);
+  await held[0].answer(busy, 503, { "Retry-After": "1" });
+  await pass(1000);
+  await newest(held).answer(page("alpha", 0, 2, null));
+  expect(names()).toEqual(["alpha0", "alpha1"]);
+  expect(host.querySelector(".history-error")).toBeNull();
+});
+
+it("does not retry a refused listing for a project that is no longer shown", async () => {
+  paging = true;
+  connect();
+  await list("alpha");
+  await pass(SHOWN_DELAY_MS);
+  await held[0].answer(busy, 503, { "Retry-After": "1" });
+  await render(null);
+  await pass(60_000);
+  expect(pageLines()).toHaveLength(1);
+  await list("beta");
+  await pass(SHOWN_DELAY_MS);
+  await newest(held).answer(busy, 503, { "Retry-After": "1" });
+  await list("alpha");
+  await pass(60_000);
+  expect(pageLines().filter((l) => l.includes("/beta/"))).toHaveLength(1);
 });

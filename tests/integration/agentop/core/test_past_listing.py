@@ -356,3 +356,46 @@ def test_a_search_stays_within_its_project(world):
     past(world, "alpha", 5)
     past(world, "beta", 5)
     assert ops.past_session_page("alpha", 20, None, "beta")["items"] == []
+
+
+def forged(*fields, raw=None):
+    import base64
+    import json
+
+    text = raw if raw is not None else json.dumps(list(fields))
+    return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
+
+
+@pytest.mark.parametrize("query", ["💥" * 100, "日本語" * 33 + "日", "a" * 100])
+def test_the_next_cursor_stays_within_the_limit_for_the_longest_query_and_a_long_id(world, query):
+    names = past(world, "alpha", 5, prefix="n" * 150)
+    for name in names:
+        registry.upsert_session(name, {"description": query})
+    first = ops.past_session_page("alpha", 2, None, query)
+    assert len(first["items"]) == 2 and first["next_cursor"] and len(first["next_cursor"]) <= 1024
+    pages, _ = walk("alpha", 2, query)
+    assert sum(pages, []) == names[::-1]
+
+
+def test_the_cursor_does_not_grow_with_the_project_name_or_the_query(world):
+    Projects.create("p" * 60, owner="core", fresh=True)
+    past(world, "p" * 60, 3, prefix="s")
+    short = ops.past_session_page("p" * 60, 1)["next_cursor"]
+    longer = ops.past_session_page("p" * 60, 1, None, "s-0")["next_cursor"]
+    assert len(short) == len(longer) < 150, "a query adds nothing to it"
+
+
+@pytest.mark.parametrize("cursor", [
+    forged(1, "0" * 16, 10 ** 400, "a"),
+    forged(1, "0" * 16, 1e999, "a"),
+    forged(raw='[1,"0000000000000000",NaN,"a"]'),
+    forged(raw='[1,"0000000000000000",Infinity,"a"]'),
+    forged(raw='[1,"0000000000000000",-Infinity,"a"]'),
+    forged(1, "0" * 16, True, "a"),
+    forged(1, "0" * 16, 5, ["a"]),
+    forged(1, ["x"], 5, "a"),
+])
+def test_a_forged_cursor_is_refused_not_a_crash(world, cursor):
+    past(world, "alpha", 3)
+    with pytest.raises(OpsError, match="cursor"):
+        ops.past_session_page("alpha", 20, cursor)
