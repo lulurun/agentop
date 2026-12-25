@@ -233,6 +233,32 @@ test("a terminal is measured with its own font, however late that font arrives",
   await expect.poll(overflow).toBeLessThanOrEqual(0);
 });
 
+test("a font request that never answers holds no terminal back, and the font still counts when it comes", async ({ page }) => {
+  const s = await service("alpha");
+  const held: (() => void)[] = [];
+  await page.route(/jetbrains-mono.*\.woff2?$/, async (route) => {
+    await new Promise<void>((done) => held.push(done));
+    await route.continue();
+  });
+  await page.goto(s.signedInUrl);
+  await startSession(page, s, "demo");
+  await page.locator("[data-testid=terminal]").click();
+  await page.keyboard.type("hello");
+  await page.keyboard.press("Enter");
+  await expect(terminalText(page)).toContainText("got: hello");
+  expect(held.length).toBeGreaterThan(0);
+  const cells = () => page.evaluate(() => {
+    const screen = document.querySelector(".xterm-screen")!.getBoundingClientRect();
+    const box = document.querySelector(".terminal-root")!.getBoundingClientRect();
+    return Math.round(box.right - screen.right);
+  });
+  held.splice(0).forEach((release) => release());
+  await expect.poll(() => page.evaluate(() => document.fonts.check('13px "JetBrains Mono"'))).toBe(true);
+  // Fitted again with the font's own cell: neither past its box nor well short of it.
+  await expect.poll(cells).toBeGreaterThanOrEqual(0);
+  await expect.poll(cells).toBeLessThan(40);
+});
+
 test("collapsing a column refits the terminal", async ({ page }) => {
   const s = await service("alpha");
   await page.goto(s.signedInUrl);
