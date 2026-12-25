@@ -80,6 +80,12 @@ def harnesses_follow_agents(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_real_remote(monkeypatch):
+    """No test asks this checkout's real remote what is newer: it is slow, and a fetch changes the checkout."""
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")
+
+
+@pytest.fixture(autouse=True)
 def no_real_model(monkeypatch):
     """No test sends a prompt to a real model: the Memory plugin summarizes with whatever tool is installed."""
 

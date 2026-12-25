@@ -5,6 +5,7 @@ from tests.support.fixtures import (
     harnesses_follow_agents,
     listed,
     no_real_model,
+    no_real_remote,
     private_agentop_home,
     private_harness_catalogue,
     private_transcript_archives,
