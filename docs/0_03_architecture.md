@@ -70,6 +70,7 @@ src/agentop/
     tmux.py              tmux subprocess wrappers
   files.py               A session folder's files and git changes
   ops.py                 Operations the CLI and the service share, each a few core and projects calls, with their policy
+  measure.py             What the service measures of itself, in fixed memory, for /conn/diagnostics (docs/0_09_api.md 3.1)
   jsonfile.py            Atomic JSON writes; an unreadable state file is moved aside
   projects.py            Projects: a name, a folder, and its sessions (docs/0_13_00_projects.md); Project objects
   paths.py               Where agentop keeps its files (~/.agentop)
@@ -84,7 +85,7 @@ src/agentop/
     core/                /core: the core operations, the CLI's; the sockets /core/events and /core/sessions/{id}/terminal (sockets.py, terminal.py)
     plugin/              /plugin/list, /plugin/{id}/enable, /disable; a plugin's own /plugin/{id}/… is its plugins/{id}/routes.py
     ops/                 /ops/update, /ops/restart, /ops/stop, /ops/signout
-    conn/                /conn/health (no token), /conn/info, /conn/harnesses, /conn/default_models
+    conn/                /conn/health (no token), /conn/info, /conn/diagnostics, /conn/harnesses, /conn/default_models
   plugins/               attention/, changes/, dialogue/, email_code/, files/, input/, memory/, relay/, viewer/, ...: one folder per plugin
 ui/                      The app: React and TypeScript, built by Vite; ui/src/plugins/ holds plugin UIs
 webdist/                 The built app (ui/, by scripts/build-ui.sh), served at / (not committed)

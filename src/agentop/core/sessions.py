@@ -233,6 +233,10 @@ class Sessions:
         return TmuxSession.version()
 
     @staticmethod
+    def tmux_server_pid() -> int | None:
+        return TmuxSession.server_pid()
+
+    @staticmethod
     def add_transcript_archive(roots: Callable[[], _list[Path]]) -> None:
         """Where a plugin keeps copies of transcripts, looked in when the tool's own are gone."""
         transcripts.archive_roots = roots

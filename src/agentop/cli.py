@@ -554,7 +554,11 @@ _NOT_ANSWERING = "Start it with agentop serve, or with the system service that r
 
 def _admin(config, method, path):
     """Ask the running service. Exits with an error if it doesn't answer or refuses."""
-    answer = _service_api(config, method, path)
+    return _answered(_service_api(config, method, path))
+
+
+def _answered(answer):
+    """The body of a `_service_api` answer. Exits with an error if there is none or it is a refusal."""
     if answer is None:
         print(f"Error: nothing is answering. {_NOT_ANSWERING}", file=sys.stderr)
         sys.exit(1)
@@ -582,6 +586,17 @@ def cmd_service_status(args):
     version = f"{info.get('ref') or info['version']} ({commit})" if commit else info["version"]
     print(f"{info['name']}: running on {config.host}:{config.port}, version {version}")
     print(_MANAGERS.get(info["manager"], "It can't stop, restart, or update itself."))
+
+
+def cmd_service_diagnostics(args):
+    from agentop.service.v3.common.instance import Config
+
+    config = Config.load()
+    answer = _service_api(config, "GET", "/conn/diagnostics")
+    if answer is not None and answer[0] == 404:
+        print("Error: the running service is older and doesn't report diagnostics. Update or restart it.", file=sys.stderr)
+        sys.exit(1)
+    print(json.dumps(_answered(answer), indent=2))
 
 
 HEALTHY, NOT_ANSWERING, NOT_HEALTHY = 0, 1, 2
@@ -903,6 +918,9 @@ def main():
     p_health.add_argument("--host", help="Where to ask (default: the configured host, 127.0.0.1 for 0.0.0.0)")
     p_health.add_argument("--port", type=int, help="Port to ask (default: the configured port)")
     p_health.add_argument("--wait", type=float, default=0, metavar="SECONDS", help="Keep asking until healthy, for up to this long")
+    service_sub.add_parser(
+        "diagnostics", help="Print what the running service measured of itself since it started, as JSON: latency, memory, terminals, slow operations"
+    )
     service_sub.add_parser("stop", help="Stop the service. Sessions keep running")
     service_sub.add_parser("restart", help="Restart the service. Sessions keep running")
     service_sub.add_parser("update", help="Update from git, and go back if the new version fails")
@@ -963,6 +981,7 @@ def main():
         {
             "status": cmd_service_status,
             "health": cmd_service_health,
+            "diagnostics": cmd_service_diagnostics,
             "stop": cmd_service_control,
             "restart": cmd_service_control,
             "update": cmd_service_update,

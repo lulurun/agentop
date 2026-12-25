@@ -47,6 +47,9 @@ class Events:
     def unsubscribe(self, queue: asyncio.Queue) -> None:
         self._subscribers.pop(queue, None)
 
+    def stats(self) -> dict[str, int]:
+        return {"open": len(self._subscribers), "longest_queue": max((q.qsize() for q in self._subscribers), default=0)}
+
     def publish(self, event: dict) -> None:
         topic = topic_of(event)
         for queue, topics in self._subscribers.items():

@@ -126,6 +126,7 @@ Sessions.window_size(id) -> (cols, rows) | None
 Sessions.refresh_client(client_tty)                                  # redraw a terminal's attached tmux client
 Sessions.browser_client_file(pid) -> Path                            # where a browser terminal's tmux client says which session it types into
 Sessions.tmux_version() -> str | None
+Sessions.tmux_server_pid() -> int | None
 Sessions.add_transcript_archive(roots)                                # a plugin's copies of transcripts
 ```
 

@@ -73,3 +73,20 @@ def test_cli_can_disable_claude_remote_control(monkeypatch, capsys, cwd):
     assert seen["remote_control"] is False
     assert seen["project"] == "alpha"
     assert "Started:  dev-abc123" in capsys.readouterr().out
+
+
+def test_service_diagnostics_prints_only_the_json_and_tells_an_older_service(monkeypatch, capsys):
+    import json
+
+    from agentop import cli
+
+    asked = []
+    answers = [(200, {"format": 1, "slow": []}), (404, {"detail": "Not Found"}), None]
+    monkeypatch.setattr(cli, "_service_api", lambda config, *asked_for: asked.append(asked_for) or answers.pop(0))
+    cli.cmd_service_diagnostics(SimpleNamespace())
+    assert json.loads(capsys.readouterr().out) == {"format": 1, "slow": []} and asked == [("GET", "/conn/diagnostics")]
+    for said in ("older", "nothing is answering"):
+        with pytest.raises(SystemExit) as end:
+            cli.cmd_service_diagnostics(SimpleNamespace())
+        out, err = capsys.readouterr()
+        assert end.value.code == 1 and not out and said in err

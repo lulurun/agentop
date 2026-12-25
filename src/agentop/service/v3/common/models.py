@@ -39,6 +39,129 @@ class ServiceInfo(BaseModel):
     )
 
 
+class Timing(BaseModel):
+    """Durations, in ms. A percentile is the upper bound of the bucket it falls in, from `samples` samples."""
+
+    samples: int
+    mean_ms: float | None = Field(description="null, as the percentiles are, when there are no samples yet")
+    p50_ms: float | None
+    p95_ms: float | None
+    p99_ms: float | None
+    max_ms: float | None
+    total_ms: float
+    buckets: list[int] = Field(description="Samples per bucket of limits.bucket_bounds_ms, then those longer than all of them")
+
+
+class DiagnosedService(BaseModel):
+    version: str
+    commit: str | None
+    api_version: int
+    python: str
+    platform: str = Field(description="Python's sys.platform, such as linux or darwin")
+
+
+class DiagnosedProcess(BaseModel):
+    cpu_seconds: float = Field(description="CPU time, user and system, since started_at")
+    memory_bytes: int | None = Field(description="Resident memory")
+    threads: int | None
+    open_files: int | None = Field(description="Open file descriptors, sockets included")
+    open_files_limit: int | None
+    shared_thread_wait_ms: float | None = Field(
+        description="How long this answer's own blocking work waited for one of the threads all such work shares")
+
+
+class DiagnosedTmux(BaseModel):
+    """tmux's own processes, apart from the service's. The server is every session's, and outlives the service."""
+
+    server_memory_bytes: int | None = Field(description="Resident memory")
+    server_cpu_seconds: float | None = Field(description="CPU time since the tmux server started, not the service")
+    clients: int = Field(description="The tmux clients behind this service's open terminals")
+    clients_memory_bytes: int | None = Field(description="Their resident memory together; pages they share count in each")
+
+
+class DiagnosedRoute(Timing):
+    """From the request's arrival to the end of its answer, before that is sent. Sockets are not in here."""
+
+    method: str | None = Field(description="null for a group of requests, such as (unmatched)")
+    route: str = Field(description="The route's template under /api/v3, never the path asked for, or a group in parentheses")
+    refused: int = Field(description="Answered 4xx")
+    failed: int = Field(description="Answered 5xx")
+    unanswered: int = Field(description="Ended with no answer")
+
+
+class DiagnosedRequests(BaseModel):
+    in_flight: int = Field(description="Requests being answered now, this one included")
+    routes: list[DiagnosedRoute] = Field(description="Those asked for since started_at, most time spent first")
+
+
+class DiagnosedTerminals(BaseModel):
+    open: int
+    paused: int = Field(description="Open ones whose client asked for a pause, as nothing shows them")
+    read_only: int = Field(description="Open ones that only watch")
+    opened: int = Field(description="All since started_at")
+    sent_bytes: int = Field(description="Terminal output sent to clients since started_at, by all")
+    received_bytes: int = Field(description="Input typed into sessions from clients since started_at, by all")
+
+
+class DiagnosedEvents(BaseModel):
+    open: int = Field(description="Open events sockets")
+    longest_queue: int = Field(description="The most events waiting for one client; at 256 it gets a snapshot instead")
+
+
+class DiagnosedListings(BaseModel):
+    running: int = Field(description="Past-session listings running now, in threads of their own")
+    queued: int
+
+
+class DiagnosedPass(Timing):
+    name: str
+    failed: int
+    running: int
+    last_ms: float | None
+    last_at: float | None = Field(description="When the last one ended, epoch seconds")
+
+
+class SlowOperation(BaseModel):
+    kind: Literal["request", "pass", "loop_delay"]
+    name: str
+    ended_at: float = Field(description="Epoch seconds")
+    ms: float
+
+
+class DiagnosticLimits(BaseModel):
+    bucket_bounds_ms: list[float]
+    routes: int = Field(description="Routes kept apart; any further ones share a group")
+    slow: int
+    slow_per_name: int
+    slow_ms: dict[str, float] = Field(description="From how long each kind is listed as slow")
+
+
+class Unavailable(BaseModel):
+    metric: str
+    reason: str
+
+
+class DiagnosticsReport(BaseModel):
+    """What the service measured of itself since it started. In memory only: a restart begins again."""
+
+    format: int = Field(description="Grows only if a field changes meaning; new fields don't change it")
+    taken_at: float = Field(description="Epoch seconds")
+    started_at: float = Field(description="Epoch seconds. Another value means the service restarted and every count began again")
+    uptime_seconds: float
+    service: DiagnosedService
+    process: DiagnosedProcess
+    tmux: DiagnosedTmux
+    requests: DiagnosedRequests
+    loop_delay: Timing = Field(description="How late the event loop woke a timer")
+    terminals: DiagnosedTerminals
+    events: DiagnosedEvents
+    listings: DiagnosedListings
+    passes: list[DiagnosedPass]
+    slow: list[SlowOperation] = Field(description="The latest slow ones, newest first")
+    limits: DiagnosticLimits
+    unavailable: list[Unavailable] = Field(description="Each number that is null because it couldn't be read, and why")
+
+
 class Accepted(BaseModel):
     status: str
 

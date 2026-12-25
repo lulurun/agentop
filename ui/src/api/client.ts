@@ -14,6 +14,7 @@ export type UpdateRun = Schemas["UpdateRun"];
 export type StartTool = Schemas["StartTool"];
 export type StartModel = Schemas["StartModel"];
 export type ServiceInfo = Omit<Schemas["ConnInfo"], "tools">;
+export type DiagnosticsReport = Schemas["DiagnosticsReport"];
 export type UpdateInfo = Omit<Schemas["UpdateState"], "version">;
 
 export interface TokenUsage {
@@ -285,6 +286,8 @@ export class ServiceClient {
   private info = () => this.get<Schemas["ConnInfo"]>("/conn/info");
 
   service = (): Promise<ServiceInfo> => this.info();
+  /** 404 from a service older than the route. */
+  diagnostics = (signal?: AbortSignal) => this.request<DiagnosticsReport>("GET", "/conn/diagnostics", undefined, false, signal, "low");
   tools = async (): Promise<ToolInfo[]> => (await this.info()).tools;
   renew = () => this.request<ClientToken>("POST", "/auth/renew");
   clients = () => this.get<ClientInfo[]>("/auth/clients");
