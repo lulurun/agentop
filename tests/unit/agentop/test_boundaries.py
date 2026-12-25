@@ -8,7 +8,7 @@ import agentop
 SRC = Path(agentop.__file__).parent
 CORE = SRC / "core"
 # What the core may import from the rest of agentop: data types and file helpers, nothing that uses the core.
-CORE_MAY_USE = {"agentop.paths", "agentop.jsonfile"}
+CORE_MAY_USE = {"agentop.paths", "agentop.jsonfile", "agentop.procid"}
 # Each CLI's Harness (agentop.harnesses) implements core.harness, and reads and types in tmux; harnesses wraps them.
 IMPLEMENTS_HARNESS = {"harness", "conversation", "tmux", "transcripts"}
 # Code that still reaches into the core's modules, from before agentop.core had an interface. It only shrinks:

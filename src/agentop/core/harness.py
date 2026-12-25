@@ -226,6 +226,8 @@ class Harness:
         return None
 
     # ------------------------------------------------------------------ startup
+    # Each launch stage has its own limit: the shell taking the launch, then the tool's process appearing.
+    shell_timeout: float = 90.0
     start_timeout: float = 30.0
     # Wheel scrolling can only reach tmux scrollback with this on. It applies to
     # the one session; the user's global setting is left alone.

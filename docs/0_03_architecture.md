@@ -118,7 +118,7 @@ The interface, with the default for each thing that differs:
 |------|---------|
 | Spotting its process | `matches(proc_name, cmdline)` |
 | Being installed | `binary` (the program `launch_cmd` runs), `skills_dir()` (where agentop installs its skills for it, or None) |
-| Launching and resuming | `launch_cmd`, `get_resume_cmd()`, `start_timeout`, `mouse`, `post_start_hook()`; `start_session()` and `resume_session()` hand these to `core/launch.py` |
+| Launching and resuming | `launch_cmd`, `get_resume_cmd()`, `shell_timeout`, `start_timeout`, `mouse`, `post_start_hook()`; `start_session()` and `resume_session()` hand these to `core/launch.py` |
 | Where its files are | `home` (the user's home unless one is given, as tests do): every path the tool reads is under it |
 | Its own session ID, for History | `new_session_id()` and `start_cmd(id)`, for a tool that takes an ID at launch (Claude's `--session-id`); `session_id_after(pid, started)`, the ID from the tool's own records once the process is gone (Codex's log, Antigravity's CLI log) |
 | Typing into it | `deliver(session, text)`, which every prompt goes through: it takes the pane out of copy mode, then calls `send_text(session, text)` (bracketed paste, then Enter; no Enter if the paste failed; Codex waits a moment before Enter), `idle_seconds` (how long the screen must stay still before a reply is finished), `boot_seconds` (how long a dialogue waits before its first prompt) |

@@ -97,3 +97,31 @@ it("offers no unguarded Resume or Try again for a Relay-protected session, only 
   act(() => root.render(createElement(SessionBanner, { session: ended("p", "normal", "failed") })));
   expect(buttons()).toEqual(["Try again", "Dismiss"]);
 });
+
+it("shows why a start failed, and offers Try again only when nothing of it can still start", () => {
+  const failed = (confirmed: boolean) =>
+    ({
+      ...session("f", "normal"),
+      tool: "claude",
+      cwd: "/w",
+      status: "failed",
+      error: "The shell was not ready within 90s",
+      failure: {
+        reason: "shell_not_ready",
+        confirmed,
+        why: "The launch was withdrawn before the shell read it.",
+        message: "The shell was not ready within 90s",
+        evidence: { stage: "shell", seconds: { shell: 90 }, slow: [{ name: "pyenv-rehash", seconds: 89 }], remedies: ["remove ~/.pyenv/shims/.pyenv-shim"], screen: ["$ "] },
+      },
+    }) as Session;
+  const buttons = () => [...host.querySelectorAll("button")].map((button) => button.textContent);
+  act(() => root.render(createElement(SessionBanner, { session: failed(true) })));
+  expect(buttons()).toEqual(["Try again", "Dismiss"]);
+  const text = host.textContent ?? "";
+  expect(text).toContain("withdrawn");
+  expect(text).toContain("pyenv-rehash (89s)");
+  expect(text).toContain("pyenv-shim");
+  act(() => root.render(createElement(SessionBanner, { session: failed(false) })));
+  expect(buttons()).toEqual(["Dismiss"]);
+  expect(host.textContent).toContain("It may still start");
+});

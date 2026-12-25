@@ -1,6 +1,6 @@
 import { terminalGuard } from "../terminal/transport";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Session } from "../api/client";
+import type { Session, StartFailure } from "../api/client";
 import { connectionName, failureMessage, tokenFromInput, type ConnectFailure } from "../connections";
 import { platform } from "../platform";
 import { LoginMethods, useLoginMethods } from "../plugins/Login";
@@ -206,10 +206,14 @@ export function SessionBanner({ session }: { session: Session }) {
   const replaceWith = useReplace(session);
 
   if (session.status === "failed") {
+    const failure = session.failure;
     return (
       <div className="banner banner-failed">
-        <span>{session.error ?? "The session failed to start."}</span>
-        {session.tool && !inputProtected(session) && (
+        <div className="banner-body">
+          <span>{session.error ?? "The session failed to start."}</span>
+          {failure && <StartFailureDetails failure={failure} />}
+        </div>
+        {session.tool && !inputProtected(session) && failure?.confirmed !== false && (
           <button type="button" onClick={() => void replaceWith(false)}>
             Try again
           </button>
@@ -221,6 +225,27 @@ export function SessionBanner({ session }: { session: Session }) {
     );
   }
   return null;
+}
+
+function StartFailureDetails({ failure }: { failure: StartFailure }) {
+  const { seconds, slow, remedies, screen, stage } = failure.evidence ?? {};
+  return (
+    <details className="start-failure">
+      <summary>{failure.confirmed ? "Nothing of it runs or can still start" : "It may still start: look at its terminal first"}</summary>
+      <p>{failure.why}</p>
+      {seconds && (
+        <p>
+          {Object.entries(seconds)
+            .map(([name, spent]) => `${name} ${spent}s`)
+            .join(", ")}
+          {stage ? `; it stopped at ${stage}` : ""}
+        </p>
+      )}
+      {slow && slow.length > 0 && <p>Slow: {slow.map((row) => `${row.name} (${row.seconds}s)`).join(", ")}</p>}
+      {remedies?.map((remedy) => <p key={remedy}>{remedy}</p>)}
+      {screen && screen.length > 0 && <pre>{screen.join("\n")}</pre>}
+    </details>
+  );
 }
 
 /** A session in a tab: its terminal, or why there isn't one. */

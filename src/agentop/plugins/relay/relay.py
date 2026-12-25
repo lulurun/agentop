@@ -15,7 +15,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from agentop import harnesses, jsonfile, ops, paths
-from agentop.core import OpsError, Project, Projects
+from agentop.core import OpsError, Project, Projects, StartFailed, start_within
 from agentop.core import records as registry
 from agentop.core.tmux import Session
 from agentop.harnesses import catalogue
@@ -29,6 +29,10 @@ STATE_SCHEMA = 2
 ROLE_NAMES = {"paxton": "Paxton", "fox": "Fox"}
 INPUT_NOTICE = "For new requests, please talk to Paxton."
 LOCK_WAIT_SECONDS = 60
+# A role starts under the state lock, so its start keeps the old budget rather than the shell and agent limits.
+ROLE_START_SECONDS = 30
+# A role whose start failed for certain is tried again after this, not on every pass.
+ROLE_RETRY_SECONDS = 120
 _HELD_LOCK = ContextVar('relay_held_lock', default=None)
 _SUMMARY_CACHE_MAX = 1024
 _SUMMARY_LOCK = threading.Lock()
@@ -304,9 +308,19 @@ def ensure_role(project: Project, data: dict, role: str, *, defer_prompt: bool =
             and record.get("human_input") != "locked"):
         lock_input(name, old_session)
     if old_session in live:
-        if previous.get("startup_error") or record.get("status") != "running" or not previous.get("ready"):
+        failure = previous.get("startup_failure") or {}
+        if failure.get("confirmed"):
+            wait = failure["at"] + ROLE_RETRY_SECONDS - time.time()
+            fixes = " ".join(failure.get("remedies") or ())
+            if wait > 0:
+                raise Conflict(f"{ROLE_NAMES[role]} did not start: {previous.get('startup_error')} ({failure['reason']}). "
+                               f"Nothing of it can start; Relay starts it again in {wait:.0f}s. {fixes}".rstrip())
+            # Nothing of that launch can start, so its kept pane goes and the role starts again.
+            Session.kill(old_session)
+        elif previous.get("startup_error") or record.get("status") != "running" or not previous.get("ready"):
             raise Conflict(f"Inspect {old_session}; startup is uncertain. Close its tmux session before retrying")
-        return previous
+        else:
+            return previous
 
     selection = selected(project, role)
     pair(**selection)
@@ -329,14 +343,20 @@ def ensure_role(project: Project, data: dict, role: str, *, defer_prompt: bool =
     if role == "fox":
         lock_input(name, session)
     try:
-        if can_resume:
-            ops.resume_session(tool, resume, str(project.dir), label, name=session, project=name, params=params)
-        else:
-            ops.start(tool, str(project.dir), label, params, name=session, project=name)
+        with start_within(ROLE_START_SECONDS):
+            if can_resume:
+                ops.resume_session(tool, resume, str(project.dir), label, name=session, project=name, params=params)
+            else:
+                ops.start(tool, str(project.dir), label, params, name=session, project=name)
         if not defer_prompt:
             ops.first_prompt(session, orientation(project, role), label)
     except (OpsError, OSError) as exc:
         entry["startup_error"] = str(exc)
+        if isinstance(exc, StartFailed):
+            record = exc.record()
+            entry["startup_failure"] = {"reason": record["reason"], "confirmed": record["confirmed"],
+                                        "why": record["why"], "at": time.time(),
+                                        "remedies": (record.get("evidence") or {}).get("remedies") or []}
         save(name, data)
         raise
     entry.update(ready=True, oriented=not defer_prompt)

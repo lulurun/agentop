@@ -13,11 +13,12 @@ _EXPORTS = {
     "agentop.core.models": (
         "ClearResult", "NotReady", "OpsError", "PROMPT_MAX_CHARS", "ProjectError", "ProjectInfo", "ProjectNotFound",
         "PromptNotSubmitted",
-        "ProjectState", "Sent", "SessionInfo", "SessionNotFound", "SessionState", "StartFailed", "StartResult",
+        "ProjectState", "Sent", "SessionInfo", "SessionNotFound", "SessionState", "StartFailed", "StartFailure", "StartResult",
         "StateInfo", "StopResult", "UNSAFE_CONTROL",
     ),
     "agentop.core.harness": ("Harness", "TypingBusy"),
     "agentop.core.events": ("Event",),
+    "agentop.core.launch": ("start_within",),
     "agentop.core.tracker": ("SessionTracker",),
     "agentop.core.conversation": ("Message",),
     "agentop.core.transcripts": ("read_conversation",),

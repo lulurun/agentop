@@ -530,6 +530,13 @@ def launches(local, session):
     return sum(launch.name == session for launch in local.launches)
 
 
+def confirmed_interruption(worker):
+    """A launch cut off before its session was made is a confirmed failure, which a relaunch can retry."""
+    if worker['launch'] == 'failed':
+        assert worker['launch_failure']['confirmed'] and worker['launch_failure']['reason'] == 'interrupted'
+        assert engine.retryable(relay.load('pilot'), worker) is None
+
+
 def launch(local, p):
     wid = command(local, p, 'execute', 'M1A1', '--brief', 'Work', '--tool', 'codex')['worker']
     session = relay.load('pilot')['workers'][wid]['session']
@@ -537,7 +544,8 @@ def launch(local, p):
     def judge():
         worker = relay.load('pilot')['workers'][wid]
         done = launches(local, session)
-        assert (worker['launch'], done) in (('started', 1), ('uncertain', 0))
+        assert (worker['launch'], done) in (('started', 1), ('uncertain', 0), ('failed', 0))
+        confirmed_interruption(worker)
 
     return judge
 
@@ -612,7 +620,8 @@ def replacement(local, p):
     def judge():
         workers = relay.load('pilot')['workers']
         assert workers[wid]['stopped'] and local.stops.count(session) == 1
-        assert (workers[new]['launch'], launches(local, fresh)) in (('started', 1), ('uncertain', 0))
+        assert (workers[new]['launch'], launches(local, fresh)) in (('started', 1), ('uncertain', 0), ('failed', 0))
+        confirmed_interruption(workers[new])
 
     return judge
 

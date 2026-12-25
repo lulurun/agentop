@@ -1,11 +1,12 @@
 # Sessions: models and tidying
 
-How agentop learns which models each installed agent tool supports, the owner's default model for each tool, how Relay's recommend picks a tool and model, and how Sessions (the `default` project) closes sessions left idle. Where it sits in agentop is in [0_00_design.md section 4.7](0_00_design.md#47-models-and-tidying).
+How agentop learns which models each installed agent tool supports, the owner's default model for each tool, how Relay's recommend picks a tool and model, how Sessions (the `default` project) closes sessions left idle, and how a session starts and what is kept when it does not. Where it sits in agentop is in [0_00_design.md section 4.7](0_00_design.md#47-models-and-tidying).
 
 ## 1 What was decided
 
 - **The models are each tool's own list (2026-12-03).** A hardcoded roster went stale (agy's Gemini 3.8 had become Gemini 4 Hydrogen). agentop asks each installed tool, without sending a prompt, and keeps the answer in `~/.agentop/harness_catalogue.json` ([section 2](#2-the-catalogue)).
 - **Tidying is code, on a timer.** A session idle for `idle_hours` is closed. Closed sessions are in History and resume as before; the app shows a project's 20 most recent ([UI](0_10_ui.md#sessions)).
+- **The shell takes a launch once (2026-12-25).** Worker W7 never started: a leftover pyenv lock held its shell for 60 s, agentop gave up at 30 s and deleted its launch script, and the shell then ran a line pointing at nothing. Shell readiness is now its own stage with its own limit, a launch the shell takes late can start nothing, and every failure says whether that is certain ([section 6](#6-starting-a-session)).
 - **No start from a prompt (2026-12-08).** Sessions once started a session from its first prompt: a one-shot cheap-model call (the probe) judged the task and folder, and a start buffer tab showed the choice before launch. Its routes went with `/api/v2`, nothing called it after, and it was removed with its tab. The chooser it once used stays as Relay's recommend ([section 4](#4-relays-recommend)).
 
 ## 2 The catalogue
@@ -49,3 +50,62 @@ When every provider of the tier is exhausted or none lists a model of it, the ne
 On a check every minute, for the `default` project's counted sessions that agentop started (`ops.close_idle`): a session's last activity is the last output in its agent's window (tmux's `window_activity`), the signal the Waiting for input plugin reads. One with none for `idle_hours` is stopped, and moves to History. A screen that keeps redrawing (a clock, Codex's warnings) counts as active, so tidying errs towards keeping.
 
 `idle_hours` is read from `~/.agentop/state/start.json`: default 24, and 0 turns idle closing off. The app has no control for it; edit the file.
+
+## 6 Starting a session
+
+Every start goes through `core/launch.py`: the CLI, the app, Dialogue, Relay's roles and its Workers. The agent runs in the user's own interactive login shell, as typed there, so its `PATH`, aliases and functions are the ones the user has, and the pane stays a usable shell after the agent quits.
+
+### 6.1 Stages
+
+| Stage | Limit | Ends when |
+|-------|-------|-----------|
+| `creating` | | tmux has made the session |
+| `shell` | `Harness.shell_timeout`, 90 s | the shell has taken the launch |
+| `agent` | `Harness.start_timeout`, 30 s | the tool's process is among the pane's processes |
+| `confirming` | | `post_start_hook` saw the tool ready |
+
+**A one-time launch.** agentop writes a script, readable only by the user (`0600` in a `0700` folder under `~/.agentop/state/launches/`, named from the session), and types one short line into the pane at once: `mv` the script to a second name, and source it only if that rename worked. The rename is the claim. When the shell becomes ready it runs the line; agentop sees the script gone and knows the shell took it. This is how readiness is detected, positively: no sleep, and no guessing at prompts. If the shell limit passes first, agentop renames the script away itself. Exactly one of the two renames succeeds, so:
+
+- a shell that becomes ready after agentop gave up finds nothing to rename and runs nothing, with no error: nothing of a withdrawn launch can start;
+- a launch the shell took runs once: typing the line again finds no script;
+- the line never sources a file that is gone, because it sources only what its own rename produced.
+
+The script removes itself as it starts (an open file stays readable), notes `missing` if `command -v` (fish: `type -q`) finds no tool, runs the command, and notes its exit status. Long commands are never typed: the hook settings Claude and Codex get are only in the script. The line starts with a space, which keeps it out of history in shells set to ignore such lines, and survives a startup prompt that eats one key typed ahead, as zsh's first-run menu does. bash, zsh, sh and fish are tested; fish gets fish syntax.
+
+### 6.2 Outcomes
+
+A failed start raises `StartFailed` with a stable `reason`, `confirmed`, and `why`, which says why it is certain or why not. The session record keeps all of it as `failure`, beside `error`.
+
+| `reason` | Confirmed | Why |
+|----------|-----------|-----|
+| `shell_not_ready` | yes | The launch was withdrawn before the shell read it |
+| `shell_exited` | yes | The shell ended before it took the launch, which was then withdrawn |
+| `tool_missing` | yes | The shell took the launch and found no tool; a launch runs once |
+| `agent_exited` | yes | The tool ended before agentop saw it; its exit status is kept |
+| `agent_not_seen` | no | The shell took the launch, so the tool may still appear |
+| `session_ended` | no | The tmux session went away while the tool was starting |
+| `interrupted` | either | The starter was killed (a service restart); see 6.4 |
+| `withdrawn` | yes | Another process (Relay, when a Worker is ended) withdrew the launch before the shell took it; the starter sees it at once rather than at the limit |
+| `session_exists` | no | A tmux session of that name is in the way, and may run the tool |
+| `not_prepared`, `refused` | yes | Nothing was typed |
+
+"Confirmed" means nothing agentop started runs, and nothing of that launch can still start. Missing tool detection no longer reads the screen: a startup file that prints `command not found` for something else does not fail a start.
+
+### 6.3 Evidence
+
+A failure keeps, in `failure.evidence`: the stage reached, seconds spent in each stage, both limits, the shell, the processes seen under the shell during the shell stage and for how long (`slow`, a script by its own name, such as `pyenv-rehash`), what still ran at the limit (`running`), the exit status, and the pane's last 15 lines (wrapped lines joined, the launch folder shortened to `<launch>`, at most 200 characters each with both ends kept, and secrets redacted, below). `remedies` names a known fix only where the evidence shows its cause: `pyenv-rehash` in a slow shell, or the pyenv message on screen, names the leftover lock `~/.pyenv/shims/.pyenv-shim`; a missing tool names where to put it on `PATH`.
+
+The CLI prints the reason, certainty, stages, slow processes, fixes and last lines; the app's failed-session banner has them under a Details line, and offers Try again only for a confirmed failure. Relay shows them in status (`launch_failures`).
+
+**Redaction.** A value is hidden (`[redacted]`, its name kept) when its name looks like a secret's: an assignment, a `name: value` pair, a JSON field or a `--flag value`, quoted values with spaces included, whose name contains `token`, `secret`, `passw`, `credential`, `auth`, `cookie`, `private`, `apikey`, or the part `key`, `pass` or `pat` (`OPENAI_API_KEY`, `MY_SERVICE_TOKEN`, `apiKey`, `db_pass`). Also hidden: everything after an `Authorization`, `Cookie` or `X-…-Key` header, a `Bearer` value, a `Basic` value, the password in `scheme://user:password@host`, a JWT (`eyJ….….…`), known token prefixes (`sk-`, `ghp_`, `ghs_`, `github_pat_`, `glpat-`, `xox?-`, `AKIA`, `AIza`) and any run of 40 or more token characters. When unsure it hides: `author: Ann` loses its value too. Ordinary startup lines stay readable: `command not found`, pyenv and nvm messages, `PATH=…`, paths and prompts. It cannot recognise a secret printed with no name and no known form, such as `echo hunter2`, or one under a name with none of those words (`DB_PW=…`).
+
+**A total budget.** Starts inside `start_within(seconds)` share that budget between the shell and agent stages, counted from before the tmux session is made: each stage gets the smaller of its own limit and what is left, and `evidence.limits` records the limits that applied. Relay's Paxton and Fox start that way, within 30 s, because they start under Relay's state lock ([0_13_01_relay.md 7.7](0_13_01_relay.md#77-launches-that-do-not-start)).
+
+### 6.4 Restarts
+
+While a start runs, its record says `starting`, with the starter's process identity (`procid`, which a clock change does not move). The service, on boot, settles a `starting` record only once its starter has gone: an agent running in the session is adopted (`running`); a launch no shell has taken yet is withdrawn and recorded `interrupted`, confirmed; one the shell took is `interrupted`, uncertain unless the tool has already ended. A start the CLI is running while the service restarts is left alone.
+
+A running session's record keeps `agent_identity` (the `/proc` boot ID and start ticks) beside `agent_started`. Whether its agent is gone is decided by that identity; a record from before it, with only the wall-clock start time, is judged by whether the tool still runs at that PID, so a clock step does not make a live agent look gone.
+
+Measured with the fake agent on this machine, a start took 0.13 s (bash, zsh, sh) and 0.08 s (fish), against 0.28 s before: the stage polls are shorter.
+

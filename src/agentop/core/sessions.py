@@ -26,6 +26,38 @@ class Sessions:
     start = staticmethod(session.start)
 
     @staticmethod
+    def settle_start(session_id: str) -> dict | None:
+        """Settle a start whose starter has gone and return its record; None while a start still runs it, or with no record."""
+        record = records.load(closed=True)["sessions"].get(session_id)
+        if record is None:
+            return None
+        fields = session.settle_interrupted(session_id, record)
+        if fields is None:
+            return None if record.get("status") == "starting" else record
+        records.upsert_session(session_id, fields)
+        return {**record, **fields}
+
+    @staticmethod
+    def adopt(session_id: str) -> Session | None:
+        """The running session whose start was not confirmed, once its agent is seen; its record then says running."""
+        return session.adopt(session_id)
+
+    @staticmethod
+    def withdraw_start(session_id: str) -> bool:
+        """Take back a launch no shell has taken yet. True when one was pending, so it can never run."""
+        return session.launcher.Offer(session_id).withdraw()
+
+    @staticmethod
+    def pane_busy(session_id: str) -> bool:
+        """Whether the shell in the session's first pane runs anything: an agent, or a startup file still going."""
+        return session.agent_running(session_id)
+
+    @staticmethod
+    def start_pending(session_id: str) -> bool:
+        """Whether a launch is still offered to, or was taken by, the session's shell without being settled."""
+        return session.launcher.Offer(session_id).dir.exists()
+
+    @staticmethod
     def send_to(session_id: str, prompt: str, *, sender: str | Session | None = None, when_idle: bool = False) -> Session:
         """Send a prompt to a running session; with `sender` (a session or a label), it says who it is from.
 

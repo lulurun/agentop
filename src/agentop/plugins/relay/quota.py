@@ -11,7 +11,9 @@ from . import chooser, meter, quota_probe, quota_readers
 from .quota_readers import QuotaReading
 
 HISTORY_SECONDS = 24 * 3600
-FAILED_LAUNCHES = ("denied", "uncertain")
+FAILED_LAUNCHES = ("denied", "uncertain", "failed")
+# A confirmed failure for one of these says nothing about the tool: the shell or a restart was the cause.
+NOT_THE_TOOL = ("shell_not_ready", "shell_exited", "interrupted", "worktree", "not_prepared", "withdrawn")
 
 
 def _probe(project, agent) -> dict:
@@ -63,7 +65,7 @@ def history(data, names, now) -> dict:
         h["last_chosen"] = max(h["last_chosen"] or 0, at)
         if any(r.get("reported_at") for r in w.get("rounds", [])):
             outcome(h, "succeeded", at)
-        elif w.get("launch") in FAILED_LAUNCHES:
+        elif w.get("launch") in FAILED_LAUNCHES and (w.get("launch_failure") or {}).get("reason") not in NOT_THE_TOOL:
             outcome(h, "failed", at)
     for e in data.get("events", []):
         # A launch refused before any Worker was recorded.

@@ -113,11 +113,32 @@ def _fail(exc) -> None:
     from agentop.core import StartFailed
 
     print(f"Error: {exc}", file=sys.stderr)
+    if isinstance(exc, StartFailed):
+        for line in start_failure_lines(exc.record()):
+            print(line, file=sys.stderr)
     if isinstance(exc, StartFailed) and exc.name:
         print(f"The tmux session was kept: tmux attach-session -t {exc.name}", file=sys.stderr)
     elif isinstance(exc, SessionNotFound):
         print("Run 'agentop list' to see the active sessions.", file=sys.stderr)
     sys.exit(1)
+
+
+def start_failure_lines(failure: dict) -> list[str]:
+    """A failed start's reason, certainty and evidence, as the CLI prints them."""
+    evidence = failure.get("evidence") or {}
+    certainty = "confirmed" if failure.get("confirmed") else "uncertain"
+    lines = [f"  Reason:  {failure.get('reason')} ({certainty}): {failure.get('why')}"]
+    if seconds := evidence.get("seconds"):
+        stages = ", ".join(f"{stage} {spent:g}s" for stage, spent in seconds.items())
+        lines.append(f"  Stages:  {stages}; it stopped at {evidence.get('stage')}")
+    if slow := [row for row in evidence.get("slow") or () if row["seconds"] >= 1]:
+        lines.append("  Slow:    " + ", ".join(f"{row['name']} ({row['seconds']:g}s)" for row in slow))
+    for remedy in evidence.get("remedies") or ():
+        lines.append(f"  Fix:     {remedy}")
+    if screen := evidence.get("screen"):
+        lines.append("  Last lines of its pane:")
+        lines.extend(f"    {line}" for line in screen[-8:])
+    return lines
 
 
 def _run(args, op, *op_args, **op_kwargs):

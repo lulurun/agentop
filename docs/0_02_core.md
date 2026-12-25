@@ -129,7 +129,7 @@ Sessions.tmux_version() -> str | None
 Sessions.add_transcript_archive(roots)                                # a plugin's copies of transcripts
 ```
 
-`start` writes the session's record, launches, and returns once the tool's process is found, `NON_IDLE` until the tool is ready for a prompt. Without `name`, the harness makes a free tmux name from `display_name`; a taken name, or a project that doesn't exist, is refused before anything is written. On failure it raises `StartFailed`, marks the record failed, and keeps the tmux session so its screen shows why.
+`start` writes the session's record, launches, and returns once the tool's process is found, `NON_IDLE` until the tool is ready for a prompt. Without `name`, the harness makes a free tmux name from `display_name`; a taken name, or a project that doesn't exist, is refused before anything is written. On failure it raises `StartFailed` (`reason`, `confirmed`, `why`, `evidence`; [0_04_sessions.md 6](0_04_sessions.md#6-starting-a-session)), marks the record failed with that `failure`, and keeps the tmux session so its screen shows why. `settle_start(id)` settles a start whose starter has gone, `adopt(id)` makes a session whose agent appeared after an uncertain start `running`, and `withdraw_start(id)`, `start_pending(id)` and `pane_busy(id)` let a plugin check that nothing of an earlier launch can still start before it retries.
 
 ### 3.2 `Session`
 
@@ -220,7 +220,7 @@ What differs between agent CLIs while one runs, and how each keeps its conversat
 ```python
 class Harness:
     name: str; binary: str
-    start_timeout: float; idle_seconds: float; mouse: bool
+    shell_timeout: float; start_timeout: float; idle_seconds: float; mouse: bool
     def matches(self, proc_name, cmdline) -> bool
     def start_session(...); def resume_session(...)         # the command, with model, dirs and hook flags
     def deliver(self, tmux, text)                           # how this tool takes a paste

@@ -333,7 +333,8 @@ def blockers(path, data):
             continue
     for worker in data['workers'].values():
         stop = worker.get('operator_stop', {})
-        if stop.get('target') and stop.get('outcome') is None:
+        if (stop.get('target') and stop.get('outcome') is None) or 'stopping' in (
+                stop.get('outcome'), worker.get('budget_stop', {}).get('outcome')):
             found.append(f'Worker {worker["id"]} stop is still outstanding')
     for item in data.get('scripts', {}).values():
         if item['state'] == 'running':

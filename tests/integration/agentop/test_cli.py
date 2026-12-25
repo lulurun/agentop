@@ -193,3 +193,23 @@ def test_wait_keeps_asking_until_it_answers(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "service_health", lambda *a, **k: next(answers))
     monkeypatch.setattr(cli.time, "sleep", lambda s: None)
     assert run(monkeypatch, "--port", "1", "--wait", "5") == cli.HEALTHY
+
+
+def test_a_failed_start_prints_its_reason_certainty_and_evidence(fake_agents, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["agentop", "start", "demo", "--tool", "brokenagent", "--cwd", str(tmp_path)])
+    with pytest.raises(SystemExit) as exited:
+        cli.main()
+    assert exited.value.code == 1
+    err = capsys.readouterr().err
+    assert "not installed" in err and "tool_missing (confirmed)" in err
+    assert "Stages:" in err and "it stopped at agent" in err
+    assert "Fix:     Install no-such-agent-binary" in err
+    assert "Last lines of its pane:" in err and "no-such-agent-binary" in err.split("Last lines of its pane:")[1]
+    record = next(r for r in records.load(closed=True)["sessions"].values() if r.get("display_name") == "demo")
+    assert record["failure"]["reason"] == "tool_missing" and record["failure"]["confirmed"]
+
+
+def test_start_failure_lines_skip_what_was_not_seen():
+    lines = cli.start_failure_lines({"reason": "agent_not_seen", "confirmed": False, "why": "It may still appear.",
+                                     "evidence": {"slow": [{"name": "zsh-compinit", "seconds": 0.4}]}})
+    assert lines == ["  Reason:  agent_not_seen (uncertain): It may still appear."]

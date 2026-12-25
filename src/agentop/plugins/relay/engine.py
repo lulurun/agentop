@@ -31,7 +31,10 @@ from .role_instructions import DISCUSSION
 DEFAULTS = {'decision_timeout': 3600, 'decision_score': 70, 'push_backs': 5}
 TERMINAL_ACTIONS = ('done', 'skipped')
 # A Worker attempt in one of these states has no turn which could still receive an instruction.
-ENDED_LAUNCHES = ('budget-stopped', 'operator-stopped', 'denied', 'uncertain')
+ENDED_LAUNCHES = ('budget-stopped', 'operator-stopped', 'denied', 'uncertain', 'failed', 'withdrawn')
+# A launch in one of these states did not start; `fox relaunch` retries it (retry_launch).
+RETRYABLE_LAUNCHES = ('failed', 'uncertain', 'denied')
+_SCOPE = ('worker', 'round', 'plan', 'question', 'question_revision', 'recommendation_revision')
 PREDICATE = re.compile(r'actions_exist\(\s*plan=(P[1-9][0-9]*)\s*,\s*ids=\[([^\]]*)\]\s*\)')
 
 fresh = relay.fresh
@@ -950,7 +953,7 @@ def push_back(project, data, action, text, kind, *, fresh=False):
     r = w['rounds'][-1]
     # Only a replacement's first round is launched from its stored handoff.
     if fresh and w.get('replaces') and len(w['rounds']) == 1 and not r.get('reported_at'):
-        return relaunch(project, data, w)
+        return retry_launch(project, data, action)
     if not r.get('reported_at'):
         raise relay.Conflict('No report is waiting for review')
     a = actions(plan(data))[action]
@@ -1084,21 +1087,87 @@ def advance_replacements(data):
         event(data, 'worker.replacement-launched', worker=w['id'], replaces=pending['of'], action=w['action'])
 
 
-def relaunch(project, data, w):
-    """Retry a replacement whose session never started. It stays the one linked attempt and costs no push-back."""
-    if w['replacement']['state'] == 'pending':
-        raise relay.Conflict(f'{w["id"]} is already pending: it launches once {w["replaces"]} has stopped')
-    if w.get('launch') not in ('uncertain', 'denied') or w['rounds'][-1].get('reported_at'):
-        raise relay.Conflict(f'{w["id"]} has no report and did not fail to start. Wait, steer it, or give it up')
+def retry_command(w):
+    """The command which retries this attempt's launch, or None where there is none."""
+    return f'agentop relay fox relaunch {w["action"]}' if w.get('action') and w['coordinator'] == 'fox' else None
+
+
+def launch_view(w):
+    """A launch which did not start, as status shows it: how certain, why, the evidence, and the retry."""
+    failure = w.get('launch_failure')
+    if not isinstance(failure, dict):
+        # Saved before launches kept their reason and evidence.
+        failure = {'reason': 'unknown', 'confirmed': w.get('launch') == 'denied', 'message': w.get('error'),
+                   'why': 'Recorded without evidence. A relaunch checks the session first.', 'evidence': {}}
+    evidence = failure.get('evidence') or {}
+    return {'launch': w.get('launch'), 'certain': bool(failure.get('confirmed')), 'reason': failure.get('reason'),
+            'message': failure.get('message'), 'why': failure.get('why'), 'retry': retry_command(w),
+            **{k: evidence[k] for k in ('stage', 'seconds', 'running', 'slow', 'exit_status', 'remedies', 'screen')
+               if evidence.get(k) not in (None, [], {})}}
+
+
+def retryable(data, w):
+    """Why this attempt's launch cannot be retried now, or None when it can. Automatic replacement can ask it too."""
+    if data['run_state'] == 'paused':
+        return 'Relay is paused: resume before retrying a launch'
+    if data['run_state'] != 'running':
+        return 'During close, give up; do not retry a launch'
+    if w['status'] != 'open' or w['rounds'][-1].get('reported_at'):
+        return f'{w["id"]} has a report or is closed. Review it instead'
+    if w.get('replacement', {}).get('state') == 'pending':
+        return f'{w["id"]} is already pending: it launches once {w["replaces"]} has stopped'
+    if 'stopping' in ((w.get('operator_stop') or {}).get('outcome'), (w.get('budget_stop') or {}).get('outcome')):
+        return f'{w["id"]} is being stopped'
+    state = w.get('launch')
+    if state in ('queued', 'starting', 'replacement-pending'):
+        return f'{w["id"]} is already launching'
+    if state not in RETRYABLE_LAUNCHES:
+        return f'{w["id"]} has no report and did not fail to start. Wait, steer it, or give it up'
+    return None
+
+
+def retry_launch(project, data, action, settled=None):
+    """Launch an attempt which did not start again: same Worker, brief, worktree and lineage, no push-back.
+
+    `settled(project, w)` ends what is left of the earlier launch, raising Conflict while it could still start,
+    and returns 'adopted' when its tool has appeared after all.
+    """
+    if settled is None:
+        from .delivery import launch_settled as settled
+    w = worker_for(data, action)
+    if why := retryable(data, w):
+        raise relay.Conflict(why)
     budget.admit(data, w)
-    for m in data['messages'].values():
-        if m.get('worker') == w['id'] and m['target'] == w['session'] and m.get('kind') != 'instruction':
-            supersede_message(data, m, f'{w["id"]} is launched again')
+    previous = w.get('launch')
+    if settled(project, w) == 'adopted':
+        from . import delivery
+
+        delivery.adopt_late(project, data, w)
+        if w.get('launch') == 'started':
+            return {'worker': w['id'], 'action': action, 'launch': 'started', 'adopted': True}
+        raise relay.Conflict(f'{w["session"]} runs, but not as {w["id"]}; inspect it')
+    w.setdefault('launch_attempts', []).append({'at': time.time(), 'launch': previous,
+                                                'failure': w.pop('launch_failure', None)})
     w.pop('error', None)
-    w.update(launch='replacement-pending', stopped=False)
-    w['replacement'].update(state='pending')
-    event(data, 'worker.replacement-retried', worker=w['id'], replaces=w['replaces'], action=w['action'])
-    return {'worker': w['id'], 'replaces': w['replaces'], 'round': len(w['rounds']), 'replacement': 'pending'}
+    w['stopped'] = False
+    if w.get('replaces'):
+        for m in data['messages'].values():
+            if m.get('worker') == w['id'] and m['target'] == w['session'] and m.get('kind') != 'instruction':
+                supersede_message(data, m, f'{w["id"]} is launched again')
+        w['launch'] = 'replacement-pending'
+        w['replacement'].update(state='pending')
+        event(data, 'worker.replacement-retried', worker=w['id'], replaces=w['replaces'], action=w['action'])
+        return {'worker': w['id'], 'replaces': w['replaces'], 'round': len(w['rounds']), 'replacement': 'pending'}
+    for m in list(data['messages'].values()):
+        # An assignment typed into the earlier launch's shell reached no agent: the new launch gets it again.
+        if (m.get('worker') == w['id'] and m['target'] == w['session'] and m.get('kind') != 'instruction'
+                and m.get('disposition') == 'active' and m['state'] != 'queued'):
+            supersede_message(data, m, f'{w["id"]} is launched again')
+            queue(data, m['target'], m['text'], **{k: m[k] for k in _SCOPE if k in m})
+    w['launch'] = 'queued'
+    event(data, 'worker.launch-retried', worker=w['id'], action=action, attempt=len(w['launch_attempts']) + 1,
+          previous=previous)
+    return {'worker': w['id'], 'action': action, 'launch': 'queued', 'attempt': len(w['launch_attempts']) + 1}
 
 
 def digest(value):
@@ -1366,6 +1435,8 @@ def overview(project, data, here=None, identity=None, history=False):
               'run_state': data['run_state'], 'settings': settings(project), 'plan': plan(data), 'queued_plan': data.get('queued_plan'),
               'open_workers': len(open_workers(data, 'fox')), 'open_consultations': len(open_workers(data, 'paxton')), 'tasks': workers, 'decisions': questions,
               'waiting_reports': [w['id'] for w in open_workers(data) if w['rounds'][-1].get('reported_at')],
+              'launch_failures': {w['id']: launch_view(w) for w in open_workers(data)
+                                  if w.get('launch') in RETRYABLE_LAUNCHES},
               'eligible': eligible(data), 'history_only': False,
               'worktrees': [t for t in data.get('worktrees', {}).values() if history or t['state'] != 'removed'],
               'scripts': [s for s in data.get('scripts', {}).values() if history or s['plan'] == current][-20:],

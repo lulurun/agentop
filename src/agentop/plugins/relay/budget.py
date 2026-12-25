@@ -144,7 +144,7 @@ def to_stop(data):
 def record_stop(data, w, crossing, outcome):
     stop = {**crossing, 'requested_at': time.time(), 'outcome': outcome, 'round': len(w['rounds'])}
     w['budget_stop'] = stop
-    if outcome in ('terminated', 'not-running'):
+    if outcome in ('terminated', 'not-running', 'not-started'):
         w.update(stopped=True, launch='budget-stopped')
     meter.event(data, 'budget.exhausted', worker=w['id'], plan=w['plan'], action=w.get('action'),
                 reason=f'{crossing["scope"]} exhausted', crossing=crossing)
