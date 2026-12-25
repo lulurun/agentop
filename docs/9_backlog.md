@@ -14,13 +14,13 @@ Review findings keep the review's status: *read in code* (the mechanism is in th
 
 ## P1
 
-### CI on every push
+### Tests for the parts an agent CLI update breaks
 
-Nothing runs the tests: `.github/workflows/desktop.yml` only builds and releases on `v*` tags. The agent CLIs update often, and the parts that depend on them break silently: `send_text` (paste then Enter, `harnesses/base.py`), the trust prompt (`harnesses/claude.py`), idle detection (`actor.py`), the screen parsers.
+[CI runs the checks](1_setup.md#checks), but the agent CLIs update often, and the parts that depend on them break silently: `send_text` (paste then Enter, `harnesses/base.py`), the trust prompt (`harnesses/claude.py`), idle detection (`actor.py`), the screen parsers.
 
-- A workflow on every push: pytest, vitest, `tsc`, `cargo test`. Playwright nightly.
 - Idea: a scheduled job that starts each installed CLI in tmux and checks its ready marker and a paste, to catch CLI updates.
-- Then the missing tests, first from screens captured from each CLI: `scanner.py`, `actor.py`, the session-meta parsing in `claude.py` and `antigravity.py`, the dialogue `parser.py`, `ClientStore` concurrency. vitest covers pure modules only; the Rust start/stop/adoption test is `#[ignore]` (`desktop/src-tauri/src/service.rs`); the `tmux_server` fixture is opt-in, not autouse.
+- Missing tests, first from screens captured from each CLI: `scanner.py`, `actor.py`, the session-meta parsing in `claude.py` and `antigravity.py`, the dialogue `parser.py`, `ClientStore` concurrency. vitest covers pure modules only; the `tmux_server` fixture is opt-in, not autouse.
+- macOS runs only the `native` suite; whether the whole Python and browser suites pass there is not known.
 
 ## P2
 
@@ -102,7 +102,7 @@ From [0_10_ui.md](0_10_ui.md) and [0_12_03_memory.md 6](0_12_03_memory.md#6-the-
 ### Features
 
 - **Relay**: the open questions in [0_13_01_relay.md 13](0_13_01_relay.md#13-open-questions): judging transcripts beyond the counted metrics and a trend for them, the blind comparison, and further project types. Give `plugins/relay/progress.py`'s reading of old track layouts direct tests again.
-- **Browser tests outside CI are out of date**: `header`, `resize`, `views` and `tabs` still expect the old New tab, the Projects feature or `/api/v2`. CI runs `app`, `remote` and `input`.
+- **`history_window` does nothing**: History has no age limit, but the setting is still read into `Config` (`service/v3/common/instance.py`) and tested. Remove it.
 - **An agent out of quota looks busy**: Codex sends no Stop hook when it hits its usage limit, so the session's state stays `working`. Relay then neither reminds nor reports that Worker, and holds messages to such a Fox or Paxton until someone prompts it.
 - A merged session list across services, and a window per service (client-only; a non-goal in [design 2.2](0_00_design.md#22-non-goals) for now).
 - An offline app shell for the web app, so it survives its service stopping.

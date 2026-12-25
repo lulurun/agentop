@@ -13,6 +13,7 @@
 | Plugins: how they work, and each one | [docs/0_12_00_plugins.md](docs/0_12_00_plugins.md), and `docs/0_12_<number>_<id>.md` for the larger ones (dialogue, memory, input) |
 | Security: tokens, sign-in, and which way to reach a service from elsewhere (Tailscale, for one person) | [docs/0_06_security.md](docs/0_06_security.md) |
 | Service and app setup | [docs/1_setup.md](docs/1_setup.md) |
+| Checks, CI, flaky tests | [docs/1_setup.md](docs/1_setup.md#checks), `scripts/check.py` |
 | Build and release (UI, desktop app) | [docs/1_setup.md](docs/1_setup.md#building-and-releasing), `scripts/` |
 | Manual tests (real user and PC) | [docs/8_manual-tests.md](docs/8_manual-tests.md) |
 | Backlog: everything not done yet, by priority | [docs/9_backlog.md](docs/9_backlog.md) |
