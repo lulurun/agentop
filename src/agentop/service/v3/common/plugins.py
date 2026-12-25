@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from agentop import files, paths
 from agentop.core import transcripts
 from agentop.jsonfile import move_aside, write_json_atomic
+from agentop.measure import MEASURES
 from agentop.plugin import (  # noqa: F401 - DEFAULT_ROOT and the rest are imported from here too
     DEFAULT_ROOT,
     LOGIN_SLOT,
@@ -527,7 +528,8 @@ class PluginHost:
 
     async def _run_handler(self, plugin: Plugin, handler: Callable, payload: Any) -> None:
         try:
-            await asyncio.wait_for(asyncio.to_thread(handler, payload), HANDLER_TIMEOUT_SECONDS)
+            with MEASURES.timed("plugin_handler"):
+                await asyncio.wait_for(asyncio.to_thread(handler, payload), HANDLER_TIMEOUT_SECONDS)
         except asyncio.CancelledError:
             raise
         except TimeoutError:

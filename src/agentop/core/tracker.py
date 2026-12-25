@@ -15,6 +15,7 @@ import re
 import threading
 import time
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from functools import partial
 from typing import NamedTuple
 
@@ -46,6 +47,9 @@ VOLATILE_KEYS = ("runtime_seconds", "memory_mb")
 _PID_SUFFIX = re.compile(r"-\d+$")
 
 Scan = Callable[[bool], list[dict]]
+# A context manager timing the named pass, and what hears how late, in seconds, the loop woke the tick.
+Timed = Callable[[str], AbstractContextManager]
+Late = Callable[[float], None]
 
 
 def _base_row(session_id: str, record: dict, tmux_sessions: dict[str, int]) -> dict:
@@ -193,8 +197,10 @@ def _status_changed(session_id: str, old, new) -> None:
 class SessionTracker:
     """Watches sessions for the service and emits core events. `scan(with_meta)` lists the running agents (ops.get_sessions)."""
 
-    def __init__(self, scan: Scan, tick_seconds: float = TICK_SECONDS):
+    def __init__(self, scan: Scan, tick_seconds: float = TICK_SECONDS, timed: Timed = nullcontext, late: Late = lambda _: None):
         self._scan = scan
+        self._timed = timed
+        self._late = late
         self.tick_seconds = tick_seconds
         self.last_scan: list[dict] = []
         self.last_updated = 0.0
@@ -254,10 +260,13 @@ class SessionTracker:
 
     async def _tick_loop(self) -> None:
         while True:
+            asked = time.perf_counter()
             await asyncio.sleep(self.tick_seconds)
+            self._late(time.perf_counter() - asked - self.tick_seconds)
             self._ticks += 1
             try:
-                await self._tick()
+                with self._timed("session_tick"):
+                    await self._tick()
             except Exception:
                 LOG.exception("Session refresh failed")
 
@@ -273,7 +282,8 @@ class SessionTracker:
 
     async def _meta_pass(self) -> bool:
         try:
-            await self.refresh(with_meta=True)
+            with self._timed("session_metadata"):
+                await self.refresh(with_meta=True)
         except Exception:
             LOG.exception("Reading what the sessions are doing failed")
             return False

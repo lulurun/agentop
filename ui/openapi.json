@@ -1227,6 +1227,673 @@
         "title": "Description",
         "type": "object"
       },
+      "DiagnosedEvents": {
+        "properties": {
+          "longest_queue": {
+            "description": "The most events waiting for one client; at 256 it gets a snapshot instead",
+            "title": "Longest Queue",
+            "type": "integer"
+          },
+          "open": {
+            "description": "Open events sockets",
+            "title": "Open",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "open",
+          "longest_queue"
+        ],
+        "title": "DiagnosedEvents",
+        "type": "object"
+      },
+      "DiagnosedListings": {
+        "properties": {
+          "queued": {
+            "title": "Queued",
+            "type": "integer"
+          },
+          "running": {
+            "description": "Past-session listings running now, in threads of their own",
+            "title": "Running",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "running",
+          "queued"
+        ],
+        "title": "DiagnosedListings",
+        "type": "object"
+      },
+      "DiagnosedPass": {
+        "properties": {
+          "buckets": {
+            "description": "Samples per bucket of limits.bucket_bounds_ms, then those longer than all of them",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Buckets",
+            "type": "array"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "last_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the last one ended, epoch seconds",
+            "title": "Last At"
+          },
+          "last_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Ms"
+          },
+          "max_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Ms"
+          },
+          "mean_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null, as the percentiles are, when there are no samples yet",
+            "title": "Mean Ms"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "p50_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P50 Ms"
+          },
+          "p95_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P95 Ms"
+          },
+          "p99_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P99 Ms"
+          },
+          "running": {
+            "title": "Running",
+            "type": "integer"
+          },
+          "samples": {
+            "title": "Samples",
+            "type": "integer"
+          },
+          "total_ms": {
+            "title": "Total Ms",
+            "type": "number"
+          }
+        },
+        "required": [
+          "samples",
+          "mean_ms",
+          "p50_ms",
+          "p95_ms",
+          "p99_ms",
+          "max_ms",
+          "total_ms",
+          "buckets",
+          "name",
+          "failed",
+          "running",
+          "last_ms",
+          "last_at"
+        ],
+        "title": "DiagnosedPass",
+        "type": "object"
+      },
+      "DiagnosedProcess": {
+        "properties": {
+          "cpu_seconds": {
+            "description": "CPU time, user and system, since started_at",
+            "title": "Cpu Seconds",
+            "type": "number"
+          },
+          "memory_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Resident memory",
+            "title": "Memory Bytes"
+          },
+          "open_files": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Open file descriptors, sockets included",
+            "title": "Open Files"
+          },
+          "open_files_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open Files Limit"
+          },
+          "shared_thread_wait_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long this answer's own blocking work waited for one of the threads all such work shares",
+            "title": "Shared Thread Wait Ms"
+          },
+          "threads": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threads"
+          }
+        },
+        "required": [
+          "cpu_seconds",
+          "memory_bytes",
+          "threads",
+          "open_files",
+          "open_files_limit",
+          "shared_thread_wait_ms"
+        ],
+        "title": "DiagnosedProcess",
+        "type": "object"
+      },
+      "DiagnosedRequests": {
+        "properties": {
+          "in_flight": {
+            "description": "Requests being answered now, this one included",
+            "title": "In Flight",
+            "type": "integer"
+          },
+          "routes": {
+            "description": "Those asked for since started_at, most time spent first",
+            "items": {
+              "$ref": "#/components/schemas/DiagnosedRoute"
+            },
+            "title": "Routes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "in_flight",
+          "routes"
+        ],
+        "title": "DiagnosedRequests",
+        "type": "object"
+      },
+      "DiagnosedRoute": {
+        "description": "From the request's arrival to the end of its answer, before that is sent. Sockets are not in here.",
+        "properties": {
+          "buckets": {
+            "description": "Samples per bucket of limits.bucket_bounds_ms, then those longer than all of them",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Buckets",
+            "type": "array"
+          },
+          "failed": {
+            "description": "Answered 5xx",
+            "title": "Failed",
+            "type": "integer"
+          },
+          "max_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Ms"
+          },
+          "mean_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null, as the percentiles are, when there are no samples yet",
+            "title": "Mean Ms"
+          },
+          "method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null for a group of requests, such as (unmatched)",
+            "title": "Method"
+          },
+          "p50_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P50 Ms"
+          },
+          "p95_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P95 Ms"
+          },
+          "p99_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P99 Ms"
+          },
+          "refused": {
+            "description": "Answered 4xx",
+            "title": "Refused",
+            "type": "integer"
+          },
+          "route": {
+            "description": "The route's template under /api/v3, never the path asked for, or a group in parentheses",
+            "title": "Route",
+            "type": "string"
+          },
+          "samples": {
+            "title": "Samples",
+            "type": "integer"
+          },
+          "total_ms": {
+            "title": "Total Ms",
+            "type": "number"
+          },
+          "unanswered": {
+            "description": "Ended with no answer",
+            "title": "Unanswered",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "samples",
+          "mean_ms",
+          "p50_ms",
+          "p95_ms",
+          "p99_ms",
+          "max_ms",
+          "total_ms",
+          "buckets",
+          "method",
+          "route",
+          "refused",
+          "failed",
+          "unanswered"
+        ],
+        "title": "DiagnosedRoute",
+        "type": "object"
+      },
+      "DiagnosedService": {
+        "properties": {
+          "api_version": {
+            "title": "Api Version",
+            "type": "integer"
+          },
+          "commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit"
+          },
+          "platform": {
+            "description": "Python's sys.platform, such as linux or darwin",
+            "title": "Platform",
+            "type": "string"
+          },
+          "python": {
+            "title": "Python",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "commit",
+          "api_version",
+          "python",
+          "platform"
+        ],
+        "title": "DiagnosedService",
+        "type": "object"
+      },
+      "DiagnosedTerminals": {
+        "properties": {
+          "open": {
+            "title": "Open",
+            "type": "integer"
+          },
+          "opened": {
+            "description": "All since started_at",
+            "title": "Opened",
+            "type": "integer"
+          },
+          "paused": {
+            "description": "Open ones whose client asked for a pause, as nothing shows them",
+            "title": "Paused",
+            "type": "integer"
+          },
+          "read_only": {
+            "description": "Open ones that only watch",
+            "title": "Read Only",
+            "type": "integer"
+          },
+          "received_bytes": {
+            "description": "Input typed into sessions from clients since started_at, by all",
+            "title": "Received Bytes",
+            "type": "integer"
+          },
+          "sent_bytes": {
+            "description": "Terminal output sent to clients since started_at, by all",
+            "title": "Sent Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "open",
+          "paused",
+          "read_only",
+          "opened",
+          "sent_bytes",
+          "received_bytes"
+        ],
+        "title": "DiagnosedTerminals",
+        "type": "object"
+      },
+      "DiagnosedTmux": {
+        "description": "tmux's own processes, apart from the service's. The server is every session's, and outlives the service.",
+        "properties": {
+          "clients": {
+            "description": "The tmux clients behind this service's open terminals",
+            "title": "Clients",
+            "type": "integer"
+          },
+          "clients_memory_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Their resident memory together; pages they share count in each",
+            "title": "Clients Memory Bytes"
+          },
+          "server_cpu_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CPU time since the tmux server started, not the service",
+            "title": "Server Cpu Seconds"
+          },
+          "server_memory_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Resident memory",
+            "title": "Server Memory Bytes"
+          }
+        },
+        "required": [
+          "server_memory_bytes",
+          "server_cpu_seconds",
+          "clients",
+          "clients_memory_bytes"
+        ],
+        "title": "DiagnosedTmux",
+        "type": "object"
+      },
+      "DiagnosticLimits": {
+        "properties": {
+          "bucket_bounds_ms": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Bucket Bounds Ms",
+            "type": "array"
+          },
+          "routes": {
+            "description": "Routes kept apart; any further ones share a group",
+            "title": "Routes",
+            "type": "integer"
+          },
+          "slow": {
+            "title": "Slow",
+            "type": "integer"
+          },
+          "slow_ms": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "From how long each kind is listed as slow",
+            "title": "Slow Ms",
+            "type": "object"
+          },
+          "slow_per_name": {
+            "title": "Slow Per Name",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "bucket_bounds_ms",
+          "routes",
+          "slow",
+          "slow_per_name",
+          "slow_ms"
+        ],
+        "title": "DiagnosticLimits",
+        "type": "object"
+      },
+      "DiagnosticsReport": {
+        "description": "What the service measured of itself since it started. In memory only: a restart begins again.",
+        "properties": {
+          "events": {
+            "$ref": "#/components/schemas/DiagnosedEvents"
+          },
+          "format": {
+            "description": "Grows only if a field changes meaning; new fields don't change it",
+            "title": "Format",
+            "type": "integer"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/DiagnosticLimits"
+          },
+          "listings": {
+            "$ref": "#/components/schemas/DiagnosedListings"
+          },
+          "loop_delay": {
+            "$ref": "#/components/schemas/Timing",
+            "description": "How late the event loop woke a timer"
+          },
+          "passes": {
+            "items": {
+              "$ref": "#/components/schemas/DiagnosedPass"
+            },
+            "title": "Passes",
+            "type": "array"
+          },
+          "process": {
+            "$ref": "#/components/schemas/DiagnosedProcess"
+          },
+          "requests": {
+            "$ref": "#/components/schemas/DiagnosedRequests"
+          },
+          "service": {
+            "$ref": "#/components/schemas/DiagnosedService"
+          },
+          "slow": {
+            "description": "The latest slow ones, newest first",
+            "items": {
+              "$ref": "#/components/schemas/SlowOperation"
+            },
+            "title": "Slow",
+            "type": "array"
+          },
+          "started_at": {
+            "description": "Epoch seconds. Another value means the service restarted and every count began again",
+            "title": "Started At",
+            "type": "number"
+          },
+          "taken_at": {
+            "description": "Epoch seconds",
+            "title": "Taken At",
+            "type": "number"
+          },
+          "terminals": {
+            "$ref": "#/components/schemas/DiagnosedTerminals"
+          },
+          "tmux": {
+            "$ref": "#/components/schemas/DiagnosedTmux"
+          },
+          "unavailable": {
+            "description": "Each number that is null because it couldn't be read, and why",
+            "items": {
+              "$ref": "#/components/schemas/Unavailable"
+            },
+            "title": "Unavailable",
+            "type": "array"
+          },
+          "uptime_seconds": {
+            "title": "Uptime Seconds",
+            "type": "number"
+          }
+        },
+        "required": [
+          "format",
+          "taken_at",
+          "started_at",
+          "uptime_seconds",
+          "service",
+          "process",
+          "tmux",
+          "requests",
+          "loop_delay",
+          "terminals",
+          "events",
+          "listings",
+          "passes",
+          "slow",
+          "limits",
+          "unavailable"
+        ],
+        "title": "DiagnosticsReport",
+        "type": "object"
+      },
       "DirListing": {
         "properties": {
           "dirs": {
@@ -1841,6 +2508,40 @@
         "title": "SignedOut",
         "type": "object"
       },
+      "SlowOperation": {
+        "properties": {
+          "ended_at": {
+            "description": "Epoch seconds",
+            "title": "Ended At",
+            "type": "number"
+          },
+          "kind": {
+            "enum": [
+              "request",
+              "pass",
+              "loop_delay"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "ms": {
+            "title": "Ms",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "ended_at",
+          "ms"
+        ],
+        "title": "SlowOperation",
+        "type": "object"
+      },
       "StartModel": {
         "properties": {
           "aliases": {
@@ -1974,6 +2675,95 @@
         "title": "TicketRequest",
         "type": "object"
       },
+      "Timing": {
+        "description": "Durations, in ms. A percentile is the upper bound of the bucket it falls in, from `samples` samples.",
+        "properties": {
+          "buckets": {
+            "description": "Samples per bucket of limits.bucket_bounds_ms, then those longer than all of them",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Buckets",
+            "type": "array"
+          },
+          "max_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Ms"
+          },
+          "mean_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null, as the percentiles are, when there are no samples yet",
+            "title": "Mean Ms"
+          },
+          "p50_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P50 Ms"
+          },
+          "p95_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P95 Ms"
+          },
+          "p99_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P99 Ms"
+          },
+          "samples": {
+            "title": "Samples",
+            "type": "integer"
+          },
+          "total_ms": {
+            "title": "Total Ms",
+            "type": "number"
+          }
+        },
+        "required": [
+          "samples",
+          "mean_ms",
+          "p50_ms",
+          "p95_ms",
+          "p99_ms",
+          "max_ms",
+          "total_ms",
+          "buckets"
+        ],
+        "title": "Timing",
+        "type": "object"
+      },
       "ToolInfo": {
         "properties": {
           "installed": {
@@ -1995,6 +2785,24 @@
           "supports_resume"
         ],
         "title": "ToolInfo",
+        "type": "object"
+      },
+      "Unavailable": {
+        "properties": {
+          "metric": {
+            "title": "Metric",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "metric",
+          "reason"
+        ],
+        "title": "Unavailable",
         "type": "object"
       },
       "UpdateRun": {
@@ -2693,6 +3501,53 @@
           }
         },
         "summary": "Set Default Models"
+      }
+    },
+    "/conn/diagnostics": {
+      "get": {
+        "description": "What the service measured of itself: numbers and the code's own names, never a path, id, query or text.",
+        "operationId": "diagnostics_conn_diagnostics_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiagnosticsReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Diagnostics"
       }
     },
     "/conn/harnesses": {

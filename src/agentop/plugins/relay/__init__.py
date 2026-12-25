@@ -4,6 +4,7 @@ import asyncio
 import threading
 
 from agentop.core import OpsError, Projects
+from agentop.measure import MEASURES
 
 from . import delivery, discovery, http, relay, role_instructions
 from .names import OWNER
@@ -27,7 +28,8 @@ def register(api):
         if not relay.enabled() or not sweeping.acquire(blocking=False):
             return
         try:
-            sweep_projects()
+            with MEASURES.timed('relay_sweep'):
+                sweep_projects()
         finally:
             sweeping.release()
 
@@ -43,7 +45,8 @@ def register(api):
             return
         for project in projects:
             try:
-                delivery.tick(project.name, shared=shared)
+                with MEASURES.timed('relay_project', expected=(BlockingIOError,)):
+                    delivery.tick(project.name, shared=shared)
             except BlockingIOError:
                 pass
             except (OpsError, OSError, ValueError) as exc:

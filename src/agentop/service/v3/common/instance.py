@@ -232,9 +232,11 @@ class Instance:
 
     def note_start(self) -> None:
         """Note the commit and ref now, at startup, as the checkout can move under the running process."""
-        self._started.setdefault("commit", self.checkout_commit())
+        if self._started:
+            return
         # The tag HEAD is exactly at, else its branch.
-        self._started.setdefault("ref", self._git("describe", "--tags", "--exact-match", "HEAD") or self._git("symbolic-ref", "--short", "-q", "HEAD"))
+        ref = self._git("describe", "--tags", "--exact-match", "HEAD") or self._git("symbolic-ref", "--short", "-q", "HEAD")
+        self._started = {"commit": self.checkout_commit(), "ref": ref}
 
     def started_commit(self) -> str | None:
         self.note_start()

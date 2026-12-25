@@ -9,6 +9,7 @@ from fastapi import Depends, Header, HTTPException
 from starlette.requests import HTTPConnection
 
 from . import auth
+from .diagnostics import Diagnostics
 from .instance import Instance
 from .plugins import PluginHost
 from .stream import SessionStream
@@ -22,6 +23,7 @@ class Context:
     clients: auth.ClientStore = field(default_factory=auth.ClientStore)
     background: set = field(default_factory=set)
     plugins: PluginHost | None = None
+    diagnostics: Diagnostics = field(default_factory=Diagnostics)
 
 
 def get_ctx(conn: HTTPConnection) -> Context:

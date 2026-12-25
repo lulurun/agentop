@@ -318,6 +318,15 @@ class Session:
             return None
 
     @staticmethod
+    def server_pid() -> int | None:
+        """The running server's pid; None without one. Asking starts none."""
+        try:
+            r = run("display-message", "-p", "#{pid}", timeout=3, text=True)
+            return int(r.stdout) if r.returncode == 0 else None
+        except (*_ERRORS, ValueError):
+            return None
+
+    @staticmethod
     def first_pane(name: str, fmt: str = "#{pane_pid}") -> str | None:
         """A field of the agent's pane, or None without the session."""
         return (first_panes(fmt, name) or {}).get(name)

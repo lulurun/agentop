@@ -22,6 +22,7 @@ from anyio import CancelScope
 from fastapi import WebSocket, WebSocketDisconnect
 
 from agentop.core import Sessions, TypingBusy
+from agentop.measure import MEASURES
 
 LOG = logging.getLogger(__name__)
 
@@ -45,9 +46,11 @@ def _set_size(fd: int, cols: int, rows: int) -> None:
 
 
 class _Flow:
-    """Whether the client shows the output, and after a resume, what may still predate it."""
+    """Whether the client shows the output, and after a resume, what may still predate it. Counts its bytes."""
 
-    def __init__(self) -> None:
+    def __init__(self, read_only: bool = False, pid: int | None = None) -> None:
+        self.read_only, self.pid = read_only, pid
+        self.sent = self.received = 0
         self.paused = False
         self.catch_up: str | None = None
         self.wake = asyncio.Event()
@@ -120,6 +123,7 @@ async def _pty_to_socket(ws: WebSocket, fd: int, flow: _Flow, exited: Callable[[
             if not data:
                 return
             await ws.send_bytes(data)
+            flow.sent += len(data)
     finally:
         loop.remove_reader(fd)
 
@@ -144,6 +148,7 @@ async def _socket_to_pty(ws: WebSocket, fd: int, proc: asyncio.subprocess.Proces
                 try:
                     with Sessions.typing(session, wait=False, owner_input=True):
                         await _write_all(fd, message["bytes"])
+                    flow.received += len(message["bytes"])
                     break
                 except TypingBusy:
                     await asyncio.sleep(0.02)
@@ -165,10 +170,12 @@ async def _socket_to_pty(ws: WebSocket, fd: int, proc: asyncio.subprocess.Proces
                         await ws.send_json({"type": "input-ack", "id": request_id, "status": "rejected", "reason": reason})
                         continue
                     seen.add(request_id)
+                    typed = data.encode("utf-8")
                     while True:
                         try:
                             with Sessions.typing(session, wait=False, owner_input=True):
-                                await _write_all(fd, data.encode("utf-8"))
+                                await _write_all(fd, typed)
+                            flow.received += len(typed)
                             break
                         except TypingBusy:
                             await asyncio.sleep(0.02)
@@ -230,6 +237,8 @@ async def bridge(ws: WebSocket, tmux_session: str, cols: int, rows: int, read_on
     registration = None
     readiness = None
     tasks = []
+    flow = _Flow(read_only, proc.pid)
+    MEASURES.terminals.add(flow)
     try:
         if not read_only:
             registration = Sessions.browser_client_file(proc.pid)
@@ -248,7 +257,6 @@ async def bridge(ws: WebSocket, tmux_session: str, cols: int, rows: int, read_on
                 await asyncio.sleep(0.01)
 
         readiness = asyncio.create_task(ready())
-        flow = _Flow()
         tasks = [
             asyncio.ensure_future(_pty_to_socket(ws, master, flow, lambda: proc.returncode is not None,
                                                  lambda: Sessions.in_tmux(tmux_session))),
@@ -258,6 +266,7 @@ async def bridge(ws: WebSocket, tmux_session: str, cols: int, rows: int, read_on
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         client_left = output_task not in done
     finally:
+        MEASURES.terminals.remove(flow)
         with CancelScope(shield=True):
             if readiness is not None:
                 readiness.cancel()

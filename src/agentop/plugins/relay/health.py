@@ -13,6 +13,7 @@ import uuid
 from dataclasses import dataclass, field
 
 from agentop.core import Health, HealthObserver, HealthTarget, Projects
+from agentop.measure import MEASURES
 
 from . import engine, relay
 
@@ -93,6 +94,7 @@ def look(project, shared):
     mem.pending = True
 
 
+@MEASURES.timed('relay_health')
 def _looked(mem, shared, now):
     before = {t['session']: Health.of(mem.found[sid]) for sid, t in mem.targets.items()
               if (mem.found.get(sid) or {}).get('session') == t['session']}

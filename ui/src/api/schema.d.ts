@@ -139,6 +139,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/conn/diagnostics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Diagnostics
+         * @description What the service measured of itself: numbers and the code's own names, never a path, id, query or text.
+         */
+        get: operations["diagnostics_conn_diagnostics_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/conn/harnesses": {
         parameters: {
             query?: never;
@@ -1109,6 +1129,298 @@ export interface components {
             /** Description */
             description: string;
         };
+        /** DiagnosedEvents */
+        DiagnosedEvents: {
+            /**
+             * Longest Queue
+             * @description The most events waiting for one client; at 256 it gets a snapshot instead
+             */
+            longest_queue: number;
+            /**
+             * Open
+             * @description Open events sockets
+             */
+            open: number;
+        };
+        /** DiagnosedListings */
+        DiagnosedListings: {
+            /** Queued */
+            queued: number;
+            /**
+             * Running
+             * @description Past-session listings running now, in threads of their own
+             */
+            running: number;
+        };
+        /** DiagnosedPass */
+        DiagnosedPass: {
+            /**
+             * Buckets
+             * @description Samples per bucket of limits.bucket_bounds_ms, then those longer than all of them
+             */
+            buckets: number[];
+            /** Failed */
+            failed: number;
+            /**
+             * Last At
+             * @description When the last one ended, epoch seconds
+             */
+            last_at: number | null;
+            /** Last Ms */
+            last_ms: number | null;
+            /** Max Ms */
+            max_ms: number | null;
+            /**
+             * Mean Ms
+             * @description null, as the percentiles are, when there are no samples yet
+             */
+            mean_ms: number | null;
+            /** Name */
+            name: string;
+            /** P50 Ms */
+            p50_ms: number | null;
+            /** P95 Ms */
+            p95_ms: number | null;
+            /** P99 Ms */
+            p99_ms: number | null;
+            /** Running */
+            running: number;
+            /** Samples */
+            samples: number;
+            /** Total Ms */
+            total_ms: number;
+        };
+        /** DiagnosedProcess */
+        DiagnosedProcess: {
+            /**
+             * Cpu Seconds
+             * @description CPU time, user and system, since started_at
+             */
+            cpu_seconds: number;
+            /**
+             * Memory Bytes
+             * @description Resident memory
+             */
+            memory_bytes: number | null;
+            /**
+             * Open Files
+             * @description Open file descriptors, sockets included
+             */
+            open_files: number | null;
+            /** Open Files Limit */
+            open_files_limit: number | null;
+            /**
+             * Shared Thread Wait Ms
+             * @description How long this answer's own blocking work waited for one of the threads all such work shares
+             */
+            shared_thread_wait_ms: number | null;
+            /** Threads */
+            threads: number | null;
+        };
+        /** DiagnosedRequests */
+        DiagnosedRequests: {
+            /**
+             * In Flight
+             * @description Requests being answered now, this one included
+             */
+            in_flight: number;
+            /**
+             * Routes
+             * @description Those asked for since started_at, most time spent first
+             */
+            routes: components["schemas"]["DiagnosedRoute"][];
+        };
+        /**
+         * DiagnosedRoute
+         * @description From the request's arrival to the end of its answer, before that is sent. Sockets are not in here.
+         */
+        DiagnosedRoute: {
+            /**
+             * Buckets
+             * @description Samples per bucket of limits.bucket_bounds_ms, then those longer than all of them
+             */
+            buckets: number[];
+            /**
+             * Failed
+             * @description Answered 5xx
+             */
+            failed: number;
+            /** Max Ms */
+            max_ms: number | null;
+            /**
+             * Mean Ms
+             * @description null, as the percentiles are, when there are no samples yet
+             */
+            mean_ms: number | null;
+            /**
+             * Method
+             * @description null for a group of requests, such as (unmatched)
+             */
+            method: string | null;
+            /** P50 Ms */
+            p50_ms: number | null;
+            /** P95 Ms */
+            p95_ms: number | null;
+            /** P99 Ms */
+            p99_ms: number | null;
+            /**
+             * Refused
+             * @description Answered 4xx
+             */
+            refused: number;
+            /**
+             * Route
+             * @description The route's template under /api/v3, never the path asked for, or a group in parentheses
+             */
+            route: string;
+            /** Samples */
+            samples: number;
+            /** Total Ms */
+            total_ms: number;
+            /**
+             * Unanswered
+             * @description Ended with no answer
+             */
+            unanswered: number;
+        };
+        /** DiagnosedService */
+        DiagnosedService: {
+            /** Api Version */
+            api_version: number;
+            /** Commit */
+            commit: string | null;
+            /**
+             * Platform
+             * @description Python's sys.platform, such as linux or darwin
+             */
+            platform: string;
+            /** Python */
+            python: string;
+            /** Version */
+            version: string;
+        };
+        /** DiagnosedTerminals */
+        DiagnosedTerminals: {
+            /** Open */
+            open: number;
+            /**
+             * Opened
+             * @description All since started_at
+             */
+            opened: number;
+            /**
+             * Paused
+             * @description Open ones whose client asked for a pause, as nothing shows them
+             */
+            paused: number;
+            /**
+             * Read Only
+             * @description Open ones that only watch
+             */
+            read_only: number;
+            /**
+             * Received Bytes
+             * @description Input typed into sessions from clients since started_at, by all
+             */
+            received_bytes: number;
+            /**
+             * Sent Bytes
+             * @description Terminal output sent to clients since started_at, by all
+             */
+            sent_bytes: number;
+        };
+        /**
+         * DiagnosedTmux
+         * @description tmux's own processes, apart from the service's. The server is every session's, and outlives the service.
+         */
+        DiagnosedTmux: {
+            /**
+             * Clients
+             * @description The tmux clients behind this service's open terminals
+             */
+            clients: number;
+            /**
+             * Clients Memory Bytes
+             * @description Their resident memory together; pages they share count in each
+             */
+            clients_memory_bytes: number | null;
+            /**
+             * Server Cpu Seconds
+             * @description CPU time since the tmux server started, not the service
+             */
+            server_cpu_seconds: number | null;
+            /**
+             * Server Memory Bytes
+             * @description Resident memory
+             */
+            server_memory_bytes: number | null;
+        };
+        /** DiagnosticLimits */
+        DiagnosticLimits: {
+            /** Bucket Bounds Ms */
+            bucket_bounds_ms: number[];
+            /**
+             * Routes
+             * @description Routes kept apart; any further ones share a group
+             */
+            routes: number;
+            /** Slow */
+            slow: number;
+            /**
+             * Slow Ms
+             * @description From how long each kind is listed as slow
+             */
+            slow_ms: {
+                [key: string]: number;
+            };
+            /** Slow Per Name */
+            slow_per_name: number;
+        };
+        /**
+         * DiagnosticsReport
+         * @description What the service measured of itself since it started. In memory only: a restart begins again.
+         */
+        DiagnosticsReport: {
+            events: components["schemas"]["DiagnosedEvents"];
+            /**
+             * Format
+             * @description Grows only if a field changes meaning; new fields don't change it
+             */
+            format: number;
+            limits: components["schemas"]["DiagnosticLimits"];
+            listings: components["schemas"]["DiagnosedListings"];
+            /** @description How late the event loop woke a timer */
+            loop_delay: components["schemas"]["Timing"];
+            /** Passes */
+            passes: components["schemas"]["DiagnosedPass"][];
+            process: components["schemas"]["DiagnosedProcess"];
+            requests: components["schemas"]["DiagnosedRequests"];
+            service: components["schemas"]["DiagnosedService"];
+            /**
+             * Slow
+             * @description The latest slow ones, newest first
+             */
+            slow: components["schemas"]["SlowOperation"][];
+            /**
+             * Started At
+             * @description Epoch seconds. Another value means the service restarted and every count began again
+             */
+            started_at: number;
+            /**
+             * Taken At
+             * @description Epoch seconds
+             */
+            taken_at: number;
+            terminals: components["schemas"]["DiagnosedTerminals"];
+            tmux: components["schemas"]["DiagnosedTmux"];
+            /**
+             * Unavailable
+             * @description Each number that is null because it couldn't be read, and why
+             */
+            unavailable: components["schemas"]["Unavailable"][];
+            /** Uptime Seconds */
+            uptime_seconds: number;
+        };
         /** DirListing */
         DirListing: {
             /** Dirs */
@@ -1310,6 +1622,23 @@ export interface components {
             /** Client Id */
             client_id: string;
         };
+        /** SlowOperation */
+        SlowOperation: {
+            /**
+             * Ended At
+             * @description Epoch seconds
+             */
+            ended_at: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "request" | "pass" | "loop_delay";
+            /** Ms */
+            ms: number;
+            /** Name */
+            name: string;
+        };
         /** StartModel */
         StartModel: {
             /**
@@ -1358,6 +1687,34 @@ export interface components {
             /** Session Id */
             session_id?: string | null;
         };
+        /**
+         * Timing
+         * @description Durations, in ms. A percentile is the upper bound of the bucket it falls in, from `samples` samples.
+         */
+        Timing: {
+            /**
+             * Buckets
+             * @description Samples per bucket of limits.bucket_bounds_ms, then those longer than all of them
+             */
+            buckets: number[];
+            /** Max Ms */
+            max_ms: number | null;
+            /**
+             * Mean Ms
+             * @description null, as the percentiles are, when there are no samples yet
+             */
+            mean_ms: number | null;
+            /** P50 Ms */
+            p50_ms: number | null;
+            /** P95 Ms */
+            p95_ms: number | null;
+            /** P99 Ms */
+            p99_ms: number | null;
+            /** Samples */
+            samples: number;
+            /** Total Ms */
+            total_ms: number;
+        };
         /** ToolInfo */
         ToolInfo: {
             /** Installed */
@@ -1366,6 +1723,13 @@ export interface components {
             name: string;
             /** Supports Resume */
             supports_resume: boolean;
+        };
+        /** Unavailable */
+        Unavailable: {
+            /** Metric */
+            metric: string;
+            /** Reason */
+            reason: string;
         };
         /**
          * UpdateRun
@@ -1700,6 +2064,37 @@ export interface operations {
                     "application/json": {
                         [key: string]: string | null;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    diagnostics_conn_diagnostics_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiagnosticsReport"];
                 };
             };
             /** @description Validation Error */

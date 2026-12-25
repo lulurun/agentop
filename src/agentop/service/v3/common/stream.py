@@ -11,6 +11,7 @@ import logging
 
 from agentop import ops
 from agentop.core import Sessions, SessionTracker, StateInfo
+from agentop.measure import MEASURES
 
 from .events import Events, parse_topics
 
@@ -27,7 +28,9 @@ def _visible(row: dict) -> dict:
 
 class SessionStream:
     def __init__(self, tick_seconds: float | None = None, tracker: SessionTracker | None = None):
-        self.tracker = tracker or SessionTracker(ops.get_sessions, **({"tick_seconds": tick_seconds} if tick_seconds else {}))
+        self.tracker = tracker or SessionTracker(
+            ops.get_sessions, timed=MEASURES.timed, late=MEASURES.loop_late,
+            **({"tick_seconds": tick_seconds} if tick_seconds else {}))
         # The rows as last heard from the tracker: what clients and plugins have been told.
         self._sessions: dict[str, dict] = {}
         self.events = Events(lambda: [self.snapshot_event()])
@@ -82,8 +85,9 @@ class SessionStream:
         while True:
             await asyncio.sleep(TIDY_SECONDS)
             try:
-                if await asyncio.to_thread(ops.close_idle, self.list(), self.tracker.last_scan):
-                    await self.refresh()
+                with MEASURES.timed("close_idle"):
+                    if await asyncio.to_thread(ops.close_idle, self.list(), self.tracker.last_scan):
+                        await self.refresh()
             except Exception:
                 LOG.exception("Closing idle sessions failed")
 

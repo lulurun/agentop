@@ -19,6 +19,7 @@ from agentop.core import OpsError, Project, Projects, StartFailed, start_within
 from agentop.core import records as registry
 from agentop.core.tmux import Session
 from agentop.harnesses import catalogue
+from agentop.measure import MEASURES
 from agentop.plugin import read_flags
 
 from . import discovery, meter, role_instructions, snapshot, telemetry
@@ -199,6 +200,7 @@ def _read_state(path: Path, data=None, *, view=None, recover=False) -> dict:
     return data
 
 
+@MEASURES.timed('relay_state_load')
 def load(project: str, *, view=None) -> dict:
     from . import journal
 

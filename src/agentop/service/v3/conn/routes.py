@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field
 
+from ... import API_VERSION
 from ..common.context import AUTHED, Ctx
-from ..common.models import Health, ServiceInfo, StartTool, ToolInfo
+from ..common.models import DiagnosticsReport, Health, ServiceInfo, StartTool, ToolInfo
+from ..core.listing import gate
 from . import defaults, listed, save_default_models
 
 router = APIRouter(prefix="/conn", dependencies=AUTHED)
@@ -31,6 +33,17 @@ async def info(ctx: Ctx):
     plugins = len(ctx.plugins.plugins) if ctx.plugins else 0
     return {**await ctx.instance.info(plugins), "tools": await ctx.instance.tools(),
             "max_active_sessions": ctx.instance.config.max_active_sessions}
+
+
+@router.get("/diagnostics", response_model=DiagnosticsReport)
+async def diagnostics(ctx: Ctx, request: Request):
+    """What the service measured of itself: numbers and the code's own names, never a path, id, query or text."""
+    return await ctx.diagnostics.answer(
+        # Noted at startup, so this runs nothing: the answer must not need a free thread.
+        commit=ctx.instance.started_commit(),
+        version=ctx.instance.version(), api_version=API_VERSION,
+        events=ctx.stream.events.stats(), listings=gate(request).stats(),
+    )
 
 
 @router.get("/harnesses", response_model=list[StartTool])

@@ -21,6 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from agentop import harnesses
 from agentop.harnesses import catalogue
 from agentop.core import OpsError, ProjectNotFound, SessionNotFound
+from agentop.measure import MEASURES
 from agentop.service.v3 import self_update, service_control, ui
 from agentop.service.v3.auth import routes as auth_routes
 from agentop.service.v3.auth import sign_in_for
@@ -29,6 +30,7 @@ from agentop.service.v3.common.context import AUTHED, Context
 from agentop.service.v3.common.instance import REPO_ROOT, Config, Identity, Instance
 from agentop.service.v3.common.plugins import PluginHost
 from agentop.service.v3.common.stream import SessionStream
+from agentop.service.v3.common.timing import RequestTimes
 from agentop.service.v3.conn import routes as conn_routes
 from agentop.service.v3.core import routes as core_routes
 from agentop.service.v3.core import sockets as core_sockets
@@ -100,6 +102,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        MEASURES.reset()
         await asyncio.to_thread(self_update.running_version, REPO_ROOT, config.update_from)
         await asyncio.to_thread(instance.note_start)
         await stream.startup()
@@ -112,6 +115,7 @@ def create_app(
         await stream.shutdown()
 
     app = FastAPI(title="agentop", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(RequestTimes)
     ctx = Context(instance, stream, clients=clients, plugins=plugins)
     app.mount("/api/v3", create_api(ctx))
 
