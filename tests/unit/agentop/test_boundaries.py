@@ -1,9 +1,17 @@
 """The boundary in docs/0_02_core.md (2.3): the core depends on nothing above it, and the rest uses only what it exports."""
 
 import ast
+from functools import cache
 from pathlib import Path
 
 import agentop
+from tests.support.boundaries import (
+    check_core_depends_on_nothing_above,
+    check_only_the_cores_interface_is_used,
+    check_unresolved,
+    within,
+)
+from tests.support.imports import scan
 
 SRC = Path(agentop.__file__).parent
 CORE = SRC / "core"
@@ -29,43 +37,35 @@ STILL_REACHING_IN = {
 }
 
 
-def _imports(path: Path) -> set[str]:
-    found = set()
-    for node in ast.walk(ast.parse(path.read_text())):
-        if isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-            found.add(node.module)
-            if node.module == "agentop.core":
-                found |= {f"agentop.core.{a.name}" for a in node.names if a.name[:1].islower()}
-        elif isinstance(node, ast.Import):
-            found |= {a.name for a in node.names}
-    return found
+# Found by the dependency scan of M1A1, not part of the older exceptions above. The older check recorded
+# `from agentop.core.status import hooks` as the package `status`: that entry stands for these modules alone.
+FOUND_BY_NEW_SCAN = {("agentop/plugins/relay/delivery.py", "status"): {"status.hooks"}}
+# Also found by it: the lazy loader of agentop.core's
+# interface. It loads only the modules its own _EXPORTS table names, all in the core.
+FOUND_BY_NEW_SCAN_UNRESOLVED = [("agentop.core", "importlib.import_module(module)")]
+
+
+@cache
+def _tree():
+    return scan(SRC)
 
 
 def test_the_core_uses_nothing_above_it():
-    for path in CORE.rglob("*.py"):
-        outside = {m for m in _imports(path) if m.startswith("agentop") and not m.startswith("agentop.core")}
-        assert outside <= CORE_MAY_USE, f"{path.relative_to(SRC)} imports {sorted(outside - CORE_MAY_USE)}"
+    check_core_depends_on_nothing_above(_tree(), CORE_MAY_USE)
 
 
 def test_only_the_cores_interface_is_used_from_outside_it():
-    from agentop.core import _API
+    check_only_the_cores_interface_is_used(_tree(), IMPLEMENTS_HARNESS, STILL_REACHING_IN, FOUND_BY_NEW_SCAN)
 
-    reaching = {}
-    for path in SRC.rglob("*.py"):
-        if CORE in path.parents:
-            continue
-        rel = path.relative_to(SRC.parent).as_posix()
-        modules = {m.removeprefix("agentop.core.") for m in _imports(path) if m.startswith("agentop.core.")} - _API
-        if rel.startswith(("agentop/harnesses/", "agentop/harnesses/")):
-            modules -= IMPLEMENTS_HARNESS
-        if modules:
-            reaching[rel] = modules
-    new = {rel: sorted(mods - STILL_REACHING_IN.get(rel, set())) for rel, mods in reaching.items()
-           if mods - STILL_REACHING_IN.get(rel, set())}
-    assert not new, f"Use agentop.core's interface instead of its modules: {new}"
-    gone = {rel: sorted(mods - reaching.get(rel, set())) for rel, mods in STILL_REACHING_IN.items()
-            if mods - reaching.get(rel, set())}
-    assert not gone, f"No longer imported; take them off STILL_REACHING_IN: {gone}"
+
+def test_the_core_hides_no_dependency_from_the_scan():
+    check_unresolved(_tree(), ("agentop.core",), FOUND_BY_NEW_SCAN_UNRESOLVED)
+
+
+def test_the_lazy_interface_names_only_modules_of_the_core():
+    from agentop.core import _EXPORTS
+
+    assert all(within(module, "agentop.core") for module in _EXPORTS)
 
 
 def _imports_in_functions(path: Path) -> list[int]:
@@ -83,4 +83,5 @@ def test_the_core_and_the_harnesses_import_only_at_the_top():
 
 
 def test_the_cores_models_are_plain_data_that_import_nothing_of_the_core():
-    assert not {m for m in _imports(CORE / "models.py") if m.startswith("agentop.core")}
+    assert not {i.target for i in _tree().imports
+                if i.source == "agentop.core.models" and i.kind != "reference" and within(i.target, "agentop.core")}
