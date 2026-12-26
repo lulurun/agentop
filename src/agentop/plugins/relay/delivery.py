@@ -34,6 +34,7 @@ from . import (
     remains,
     scripts,
     telemetry,
+    worker_launch,
     worktrees,
 )
 
@@ -368,9 +369,7 @@ def claim_launch(project, data, w):
     claim = {'pid': os.getpid(), 'started': procid.started_of(os.getpid()), 'at': time.time(),
              'token': uuid.uuid4().hex}
     _LAUNCHING.add(claim['token'])
-    for key in ('error', 'launch_failure', 'writer_hold', 'process_mark'):
-        w.pop(key, None)
-    w.update(launch='starting', launch_claim=claim)
+    worker_launch.claim(w, claim)
     params = relay.start_params(w)
     if w.get('no_subagents'):
         params['no_subagents'] = True
@@ -481,9 +480,8 @@ def record_launch(project, plan, outcome):
 
 
 def settle_launch(data, w, outcome):
-    w.pop('launch_claim', None)
     if outcome.get('ended'):
-        w['launch'] = 'withdrawn'
+        worker_launch.withdraw(w)
         engine.event(data, 'worker.launch-withdrawn', worker=w['id'])
         return
     tree = data.get('worktrees', {}).get(w.get('worktree'))
@@ -492,19 +490,15 @@ def settle_launch(data, w, outcome):
         engine.event(data, 'worktree.created', worktree=tree['id'], worker=w['id'], path=tree['path'],
                      branch=tree['branch'], base=tree['base'])
     if held := outcome.get('held'):
-        w['launch'] = 'withdrawn' if ending(w) else 'queued'
-        if not ending(w):
+        if ending(w):
+            worker_launch.withdraw(w)
+        else:
+            worker_launch.requeue(w)
             recovery.hold_launch(data, w, held)
         return
     if started := outcome.get('started'):
-        if started.get('mark'):
-            w['process_mark'] = started['mark']
-        w['launch_identity'] = {'pid': started['pid'], 'started_at': started['started_at']}
-        if started.get('conversation'):
-            w['conversation'] = started['conversation']
-        if started.get('stages'):
-            w['launch_seconds'] = started['stages']
-        w['launch'] = 'started'
+        worker_launch.start(w, started['pid'], started['started_at'], mark=started.get('mark'),
+                            conversation=started.get('conversation'), seconds=started.get('stages'))
         return
     failed(data, w, outcome['failure'])
 
@@ -513,7 +507,7 @@ def failed(data, w, failure):
     """Record a launch that did not start: confirmed when nothing of it runs or can start, else uncertain."""
     failure = {**failure, 'evidence': trimmed(failure.get('evidence') or {})}
     confirmed = bool(failure.get('confirmed'))
-    w.update(launch='failed' if confirmed else 'uncertain', error=failure['message'], launch_failure=failure)
+    worker_launch.fail(w, failure)
     engine.event(data, 'worker.launch-failed', worker=w['id'], action=w.get('action'), reason=failure['reason'],
                  confirmed=confirmed)
     if ending(w):
@@ -575,14 +569,11 @@ def recover_launch(project, data, w):
         except OpsError as exc:
             failed(data, w, launch_failure(f'Interrupted by a restart: {exc}', 'interrupted', False,
                                            'Its record says it started; inspect its session.'))
-            w.pop('launch_claim', None)
             return
-        w.pop('launch_claim', None)
-        w.update(launch='started', launch_identity={'pid': session.pid, 'started_at': session.started_at})
+        worker_launch.start(w, session.pid, session.started_at)
         recovery.note_mark(w)
         engine.event(data, 'worker.launch-recovered', worker=w['id'])
         return
-    w.pop('launch_claim', None)
     if status == 'failed' and isinstance(record.get('failure'), dict):
         failed(data, w, {**record['failure'], 'at': time.time()})
     elif record is None:
@@ -601,10 +592,7 @@ def adopt_late(project, data, w):
         return
     if session is None or session.project != project.name or session.tool != w['tool']:
         return
-    failure = w.pop('launch_failure', None)
-    w.pop('error', None)
-    w.update(launch='started', launch_identity={'pid': session.pid, 'started_at': session.started_at},
-             launch_adopted={'at': time.time(), 'failure': failure})
+    worker_launch.adopt(w, session.pid, session.started_at, time.time())
     recovery.note_mark(w)
     engine.event(data, 'worker.launch-adopted', worker=w['id'], action=w.get('action'))
     engine.queue(data, w['coordinator'], f'{w["id"]} started after all: its tool appeared in {w["session"]}, so Relay '
@@ -652,7 +640,7 @@ def end_attempt(project, w):
         if launch_settled(project, w) == 'settled':
             return 'not-started'
         adopted = Sessions.get(w['session'])
-        w.update(launch='started', launch_identity={'pid': adopted.pid, 'started_at': adopted.started_at})
+        worker_launch.start(w, adopted.pid, adopted.started_at)
     return control.stop_session(project.name, {'session': w['session'], **w.get('launch_identity', {})}, w['tool'])
 
 
@@ -667,7 +655,7 @@ def finish_ends(project, data):
         try:
             outcome = end_attempt(project, w)
         except (relay.Conflict, OpsError, OSError) as exc:
-            w['stop_error'] = str(exc)
+            worker_launch.stop_failed(w, str(exc))
             continue
         record['target'] = {'session': w['session'], **w.get('launch_identity', {})}
         control.finish_stop(data, w['id'], record, outcome)
@@ -683,7 +671,7 @@ def enforce_budgets(project, data):
             outcome = end_attempt(project, w) if w.get('launch') != 'queued' else 'not-started'
         except (relay.Conflict, OpsError, OSError) as exc:
             budget.record_stop(data, w, crossing, 'stopping')
-            w['stop_error'] = str(exc)
+            worker_launch.stop_failed(w, str(exc))
             continue
         budget.record_stop(data, w, crossing, outcome)
         stopped_for_budget(data, w, crossing, outcome)
@@ -694,11 +682,11 @@ def enforce_budgets(project, data):
         try:
             outcome = end_attempt(project, w)
         except (relay.Conflict, OpsError, OSError) as exc:
-            w['stop_error'] = str(exc)
+            worker_launch.stop_failed(w, str(exc))
             continue
         stop.update(outcome=outcome, observed_at=time.time())
         if outcome in ('terminated', 'not-running', 'not-started'):
-            w.update(stopped=True, launch='budget-stopped')
+            worker_launch.stop(w, 'budget')
         engine.event(data, 'worker.stopped', worker=w['id'], reason='budget', **stop)
         stopped_for_budget(data, w, stop, outcome)
 
@@ -794,19 +782,18 @@ def reconcile_records(project, timed, shared):
             if w['status'] == 'open' and w.get('launch') == 'queued' and not earlier_in_flight(data, w):
                 begin(project, data, w, launches)
             if w['status'] != 'open' and w.get('launch') == 'queued':
-                w['stopped'] = True
+                worker_launch.end(w)
             if (w['status'] != 'open' and not w.get('stopped')
                     and w.get('launch') in ('failed', 'uncertain', 'withdrawn')):
                 # Never started: its kept tmux session goes once nothing of the launch can start.
                 try:
                     if launch_settled(project, w) == 'settled':
-                        w['stopped'] = True
+                        worker_launch.end(w)
                     else:
                         adopted = Sessions.get(w['session'])
-                        w.update(launch='started',
-                                 launch_identity={'pid': adopted.pid, 'started_at': adopted.started_at})
+                        worker_launch.start(w, adopted.pid, adopted.started_at)
                 except (relay.Conflict, OpsError, OSError) as exc:
-                    w['stop_error'] = str(exc)
+                    worker_launch.stop_failed(w, str(exc))
                 engine.save(name, data)
             if w['status'] != 'open' and not w.get('stopped'):
                 try:
@@ -816,13 +803,13 @@ def reconcile_records(project, timed, shared):
                             identity['pid'], identity['started_at'], name, w['tool']):
                         raise OpsError('Worker identity changed; cleanup withheld')
                     ops.stop_session(w['session'], project=name)
-                    w['stopped'] = True
+                    worker_launch.end(w)
                 except SessionNotFound:
                     live = relay.Session.list_all()
                     if live is not None and w['session'] not in live:
-                        w['stopped'] = True
+                        worker_launch.end(w)
                 except (OpsError, OSError) as exc:
-                    w['stop_error'] = str(exc)
+                    worker_launch.stop_failed(w, str(exc))
                 engine.save(name, data)
         finish_ends(project, data)
         engine.save(name, data)

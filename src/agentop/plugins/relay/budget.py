@@ -2,7 +2,7 @@
 
 import time
 
-from . import meter, relay
+from . import meter, relay, worker_launch
 
 MODES = ('observation-only', 'stop-after-observation', 'strict')
 OBSERVE = MODES[0]
@@ -145,7 +145,7 @@ def record_stop(data, w, crossing, outcome):
     stop = {**crossing, 'requested_at': time.time(), 'outcome': outcome, 'round': len(w['rounds'])}
     w['budget_stop'] = stop
     if outcome in ('terminated', 'not-running', 'not-started'):
-        w.update(stopped=True, launch='budget-stopped')
+        worker_launch.stop(w, 'budget')
     meter.event(data, 'budget.exhausted', worker=w['id'], plan=w['plan'], action=w.get('action'),
                 reason=f'{crossing["scope"]} exhausted', crossing=crossing)
     meter.event(data, 'worker.stopped', worker=w['id'], reason='budget', **stop)
