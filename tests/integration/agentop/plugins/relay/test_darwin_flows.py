@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from agentop.core import Projects
-from agentop.plugins.relay import archive, relay
+from agentop.plugins.relay import archive, errors, store
 from tests.integration.agentop.plugins.relay.test_storage_archive import scratch_setup
 from tests.integration.agentop.plugins.relay.test_upgrade import Crash
 from tests.support.relay import local, pilot, relay_command
@@ -68,7 +68,7 @@ def scratch(local, darwin, monkeypatch):
     contents = {'a': b'a\0\r', 'b': b'b\xff'}
     for name, content in contents.items():
         (closed / name).write_bytes(content)
-    relay.save(project.name, data)
+    store.save(project.name, data)
     dry = relay_command(local, 'gc')
     manifest = local.root / 'gc.json'
     manifest.write_text(json.dumps(dry))
@@ -150,13 +150,13 @@ def test_darwin_interrupted_gc_and_restore_converge_on_retry(local, darwin, scra
 def test_busy_state_lock_reports_timeout_and_remains_usable(local, monkeypatch):
     pilot(local, count=1)
     path = Projects.meta_dir('pilot') / 'relay.lock'
-    monkeypatch.setattr(relay, 'LOCK_WAIT_SECONDS', 0.05)
+    monkeypatch.setattr(store, 'LOCK_WAIT_SECONDS', 0.05)
     hold = ('import fcntl, sys, time; f = open(sys.argv[1], "a"); '
             'fcntl.flock(f, fcntl.LOCK_EX); print(1, flush=True); time.sleep(60)')
     holder = subprocess.Popen([sys.executable, '-c', hold, str(path)], stdout=subprocess.PIPE, text=True)
     try:
         assert holder.stdout.readline().strip() == '1'
-        with pytest.raises(relay.Conflict, match='Relay lock stayed busy for 0.05s'), relay.locked('pilot'):
+        with pytest.raises(errors.Conflict, match='Relay lock stayed busy for 0.05s'), store.locked('pilot'):
             pytest.fail('Acquired the lock while another process held it')
     finally:
         holder.kill()

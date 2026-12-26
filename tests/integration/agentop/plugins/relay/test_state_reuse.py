@@ -18,12 +18,16 @@ from agentop.core import Projects
 from agentop.plugins.relay import (
     delivery,
     discovery,
-    engine,
+    errors,
     journal,
     launching,
+    migration,
+    records,
     recovery,
     relay,
     reuse,
+    snapshot,
+    store,
 )
 from agentop.plugins.relay.names import ROLE_NAMES
 from tests.integration.agentop.plugins.relay.test_unchanged_reconciliation import (
@@ -49,19 +53,19 @@ def cache(private_reuse, monkeypatch):
 @pytest.fixture
 def decoded(monkeypatch):
     """The reads of state which decoded it."""
-    made, real = [], relay._read_state
+    made, real = [], store.read_state
 
     def read(*args, **kwargs):
         made.append(args)
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(relay, '_read_state', read)
+    monkeypatch.setattr(store, 'read_state', read)
     return made
 
 
 def load(name='pilot'):
-    with relay.locked(name):
-        return relay.load(name)
+    with store.locked(name):
+        return store.load(name)
 
 
 def text(data):
@@ -70,7 +74,7 @@ def text(data):
 
 def fresh():
     """What a process with no cache reads."""
-    return text(relay._read_state(path()))
+    return text(store.read_state(path()))
 
 
 def warm(name='pilot', times=3):
@@ -81,10 +85,10 @@ def warm(name='pilot', times=3):
 
 
 def edit(change, name='pilot'):
-    with relay.locked(name):
-        data = relay.load(name)
+    with store.locked(name):
+        data = store.load(name)
         change(data)
-        relay.save(name, data)
+        store.save(name, data)
 
 
 def database():
@@ -109,10 +113,10 @@ def test_unchanged_state_is_decoded_twice_and_then_reused(local, cache, decoded,
     for n in range(1, 6):
         data = load()
         assert text(data) == wanted and text(data.stored[1]) == wanted
-        assert type(data) is (journal.State if schema == 3 else relay.Loaded)
+        assert type(data) is (journal.State if schema == 3 else snapshot.Loaded)
         assert len(decoded) == min(n, 2)
     assert cache.report()['hits'] == 3 and cache.report()['projects'] == 1
-    assert text(relay.load('pilot')) == wanted and len(decoded) == 2
+    assert text(store.load('pilot')) == wanted and len(decoded) == 2
 
 
 @both
@@ -130,7 +134,7 @@ def test_an_unchanged_pass_decodes_nothing_and_a_change_is_decoded(local, cache,
     for _ in range(4):
         tick()
     assert tick() == 0
-    edit(lambda data: engine.event(data, 'test'))
+    edit(lambda data: records.event(data, 'test'))
     assert [tick(), tick(), tick()] == [1, 1, 0]
 
 
@@ -167,7 +171,7 @@ def test_schema2_does_not_look_at_times_at_all(local, cache, monkeypatch):
     """Two writes within one clock tick, on a filesystem which gives them one stamp and one inode."""
     pilot(local)
     warm()
-    monkeypatch.setattr(relay, '_stamp', lambda info: (1, 1, 1, 1, 1))
+    monkeypatch.setattr(store, 'stamp_of', lambda info: (1, 1, 1, 1, 1))
     changed = json.loads(path().read_text())
     changed['run_state'] = 'paused'
     path().write_text(json.dumps(changed, indent=2))
@@ -177,7 +181,7 @@ def test_schema2_does_not_look_at_times_at_all(local, cache, monkeypatch):
 def test_schema3_records_changed_under_the_same_pointer_are_another_state(local, cache):
     """In place, with the same size and mtime: ctime is what no tool can put back."""
     pilot(local)
-    edit(lambda data: engine.event(data, 'first'))
+    edit(lambda data: records.event(data, 'first'))
     migrate(3)
     warm()
     assert cache.report()['projects'] == 1
@@ -240,8 +244,8 @@ def test_migration_and_rollback_are_seen(local, cache):
     pilot(local)
     wanted = text(warm())
     for change in ('apply', 'rollback', 'apply'):
-        journal.migrate(Projects.find('pilot'), **{change: True})
-        assert type(load()) is (journal.State if change == 'apply' else relay.Loaded)
+        migration.migrate(Projects.find('pilot'), **{change: True})
+        assert type(load()) is (journal.State if change == 'apply' else snapshot.Loaded)
         assert text(warm()) == wanted
 
 
@@ -250,16 +254,16 @@ def test_what_another_process_wrote_is_read(local, cache, schema):
     """An uncoordinated service or command: only the files tell."""
     pilot(local)
     migrate(schema)
-    script = ('import sys\nfrom agentop.plugins.relay import engine, relay\n'
-              'with relay.locked("pilot"):\n    data = relay.load("pilot")\n'
-              '    engine.event(data, sys.argv[1])\n    relay.save("pilot", data)\n')
+    script = ('import sys\nfrom agentop.plugins.relay import records, store\n'
+              'with store.locked("pilot"):\n    data = store.load("pilot")\n'
+              '    records.event(data, sys.argv[1])\n    store.save("pilot", data)\n')
     env = {**os.environ, 'PYTHONPATH': str(Path(relay.__file__).parents[3])}
     for n in range(4):
         warm()
         assert cache.report()['projects'] == 1
         subprocess.run([sys.executable, '-c', script, f'other-{n}'], check=True, env=env)
         assert load()['events'][-1]['kind'] == f'other-{n}'
-        edit(lambda data, n=n: engine.event(data, f'own-{n}'))
+        edit(lambda data, n=n: records.event(data, f'own-{n}'))
     assert [e['kind'] for e in load()['events'][-8:]] == [f'{who}-{n}' for n in range(4) for who in ('other', 'own')]
 
 
@@ -302,17 +306,17 @@ def test_a_failed_command_leaves_nothing_behind(local, cache, monkeypatch, schem
             real(*args, **kwargs)
         raise OSError('No space left on device')
 
-    with monkeypatch.context() as patch, pytest.raises((relay.Conflict, OSError)), relay.locked('pilot'):
-        data = relay.load('pilot')
+    with monkeypatch.context() as patch, pytest.raises((errors.Conflict, OSError)), store.locked('pilot'):
+        data = store.load('pilot')
         data['run_state'] = 'paused'
         data['plans']['P1']['milestones'].clear()
         if failure == 'refused':
-            raise relay.Conflict('No')
+            raise errors.Conflict('No')
         if failure == 'invalid':
             data['next_direction_track'] = 'nowhere'
         else:
             patch.setattr(jsonfile, 'write_json_atomic', write)
-        relay.save('pilot', data)
+        store.save('pilot', data)
     if failure == 'after the write':
         assert fresh() != wanted
         wanted = fresh()
@@ -327,14 +331,14 @@ def test_a_reused_state_is_saved_like_a_decoded_one(local, cache, schema):
     migrate(schema)
     for n in range(3):
         warm(times=4)
-        with relay.locked('pilot'):
-            data = relay.load('pilot')
+        with store.locked('pilot'):
+            data = store.load('pilot')
             assert schema == 2 or data.baseline is None
-            engine.event(data, f'one-{n}')
-            relay.save('pilot', data)
+            records.event(data, f'one-{n}')
+            store.save('pilot', data)
             assert text(data) == fresh()
             data['events'][-1]['note'] = n
-            relay.save('pilot', data)
+            store.save('pilot', data)
         assert fresh() == text(data)
     assert cache.report()['hits'] >= 3
 
@@ -343,15 +347,15 @@ def test_schema3_storage_replaced_after_a_reused_load_is_not_written(local, cach
     pilot(local)
     migrate(3)
     warm()
-    with relay.locked('pilot'):
-        data = relay.load('pilot')
+    with store.locked('pilot'):
+        data = store.load('pilot')
         assert data.baseline is None
-        engine.event(data, 'mine')
+        records.event(data, 'mine')
         shutil.copy2(database(), tmp_path / 'copy')
         os.replace(tmp_path / 'copy', database())
         before = path().read_bytes(), database().read_bytes()
-        with pytest.raises(relay.Conflict, match='changed during this operation'):
-            relay.save('pilot', data)
+        with pytest.raises(errors.Conflict, match='changed during this operation'):
+            store.save('pilot', data)
         assert (path().read_bytes(), database().read_bytes()) == before
 
 
@@ -409,10 +413,10 @@ def test_a_missing_or_corrupt_database_is_not_hidden(local, cache):
     file = database()
     content = file.read_bytes()
     file.unlink()
-    with pytest.raises(relay.UnsupportedState):
+    with pytest.raises(errors.UnsupportedState):
         load()
     file.write_bytes(b'x' * len(content))
-    with pytest.raises(relay.UnsupportedState):
+    with pytest.raises(errors.UnsupportedState):
         load()
 
 
@@ -429,7 +433,7 @@ def test_an_error_in_reuse_falls_back_to_reading(local, cache, monkeypatch, sche
         monkeypatch.setattr(pickle, 'dump', lambda *a, **k: 1 / 0)
     assert text(warm()) == wanted
     assert cache.report()['fallbacks']['error'] and 'Relay state of' in caplog.text
-    edit(lambda data: engine.event(data, 'test'))
+    edit(lambda data: records.event(data, 'test'))
     assert load()['events'][-1]['kind'] == 'test'
 
 
@@ -455,14 +459,14 @@ def test_what_is_kept_is_checked_now_and_then_and_a_difference_ends_reuse(local,
 
 def test_a_narrow_view_is_never_kept_or_served(local, cache):
     pilot(local)
-    edit(lambda data: engine.event(data, 'test'))
+    edit(lambda data: records.event(data, 'test'))
     migrate(3)
     time.sleep(0.03)
     for _ in range(3):
-        assert not relay.load('pilot', view='current')['events']
+        assert not store.load('pilot', view='current')['events']
     assert not cache._entries
     warm()
-    assert not relay.load('pilot', view='current')['events'] and relay.load('pilot')['events']
+    assert not store.load('pilot', view='current')['events'] and store.load('pilot')['events']
 
 
 # ---------------------------------------------------------------- limits and the switch
@@ -550,8 +554,8 @@ def test_the_checks_before_a_launch_see_what_another_process_just_did(local, cac
     local.here.session = p.fox
     relay_command(local, 'fox', 'execute', 'M1A1', '--brief', 'Work', '--tool', 'codex')
     project = Projects.find('pilot')
-    with relay.locked('pilot'):
-        data = relay.load('pilot')
+    with store.locked('pilot'):
+        data = store.load('pilot')
         launches = []
         launching.begin(project, data, data['workers']['W1'], launches)
     plan, = launches

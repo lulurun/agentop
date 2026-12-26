@@ -9,7 +9,13 @@ import pytest
 
 from agentop import harnesses
 from agentop.harnesses.base import Model
-from agentop.plugins.relay import engine, quota, quota_probe, quota_readers
+from agentop.plugins.relay import (
+    quota,
+    quota_probe,
+    quota_readers,
+    selecting,
+    store,
+)
 from tests.support.relay import local, pilot, relay_command
 
 __all__ = ["local"]
@@ -89,7 +95,7 @@ def host(tmp_path, monkeypatch):
 
 def select(data=None, tier="standard", tool=None, model=None):
     data = {} if data is None else data
-    return engine.choose(data, tool, model, tier, quota.gather(None, tool))
+    return selecting.choose(data, tool, model, tier, quota.gather(None, tool))
 
 
 def hired(data, selection):
@@ -283,7 +289,7 @@ def test_hire_records_the_basis_and_status_shows_it(local):
     p = pilot(local)
     local.here.session = p.fox
     result = relay_command(local, "fox", "execute", "M1A1", "--brief", "Verify it")
-    data = engine.load("pilot")
+    data = store.load("pilot")
     worker = data["workers"][result["worker"]]
     assert worker["tool"] != "codex", worker["selection"]
     assert worker["selection_basis"]["mode"] == "auto"
@@ -294,26 +300,26 @@ def test_hire_records_the_basis_and_status_shows_it(local):
     assert shown["record"]["selection_basis"]["providers"]["codex"]["state"] == "exhausted"
 
     named = relay_command(local, "fox", "execute", "M1A2", "--brief", "Verify it", "--tool", "codex")
-    assert engine.load("pilot")["workers"][named["worker"]]["selection_basis"]["mode"] == "explicit"
+    assert store.load("pilot")["workers"][named["worker"]]["selection_basis"]["mode"] == "explicit"
 
 
 def test_schema_2_records_without_the_new_fields_still_load_and_select(local):
     p = pilot(local)
     local.here.session = p.fox
     first = relay_command(local, "fox", "execute", "M1A1", "--brief", "Verify it", "--tool", "codex")
-    data = engine.load("pilot")
+    data = store.load("pilot")
     worker = data["workers"][first["worker"]]
     worker.pop("selection_basis", None)
     data["events"] = [e for e in data["events"] if e["kind"] != "provider.quota-observed"]
-    engine.save("pilot", data)
-    assert engine.load("pilot")["schema_version"] == 2
+    store.save("pilot", data)
+    assert store.load("pilot")["schema_version"] == 2
     second = relay_command(local, "fox", "execute", "M1A2", "--brief", "Verify it")
-    assert engine.load("pilot")["workers"][second["worker"]]["selection_basis"]["mode"] == "auto"
+    assert store.load("pilot")["workers"][second["worker"]]["selection_basis"]["mode"] == "auto"
     assert "selection_basis" not in relay_command(local, "status", first["worker"])["record"]
 
 
 def test_antigravity_is_selectable_again(host, monkeypatch):
     """No launch gate excludes a provider: Antigravity is chosen like the others when it has the best quota."""
     monkeypatch.setattr(harnesses, "installed", lambda agents=None: list(agents or harnesses.AGENTS))
-    got = engine.choose({}, "antigravity", None, "standard", quota.gather(None, "antigravity"))
+    got = selecting.choose({}, "antigravity", None, "standard", quota.gather(None, "antigravity"))
     assert got["tool"] == "antigravity"

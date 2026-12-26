@@ -13,8 +13,8 @@ OTHER_RECORDS = {
     ("delivery", "dispatch", "m", "error"): 1,
     ("delivery", "reconcile_records", "m", "error"): 1,
     ("delivery", "reconcile_records", "entry", "stopped"): 2,
-    ("engine", "normalize", "action", "launch"): 1,
-    ("engine", "normalize", "normalized", "launch"): 1,
+    ("plans", "normalize", "action", "launch"): 1,
+    ("plans", "normalize", "normalized", "launch"): 1,
     ("scripts", "run", "result", "error"): 1,
 }
 

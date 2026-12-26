@@ -18,7 +18,16 @@ from fastapi.testclient import TestClient
 
 from agentop.core import Projects, SessionNotFound, Sessions
 from agentop.core.tmux import Session
-from agentop.plugins.relay import budget, health, http, journal, overview, relay
+from agentop.plugins.relay import (
+    budget,
+    health,
+    http,
+    journal,
+    migration,
+    overview,
+    schema,
+)
+from agentop.plugins.relay import store as relay_store
 from tests.support.relay import local
 
 __all__ = ['local']
@@ -67,7 +76,7 @@ def reading(wid, tokens, *, action='M1A1', plan='P1'):
 
 def make(name, *, statuses=('pending',), after=None, workers=(), readings=(), save=True, **state):
     project = Projects.create(name, owner='relay', fresh=True, settings=json.loads(json.dumps(SETTINGS)))
-    data = relay.fresh()
+    data = schema.fresh()
     actions = [{'id': f'M1A{n}', 'title': f'{name} action {n}', 'goal': 'G', 'acceptance': ['A'], 'status': status,
                 'depends_on': (after or {}).get(f'M1A{n}', []), 'push_backs': 0, 'allowance': 0}
                for n, status in enumerate(statuses, 1)]
@@ -87,8 +96,8 @@ def make(name, *, statuses=('pending',), after=None, workers=(), readings=(), sa
 
 
 def write(name, data):
-    with relay.locked(name):
-        relay.save(name, data)
+    with relay_store.locked(name):
+        relay_store.save(name, data)
 
 
 def question(qid='Q1', **fields):
@@ -190,10 +199,10 @@ def test_unknown_usage_is_never_zero_or_complete(board):
     make('silent', statuses=('working',), workers=[worker('W1')])
     make('zero', statuses=('working',), workers=[worker('W1')], readings=[reading('W1', 0)])
     make('child', statuses=('working',), workers=[worker('W1')], readings=[reading('W1', 3)])
-    with relay.locked('child'):
-        child = relay.load('child')
+    with relay_store.locked('child'):
+        child = relay_store.load('child')
         child['usage_v1']['coverage']['c-kid'] = {'status': 'unreadable_transcript', 'thread': 'kid', 'parent': 't-W1'}
-        relay.save('child', child)
+        relay_store.save('child', child)
     found = shown(board.answer())
     # W5 never ran, so there was nothing to measure.
     assert found['mixed']['coverage'] == {'actions': {'accepted': 1, 'skipped': 1, 'total': 3},
@@ -248,7 +257,7 @@ def test_a_held_project_lock_holds_up_no_answer(board):
     entered, leave = threading.Event(), threading.Event()
 
     def hold():
-        with relay.locked('held'):
+        with relay_store.locked('held'):
             entered.set()
             leave.wait(10)
 
@@ -270,7 +279,7 @@ def test_only_changed_projects_are_read_and_sent(board, monkeypatch):
     assert (same['full'], same['changed'], same['cursor'], len(same['projects'])) == (False, [], first['cursor'], 5)
     assert not [p for p in paths if p.endswith(('relay.json', '.sqlite3'))]
 
-    _, data = projects[3], relay.load('p3')
+    _, data = projects[3], relay_store.load('p3')
     data['run_state'] = 'paused'
     write('p3', data)
     with opened() as paths:
@@ -301,7 +310,7 @@ def test_an_answer_stops_reading_after_its_time_and_every_project_gets_its_turn(
     cursor = first['cursor']
     for _ in range(5):
         # The first one changes all the time, and still waits its turn.
-        data = relay.load('p0')
+        data = relay_store.load('p0')
         data['next_direction_track'] = f'track/{int((data.get("next_direction_track") or "track/1").split("/")[1]) + 1}'
         write('p0', data)
         answer = board.answer(cursor)
@@ -312,14 +321,14 @@ def test_an_answer_stops_reading_after_its_time_and_every_project_gets_its_turn(
 
 def test_concurrent_requests_share_one_read(board, monkeypatch):
     make('shared')
-    calls, load = [], relay.load
+    calls, load = [], relay_store.load
 
     def slow(name, **kwargs):
         calls.append(name)
         time.sleep(.1)
         return load(name, **kwargs)
 
-    monkeypatch.setattr(relay, 'load', slow)
+    monkeypatch.setattr(relay_store, 'load', slow)
     with ThreadPoolExecutor(4) as pool:
         answers = [f.result() for f in [pool.submit(board.answer) for _ in range(4)]]
     assert calls == ['shared'] and all(a['changed'] == answers[0]['changed'] for a in answers)
@@ -337,8 +346,8 @@ def test_no_transcript_and_no_closed_projects_history_is_read(local, board, clie
     active, _ = make('active', statuses=('working',), workers=[*ended, worker('W40')], readings=[reading('W1', 7)])
     closed, _ = make('closed', workers=ended, run_state='closed')
     if schema == 3:
-        journal.migrate(active, apply=True)
-        journal.migrate(closed, apply=True)
+        migration.migrate(active, apply=True)
+        migration.migrate(closed, apply=True)
     else:
         path = closed.meta_dir / 'relay.json'
         text = path.read_text()
@@ -371,7 +380,7 @@ def test_schema3_says_the_same_and_reads_no_ended_rounds(board, monkeypatch):
     project, _ = make('same', statuses=('working', 'pending'), after={'M1A2': ['M1A1']}, questions={'Q1': question()},
                       workers=[*ended, worker('W30')], readings=[reading('W30', 9), reading('W2', 4)])
     before = shown(board.answer())['same']
-    journal.migrate(project, apply=True)
+    migration.migrate(project, apply=True)
     rows, expand = [], journal.expand
     monkeypatch.setattr(journal, 'expand', lambda found: rows.extend(found) or expand(found))
     assert {**shown(overview.Board().answer())['same'], 'revision': 1} == {**before, 'revision': 1}
@@ -391,7 +400,7 @@ def test_a_project_made_again_under_its_name_starts_clean(board):
 def test_a_project_closed_meanwhile_leaves_and_a_reopened_one_returns(board):
     make('comes')
     first = board.answer()
-    data = relay.load('comes')
+    data = relay_store.load('comes')
     data['run_state'] = 'closed'
     write('comes', data)
     assert board.answer(first['cursor'])['projects'] == [] and board.answer()['closed'] == 1

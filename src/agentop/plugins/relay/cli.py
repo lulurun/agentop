@@ -12,24 +12,34 @@ from agentop.core import OpsError, ProjectError, Projects
 from agentop.harnesses.base import TIERS
 
 from . import (
+    account,
     activity,
     archive,
     budget,
     control,
     delivery,
+    documents,
     engine,
-    journal,
+    errors,
     launching,
     meter,
+    migration,
+    plans,
+    provider_policy,
     providers,
+    questions,
     quota,
     quotes,
     recommend,
+    records,
     recovery,
     relay,
+    role_instructions,
     scripts,
+    selecting,
     status,
     storage,
+    store,
     upgrade,
     worktrees,
 )
@@ -154,7 +164,7 @@ def register_cli(cli):
             elif name == 'close' and role == 'fox':
                 p.add_argument('action')
                 outcome = p.add_mutually_exclusive_group(required=True)
-                for value in engine.TERMINAL_ACTIONS:
+                for value in records.TERMINAL_ACTIONS:
                     outcome.add_argument(f'--{value}', dest='outcome', action='store_const', const=value)
                 p.add_argument('--evidence', required=True, help='Evidence and reason for workerless closure')
                 p.add_argument('--authorization', required=True, metavar='Q',
@@ -229,7 +239,7 @@ def register_cli(cli):
                 for field in ('question', 'recommend'):
                     p.add_argument(f'--{field}', required=True)
                 p.add_argument('--action')
-                p.add_argument('--close-as', choices=engine.TERMINAL_ACTIONS,
+                p.add_argument('--close-as', choices=records.TERMINAL_ACTIONS,
                                help='Request explicit closure authorization for --action')
                 p.add_argument('--if-revision', action='append', metavar='TOKEN',
                                help='A revision token from status which the question rests on; repeatable')
@@ -258,10 +268,10 @@ def project_of(args):
     if not name:
         raise ValueError('Give --project NAME or run from a managed Relay session')
     if here and here[1] != name and args.relay_command not in READ_COMMANDS:
-        raise relay.Conflict(f'This session belongs to {here[1]}')
+        raise errors.Conflict(f'This session belongs to {here[1]}')
     project = Projects.find(name)
     if project is None or project.owner != OWNER:
-        raise relay.Conflict(f'{name} is not a Relay project')
+        raise errors.Conflict(f'{name} is not a Relay project')
     return project, here
 
 
@@ -278,10 +288,10 @@ def _status_of(project, here, identity, history):
         cached = storage.current(project, here)
         if cached is not None:
             return cached
-        data = engine.load(project.name, view='current')
-        return status.with_recovery(engine.overview(project, data, here), data)
-    data = engine.load(project.name)
-    return status.with_recovery(engine.overview(project, data, here, identity, history=history), data)
+        data = store.load(project.name, view='current')
+        return status.with_recovery(account.overview(project, data, here), data)
+    data = store.load(project.name)
+    return status.with_recovery(account.overview(project, data, here, identity, history=history), data)
 
 
 def invoke(args):
@@ -297,7 +307,7 @@ def invoke(args):
         return activity.read(project, show=args.show, action=args.action, worker=args.worker, question=args.question,
                              before=args.before, limit=args.limit)
     if args.relay_command == 'recommend':
-        return recommend.dry_run(project, engine.load(project.name), args.action, tool=args.tool, model=args.model,
+        return engine.dry_run(project, store.load(project.name), args.action, tool=args.tool, model=args.model,
                                  tier=args.tier, evidence=gather(project, args.tool, args.model))
     if args.relay_command == 'providers':
         return providers_command(project, here, args)
@@ -308,26 +318,26 @@ def invoke(args):
     if args.relay_command == 'rebuild-index':
         return storage.rebuild(project)
     if args.relay_command == 'migrate-storage':
-        return journal.migrate(project, apply=args.apply, rollback=args.rollback, here=here)
+        return migration.migrate(project, apply=args.apply, rollback=args.rollback, here=here)
     if args.relay_command == 'upgrade':
         if args.restart_roles:
             if not args.apply:
                 raise ValueError('--restart-roles needs --apply')
-            upgrade.check_restart_caller(project, engine.load(project.name), here)
+            upgrade.check_restart_caller(project, store.load(project.name), here)
         return upgrade.upgrade(project, apply=args.apply, restart=args.restart_roles)
     if args.relay_command == 'gc':
         if args.apply is None and args.restore is None:
-            return archive.dry_run(project, engine.load(project.name))
+            return archive.dry_run(project, store.load(project.name))
         manifest = None
         if args.apply is not None:
             manifest = json.loads(sys.stdin.read() if args.apply == '-' else Path(args.apply).read_text())
-        with relay.locked(project.name):
-            return archive.collect(project, engine.load(project.name), manifest, restore_id=args.restore)
+        with store.locked(project.name):
+            return archive.collect(project, store.load(project.name), manifest, restore_id=args.restore)
     if args.relay_command == 'metrics':
-        data = engine.load(project.name)
-        return usage.new_report(project, data, current_role=engine.current_role(project, data, here))
+        data = store.load(project.name)
+        return usage.new_report(project, data, current_role=account.current_role(project, data, here))
     if args.operation == 'inspect':
-        return quotes.record(recovery.inspect(project, engine.load(project.name), args.worker))
+        return quotes.record(recovery.inspect(project, store.load(project.name), args.worker))
     if args.operation == 'tail':
         return tail_command(project, here, args)
     if args.operation == 'stop-worker':
@@ -342,36 +352,36 @@ def invoke(args):
         args.evidence = replacement_evidence(project, args)
     if args.operation == 'recover':
         args.evidence = recovery_evidence(project, args)
-    with relay.locked(project.name):
-        data = engine.load(project.name)
-        if role := engine.current_role(project, data, here):
-            upgrade.mark_refreshed(data, role, 'next command')
+    with store.locked(project.name):
+        data = store.load(project.name)
+        if role := account.current_role(project, data, here):
+            role_instructions.mark_refreshed(data, role, 'next command')
         if args.operation in ('execute', 'steer', 'continue', 'consult', 'push-back', 'recover', 'new-plan', 'signoff', 'accept-worker', 'give-up', 'close', 'budget'):
             relay.collect_usage(project, data)
-        engine.review_questions(data)
+        questions.review_questions(data)
         try:
             result = mutate(project, data, here, args)
         except (engine.Undelivered, engine.LateReport):
-            engine.save(project.name, data)
+            store.save(project.name, data)
             raise
         except budget.AdmissionDenied as exc:
             # Discard partial changes from a rejected compound command.
-            audit = engine.load(project.name)
+            audit = store.load(project.name)
             meter.event(audit, 'budget.exhausted', plan=exc.plan, action=exc.action, reason=str(exc))
             if args.operation == 'recover':
                 recovery.refused(audit, args.worker, exc, here[0] if here else None)
-            engine.save(project.name, audit)
+            store.save(project.name, audit)
             raise
-        except (relay.Conflict, OpsError) as exc:
+        except (errors.Conflict, OpsError) as exc:
             if args.operation == 'recover':
-                audit = engine.load(project.name)
+                audit = store.load(project.name)
                 recovery.refused(audit, args.worker, exc, here[0] if here else None)
-                engine.save(project.name, audit)
+                store.save(project.name, audit)
             raise
-        engine.review_questions(data)
-        engine.save(project.name, data)
-        engine.render(project, data)
-        found = quotes.record(status.with_recovery(engine.overview(project, data, here), data))
+        questions.review_questions(data)
+        store.save(project.name, data)
+        documents.render(project, data)
+        found = quotes.record(status.with_recovery(account.overview(project, data, here), data))
         result = {**result, 'status': status.with_health(project, found)}
     try:
         delivery.kick(project.name)
@@ -382,7 +392,7 @@ def invoke(args):
 
 
 def providers_command(project, here, a):
-    given = {name: [] if value == ['none'] else value for name in providers.LISTS if (value := getattr(a, name)) is not None}
+    given = {name: [] if value == ['none'] else value for name in provider_policy.LISTS if (value := getattr(a, name)) is not None}
     if a.clear and given:
         raise ValueError('--clear takes no lists')
     actor = here[0] if here else None
@@ -390,30 +400,30 @@ def providers_command(project, here, a):
         return providers.clear(project, actor=actor)
     if given:
         return providers.change(project, given, actor=actor)
-    return providers.report(project, engine.load(project.name))
+    return provider_policy.report(project, store.load(project.name))
 
 
 def gather(project, tool=None, model=None):
-    policy = providers.read(project.settings, {})
+    policy = provider_policy.read(project.settings, {})
     exclude = None if policy.problem else recommend.skipped(policy, tool, model)
     return {} if exclude is None else quota.gather(project, tool, exclude)
 
 
 def replacement_evidence(project, args):
     """Quota for a fresh replacement, read only when the policy makes Relay choose its provider again."""
-    policy = providers.read(project.settings, {})
+    policy = provider_policy.read(project.settings, {})
     if not args.fresh or not policy.exclude:
         return None
-    data = engine.load(project.name)
-    old = engine.worker_for(data, args.action)
+    data = store.load(project.name)
+    old = records.worker_for(data, args.action)
     return gather(project, model=recommend.asked(data, old)['model']) if old['tool'] in policy.exclude else None
 
 
 def recovery_evidence(project, args):
     """Quota for a manual recovery, read only when Relay has to choose another provider."""
-    data = engine.load(project.name)
+    data = store.load(project.name)
     old = recovery.worker(data, args.worker)
-    policy = providers.read(project.settings, {})
+    policy = provider_policy.read(project.settings, {})
     if args.model or (old.get('recovery') or {}).get('cause') == 'quota' or old['tool'] in policy.exclude:
         return gather(project, args.tool, args.model or recommend.asked(data, old)['model'])
     return None
@@ -423,22 +433,22 @@ def recovery_command(project, here, a):
     if a.auto is not None:
         recovery.set_automatic(project, a.auto == 'on', actor=here[0] if here else None)
         project = Projects.find(project.name)
-    return status.recovery(engine.load(project.name), recovery.automatic(project))
+    return status.recovery(store.load(project.name), recovery.automatic(project))
 
 
 def prepare_execute(project, args):
     """Read the brief and check the repository before taking the state lock."""
     args.brief = read(args.brief)
     args.launch = {'worktree': args.worktree, 'base': args.base, 'no_subagents': args.no_subagents}
-    data = engine.load(project.name)
-    policy = engine.launch_policy(data, args.action, args.launch)
+    data = store.load(project.name)
+    policy = plans.launch_policy(data, args.action, args.launch)
     args.resolved = (worktrees.resolve(project, data, policy['worktree'], policy['base'])
                      if policy['worktree'] else None)
 
 
 def tail_command(project, here, a):
     """Strictly a read of the recorded output: nothing is sent to the Worker."""
-    data = engine.load(project.name)
+    data = store.load(project.name)
     result, offset = control.tail(data, a.worker, a.lines, raw=a.raw)
     if not a.follow:
         return result
@@ -454,15 +464,15 @@ def tail_command(project, here, a):
 
 def stop_command(project, here, a):
     reason = read(a.reason)
-    with relay.locked(project.name):
-        data = engine.load(project.name)
+    with store.locked(project.name):
+        data = store.load(project.name)
         record = control.request_stop(data, a.worker, reason, here[0] if here else None)
-        engine.save(project.name, data)
+        store.save(project.name, data)
     outcome = control.stop(project.name, data['workers'][a.worker], record)
-    with relay.locked(project.name):
-        data = engine.load(project.name)
+    with store.locked(project.name):
+        data = store.load(project.name)
         control.finish_stop(data, a.worker, record, outcome)
-        engine.save(project.name, data)
+        store.save(project.name, data)
     try:
         delivery.kick(project.name)
     except (OpsError, OSError):
@@ -473,22 +483,22 @@ def stop_command(project, here, a):
 
 def script_command(project, here, a):
     """Record, run outside the state lock, then record what happened."""
-    with relay.locked(project.name):
-        data = engine.load(project.name)
+    with store.locked(project.name):
+        data = store.load(project.name)
         record = scripts.start(project, data, a.action, a.cmd, cwd=a.cwd, timeout=a.timeout, env=a.env,
                                launched_by=here[0] if here else None)
-        engine.save(project.name, data)
+        store.save(project.name, data)
     result = scripts.run(project, data, record)
-    with relay.locked(project.name):
-        data = engine.load(project.name)
+    with store.locked(project.name):
+        data = store.load(project.name)
         record = scripts.finish(data, record['id'], result)
-        engine.save(project.name, data)
+        store.save(project.name, data)
     return {**record, 'stdout_tail': scripts.tail(record, 'stdout'), 'stderr_tail': scripts.tail(record, 'stderr')}
 
 
 def choose(project, data, here, a):
-    no_subagents = a.operation == 'execute' and engine.launch_policy(data, a.action, a.launch)['no_subagents']
-    return engine.choose(data, a.tool, a.model, a.tier, a.evidence, policy=providers.current(project, data),
+    no_subagents = a.operation == 'execute' and plans.launch_policy(data, a.action, a.launch)['no_subagents']
+    return selecting.choose(data, a.tool, a.model, a.tier, a.evidence, policy=providers.current(project, data),
                          approval=a.allow_excluded, by=here[0] if here else None, no_subagents=no_subagents)
 
 
@@ -501,10 +511,10 @@ def mutate(project, data, here, a):
         value = None if a.revoke else {'limit': a.limit, 'mode': a.mode}
         return budget.revision(data, a.plan, a.action, value)
     if kind == 'append':
-        return engine.append(project, data, a.milestone, read(a.title), read(a.goal), [read(c) for c in a.accept],
+        return plans.append(project, data, a.milestone, read(a.title), read(a.goal), [read(c) for c in a.accept],
                              a.after or (), plan_id=a.plan, actor_session=here[0] if here else None)
     if kind == 'edit':
-        return engine.edit(project, data, a.action, title=None if a.title is None else read(a.title),
+        return plans.edit(project, data, a.action, title=None if a.title is None else read(a.title),
                            goal=None if a.goal is None else read(a.goal),
                            acceptance=None if a.accept is None else [read(c) for c in a.accept],
                            after=[] if a.clear_after else a.after, plan_id=a.plan,
@@ -512,16 +522,16 @@ def mutate(project, data, here, a):
     if kind == 'consult':
         return engine.consult(project, data, a.question, read(a.recommend), choose(project, data, here, a), a.owner_only, supersedes=a.supersedes)
     if kind == 'answer':
-        return engine.answer(project, data, a.question, read(a.answer), a.by)
+        return questions.answer(project, data, a.question, read(a.answer), a.by)
     if kind == 'withdraw':
-        return engine.withdraw(data, a.question, read(a.reason))
+        return questions.withdraw(data, a.question, read(a.reason))
     if kind == 'close' and a.relay_command == 'fox':
         return engine.close_action(project, data, a.action, a.outcome, read(a.evidence), a.authorization,
                                    actor_session=here[0] if here else None)
     if kind == 'accept-worker':
         return engine.accept_worker(project, data, a.worker, read(a.checked), actor_session=here[0] if here else None)
     if kind in ('pause', 'resume', 'close'):
-        return engine.control(project, data, kind, read(a.reason) if kind == 'close' else None)
+        return plans.control(project, data, kind, read(a.reason) if kind == 'close' else None)
     if kind == 'execute':
         return engine.execute(project, data, a.action, a.brief, choose(project, data, here, a),
                               a.launch, a.resolved)
@@ -545,13 +555,13 @@ def mutate(project, data, here, a):
         return engine.finish(project, data, a.action, read(a.checked if kind == 'signoff' else a.learned),
                              kind == 'signoff', actor_session=here[0] if here else None)
     if kind == 'confirm':
-        return engine.confirm(project, data, read(a.question), read(a.recommend), a.action, a.owner_only,
+        return questions.confirm(project, data, read(a.question), read(a.recommend), a.action, a.owner_only,
                               supersedes=a.supersedes, close_as=a.close_as, if_revision=a.if_revision,
                               obsolete_if=a.obsolete_if)
     if kind == 'report':
-        if not here and len(engine.open_workers(data)) != 1:
-            raise relay.Conflict('Report from the assigned Worker session when several Workers are open')
-        session = here[0] if here else engine.open_workers(data)[0]['session']
+        if not here and len(records.open_workers(data)) != 1:
+            raise errors.Conflict('Report from the assigned Worker session when several Workers are open')
+        session = here[0] if here else records.open_workers(data)[0]['session']
         return engine.report(project, data, session, read(a.summary), a.blocked, a.likely)
     raise ValueError(f'Unknown operation {kind}')
 
@@ -573,7 +583,7 @@ def run(args):
             print(recommend.format_text(result))
         else:
             print(json.dumps(result, indent=2, ensure_ascii=False))
-    except (relay.Conflict, ProjectError) as exc:
+    except (errors.Conflict, ProjectError) as exc:
         print(f'Error: {exc}', file=sys.stderr)
         raise SystemExit(3) from None
     except ValueError as exc:

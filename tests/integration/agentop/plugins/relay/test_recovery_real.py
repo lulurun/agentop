@@ -17,12 +17,12 @@ from agentop.core import tmux
 from agentop.plugins.relay import (
     delivery,
     discovery,
-    engine,
     health,
     notices,
     proving,
     recovery,
     relay,
+    store,
 )
 from agentop.plugins.relay import recovery_policy as policy
 from tests.integration.agentop.plugins.relay.test_launch_ends import (
@@ -75,7 +75,7 @@ def real(local, system_path, shell, monkeypatch, tmp_path):
         relay.Session.kill(sid)
         return {'id': sid}
     monkeypatch.setattr(ops, 'stop_session', stop)
-    w.data = lambda: engine.load('pilot')
+    w.data = lambda: store.load('pilot')
     w.w = lambda wid='W1': w.data()['workers'][wid]
 
     def running():
@@ -225,7 +225,7 @@ STARTER = """
 import time
 from agentop import harnesses
 from agentop.core import launch as launcher
-from agentop.plugins.relay import engine, launching, relay
+from agentop.plugins.relay import launching, relay, store
 from tests.support.launch_shells import Agent
 
 def there(*args):
@@ -237,10 +237,10 @@ harnesses.get_agent('codex').start_session = lambda cwd, short_name, params, *, 
 if {point!r} != 'shell':
     setattr(launching, {point!r}, there)
 project = relay.Projects.find('pilot')
-with relay.locked('pilot'):
-    data = engine.load('pilot')
+with store.locked('pilot'):
+    data = store.load('pilot')
     plan = launching.claim_launch(project, data, data['workers']['W1'])
-    engine.save('pilot', data)
+    store.save('pilot', data)
 launching.carry_out(project, [plan])
 """
 

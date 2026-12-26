@@ -14,11 +14,14 @@ from agentop.plugins.relay import (
     budget,
     delivery,
     engine,
+    errors,
     outcomes,
     progress,
-    providers,
+    provider_policy,
     recommend,
     relay,
+    selecting,
+    store,
 )
 from agentop.plugins.relay.quota_readers import QuotaReading, QuotaWindow
 from tests.integration.agentop.plugins.relay.test_provider_policy import (
@@ -85,8 +88,8 @@ def past(tool, verdicts, *, tier='standard', age=2 * DAY, model=None, start=1, s
 
 def choose(workers=None, tier='standard', *, used=None, policy=None, data=None, **kwargs):
     data = {'workers': workers or {}, **(data or {})}
-    lists = providers.Policy(**{k: tuple(v) for k, v in (policy or {}).items()}, configured=bool(policy), token='t')
-    return engine.choose(data, tier=tier, evidence=quota_of(**(used or {})), policy=lists, **kwargs)
+    lists = provider_policy.Policy(**{k: tuple(v) for k, v in (policy or {}).items()}, configured=bool(policy), token='t')
+    return selecting.choose(data, tier=tier, evidence=quota_of(**(used or {})), policy=lists, **kwargs)
 
 
 def reasons(got):
@@ -131,7 +134,7 @@ def test_each_step_of_authority_beats_the_next(tools):
     got = choose(CLAUDE_AHEAD, policy={'prefer': ('claude',)}, used={'claude': 5, 'codex': 100}, tool='codex')
     assert got['tool'] == 'codex' and got['basis']['choice']['decided_by'] == 'named'
     # An exclusion beats a named tool.
-    with pytest.raises(providers.Refused, match='excluded'):
+    with pytest.raises(provider_policy.Refused, match='excluded'):
         choose(policy={'exclude': ('codex',)}, tool='codex')
 
 
@@ -140,7 +143,7 @@ def test_exhausted_providers_are_ruled_out_before_outcomes_and_the_tier_falls_ba
     assert got['tool'] == 'codex' and reasons(got) == {'claude': 'near-limit', 'codex': None, 'antigravity': 'near-limit'}
     everything = choose(CLAUDE_AHEAD, used={'claude': 97, 'codex': 99, 'antigravity': 98})
     assert everything['tool'] == 'claude' and everything['basis']['choice']['decided_by'] == 'exhausted'
-    with pytest.raises(providers.Refused, match='No provider this project allows'):
+    with pytest.raises(provider_policy.Refused, match='No provider this project allows'):
         choose(CLAUDE_AHEAD, policy=TWO, used={'claude': 100, 'codex': 100})
 
 
@@ -308,7 +311,7 @@ def test_the_same_records_give_the_same_answer_in_any_order(tools):
     for _ in range(40):
         dice.shuffle(tools)
         events = dice.sample(data['events'], len(data['events']))
-        got = engine.choose({'workers': shuffled(workers), 'events': events, 'plans': shuffled(data['plans']),
+        got = selecting.choose({'workers': shuffled(workers), 'events': events, 'plans': shuffled(data['plans']),
                              'usage_v1': {'rows': shuffled(usage['rows'])}},
                             tier='standard', evidence=shuffled(quota_of(claude=10, codex=15)))
         want = want or got
@@ -335,7 +338,7 @@ def test_damaged_records_do_not_break_or_sway_a_choice(tools):
             'plans': {'P1': None, 'P2': {'created_at': 'x'}},
             'usage_v1': {'rows': {'a': None, 'b': {'tool': 'codex', 'at': 'x'}, 'c': {'tool': 'codex', 'at': NOW - 5},
                                   'd': {'assignment': {'attempt': []}, 'tokens': 4}}}}
-    got = engine.choose(copy.deepcopy(data), evidence=quota_of(), policy=providers.Policy(**TWO, configured=True, token='t'))
+    got = selecting.choose(copy.deepcopy(data), evidence=quota_of(), policy=provider_policy.Policy(**TWO, configured=True, token='t'))
     assert got['tool'] == 'claude' and got['basis']['choice']['decided_by'] == 'outcomes'
 
 
@@ -367,10 +370,10 @@ def test_a_model_named_alone_is_used_or_refused_never_swapped(tools):
     got = choose(model='C-STD-MAX', used={'claude': 99, 'codex': 0})
     assert (got['tool'], got['model']) == ('claude', 'c-std-max')
     assert got['basis']['choice']['decided_by'] == 'model' and got['basis']['choice']['requested']['model'] == 'C-STD-MAX'
-    with pytest.raises(relay.Conflict, match="No installed tool lists the model 'x-9'.*claude: c-std"):
+    with pytest.raises(errors.Conflict, match="No installed tool lists the model 'x-9'.*claude: c-std"):
         choose(model='x-9')
     tools.remove('claude')
-    with pytest.raises(relay.Conflict, match='No installed tool lists'):
+    with pytest.raises(errors.Conflict, match='No installed tool lists'):
         choose(model='c-std')
 
 
@@ -391,7 +394,7 @@ def test_a_requested_model_and_a_policy(tools):
     # The exclusion leaves one tool which lists it: that one, though the project prefers another.
     got = choose(model='shared', policy=order, used={'claude': 0, 'codex': 80})
     assert (got['tool'], got['model']) == ('codex', 'shared')
-    with pytest.raises(providers.Refused, match='listed only by antigravity, excluded') as refused:
+    with pytest.raises(provider_policy.Refused, match='listed only by antigravity, excluded') as refused:
         choose(model='g-std', policy=order)
     assert refused.value.reason == 'provider_excluded' and '--allow-excluded' in str(refused.value)
     got = choose(tool='antigravity', model='g-std', policy=order, approval='The owner said so')
@@ -407,7 +410,7 @@ def test_only_the_tools_which_list_a_requested_model_are_asked_for_quota(host):
     w = execute(host, 'M1A1', '--model', claude.id)
     assert (w['tool'], w['model']) == ('claude', claude.id) and host.asked == []
     refused = fox(host, 'execute', 'M1A2', '--brief', 'Work', '--model', 'nothing-like-it', code=3)
-    assert 'No installed tool lists the model' in refused.err and len(engine.load('pilot')['workers']) == 1
+    assert 'No installed tool lists the model' in refused.err and len(store.load('pilot')['workers']) == 1
 
 
 def test_a_replacement_keeps_the_requested_model_or_says_why_not(host):
@@ -435,7 +438,7 @@ def test_a_tool_which_cannot_turn_off_subagents_is_not_recommended_for_it(host, 
     w = execute(host, 'M1A2', '--no-subagents')
     assert w['tool'] != 'antigravity'
     assert next(c for c in w['selection_basis']['choice']['considered'] if c['provider'] == 'antigravity')['detail'] \
-        == engine.NO_SUBAGENTS_OPTION
+        == selecting.NO_SUBAGENTS_OPTION
 
 
 # ---------------------------------------------------------------------- budgets, the dry run and where the reason shows
@@ -443,14 +446,14 @@ def test_a_tool_which_cannot_turn_off_subagents_is_not_recommended_for_it(host, 
 
 def spend(p, action, tokens):
     """One measured sample in the action's scope, as the meter records it."""
-    data = engine.load('pilot')
+    data = store.load('pilot')
     w = next(w for w in data['workers'].values() if w['action'] == action)
     data.setdefault('usage_v1', {}).setdefault('rows', {})['r1'] = {
         'id': 'r1', 'tool': w['tool'], 'account_scope': 'a', 'thread': 't', 'request': 'q', 'at': w['opened_at'], 'interval_start': None,
         'turn': None, 'effect': None, 'source': 'rollout',
         'tokens': {'input': tokens, 'cache_read': 0, 'cache_creation': 0, 'output': 0, 'noncached': tokens},
         'assignment': {'plan': 'P1', 'action': action, 'attempt': w['id'], 'role': 'worker', 'round': 1, 'session': w['session']}}
-    engine.save('pilot', data)
+    store.save('pilot', data)
 
 
 def advise(p, *args, code=0):
@@ -518,7 +521,7 @@ def test_work_signed_off_by_the_real_commands_is_counted(host):
         fox(host, 'signoff', action, '--checked', 'Checked')
     execute(host, 'M1A3', '--tool', 'claude')
     fox(host, 'give-up', 'M1A3', '--learned', 'Not needed')
-    found = outcomes.gather(engine.load('pilot'), 'standard', engine.time.time())[('claude', w['model'])]
+    found = outcomes.gather(store.load('pilot'), 'standard', engine.time.time())[('claude', w['model'])]
     assert (found['counted'], found['first_round'], found['later_round']) == (2, 1, 1)
     assert found['left_out'] == {'never-started': 1}
 

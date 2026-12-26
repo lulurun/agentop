@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from agentop.plugins.relay import delivery, engine
+from agentop.plugins.relay import delivery, engine, records, store
 from tests.support.relay import document, local, pilot, relay_command, snapshot
 
 from .test_relay import execute, report_worker
@@ -47,7 +47,7 @@ def test_accepted_partial_keeps_dependents_blocked(local):
     assert accepted['open_workers'] == 0
     assert accepted['status']['eligible'] == ['M1A1']
     assert accepted['status']['waiting_reports'] == []
-    data = engine.load('pilot')
+    data = store.load('pilot')
     clear = data['clear_requested']
     assert clear['session'] == p.fox
     fact = accepted['acceptance']
@@ -58,8 +58,8 @@ def test_accepted_partial_keeps_dependents_blocked(local):
     assert data['workers'][wid]['rounds'][0]['artifact']
     assert data['workers'][wid]['status'] == 'accepted'
     assert relay_command(local, *accept)['replayed']
-    assert engine.load('pilot')['clear_requested'] == clear
-    assert sum(e['kind'] == 'worker.accepted' for e in engine.load('pilot')['events']) == 1
+    assert store.load('pilot')['clear_requested'] == clear
+    assert sum(e['kind'] == 'worker.accepted' for e in store.load('pilot')['events']) == 1
 
     delivery.tick('pilot')
     assert attempt['session'] in local.stops and p.fox in local.clears
@@ -93,10 +93,10 @@ def test_action_closure_with_no_worker_is_idempotent_even_on_completion(local):
     assert fact['actor'] == 'fox' and fact['actor_session'] == p.fox and fact['worker'] is None
     assert fact['evidence'] == 'Reviewed independent evidence'
     assert closed['status']['run_state'] == 'complete' and closed['status']['tasks'] == []
-    before = engine.load('pilot')
+    before = store.load('pilot')
     assert before['clear_requested']['session'] == p.fox
     assert close(local, p, qid)['replayed']
-    assert engine.load('pilot') == before
+    assert store.load('pilot') == before
     assert 'active plan' in close(local, p, qid, evidence='Changed evidence', code=3).err
     assert fact['evidence'] in (p.folder / 'track/1/EXECUTIONS.md').read_text()
     history = relay_command(local, 'status', '--history')
@@ -183,9 +183,9 @@ def test_closing_and_closed_projects_reject_new_action_closure(local):
     assert 'active plan' in close(local, p, qid, code=3).err
     report_worker(local, p, attempt['worker'])
     relay_command(local, 'fox', 'signoff', 'M1A1', '--checked', 'Legacy close drain still works')
-    assert engine.load('pilot')['run_state'] == 'closed'
+    assert store.load('pilot')['run_state'] == 'closed'
     assert 'active plan' in close(local, p, qid, code=3).err
-    assert not engine.load('pilot').get('clear_requested')
+    assert not store.load('pilot').get('clear_requested')
 
 
 def test_last_acceptance_drains_to_queued_plan_and_worker_is_stopped(local):
@@ -194,12 +194,12 @@ def test_last_acceptance_drains_to_queued_plan_and_worker_is_stopped(local):
     qid = confirm(local, p)
     answer(local, p, qid)
     assert approve_next_plan(local, p) == 'P2'
-    assert engine.load('pilot')['queued_plan'] == 'P2'
+    assert store.load('pilot')['queued_plan'] == 'P2'
     report_worker(local, p, attempt['worker'])
     argv = ('fox', 'accept-worker', attempt['worker'], '--checked', 'Useful evidence for the original plan')
     result = relay_command(local, *argv)
     assert result['status']['plan']['id'] == 'P2' and result['status']['queued_plan'] is None
-    data = engine.load('pilot')
+    data = store.load('pilot')
     assert data['clear_requested']['session'] == p.fox
     assert data['plans']['P1']['milestones'][0]['actions'][0]['status'] == 'pending'
     assert 'No current question' in close(local, p, qid, code=3).err
@@ -214,14 +214,14 @@ def test_checked_paxton_approval_and_schema_two_history(local, monkeypatch):
     legacy = execute(local, p, 'M1A2')
     report_worker(local, p, legacy['worker'])
     relay_command(local, 'fox', 'signoff', 'M1A2', '--checked', 'Legacy accepted')
-    data = engine.load('pilot')
+    data = store.load('pilot')
     data['workers'][legacy['worker']].pop('acceptance_decision', None)
     data['workers'][legacy['worker']]['unknown_worker_key'] = ['keep']
     data['plans']['P1']['milestones'][0]['actions'][1].pop('closure', None)
     data['events'] = [e for e in data['events'] if e['kind'] not in ('worker.accepted', 'action.closed')]
     data['unknown_key'] = {'keep': True}
     assert data['schema_version'] == 2
-    engine.save('pilot', data)
+    store.save('pilot', data)
     before = snapshot(p.folder)
     assert relay_command(local, 'metrics')['signoffs'] == 1
     assert relay_command(local, 'metrics')['accepted_partial'] == 0
@@ -232,7 +232,7 @@ def test_checked_paxton_approval_and_schema_two_history(local, monkeypatch):
     relay_command(local, 'paxton', 'answer', qid, 'approve done', '--by', 'paxton', code=3)
     expert = relay_command(local, 'paxton', 'consult', qid, '--recommend', 'approve done', '--tool', 'codex')
     delivery.tick('pilot')
-    w = engine.load('pilot')['workers'][expert['worker']]
+    w = store.load('pilot')['workers'][expert['worker']]
     (p.folder / w['artifact']).write_text('Independently verified the evidence')
     local.here.session = w['session']
     relay_command(local, 'worker', 'report', '--summary', 'Approval is supported', '--likely', '100')
@@ -240,7 +240,7 @@ def test_checked_paxton_approval_and_schema_two_history(local, monkeypatch):
     monkeypatch.setattr(engine.time, 'time', lambda: now + 3601)
     answer(local, p, qid, by='paxton')
     assert close(local, p, qid)['status']['run_state'] == 'complete'
-    stored = engine.load('pilot')
+    stored = store.load('pilot')
     assert stored['unknown_key'] == {'keep': True}
     assert stored['workers'][legacy['worker']]['unknown_worker_key'] == ['keep']
 
@@ -248,15 +248,15 @@ def test_checked_paxton_approval_and_schema_two_history(local, monkeypatch):
 def test_closure_question_does_not_grant_push_backs(local):
     p = pilot(local)
     qid = confirm(local, p)
-    data = engine.load('pilot')
-    action = engine.actions(engine.plan(data))['M1A1']
+    data = store.load('pilot')
+    action = records.actions(records.plan(data))['M1A1']
     action.update(push_backs=5, allowance=5)
-    engine.save('pilot', data)
+    store.save('pilot', data)
     answer(local, p, qid, 'denied')
-    after = engine.actions(engine.plan(engine.load('pilot')))['M1A1']
+    after = records.actions(records.plan(store.load('pilot')))['M1A1']
     assert after['allowance'] == 5 and 'allowance_grants' not in after
     relay_command(local, 'paxton', 'withdraw', qid, '--reason', 'Remove the closure question')
-    assert engine.actions(engine.plan(engine.load('pilot')))['M1A1']['allowance'] == 5
+    assert records.actions(records.plan(store.load('pilot')))['M1A1']['allowance'] == 5
 
 
 def test_workerless_close_requires_authorization(local):
@@ -277,11 +277,11 @@ def test_workerless_close_with_other_worker_keeps_drain_and_history(local):
     answer(local, p, qid, 'approve skipped')
     close_result = close(local, p, qid, outcome='skipped')
     assert close_result['open_workers'] == 1
-    assert not engine.load('pilot').get('clear_requested')
+    assert not store.load('pilot').get('clear_requested')
     assert approve_next_plan(local, p) == 'P2'
     report_worker(local, p, attempt['worker'])
     relay_command(local, 'fox', 'signoff', 'M1A2', '--checked', 'Finished independent work')
-    data = engine.load('pilot')
+    data = store.load('pilot')
     assert data['current_plan'] == 'P2'
     assert data['clear_requested']['session'] == p.fox
     assert {e['plan'] for e in data['events'] if e['kind'] == 'plan.complete'} == {'P1'}

@@ -19,14 +19,17 @@ from agentop.plugins.relay import (
     delivery,
     discovery,
     engine,
-    journal,
+    errors,
     launching,
     meter,
+    migration,
     proving,
+    records,
     recovery,
     relay,
     remains,
     status,
+    store,
 )
 from agentop.plugins.relay import recovery_policy as policy
 from agentop.plugins.relay.cli import project_status
@@ -71,7 +74,7 @@ def r(world, monkeypatch):
     monkeypatch.setattr(status_health, 'reset_time', lambda text, at: float(text))
     monkeypatch.setattr(status_health, 'reset_words', lambda text: text)
     monkeypatch.setattr(recovery.quota, 'gather', lambda *a, **k: world.gather(*a, **k))
-    world.data = lambda: engine.load('pilot')
+    world.data = lambda: store.load('pilot')
     world.w = lambda wid='W1': world.data()['workers'][wid]
     world.events = lambda kind: [e for e in world.data()['events'] if e['kind'] == kind]
     world.said = lambda text: [m['text'] for m in world.data()['messages'].values() if m['target'] == 'fox' and text in m['text']]
@@ -93,10 +96,10 @@ def r(world, monkeypatch):
     world.paxton = paxton
 
     def edit(change):
-        with relay.locked('pilot'):
-            data = engine.load('pilot')
+        with store.locked('pilot'):
+            data = store.load('pilot')
             change(data)
-            engine.save('pilot', data)
+            store.save('pilot', data)
     world.edit = edit
 
     def limit(until):
@@ -116,7 +119,7 @@ def r(world, monkeypatch):
 def stored(r, request):
     """The same, on each way state is stored."""
     if request.param == 'schema 3':
-        journal.migrate(Projects.find('pilot'), apply=True)
+        migration.migrate(Projects.find('pilot'), apply=True)
     return r
 
 
@@ -133,7 +136,7 @@ def test_an_agent_proven_gone_is_replaced_once_with_its_brief_history_and_usage(
     r = stored
     r.fox('steer', 'M1A1', '--text', 'Mind the gap')
     r.service()
-    pushes = engine.actions(engine.plan(r.data()))['M1A1']['push_backs']
+    pushes = records.actions(records.plan(r.data()))['M1A1']['push_backs']
     r.edit(lambda data: data['workers']['W1'].update(marker='kept'))
     r.die()
     r.service(passes=3)
@@ -149,7 +152,7 @@ def test_an_agent_proven_gone_is_replaced_once_with_its_brief_history_and_usage(
     text = '\n'.join(r.local.messages[new['session']])
     for part in ('take over from W1', 'Mind the gap', 'Do it', old['artifact'].rpartition('/')[0], 'do not reset, clean or stash'):
         assert part in text
-    assert engine.actions(engine.plan(r.data()))['M1A1']['push_backs'] == pushes
+    assert records.actions(records.plan(r.data()))['M1A1']['push_backs'] == pushes
     assert len(writers(r)) == 1 and len(r.said('was replaced by W2')) == 1
     (event,) = r.events('worker.recovered')
     assert event['cause'] == 'agent_ended' and event['evidence'] and event['proof']['proven'] and event['at']
@@ -338,7 +341,7 @@ def test_a_budget_which_is_reached_holds_it_and_tells_once(r, monkeypatch):
 
 def test_a_policy_which_refuses_every_tool_holds_it_and_tells_once(r):
     r.edit(lambda data: None)
-    with relay.locked('pilot'):
+    with store.locked('pilot'):
         project = Projects.find('pilot')
         project.save(settings={**project.settings, 'providers': {'exclude': ['codex', 'claude', 'antigravity']}})
     r.die()
@@ -512,7 +515,7 @@ def test_two_services_on_one_state_recover_once(r):
         for _ in range(6):
             try:
                 delivery.tick('pilot', shared=relay.sweep(found))
-            except (relay.Conflict, BlockingIOError):
+            except (errors.Conflict, BlockingIOError):
                 time.sleep(0.01)
             except Exception as exc:  # noqa: BLE001 - reported by the test
                 failures.append(''.join(traceback.format_exception(exc)))
@@ -575,7 +578,7 @@ class Crash(BaseException):
 def test_a_crash_at_each_save_leaves_one_writer_and_ends_in_one_replacement(stored, monkeypatch):
     """The service dies before or after its n-th save; the next one goes on from what is stored."""
     r = stored
-    save, count = engine.save, [0]
+    save, count = store.save, [0]
     r.edit(unnamed)
     r.limit(r.now + 5 * 86400)
     crashes = []
@@ -584,7 +587,7 @@ def test_a_crash_at_each_save_leaves_one_writer_and_ends_in_one_replacement(stor
             left = [point]
 
             def dying(name, data, _before=before, _left=left):
-                changed = data != engine.load(name)
+                changed = data != store.load(name)
                 _left[0] -= changed
                 if changed and not _left[0] and _before:
                     raise Crash
@@ -592,7 +595,7 @@ def test_a_crash_at_each_save_leaves_one_writer_and_ends_in_one_replacement(stor
                 count[0] += 1
                 if changed and not _left[0]:
                     raise Crash
-            monkeypatch.setattr(engine, 'save', dying)
+            monkeypatch.setattr(store, 'save', dying)
             try:
                 r.service(passes=2)
             except Crash:
@@ -601,7 +604,7 @@ def test_a_crash_at_each_save_leaves_one_writer_and_ends_in_one_replacement(stor
                 launching._LAUNCHING.clear()
                 r.found = discovery.Discovery()
             finally:
-                monkeypatch.setattr(engine, 'save', save)
+                monkeypatch.setattr(store, 'save', save)
             alive = writers(r)
             assert len(alive) <= 1, (point, before, alive)
     r.service(passes=10)
@@ -677,7 +680,7 @@ def test_without_proof_a_statement_about_what_was_shown_is_needed_and_kept(r):
     assert statement['text'] == 'Owner: that node is mine' and statement['accepted'][0]['pid'] == 71 and statement['by'] == r.p.fox
     r.service(passes=3)
     assert r.w('W2')['launch'] == 'started'
-    assert r.events('worker.end-stated') and engine.actions(engine.plan(r.data()))['M1A1']['push_backs'] == 0
+    assert r.events('worker.end-stated') and records.actions(records.plan(r.data()))['M1A1']['push_backs'] == 0
 
 
 # ---------------------------------------------------------------------- records and cost

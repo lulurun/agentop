@@ -1,56 +1,53 @@
-"""Relay role sessions and persisted state."""
+"""Relay's projects and their role sessions: create, reopen, list and sum up a project, and start Paxton and Fox."""
 
 from __future__ import annotations
 
-import fcntl
 import json
 import logging
 import os
 import re
 import threading
 import time
-from contextlib import contextmanager
-from contextvars import ContextVar
 from dataclasses import asdict
 from pathlib import Path
 
-from agentop import harnesses, jsonfile, ops, paths
+from agentop import harnesses, ops, paths
 from agentop.core import OpsError, Project, Projects, StartFailed, start_within
 from agentop.core import records as registry
 from agentop.core.tmux import Session
 from agentop.harnesses import catalogue
-from agentop.measure import MEASURES
 from agentop.plugin import read_flags
 
-from . import discovery, meter, role_instructions, snapshot, telemetry
+from . import (
+    discovery,
+    errors,
+    health,
+    journal,
+    meter,
+    provider_policy,
+    providers,
+    records,
+    role_instructions,
+    schema,
+    selecting,
+    store,
+    telemetry,
+)
 from .names import OWNER, ROLE_NAMES
+from .schema import STATE_SCHEMA
+from .track import pin_next_track
 
 LOG = logging.getLogger(__name__)
-STATE_SCHEMA = 2
+# For scripts/ alone: Relay's own modules take it from store.
+locked = store.locked
 INPUT_NOTICE = "For new requests, please talk to Paxton."
-LOCK_WAIT_SECONDS = 60
 # A role starts under the state lock, so its start keeps the old budget rather than the shell and agent limits.
 ROLE_START_SECONDS = 30
 # A role whose start failed for certain is tried again after this, not on every pass.
 ROLE_RETRY_SECONDS = 120
-_HELD_LOCK = ContextVar('relay_held_lock', default=None)
 _SUMMARY_CACHE_MAX = 1024
 _SUMMARY_LOCK = threading.Lock()
 _SUMMARY_CACHE: dict[str, tuple[tuple, dict]] = {}
-
-
-class Conflict(ValueError):
-    pass
-
-
-class UnsupportedState(Conflict):
-    pass
-
-
-class Loaded(dict):
-    """State which, read under the project lock, carries `stored`: the file's stamp and a copy of what it holds."""
-
-    stored = None
 
 
 def enabled() -> bool:
@@ -68,220 +65,6 @@ def catalog(include_absent: bool) -> list[dict]:
          "quota": quota.get(agent.name), "discovery": catalogue.describe(agent)}
         for agent in harnesses.AGENTS if include_absent or agent.name in installed
     ]
-
-
-def pair(tool: str, model: str | None) -> dict:
-    agent = harnesses.get_agent(tool)
-    if agent is None:
-        raise ValueError(f"Unknown agent CLI {tool!r}")
-    if not harnesses.installed([agent]):
-        raise ValueError(f"{tool} is not installed")
-    return {"tool": tool, "model": agent.model_id(model, agent.listed_models()) if model is not None else None}
-
-
-def _flock(lock, wait: bool, bounded: bool) -> None:
-    if not wait or not bounded:
-        fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
-        return
-    deadline = time.monotonic() + LOCK_WAIT_SECONDS
-    while True:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return
-        except BlockingIOError:
-            if time.monotonic() >= deadline:
-                raise Conflict(f'The Relay lock stayed busy for {LOCK_WAIT_SECONDS:g}s. Retry shortly.') from None
-            time.sleep(0.01)
-
-
-@contextmanager
-def locked(project: str, *, wait: bool = True, bounded: bool = True):
-    """Hold the project's state lock."""
-    meta = Projects.meta_dir(project)
-    path = meta / "relay.lock"
-    if not path.exists():
-        # Check before creating a lock file in an unsupported project.
-        try:
-            _read_state(meta / "relay.json")
-        except UnsupportedState:
-            raise
-        except (OSError, ValueError):
-            pass
-    with path.open("a") as lock:
-        _flock(lock, wait, bounded)
-        token = _HELD_LOCK.set((project, os.getpid()))
-        try:
-            yield
-        finally:
-            _HELD_LOCK.reset(token)
-
-
-def _held(project: str) -> bool:
-    return _HELD_LOCK.get() == (project, os.getpid())
-
-
-def fresh(roles=None):
-    return {'schema_version': STATE_SCHEMA, 'roles': roles or {}, 'plans': {}, 'current_plan': None,
-            'queued_plan': None, 'run_state': 'idle', 'workers': {}, 'questions': {},
-            'messages': {}, 'events': [], 'fox_usage': {}}
-
-
-def check_schema(data: dict) -> None:
-    if not isinstance(data, dict):
-        raise UnsupportedState('Relay state in .project/relay.json must be a JSON object')
-    if data.get('schema_version') != STATE_SCHEMA:
-        found = repr(data['schema_version']) if 'schema_version' in data else 'missing'
-        raise UnsupportedState(
-            f'Unsupported Relay state schema in .project/relay.json (found {found}, expected {STATE_SCHEMA}). '
-            'The file was left unchanged.'
-        )
-
-
-_REVISIONS = {
-    'questions': ('revision', 'recommendation_revision', 'answer_revision', 'score_revision'),
-    'workers': ('recommendation_revision',),
-    'messages': ('question_revision', 'recommendation_revision', 'answer_revision', 'cancellation_revision'),
-}
-_SUBMISSIONS = ('pending', 'prepared', 'attempted', 'not_submitted', 'submitted', 'acknowledged', 'uncertain')
-
-
-def check_optional_fields(data):
-    pin = data.get('next_direction_track')
-    if pin is not None and (not isinstance(pin, str) or not re.fullmatch(r'track/[1-9][0-9]*', pin)):
-        raise UnsupportedState('Invalid next_direction_track in Relay state. Inspect .project/relay.json')
-    for section, fields in _REVISIONS.items():
-        for record in data.get(section, {}).values():
-            for field in fields:
-                minimum = 0 if field == 'answer_revision' else 1
-                if field in record and (type(record[field]) is not int or record[field] < minimum):
-                    raise UnsupportedState(f'Invalid {field} on Relay record {record.get("id")}')
-    for question in data.get('questions', {}).values():
-        predicate = question.get('obsolete_if')
-        if predicate is not None and (not isinstance(predicate, dict) or not isinstance(predicate.get('ids'), list)
-                                      or not isinstance(predicate.get('plan'), str)):
-            raise UnsupportedState(f'Invalid obsolete_if on Relay question {question.get("id")}')
-        if not isinstance(question.get('snapshot', {}), dict):
-            raise UnsupportedState(f'Invalid snapshot on Relay question {question.get("id")}')
-    for plan in data.get('plans', {}).values():
-        if 'revision' in plan and (type(plan['revision']) is not int or plan['revision'] < 1):
-            raise UnsupportedState(f'Invalid revision on Relay plan {plan.get("id")}')
-    if (any(data.get(key) for key in ('supervised', 'budget_reservations', 'grants', 'work_areas'))
-            or any(w.get('controlled') or w.get('protection') for w in data.get('workers', {}).values())):
-        raise UnsupportedState('Relay state uses the removed headless or sandbox runtime.')
-    for section in ('usage_v1', 'budget_revisions', 'worktrees', 'scripts'):
-        if section in data and not isinstance(data[section], dict):
-            raise UnsupportedState(f'Invalid {section} in Relay state')
-    for key in ('epochs', 'threads', 'streams', 'rows', 'coverage'):
-        if not isinstance(data.get('usage_v1', {}).get(key, {}), dict):
-            raise UnsupportedState(f'Invalid usage_v1.{key} in Relay state')
-    if any(not isinstance(r, list) or any(not isinstance(v, dict) or v.get('revision') != i
-                                          for i, v in enumerate(r, 1))
-           for r in data.get('budget_revisions', {}).values()):
-        raise UnsupportedState('Invalid budget revision history in Relay state')
-    for message in data.get('messages', {}).values():
-        if ('submission' in message and message['submission'] not in _SUBMISSIONS
-                or 'disposition' in message and message['disposition'] not in ('active', 'superseded')):
-            raise UnsupportedState(f'Invalid delivery lifecycle on Relay effect {message.get("id")}')
-
-
-def _read_state(path: Path, data=None, *, view=None, recover=False) -> dict:
-    from . import journal
-
-    if data is None:
-        data = json.loads(path.read_text())
-    if isinstance(data, dict) and data.get('schema_version') == journal.SCHEMA and 'storage_generation' in data:
-        data = journal.read(path, data, view, recover=recover)
-    check_schema(data)
-    try:
-        check_optional_fields(data)
-    except (AttributeError, TypeError) as exc:
-        raise UnsupportedState(f'Unreadable records in .project/relay.json: {exc!r}') from exc
-    return data
-
-
-@MEASURES.timed('relay_state_load')
-def load(project: str, *, view=None) -> dict:
-    from . import journal, reuse
-
-    path = Projects.meta_dir(project) / 'relay.json'
-    held, copy = _held(project), None
-    try:
-        with path.open('rb') as file:
-            stamp = _stamp(os.fstat(file.fileno()))
-            if view is None:
-                data, copy = reuse.CACHE.read(path, file, lambda raw: _read_state(path, raw, recover=held), locked=held)
-            else:
-                data = _read_state(path, json.loads(file.read().decode()), view=view, recover=held)
-    except FileNotFoundError:
-        journal.require_no_missing_pointer(path)
-        return fresh()
-    if held and view is None and stamp == _stamp_at(path):
-        if not isinstance(data, Loaded):
-            data = Loaded(data)
-        data.stored = stamp, snapshot.copy(data) if copy is None else copy
-    return data
-
-
-def state(project: str) -> dict:
-    try:
-        return load(project)
-    except UnsupportedState:
-        raise
-    except ValueError as exc:
-        raise OSError(f"Cannot read {project} Relay state: {exc}") from exc
-
-
-def save(project: str, data: dict) -> None:
-    """Replace relay.json unless it already holds `data`."""
-    from . import journal, reuse
-
-    path = Projects.meta_dir(project) / 'relay.json'
-    check_schema(data)
-    held, stamp = _held(project), _stamp_at(path)
-    stored = data.stored if held and isinstance(data, Loaded) else None
-    # With another stamp the copy says nothing: the file was replaced, restored or removed.
-    if stored and stored[0] == stamp:
-        if snapshot.same(data, stored[1]):
-            return
-        check_optional_fields(data)
-        reuse.CACHE.forget(path)
-        if isinstance(data, journal.State):
-            journal.commit(path, data)
-        else:
-            jsonfile.write_json_atomic(path, data)
-        stamp = _stamp_at(path)
-    elif _replace(project, path, data):
-        stamp = _stamp_at(path)
-    if held and isinstance(data, Loaded):
-        data.stored = stamp, snapshot.update(stored[1] if stored else {}, data)
-
-
-def _replace(project: str, path: Path, data: dict) -> bool:
-    """Save after reading what is stored now. Returns whether it may have been written."""
-    from . import journal
-
-    check_optional_fields(data)
-    try:
-        previous = json.loads(path.read_text())
-        if not isinstance(previous, dict):
-            check_schema(previous)
-    except FileNotFoundError:
-        journal.require_no_missing_pointer(path)
-        previous = None
-    if isinstance(previous, dict) and previous.get('schema_version') == journal.SCHEMA and 'storage_generation' in previous:
-        if not _held(project):
-            raise Conflict('Relay schema-3 writes require the project lock')
-        journal.save(path, previous, data)
-        return True
-    if isinstance(data, journal.State):
-        raise Conflict('Relay storage changed during this operation. Reload and retry.')
-    if previous is not None:
-        check_schema(previous)
-        check_optional_fields(previous)
-        if snapshot.same(data, previous):
-            return False
-    jsonfile.write_json_atomic(path, data)
-    return True
 
 
 def selected(project: Project, role: str) -> dict:
@@ -317,22 +100,20 @@ def ensure_role(project: Project, data: dict, role: str, *, defer_prompt: bool =
             wait = failure["at"] + ROLE_RETRY_SECONDS - time.time()
             fixes = " ".join(failure.get("remedies") or ())
             if wait > 0:
-                raise Conflict(f"{ROLE_NAMES[role]} did not start: {previous.get('startup_error')} ({failure['reason']}). "
+                raise errors.Conflict(f"{ROLE_NAMES[role]} did not start: {previous.get('startup_error')} ({failure['reason']}). "
                                f"Nothing of it can start; Relay starts it again in {wait:.0f}s. {fixes}".rstrip())
             # Nothing of that launch can start, so its kept pane goes and the role starts again.
             Session.kill(old_session)
         elif previous.get("startup_error") or record.get("status") != "running" or not previous.get("ready"):
-            raise Conflict(f"Inspect {old_session}; startup is uncertain. Close its tmux session before retrying")
+            raise errors.Conflict(f"Inspect {old_session}; startup is uncertain. Close its tmux session before retrying")
         else:
             return previous
-
-    from . import providers
 
     # The caller's copy may be from before the owner chose another tool.
     project = Projects.find(name) or project
     providers.require_role(project, data, role)
     selection = selected(project, role)
-    pair(**selection)
+    selecting.pair(**selection)
     role_instructions.write(project)
     tool = selection["tool"]
     agent = harnesses.get_agent(tool)
@@ -347,7 +128,7 @@ def ensure_role(project: Project, data: dict, role: str, *, defer_prompt: bool =
     data["roles"][role] = entry
     telemetry.replace_role(data, old_session)
     meter.anchor(data, session, tool, role, data.get("current_plan"), thread=resume if can_resume else None)
-    save(name, data)
+    store.save(name, data)
 
     params = start_params(selection)
     if role == "fox":
@@ -367,13 +148,11 @@ def ensure_role(project: Project, data: dict, role: str, *, defer_prompt: bool =
             entry["startup_failure"] = {"reason": record["reason"], "confirmed": record["confirmed"],
                                         "why": record["why"], "at": time.time(),
                                         "remedies": (record.get("evidence") or {}).get("remedies") or []}
-        save(name, data)
+        store.save(name, data)
         raise
     entry.update(ready=True, oriented=not defer_prompt)
-    from .upgrade import mark_refreshed
-
-    mark_refreshed(data, role, 'new session')
-    save(name, data)
+    role_instructions.mark_refreshed(data, role, 'new session')
+    store.save(name, data)
     return entry
 
 
@@ -397,95 +176,66 @@ def sync_input_policies(project: str, data: dict, records: dict | None = None) -
 
 def reconcile_input_before_resume(project: str) -> None:
     try:
-        data = state(project)
-    except UnsupportedState:
+        data = store.state(project)
+    except errors.UnsupportedState:
         return
     sync_input_policies(project, data)
-
-
-def text(value, field: str) -> str:
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError(f"{field} needs nonempty text")
-    return value.strip()
-
-
-def _items(value, field: str) -> list:
-    if not isinstance(value, list) or not value:
-        raise ValueError(f"{field} needs a nonempty list")
-    return value
 
 
 def create_project(name: str, selections: dict) -> dict:
     """Create or recover Paxton."""
     if name == Projects.DEFAULT or not Projects.is_valid_name(name):
         raise ValueError("Choose a non-default project name (1–96 lowercase letters, digits, '-' or '_')")
-    settings = {role: pair(selections[role]["tool"], selections[role].get("model"))
+    settings = {role: selecting.pair(selections[role]["tool"], selections[role].get("model"))
                 for role in ROLE_NAMES}
     project = Projects.find(name)
     if project is None:
         project = Projects.create(name, owner=OWNER, fresh=True, settings=settings)
     if project.owner != OWNER or {r: project.settings.get(r) for r in ROLE_NAMES} != settings:
-        raise Conflict(f"{name} is already in use with different project settings")
-    from .engine import pin_next_track
-
-    with locked(name):
-        data = state(name)
+        raise errors.Conflict(f"{name} is already in use with different project settings")
+    with store.locked(name):
+        data = store.state(name)
         if not (Projects.meta_dir(name) / 'relay.json').exists():
             pin_next_track(project, data)
-            save(name, data)
+            store.save(name, data)
         if data["run_state"] == "closed":
-            raise Conflict(f"{name} is closed; use status to inspect its records")
+            raise errors.Conflict(f"{name} is closed; use status to inspect its records")
         paxton = ensure_role(project, data, "paxton")
     return {"project": name, "folder": str(project.dir), "selections": settings, "paxton_session": paxton["session"]}
 
 
-def _stamp(info: os.stat_result) -> tuple:
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
-
-
-def _stamp_at(path: Path) -> tuple | None:
-    try:
-        return _stamp(path.stat())
-    except FileNotFoundError:
-        return None
-
-
 def _summarize(data: dict) -> dict:
-    from . import engine
-
     try:
-        check_optional_fields(data)
+        schema.check_optional_fields(data)
         if not isinstance(data['run_state'], str):
             raise TypeError('run_state is not text')
         return {
             'run_state': data['run_state'],
-            'open_questions': sum(not q.get('answer') and not engine.cancelled(q) for q in data['questions'].values()),
+            'open_questions': sum(not q.get('answer') and not records.cancelled(q) for q in data['questions'].values()),
             'policy_record': data.get('provider_policy'),
             'role_tools': {role: entry['tool'] for role, entry in data['roles'].items() if 'tool' in entry},
         }
     except (AttributeError, KeyError, TypeError) as exc:
-        raise UnsupportedState(f'Unreadable records in .project/relay.json: {exc!r}') from exc
+        raise errors.UnsupportedState(f'Unreadable records in .project/relay.json: {exc!r}') from exc
 
 
 def _read_summary(path: Path) -> dict:
-    from . import journal
-
     key = str(path)
     cached = _SUMMARY_CACHE.get(key)
-    if cached and cached[0] == _stamp(path.stat()):
+    if cached and cached[0] == store.stamp_of(path.stat()):
         return cached[1]
     # One decode at a time: json holds the GIL anyway, and callers waiting for the same file then find it cached.
     with _SUMMARY_LOCK:
         with path.open('rb') as file:
-            stamp = _stamp(os.fstat(file.fileno()))
+            stamp = store.stamp_of(os.fstat(file.fileno()))
             cached = _SUMMARY_CACHE.get(key)
             if cached and cached[0] == stamp:
                 return cached[1]
             data = json.loads(file.read())
-            unchanged = _stamp(os.fstat(file.fileno())) == stamp
+            unchanged = store.stamp_of(os.fstat(file.fileno())) == stamp
         pointer = isinstance(data, dict) and data.get('schema_version') == journal.SCHEMA and 'storage_generation' in data
         if not pointer:
-            check_schema(data)
+            schema.check_schema(data)
             entry = _summarize(data)
             if unchanged:
                 _SUMMARY_CACHE.pop(key, None)
@@ -499,15 +249,13 @@ def _read_summary(path: Path) -> dict:
 
 
 def _summary(project: Project) -> dict:
-    from . import journal
-
     path = project.meta_dir / 'relay.json'
     try:
         return _read_summary(path)
     except FileNotFoundError:
         journal.require_no_missing_pointer(path)
-        return _summarize(fresh())
-    except UnsupportedState:
+        return _summarize(schema.fresh())
+    except errors.UnsupportedState:
         raise
     except ValueError as exc:
         raise OSError(f"Cannot read {project.name} Relay state: {exc}") from exc
@@ -515,10 +263,8 @@ def _summary(project: Project) -> dict:
 
 def status_summary(project: Project) -> dict:
     """What the app shows of a project's status, read without its history."""
-    from . import health, providers
-
     found = _summary(project)
-    read = providers.read(project.settings, {providers.RECORD: found['policy_record']})
+    read = provider_policy.read(project.settings, {provider_policy.RECORD: found['policy_record']})
     policy = 'lost' if read.problem and read.token == 'none' else read.token
     seen = health.view(project) if found['run_state'] != 'closed' else {}
     return {
@@ -534,7 +280,7 @@ def status_summary(project: Project) -> dict:
 
 
 def state_stamp(project: Project) -> tuple | None:
-    return _stamp_at(project.meta_dir / 'relay.json')
+    return store.stamp_at(project.meta_dir / 'relay.json')
 
 
 _TOP_LEVEL = re.compile(rb'\n  "(run_state|workers|questions|messages|events)": (?:"([a-z]+)")?')
@@ -577,42 +323,30 @@ def list_projects(*, closed: bool = False) -> list[Project]:
         try:
             if (closed_by_head(project, schema=True) or _summary(project)["run_state"] == "closed") == closed:
                 projects.append(project)
-        except (UnsupportedState, OSError) as exc:
+        except (errors.UnsupportedState, OSError) as exc:
             LOG.warning("Cannot list Relay %s: %s", project.name, exc)
     return projects
 
 
 def reopen_project(name: str) -> dict:
-    from . import providers
-    from .engine import supersede_message
-
     project = Projects.find(name)
     if project is None or project.owner != OWNER:
-        raise Conflict("No such Relay project")
-    with locked(name):
-        data = state(name)
+        raise errors.Conflict("No such Relay project")
+    with store.locked(name):
+        data = store.state(name)
         if data['run_state'] != 'closed':
-            raise Conflict(f'{name} is not closed')
+            raise errors.Conflict(f'{name} is not closed')
         for role in ROLE_NAMES:
-            pair(**project.settings[role])
+            selecting.pair(**project.settings[role])
             providers.require_role(project, data, role)
         for mid, message in data.get('messages', {}).items():
             if message['state'] not in ('sent', 'dropped'):
                 message.setdefault('id', mid)
-                supersede_message(data, message, 'The project reopened')
+                records.supersede_message(data, message, 'The project reopened')
         data['run_state'] = 'idle'
-        save(name, data)
+        store.save(name, data)
         paxton = ensure_role(project, data, 'paxton')
     return {'project': name, 'folder': str(project.dir), 'paxton_session': paxton['session']}
-
-
-def revision(project: str) -> tuple | None:
-    """What names the stored state now: every write replaces the file."""
-    try:
-        stat = (Projects.meta_dir(project) / 'relay.json').stat()
-    except OSError:
-        return None
-    return stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
 def sweep(found: discovery.Discovery | None = None, *, projects: int = 1, complete: bool = False) -> discovery.Sweep:

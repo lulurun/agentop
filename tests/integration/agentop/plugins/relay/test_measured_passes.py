@@ -8,7 +8,7 @@ import pytest
 from agentop.core import Projects
 from agentop.measure import MEASURES
 from agentop.plugins import relay as plugin
-from agentop.plugins.relay import delivery, relay
+from agentop.plugins.relay import delivery, relay, store
 from agentop.plugins.relay.names import OWNER
 
 
@@ -44,7 +44,7 @@ def test_a_sweep_and_each_of_its_projects_are_counted(one_pass, monkeypatch):
             raise BlockingIOError
         if name == "broken":
             raise ValueError("/private/path")
-        relay.load(name)
+        store.load(name)
 
     monkeypatch.setattr(delivery, "tick", tick)
     one_pass()

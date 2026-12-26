@@ -9,7 +9,7 @@ import time
 import pytest
 
 from agentop.core import Projects
-from agentop.plugins.relay import delivery, engine, meter, relay
+from agentop.plugins.relay import delivery, meter, records, relay, store
 from tests.support.relay_history import World, compress, said, used, write
 
 
@@ -49,7 +49,7 @@ def total(world, project):
 
 def complete(project):
     """The ledger's tokens by thread after a command's complete collection, on a copy."""
-    data = engine.load(project)
+    data = store.load(project)
     relay.collect_usage(Projects.find(project), data)
     rows = data['usage_v1']['rows'].values()
     return sorted((r['thread'], r['request'], r['tokens']['noncached'], json.dumps(r['assignment'], sort_keys=True))
@@ -77,7 +77,7 @@ def test_unchanged_sweeps_neither_list_folders_nor_open_transcripts(world):
     with world.counted() as cold:
         world.sweep()
     world.sweep(60)
-    before = [(relay.revision(p) if hasattr(relay, 'revision') else None, total(world, p)) for p in projects]
+    before = [(store.revision(p) if hasattr(relay, 'revision') else None, total(world, p)) for p in projects]
     with world.counted() as warm:
         world.sweep()
     assert not world.warnings
@@ -157,8 +157,8 @@ def test_an_unchanged_project_is_collected_once_and_not_attributed_again(world, 
     monkeypatch.setattr(meter, 'reconcile', lambda *args: calls.append('reconcile') or reconcile(*args))
     world.sweep()
     assert calls == ['collect']
-    data = engine.load('one')
-    engine.queue(data, 'fox', 'Hello', plan='P1')
+    data = store.load('one')
+    records.queue(data, 'fox', 'Hello', plan='P1')
     world.save('one', data)
     calls.clear()
     world.sweep()
@@ -171,7 +171,7 @@ def test_an_unchanged_project_is_collected_once_and_not_attributed_again(world, 
 def test_usage_is_exact_through_changes_to_live_and_ended_transcripts(world):
     world.project('one')
     live, ended, truncated, packed, moved, both, missing = world.workers('one', ['codex'] * 7)
-    data = engine.load('one')
+    data = store.load('one')
     data['workers']['W1'].update(status='open', stopped=False)
     data['workers']['W1']['rounds'][0].pop('reported_at')
     world.save('one', data)
@@ -292,7 +292,7 @@ def test_a_ledger_that_was_not_saved_is_read_again(world, monkeypatch):
         def full(*_args):
             raise OSError('No space left on device')
 
-        patch.setattr(engine, 'save', full)
+        patch.setattr(store, 'save', full)
         world.sweep()
     assert world.warnings and world.tokens('one')['one-paxton-thread'] == 5
     world.sweep()
@@ -447,7 +447,7 @@ def test_usage_that_exhausts_a_scope_stops_its_worker_in_the_same_sweep(world, l
         world.claude_log('one-fox-thread', said(now, 'main', 1))
     world.sweep()
     assert stops == ['one-W41']
-    w = engine.load('one')['workers']['W41']
+    w = store.load('one')['workers']['W41']
     assert w['budget_stop']['observed'] == 100
 
 
@@ -455,7 +455,7 @@ def test_the_first_sweep_after_a_restart_meters_a_budgeted_scope_completely(worl
     limits(HISTORY_SOURCES=2, HISTORY_SOURCES_MIN=2, HISTORY_BYTES=1, HISTORY_BYTES_MIN=1, HEADERS=1)
     stops = stopped(monkeypatch)
     budgeted(world, limit=90)
-    data = engine.load('one')
+    data = store.load('one')
     data['plans']['P1']['budget']['limit'] = 89
     world.save('one', data)
     world.sweep()
@@ -504,7 +504,7 @@ def test_an_action_scope_meters_its_own_workers_and_the_coordinators(world):
     world.workers('one', ['codex'] * 2, first=3, action='M1A2')
     world.workers('one', ['codex'], first=5, action='M1A2', status='open')
     world.sweep()
-    data = engine.load('one')
+    data = store.load('one')
     assert budget.deciding_sessions(data) == set()
     data['plans']['P1']['milestones'][0]['actions'][1]['budget'] = {'limit': 5, 'mode': 'stop-after-observation'}
     assert budget.deciding_sessions(data) == {'one-W3', 'one-W4', 'one-W5', 'one-paxton', 'one-fox'}
@@ -547,7 +547,7 @@ def test_a_worker_launched_in_a_pass_is_bound_in_the_same_pass(world, monkeypatc
         world.rollout('launched-thread', used(time.time(), 5, 5))
         return type('Started', (), {'pid': 1, 'agent_started': 1.0, 'agent_session_id': 'launched-thread'})
 
-    data = engine.load('one')
+    data = store.load('one')
     data['workers']['W1']['launch'] = 'queued'
     world.save('one', data)
     monkeypatch.setattr(delivery.ops, 'start', start)
@@ -559,7 +559,7 @@ def test_a_worker_launched_in_a_pass_is_bound_in_the_same_pass(world, monkeypatc
 def test_closing_meters_the_roles_before_stopping_them(world, monkeypatch):
     world.project('one')
     world.sweep()
-    data = engine.load('one')
+    data = store.load('one')
     data['run_state'] = 'closed'
     world.save('one', data)
     monkeypatch.setattr(delivery.ops, 'stop_session', lambda sid, project=None: world.live.pop(sid))
@@ -589,20 +589,20 @@ def test_a_late_receipt_in_an_ended_session_is_found_within_the_rotation(world, 
     world.project('one')
     logs = [world.rollout(t) for t in world.workers('one', ['codex'] * 20, unacknowledged=True)]
     world.sweep(40)
-    messages = [m for m in engine.load('one')['messages'].values() if m.get('worker')]
+    messages = [m for m in store.load('one')['messages'].values() if m.get('worker')]
     assert {m['submission'] for m in messages} == {'submitted'}
     write(logs[13], {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user', 'id': 'r1', 'content': [
         {'type': 'input_text', 'text': f'[relay message {messages[13]["id"]}]\nDo'}]}}, prompt(messages[13]))
     world.sweep(math.ceil(20 / 4))
-    after = engine.load('one')['messages']
+    after = store.load('one')['messages']
     assert after[messages[13]['id']]['submission'] == 'acknowledged'
     assert sum(m.get('submission') == 'acknowledged' for m in after.values()) == 1
 
 
 def test_an_interrupted_submission_is_judged_by_the_session_as_it_is_now(world):
     world.project('one')
-    data = engine.load('one')
-    mid = engine.queue(data, 'paxton', 'Hello', plan='P1')
+    data = store.load('one')
+    mid = records.queue(data, 'paxton', 'Hello', plan='P1')
     data['messages'][mid].update(state='sending', submission='attempted', sending_at=time.time() + 5, tool='codex',
                                  session='one-paxton', conversation='moved-thread')
     world.save('one', data)
@@ -614,7 +614,7 @@ def test_an_interrupted_submission_is_judged_by_the_session_as_it_is_now(world):
     world.patch.setattr(delivery.Sessions, 'list', stale)
     world.live['one-paxton'] = type(scan[0])(**{**vars(scan[0]), 'conversation_id': 'moved-thread'})
     world.sweep()
-    assert engine.load('one')['messages'][mid]['state'] == 'sending'
+    assert store.load('one')['messages'][mid]['state'] == 'sending'
 
 
 def test_a_claude_conversation_that_kept_tool_results_is_metered(world):

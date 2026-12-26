@@ -8,7 +8,7 @@ from pathlib import Path
 
 from agentop.core import Projects
 
-from . import engine, journal, quotes, relay, results, track
+from . import journal, quotes, records, results, schema, track
 from .role_instructions import DISCUSSION
 
 MAX_DOC_BYTES = 1_000_000
@@ -90,18 +90,18 @@ def _snapshot(reader: _Reader, project: str, wanted: int | None):
     if isinstance(data, dict):
         if data.get('schema_version') == journal.SCHEMA and 'storage_generation' in data:
             data, *shown = journal.read_progress(path, data, generations(reader, project), wanted)
-            relay.check_schema(data)
-            relay.check_optional_fields(data)
+            schema.check_schema(data)
+            schema.check_optional_fields(data)
             return data, *shown
-        relay.check_schema(data)
-        relay.check_optional_fields(data)
+        schema.check_schema(data)
+        schema.check_optional_fields(data)
     if not isinstance(data, dict) or not isinstance(data.get('plans'), dict) or not data['plans']:
-        return engine.fresh(), [], None, None
+        return schema.fresh(), [], None, None
     try:
         return data, *journal.directions(data['plans'], data.get('current_plan'), generations(reader, project), wanted)
     except (ValueError, TypeError):
         reader.issues.append('relay.json has unreadable records; skipped')
-        return engine.fresh(), [], None, None
+        return schema.fresh(), [], None, None
 
 
 def read(project: str, wanted: int | None = None) -> dict:
@@ -143,7 +143,7 @@ def _current(project, data, n, found, wanted, reader, current):
     files = results.by_action(project, n, None, rows)
     by_ref = {r['ref']: r for r in files['actions']}
     action_rows = [{**a, 'ref': a['id'], 'results': by_ref.pop(a['id'], {}).get('results', [])}
-                   for a in engine.actions(p).values()]
+                   for a in records.actions(p).values()]
     return {'project': project, 'generation': n, 'generations': found, 'current': current,
             'fallback': wanted is not None and wanted != n,
             'direction': direction, 'plan': plan_text,

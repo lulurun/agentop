@@ -2,14 +2,14 @@
 
 import time
 
-from . import meter, relay, worker_launch
+from . import errors, meter, worker_launch
 
 MODES = ('observation-only', 'stop-after-observation', 'strict')
 OBSERVE = MODES[0]
 CONTROL = MODES[1]
 
 
-class AdmissionDenied(relay.Conflict):
+class AdmissionDenied(errors.Conflict):
     """An admission rejection with a durable audit record."""
 
     def __init__(self, plan, action, reason):
@@ -33,9 +33,9 @@ def scope_key(plan, action=None):
 def revision(data, pid, aid, value):
     p = data['plans'].get(pid)
     if not p or pid not in (data.get('current_plan'), data.get('queued_plan')):
-        raise relay.Conflict('Choose the current or queued plan for a budget revision')
+        raise errors.Conflict('Choose the current or queued plan for a budget revision')
     if aid and not find_action(p, aid):
-        raise relay.Conflict(f'{aid} is not in {pid}')
+        raise errors.Conflict(f'{aid} is not in {pid}')
     parsed = config(value) if value else None
     key = scope_key(pid, aid)
     history = data.setdefault('budget_revisions', {}).setdefault(key, [])

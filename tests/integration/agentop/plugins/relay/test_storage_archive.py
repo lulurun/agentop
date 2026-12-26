@@ -16,16 +16,22 @@ import pytest
 from agentop import jsonfile, ops
 from agentop.core import Projects
 from agentop.plugins.relay import (
+    account,
     archive,
     cli,
     delivery,
     engine,
+    errors,
     journal,
     metrics,
+    migration,
     progress,
+    records,
     relay,
+    schema,
     status,
     storage,
+    store,
 )
 from tests.support.relay import local, pilot, relay_command
 
@@ -39,7 +45,7 @@ def project(local):
 
 
 def populated(project, factor):
-    data = relay.load(project.name)
+    data = store.load(project.name)
     for i in range(1, 51 * factor + 1):
         wid = f'W{i}'
         artifact = f'results/P1_M1A1_{wid}.md'
@@ -51,11 +57,11 @@ def populated(project, factor):
             'brief': 'historical plan evidence · ' * 20, 'rounds': [{'round': 1, 'reported_at': i,
                 'artifact': artifact, 'sha256': hashlib.sha256(content).hexdigest(), 'summary': 'First round'}],
         }
-        engine.event(data, 'worker.report', worker=wid, round=1)
+        records.event(data, 'worker.report', worker=wid, round=1)
     for i in range(500 * factor):
         eid = f'effect-{i}'
         data['messages'][eid] = {'id': eid, 'state': 'sent', 'target': 'fox', 'body': 'transcript evidence ' * 25}
-        engine.event(data, 'message.acknowledged', effect=eid, sequence=i, details={'unknown': True})
+        records.event(data, 'message.acknowledged', effect=eid, sequence=i, details={'unknown': True})
         data.setdefault('usage_v1', {}).setdefault('rows', {})[f'u{i}'] = {
             'id': f'u{i}', 'tool': 'codex', 'thread': f'worker-{i}', 'source': 'rollout',
             'request': str(i), 'account_scope': 'fixture', 'turn': None,
@@ -65,7 +71,7 @@ def populated(project, factor):
         }
     data['usage_v1']['future'] = {'unrecognized': [True, False]}
     data['future-section'] = {'nested': {'z': 1, 'a': 'λ'}, 'not-a-default': None}
-    relay.save(project.name, data)
+    store.save(project.name, data)
     source = project.dir / data['workers']['W1']['artifact']
     source.parent.mkdir(exist_ok=True)
     source.write_bytes(content)
@@ -89,7 +95,7 @@ def test_schema2_index_is_lossless_and_reports_write_floor(project, local, facto
     local.here.session = here[0]
     source = project.meta_dir / 'relay.json'
     old_bytes, old_mtime = source.read_bytes(), source.stat().st_mtime_ns
-    history = status.with_recovery(engine.overview(project, before, here, history=True), before)
+    history = status.with_recovery(account.overview(project, before, here, history=True), before)
     report = metrics.new_report(project, before, current_role='fox')
     state = cli.status_of(project, here)
     cold = millis(lambda: cli.status_of(project, here))
@@ -100,10 +106,10 @@ def test_schema2_index_is_lossless_and_reports_write_floor(project, local, facto
         payload, = db.execute('SELECT payload FROM records WHERE event_id = ?', (event['id'],)).fetchone()
         assert json.loads(payload) == event
     assert before == restored
-    assert storage.encode(before) == storage.encode(restored)
+    assert journal.encode(before) == journal.encode(restored)
     assert 'budget_reservations' not in restored and restored['future-section'] == before['future-section']
     assert metrics.new_report(project, restored, current_role='fox') == report
-    assert status.with_recovery(engine.overview(project, restored, here, history=True), restored) == history
+    assert status.with_recovery(account.overview(project, restored, here, history=True), restored) == history
     assert relay_command(local, 'status', '--history') == history
     assert relay_command(local, 'metrics') == report
     assert cli.status_of(project, here) == state == storage.current(project, here)
@@ -114,8 +120,8 @@ def test_schema2_index_is_lossless_and_reports_write_floor(project, local, facto
     warm = millis(lambda: cli.status_of(project, here))
 
     # Simulate the old CLI under the unchanged flock. New status must immediately ignore the old index.
-    with relay.locked(name):
-        engine.event(before, 'fixture.mutation')
+    with store.locked(name):
+        records.event(before, 'fixture.mutation')
         before['run_state'] = 'paused'
         jsonfile.write_json_atomic(source, before)
     assert storage.current(project, here) is None
@@ -163,8 +169,8 @@ def test_index_crash_has_only_matching_or_fallback_status(project, phase):
     before = populated(project, 1)
     storage.rebuild(project)
     before['run_state'] = 'paused'
-    with relay.locked(project.name):
-        relay.save(project.name, before)
+    with store.locked(project.name):
+        store.save(project.name, before)
     source = project.meta_dir / 'relay.json'
     payload = source.read_bytes()
     child = multiprocessing.get_context('fork').Process(target=crash_index, args=(phase,))
@@ -181,10 +187,10 @@ def test_index_crash_has_only_matching_or_fallback_status(project, phase):
 
 def write_events(worker):
     for i in range(12):
-        with relay.locked('pilot'):
-            data = relay.load('pilot')
-            engine.event(data, 'test.concurrent', writer=worker, ordinal=i)
-            relay.save('pilot', data)
+        with store.locked('pilot'):
+            data = store.load('pilot')
+            records.event(data, 'test.concurrent', writer=worker, ordinal=i)
+            store.save('pilot', data)
 
 
 def test_parallel_schema2_writers_and_index_rebuild(project):
@@ -196,7 +202,7 @@ def test_parallel_schema2_writers_and_index_rebuild(project):
     for process in processes:
         process.join(30)
         assert process.exitcode == 0
-    after = relay.load('pilot')
+    after = store.load('pilot')
     assert after['events'][:len(before['events'])] == before['events']
     stored = {(e['writer'], e['ordinal']) for e in after['events'][len(before['events']):]}
     assert stored == {(writer, i) for writer in range(3) for i in range(12)}
@@ -206,7 +212,7 @@ def test_parallel_schema2_writers_and_index_rebuild(project):
 
 
 def scratch_setup(project, monkeypatch):
-    data = relay.load(project.name)
+    data = store.load(project.name)
     for i in (1, 2):
         wid = f'W{i}'
         data['workers'][wid] = {'id': wid, 'plan': 'P1', 'artifact_layout': 1,
@@ -230,7 +236,7 @@ def test_archive_dry_run_refs_unknown_and_active(project, local, monkeypatch):
     (closed / 'nested').mkdir()
     (closed.parent / 'report.md').write_bytes(b'out of scope')
     data['future'] = {'ref': f'file://{closed / "referenced.bin"}'}
-    relay.save(project.name, data)
+    store.save(project.name, data)
     snapshot = tree_state(project.dir)
     dry = relay_command(local, 'gc')
     assert dry == relay_command(local, 'gc', '--dry-run')
@@ -270,7 +276,7 @@ def test_gc_refuses_objects_that_changed_after_dry_run(project, monkeypatch, rea
     else:
         target.unlink()
         target.symlink_to(closed.parent / 'other')
-    with pytest.raises(relay.Conflict):
+    with pytest.raises(errors.Conflict):
         archive.collect(project, data, dry)
     assert os.path.lexists(target)
 
@@ -286,8 +292,8 @@ def crash_archive(document, restore_id):
             os._exit(95)
 
     archive.move = interrupted
-    with relay.locked(project.name):
-        archive.collect(project, relay.load(project.name), document, restore_id=restore_id)
+    with store.locked(project.name):
+        archive.collect(project, store.load(project.name), document, restore_id=restore_id)
 
 
 @pytest.mark.parametrize('rollback', [False, True])
@@ -295,7 +301,7 @@ def test_interrupted_archive_and_restore_are_retryable(project, monkeypatch, rol
     data, closed, _ = scratch_setup(project, monkeypatch)
     (closed / 'a').write_bytes(b'a\0\r')
     (closed / 'b').write_bytes(b'b\xff')
-    relay.save(project.name, data)
+    store.save(project.name, data)
     dry = archive.dry_run(project, data)
     ctx = multiprocessing.get_context('fork')
     apply = ctx.Process(target=crash_archive, args=(dry, None))
@@ -328,11 +334,11 @@ def crash_authority(phase):
         fsync(fd)
 
     os.replace, os.fsync = replacing, syncing
-    with relay.locked('pilot'):
-        data = relay.load('pilot')
+    with store.locked('pilot'):
+        data = store.load('pilot')
         data['run_state'] = 'paused'
-        engine.event(data, 'test.atomic')
-        relay.save('pilot', data)
+        records.event(data, 'test.atomic')
+        store.save('pilot', data)
 
 
 @pytest.mark.parametrize('phase', ['file-sync', 'before-rename', 'directory-sync'])
@@ -343,8 +349,8 @@ def test_authoritative_snapshot_restart_uses_old_or_new_revision(project, phase)
     child.start()
     child.join(15)
     assert child.exitcode == 96
-    with relay.locked(project.name):
-        after = relay.load(project.name)
+    with store.locked(project.name):
+        after = store.load(project.name)
     if phase == 'directory-sync':
         assert after['run_state'] == 'paused'
         assert after['events'][:-1] == before['events']
@@ -357,11 +363,11 @@ def test_authoritative_snapshot_restart_uses_old_or_new_revision(project, phase)
 
 
 def test_old_and_new_worker_reports_keep_their_paths(project, local):
-    local.here.session = relay.load(project.name)['roles']['fox']['session']
+    local.here.session = store.load(project.name)['roles']['fox']['session']
     current = relay_command(local, 'fox', 'execute', 'M1A1', '--tool', 'codex', '--brief', 'Produce evidence')
     first = Path(current['artifact'])
     assert first.parent == Path('results/P1/W1')
-    data = relay.load(project.name)
+    data = store.load(project.name)
     worker = data['workers'][current['worker']]
     content = b'new artifact\0\xff\r\n'
     (project.dir / first).write_bytes(content)
@@ -398,12 +404,12 @@ def test_manifest_checksum_and_restore_collision(project, monkeypatch):
     target.write_bytes(b'original')
     dry = archive.dry_run(project, data)
     invalid = {**dry, 'sha256': '0' * 64}
-    with pytest.raises(relay.Conflict, match='checksum'):
+    with pytest.raises(errors.Conflict, match='checksum'):
         archive.collect(project, data, invalid)
     assert target.read_bytes() == b'original'
     archive.collect(project, data, dry)
     target.write_bytes(b'new file at the original path')
-    with pytest.raises(relay.Conflict, match='changed'):
+    with pytest.raises(errors.Conflict, match='changed'):
         archive.collect(project, data, None, restore_id=dry['sha256'])
     assert target.read_bytes() == b'new file at the original path'
     target.rename(target.with_name('new'))
@@ -468,8 +474,8 @@ def test_gated_cutover_bounds_rewrites_and_restores_history(project, local, fact
     assert applied['schema'] == 3
     assert relay_command(local, 'migrate-storage', '--apply')['already']
     raw = json.loads(source.read_bytes())
-    with pytest.raises(relay.UnsupportedState, match='expected 2'):
-        relay.check_schema(raw)  # The old writer and old service use this exact schema gate.
+    with pytest.raises(errors.UnsupportedState, match='expected 2'):
+        schema.check_schema(raw)  # The old writer and old service use this exact schema gate.
     assert set(raw['workers']) == {'W1'}
     assert 'events' not in raw and 'usage_v1' not in raw and not any(k.startswith('effect-') for k in raw['messages'])
     file = db_file(project, raw)
@@ -477,17 +483,17 @@ def test_gated_cutover_bounds_rewrites_and_restores_history(project, local, fact
     documented = json.loads((file.parent / 'manifest.json').read_bytes())
     assert documented['sha256'] == applied['original_manifest_sha256']
     assert documented['manifest']['sha256'] == hashlib.sha256(old_bytes).hexdigest()
-    assert storage.encode(relay.load(project.name)) == storage.encode(before)
+    assert journal.encode(store.load(project.name)) == journal.encode(before)
     assert [cli.status_of(project, here), relay_command(local, 'status', '--history'),
             relay_command(local, 'metrics'), progress.read(project.name)] == expected
     fast = millis(lambda: cli.status_of(project, here))
 
     initial_db = file.read_bytes()
-    with relay.locked(project.name):
-        new = relay.load(project.name)
-        engine.event(new, 'fixture.after-cutover', evidence='kept')
+    with store.locked(project.name):
+        new = store.load(project.name)
+        records.event(new, 'fixture.after-cutover', evidence='kept')
         new['run_state'] = 'paused'
-        relay.save(project.name, new)
+        store.save(project.name, new)
     with closing(sqlite3.connect(file)) as db:
         inserted, = db.execute('SELECT count(*) FROM records WHERE first = 2').fetchone()
         ended, = db.execute('SELECT count(*) FROM records WHERE last = 2').fetchone()
@@ -503,7 +509,7 @@ def test_gated_cutover_bounds_rewrites_and_restores_history(project, local, fact
                       metrics.new_report(project, new, current_role='fox'), progress.read(project.name)]
     assert relay_command(local, 'migrate-storage', '--rollback')['schema'] == 2
     assert relay_command(local, 'migrate-storage', '--rollback')['already']
-    assert storage.encode(relay.load(project.name)) == storage.encode(new)
+    assert journal.encode(store.load(project.name)) == journal.encode(new)
     assert [cli.status_of(project, here), relay_command(local, 'status', '--history'),
             relay_command(local, 'metrics'), progress.read(project.name)] == expected_after
     assert (file.parent / 'original.json').read_bytes() == old_bytes
@@ -515,7 +521,7 @@ def test_gated_cutover_bounds_rewrites_and_restores_history(project, local, fact
 
 def cutover_crash(operation, phase):
     project = Projects.find('pilot')
-    archive_source = journal._source_archive
+    archive_source = migration._source_archive
     changes = journal._changes
     publish = journal.publish
 
@@ -548,16 +554,16 @@ def cutover_crash(operation, phase):
             journal.os.fsync = kill_at_directory
         publish(path, data)
 
-    journal._source_archive, journal._changes, journal.publish = archivist, mutate, publisher
+    migration._source_archive, journal._changes, journal.publish = archivist, mutate, publisher
     if operation == 'apply':
-        journal.migrate(project, apply=True)
+        migration.migrate(project, apply=True)
     elif operation == 'rollback':
-        journal.migrate(project, rollback=True)
+        migration.migrate(project, rollback=True)
     else:
-        with relay.locked(project.name):
-            data = relay.load(project.name)
-            engine.event(data, 'fixture.interrupted')
-            relay.save(project.name, data)
+        with store.locked(project.name):
+            data = store.load(project.name)
+            records.event(data, 'fixture.interrupted')
+            store.save(project.name, data)
 
 
 @pytest.mark.parametrize(('operation', 'phase'), [
@@ -570,41 +576,41 @@ def test_cutover_and_commit_crashes_restart_at_last_pointer(project, operation, 
     source = projection_file(project)
     raw_original = source.read_bytes()
     if operation != 'apply':
-        journal.migrate(project, apply=True)
+        migration.migrate(project, apply=True)
     if operation == 'rollback':
-        with relay.locked(project.name):
-            before = relay.load(project.name)
-            engine.event(before, 'fixture.post-cutover')
-            relay.save(project.name, before)
+        with store.locked(project.name):
+            before = store.load(project.name)
+            records.event(before, 'fixture.post-cutover')
+            store.save(project.name, before)
     child = multiprocessing.get_context('fork').Process(target=cutover_crash, args=(operation, phase))
     child.start()
     child.join(15)
     assert child.exitcode == 94
-    observed = relay.load(project.name)
+    observed = store.load(project.name)
     published = phase == 'after-rename'
     raw = json.loads(source.read_bytes())
     if operation == 'apply':
         assert observed == before and raw['schema_version'] == (3 if published else 2)
-        assert journal.migrate(project, apply=True)['schema'] == 3
-        assert relay.load(project.name) == before
+        assert migration.migrate(project, apply=True)['schema'] == 3
+        assert store.load(project.name) == before
         assert all(p.read_bytes() == raw_original for p in (project.meta_dir / journal.ROOT).glob('*/original.json'))
     elif operation == 'write':
         assert raw['storage_revision'] == (2 if published else 1)
         assert ('fixture.interrupted' == observed['events'][-1]['kind']) == published
-        with relay.locked(project.name):
-            engine.event(observed, 'fixture.retry')
-            relay.save(project.name, observed)
-        assert relay.load(project.name) == observed
+        with store.locked(project.name):
+            records.event(observed, 'fixture.retry')
+            store.save(project.name, observed)
+        assert store.load(project.name) == observed
         assert ('fixture.interrupted' in {e['kind'] for e in observed['events']}) == published
     else:
         assert observed == before and raw['schema_version'] == (2 if published else 3)
-        assert journal.migrate(project, rollback=True)['schema'] == 2
-        assert relay.load(project.name) == before
+        assert migration.migrate(project, rollback=True)['schema'] == 2
+        assert store.load(project.name) == before
 
 
 def test_migrated_concurrent_writes_and_pinned_readers(project):
     before = populated(project, 1)
-    journal.migrate(project, apply=True)
+    migration.migrate(project, apply=True)
     source = projection_file(project)
     first = json.loads(source.read_bytes())
     ctx = multiprocessing.get_context('fork')
@@ -614,14 +620,14 @@ def test_migrated_concurrent_writes_and_pinned_readers(project):
     for job in jobs:
         job.join(30)
         assert job.exitcode == 0
-    current = relay.load(project.name)
+    current = store.load(project.name)
     assert current['events'][:len(before['events'])] == before['events']
     stored = {(e['writer'], e['ordinal']) for e in current['events'][len(before['events']):]}
     assert stored == {(writer, i) for writer in range(3) for i in range(12)}
     assert journal.read(source, first) == before
-    journal.migrate(project, rollback=True)
+    migration.migrate(project, rollback=True)
     assert journal.read(source, first) == before
-    assert relay.load(project.name) == current
+    assert store.load(project.name) == current
 
 
 def test_storage_cutover_drains_old_clear_jobs_and_guard_stays_fail_closed(project, monkeypatch):
@@ -637,12 +643,12 @@ def test_storage_cutover_drains_old_clear_jobs_and_guard_stays_fail_closed(proje
 
     schedule()
     baseline = tree_state(project.dir)
-    assert journal.migrate(project)['blockers']
-    with pytest.raises(relay.Conflict, match='Deferred helper'):
-        journal.migrate(project, apply=True)
+    assert migration.migrate(project)['blockers']
+    with pytest.raises(errors.Conflict, match='Deferred helper'):
+        migration.migrate(project, apply=True)
     assert tree_state(project.dir) == baseline
     job.unlink()
-    journal.migrate(project, apply=True)
+    migration.migrate(project, apply=True)
     schedule()
     raw = source.read_bytes()
 
@@ -662,14 +668,14 @@ def test_storage_cutover_drains_old_clear_jobs_and_guard_stays_fail_closed(proje
 
 
 def test_migrated_normal_cli_delivery_and_round_reports(project, local):
-    local.here.session = relay.load(project.name)['roles']['fox']['session']
+    local.here.session = store.load(project.name)['roles']['fox']['session']
     relay_command(local, 'migrate-storage', '--apply')
     result = relay_command(local, 'fox', 'execute', 'M1A1', '--tool', 'codex', '--brief', 'Collect evidence')
     delivery.tick(project.name)
     (project.dir / result['artifact']).write_text('round 1')
     local.here.session = result['session']
     relay_command(local, 'worker', 'report', '--summary', 'First evidence')
-    fox = relay.load(project.name)['roles']['fox']['session']
+    fox = store.load(project.name)['roles']['fox']['session']
     local.here.session = fox
     relay_command(local, 'fox', 'push-back', 'M1A1', '--gap', 'Add other evidence')
     delivery.tick(project.name)
@@ -689,46 +695,46 @@ def test_migrated_normal_cli_delivery_and_round_reports(project, local):
 
 def test_cutover_refuses_missing_pointer_and_running_out_of_lock_operations(project):
     source = projection_file(project)
-    data = relay.load(project.name)
+    data = store.load(project.name)
     data['scripts'] = {'S1': {'id': 'S1', 'state': 'running'}}
-    relay.save(project.name, data)
-    caught = journal.migrate(project)
+    store.save(project.name, data)
+    caught = migration.migrate(project)
     assert any('Script S1' in reason for reason in caught['blockers'])
-    with pytest.raises(relay.Conflict, match='Script S1 is still running'):
-        journal.migrate(project, apply=True)
+    with pytest.raises(errors.Conflict, match='Script S1 is still running'):
+        migration.migrate(project, apply=True)
     data['scripts']['S1']['state'] = 'finished'
-    relay.save(project.name, data)
-    journal.migrate(project, apply=True)
+    store.save(project.name, data)
+    migration.migrate(project, apply=True)
     snapshot = source.read_bytes()
     source.unlink()
-    with pytest.raises(relay.UnsupportedState, match='commit pointer'):
-        relay.load(project.name)
-    with pytest.raises(relay.UnsupportedState, match='commit pointer'):
-        relay.save(project.name, relay.fresh())
+    with pytest.raises(errors.UnsupportedState, match='commit pointer'):
+        store.load(project.name)
+    with pytest.raises(errors.UnsupportedState, match='commit pointer'):
+        store.save(project.name, schema.fresh())
     source.write_bytes(snapshot)
-    assert relay.load(project.name) == data
+    assert store.load(project.name) == data
 
 
 def test_migrated_stale_and_unlocked_writes_are_refused(project):
-    journal.migrate(project, apply=True)
-    stale = relay.load(project.name)
-    engine.event(stale, 'fixture.unsafe')
-    with pytest.raises(relay.Conflict, match='project lock'):
-        relay.save(project.name, stale)
-    with relay.locked(project.name):
-        current = relay.load(project.name)
-        engine.event(current, 'fixture.accepted')
-        relay.save(project.name, current)
-        with pytest.raises(relay.Conflict, match='changed during'):
-            relay.save(project.name, stale)
-    assert relay.load(project.name) == current
+    migration.migrate(project, apply=True)
+    stale = store.load(project.name)
+    records.event(stale, 'fixture.unsafe')
+    with pytest.raises(errors.Conflict, match='project lock'):
+        store.save(project.name, stale)
+    with store.locked(project.name):
+        current = store.load(project.name)
+        records.event(current, 'fixture.accepted')
+        store.save(project.name, current)
+        with pytest.raises(errors.Conflict, match='changed during'):
+            store.save(project.name, stale)
+    assert store.load(project.name) == current
 
 
 def crash_spilled_transaction():
     project = Projects.find('pilot')
     path = projection_file(project)
     raw = json.loads(path.read_bytes())
-    with relay.locked(project.name), closing(sqlite3.connect(db_file(project, raw))) as db:
+    with store.locked(project.name), closing(sqlite3.connect(db_file(project, raw))) as db:
         db.execute('PRAGMA cache_size = 8')
         db.execute('UPDATE records SET last = 2 WHERE section = "events"')
         db.execute('UPDATE records SET payload = payload || ? WHERE section = "events"', ('x' * 8000,))
@@ -737,7 +743,7 @@ def crash_spilled_transaction():
 
 def test_restart_recovers_sqlite_hot_journal_under_relay_lock(project):
     before = populated(project, 1)
-    journal.migrate(project, apply=True)
+    migration.migrate(project, apply=True)
     raw = json.loads(projection_file(project).read_bytes())
     db = db_file(project, raw)
     child = multiprocessing.get_context('fork').Process(target=crash_spilled_transaction)
@@ -745,9 +751,9 @@ def test_restart_recovers_sqlite_hot_journal_under_relay_lock(project):
     child.join(15)
     assert child.exitcode == 93
     assert db.with_name(f'{db.name}-journal').stat().st_size > 10_000
-    with relay.locked(project.name):
-        state = relay.load(project.name)
+    with store.locked(project.name):
+        state = store.load(project.name)
         assert state == before
-        engine.event(state, 'fixture.recovered')
-        relay.save(project.name, state)
-    assert relay.load(project.name) == state
+        records.event(state, 'fixture.recovered')
+        store.save(project.name, state)
+    assert store.load(project.name) == state

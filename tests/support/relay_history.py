@@ -18,7 +18,8 @@ from agentop import paths
 from agentop.core import Projects, Sessions
 from agentop.core import records as registry
 from agentop.core.tmux import Session
-from agentop.plugins.relay import delivery, engine, meter, relay
+from agentop.plugins.relay import delivery, meter, plans, schema, store
+from agentop.plugins.relay import records as relay_records
 
 _counting = None
 
@@ -155,10 +156,10 @@ class World:
     def project(self, name, *, actions=1, budget=None):
         project = Projects.create(name, owner='relay', fresh=True, settings={
             'paxton': {'tool': 'codex', 'model': None}, 'fox': {'tool': 'claude', 'model': None}})
-        plan = engine.normalize({'direction': 'Test', 'milestones': [{'title': 'One', 'actions': [
+        plan = plans.normalize({'direction': 'Test', 'milestones': [{'title': 'One', 'actions': [
             {'title': f'Action {n}', 'goal': 'Do', 'acceptance': ['Done']} for n in range(1, actions + 1)]}],
             **({'budget': budget} if budget else {})})
-        data = relay.fresh()
+        data = schema.fresh()
         self.start = time.time()
         plan.update(id='P1', approval='yes', created_at=self.start)
         data.update(plans={'P1': plan}, current_plan='P1', run_state='running')
@@ -190,7 +191,7 @@ class World:
 
     def workers(self, project, tools, *, status='accepted', first=1, action='M1A1', unacknowledged=False):
         """Workers on `tools`, one each, whose sessions have ended unless `status` is open. Returns their threads."""
-        data, records, threads = engine.load(project), {}, []
+        data, records, threads = store.load(project), {}, []
         for n, tool in enumerate(tools, first):
             sid, thread, now = f'{project}-W{n}', f'{project}-w{n:04d}', time.time()
             data['workers'][f'W{n}'] = {
@@ -204,7 +205,7 @@ class World:
             else:
                 records[sid] = self.saved(project, tool, thread, 'ended')
             if unacknowledged:
-                mid = engine.queue(data, sid, 'Do', worker=f'W{n}', round=1, plan='P1')
+                mid = relay_records.queue(data, sid, 'Do', worker=f'W{n}', round=1, plan='P1')
                 data['messages'][mid].update(state='sent', submission='submitted', session=sid, conversation=thread,
                                              tool=tool, sent_at=now, sending_at=now)
             threads.append(thread)
@@ -214,7 +215,7 @@ class World:
 
     def end(self, project, worker):
         """End a Worker's session, as an accepted one."""
-        data = engine.load(project)
+        data = store.load(project)
         w = data['workers'][worker]
         w.update(status='accepted', stopped=True)
         self.live.pop(w['session'], None)
@@ -222,12 +223,12 @@ class World:
 
     @staticmethod
     def save(project, data):
-        with relay.locked(project):
-            if isinstance(current := engine.load(project), dict) and type(data) is dict and type(current) is not dict:
+        with store.locked(project):
+            if isinstance(current := store.load(project), dict) and type(data) is dict and type(current) is not dict:
                 current.clear()
                 current.update(data)
                 data = current
-            engine.save(project, data)
+            store.save(project, data)
 
     # ------------------------------------------------------------------ the service loop
 
@@ -290,7 +291,7 @@ class World:
 
     @staticmethod
     def ledger(project):
-        return meter.state(engine.load(project))
+        return meter.state(store.load(project))
 
     def tokens(self, project):
         """Noncached tokens by thread."""

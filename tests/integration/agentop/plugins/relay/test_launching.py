@@ -4,7 +4,7 @@ import pytest
 
 from agentop.core import Sessions
 from agentop.core import records as registry
-from agentop.plugins.relay import delivery, engine, relay
+from agentop.plugins.relay import delivery, records, relay, store
 from tests.integration.agentop.plugins.relay.test_launch_failures import (
     assignments,
     execute,
@@ -34,7 +34,7 @@ def launched(local, wid):
 
 
 def events(kind, wid):
-    return [e for e in engine.load('pilot')['events'] if e['kind'] == kind and e.get('worker') == wid]
+    return [e for e in store.load('pilot')['events'] if e['kind'] == kind and e.get('worker') == wid]
 
 
 def uncertain(local, monkeypatch, p):
@@ -139,7 +139,7 @@ def test_a_replacement_which_did_not_start_is_pending_again(local, monkeypatch, 
         delivery.tick('pilot')
     assert worker(new)['launch'] == 'started' and launched(local, new) == 1
     assert len(assignments(local, worker(new)['session'])) == 1
-    assert engine.actions(engine.plan(engine.load('pilot')))['M1A1']['push_backs'] == 1
+    assert records.actions(records.plan(store.load('pilot')))['M1A1']['push_backs'] == 1
 
 
 @pytest.mark.parametrize('command', [RELAUNCH, FRESH, recover])

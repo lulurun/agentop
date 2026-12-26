@@ -1,6 +1,6 @@
 """The owner's decisions in the app: a question in full, those settled lately, and recording an answer.
 
-Every rule of who may answer and when stays engine.answer's (docs/0_13_01_relay.md 5.1).
+Every rule of who may answer and when stays questions.answer's (docs/0_13_01_relay.md 5.1).
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import re
 from agentop import paths
 from agentop.core import OpsError, Projects
 
-from . import delivery, engine, relay
+from . import delivery, documents, errors, questions, records, store
 from .names import OWNER
 from .wording import clip
 
@@ -25,7 +25,7 @@ REQUEST = re.compile(r'[A-Za-z0-9-]{8,64}')
 CONTROL = re.compile(r'[\x00-\x08\x0b-\x1f\x7f-\x9f]')
 
 
-class Refused(relay.Conflict):
+class Refused(errors.Conflict):
     """Nothing of this request was recorded: `reason` for the app, and the question as it is now if it is still that one."""
 
     def __init__(self, reason, message, question=None):
@@ -43,8 +43,8 @@ def service_id():
 
 def seen(q):
     """What an answer is given to. The texts never change without one of these."""
-    return {'revision': engine.question_revision(q), 'recommendation': engine.recommendation_revision(q),
-            'answers': engine.answer_revision(q), 'stale': bool(q.get('stale'))}
+    return {'revision': records.question_revision(q), 'recommendation': records.recommendation_revision(q),
+            'answers': records.answer_revision(q), 'stale': bool(q.get('stale'))}
 
 
 def rule(q, run_state, plan, cfg):
@@ -57,7 +57,7 @@ def rule(q, run_state, plan, cfg):
         return 'owner', None
     if q.get('stale'):
         return 'stale', None
-    passed = engine.current_score(q) and q.get('score') is not None and q['score'] > cfg['decision_score']
+    passed = records.current_score(q) and q.get('score') is not None and q['score'] > cfg['decision_score']
     return 'taken' if passed else 'check', q['created_at'] + cfg['decision_timeout']
 
 
@@ -65,7 +65,7 @@ def state(q):
     # An answer outlives its plan: only one taken back counts as cancelled.
     if q.get('answer') and not q.get('superseded'):
         return 'answered'
-    return 'cancelled' if engine.cancelled(q) else 'waiting'
+    return 'cancelled' if records.cancelled(q) else 'waiting'
 
 
 def settled_at(q):
@@ -75,7 +75,7 @@ def settled_at(q):
 def checks(data, q):
     """The experts asked about it, newest first: which recommendation each one saw, and what score it gave that."""
     scores = {r.get('revision'): r.get('score') for r in q.get('recommendations', [])}
-    scores[engine.recommendation_revision(q)] = q.get('score') if engine.current_score(q) else None
+    scores[records.recommendation_revision(q)] = q.get('score') if records.current_score(q) else None
     found = []
     for w in data['workers'].values():
         if w.get('question') != q['id']:
@@ -90,12 +90,12 @@ def checks(data, q):
 
 def checker(found, q):
     """Whose score the current recommendation has."""
-    current = engine.recommendation_revision(q)
+    current = records.recommendation_revision(q)
     return next((c for c in found if c['recommendation'] == current and c['state'] == 'checked'), None)
 
 
 def facts(tokens):
-    """What each revision token stands for (engine.revisions), in words."""
+    """What each revision token stands for (questions.revisions), in words."""
     names = {'plan': 'the plan', 'eligibility': 'which actions can start'}
     return [rest.partition(':')[0].partition('/')[2] if kind == 'action' else names.get(kind, kind)
             for kind, _, rest in (t.partition(':') for t in tokens)]
@@ -107,7 +107,7 @@ def outcome(q):
     return {
         'state': state(q),
         'answer': {'text': str(answered)[:FULL], 'by': q.get('answered_by'), 'at': q.get('answered_at'),
-                   'revision': engine.answer_revision(q)} if answered else None,
+                   'revision': records.answer_revision(q)} if answered else None,
         'cancelled': {'at': q.get('cancelled_at'), 'reason': clip(q.get('cancellation_reason')),
                       'replaced_by': q.get('replaced_by')} if cancelled else None,
     }
@@ -123,9 +123,9 @@ def yours(q, request):
 
 def view(project, data, q, request=None):
     """One question in full, with what it is about and what names it in an answer."""
-    cfg, found = engine.settings(project), checks(data, q)
+    cfg, found = records.settings(project), checks(data, q)
     what, at = rule(q, data['run_state'], data['current_plan'], cfg)
-    action = engine.actions(data['plans'].get(q.get('plan'))).get(q.get('action'))
+    action = records.actions(data['plans'].get(q.get('plan'))).get(q.get('action'))
     question, recommend = str(q.get('question') or ''), str(q.get('recommend') or '')
     return {
         'service': service_id(), 'project': project.name, 'created_at': project.created_at,
@@ -136,7 +136,7 @@ def view(project, data, q, request=None):
         'rule': what, 'at': at, 'queued_plan': data.get('queued_plan'), 'needed': cfg['decision_score'],
         'changed': facts((q.get('stale') or {}).get('changed') or []),
         'checks': found[:CHECKS],
-        'workers': [w['id'] for w in engine.open_workers(data, 'fox') if q.get('action')
+        'workers': [w['id'] for w in records.open_workers(data, 'fox') if q.get('action')
                     and w.get('action') == q['action'] and w['plan'] == q.get('plan')],
         **outcome(q), 'yours': yours(q, request),
     }
@@ -144,8 +144,8 @@ def view(project, data, q, request=None):
 
 def load(project):
     try:
-        return relay.load(project.name, view='overview')
-    except relay.UnsupportedState:
+        return store.load(project.name, view='overview')
+    except errors.UnsupportedState:
         raise
     except ValueError as exc:
         raise OSError(f'Cannot read {project.name} Relay state: {exc}') from exc
@@ -190,16 +190,16 @@ def record(name, qid, given):
         raise ValueError('The answer holds control characters, which a terminal would act on. Remove them')
     if not REQUEST.fullmatch(given['request']):
         raise ValueError('The request needs an ID of its own')
-    with relay.locked(name):
+    with store.locked(name):
         if given['service'] != service_id():
             raise Refused('service', 'Another agentop service answers at this address now')
         # Read again here: the name may have gone to another project while this waited for the lock.
         project = Projects.find(name)
         if project is None or project.owner != OWNER or project.created_at != given['created_at']:
             raise Refused('project', f'{name} is not the project this question was asked in: that one is gone')
-        data = engine.load(name)
-        engine.review_questions(data)
-        engine.save(name, data)
+        data = store.load(name)
+        questions.review_questions(data)
+        store.save(name, data)
         q = data['questions'].get(qid)
         if q is None or q['created_at'] != given['asked_at']:
             raise Refused('question', f'{name} no longer has this {qid}')
@@ -211,25 +211,25 @@ def record(name, qid, given):
 
         if state(q) == 'answered':
             refuse('answered', f'{qid} already has an answer')
-        if engine.cancelled(q):
+        if records.cancelled(q):
             refuse('cancelled', f'{qid} was cancelled: {clip(q.get("cancellation_reason")) or "no reason was recorded"}')
-        what, _ = rule(q, data['run_state'], data['current_plan'], engine.settings(project))
+        what, _ = rule(q, data['run_state'], data['current_plan'], records.settings(project))
         if what == 'closing':
             refuse('closing', 'The project is closing or closed, so no answer is taken')
         if what == 'replaced':
             refuse('cancelled', f'{qid} belongs to {q.get("plan")}, which is no longer the current plan')
         if seen(q) != given['seen']:
             refuse('changed', f'{changes(given["seen"], seen(q)).capitalize()} changed since you saw it')
-        engine.answer(project, data, qid, q['recommend'] if given['accept'] else text, 'owner')
+        questions.answer(project, data, qid, q['recommend'] if given['accept'] else text, 'owner')
         q['answers'][-1]['request'] = given['request']
-        engine.queue(data, 'paxton', f'The owner answered {qid} in the app: {q["answer"]}. It is recorded and goes to Fox. '
-                     'Do not ask for it again.', plan=q['plan'], question=qid, question_revision=engine.question_revision(q),
-                     answer_revision=engine.answer_revision(q), answer_at=q['answered_at'])
-        engine.review_questions(data)
-        engine.save(name, data)
+        records.queue(data, 'paxton', f'The owner answered {qid} in the app: {q["answer"]}. It is recorded and goes to Fox. '
+                     'Do not ask for it again.', plan=q['plan'], question=qid, question_revision=records.question_revision(q),
+                     answer_revision=records.answer_revision(q), answer_at=q['answered_at'])
+        questions.review_questions(data)
+        store.save(name, data)
         result = {'repeated': False, 'question': view(project, data, q, given['request'])}
         try:
-            engine.render(project, data)
+            documents.render(project, data)
         except (OSError, ValueError) as exc:
             # Recorded all the same, and the owner is told so; the service's next pass writes the documents.
             LOG.warning('Cannot write the documents of %s: %s', name, exc)

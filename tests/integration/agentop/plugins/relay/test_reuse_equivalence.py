@@ -15,11 +15,13 @@ from agentop.core import Projects
 from agentop.plugins.relay import (
     delivery,
     discovery,
-    engine,
+    errors,
     journal,
     launching,
+    migration,
     relay,
     reuse,
+    store,
 )
 from tests.integration.agentop.plugins.relay.test_unchanged_reconciliation import (
     SCENARIOS,
@@ -49,7 +51,7 @@ class Run:
                 shutil.rmtree(entry) if entry.is_dir() else entry.unlink()
         ids, self.now = itertools.count(1), START
         patch.setattr(uuid, 'uuid4', lambda: uuid.UUID(int=next(ids) << 64))
-        patch.setattr(journal, 'uuid4', uuid.uuid4)
+        patch.setattr(migration, 'uuid4', uuid.uuid4)
         patch.setattr(time, 'time', self.time)
         patch.setattr(journal, 'SETTLE_NS', 15_000_000)
         patch.setattr(launching, '_LAUNCHING', set())
@@ -59,7 +61,7 @@ class Run:
         self.restart()
         self.p = pilot(local, count=4)
         if schema == 3:
-            journal.migrate(Projects.find('pilot'), apply=True)
+            migration.migrate(Projects.find('pilot'), apply=True)
         self.path = Projects.meta_dir('pilot') / 'relay.json'
 
     def time(self):
@@ -80,7 +82,7 @@ class Run:
         time.sleep(0.016)
         try:
             delivery.tick('pilot', shared=relay.sweep(self.found))
-        except relay.Conflict as exc:
+        except errors.Conflict as exc:
             self.log.append(('refused', str(exc)))
 
     def command(self, *args):
@@ -144,7 +146,7 @@ def agree(first, second):
 
 def act(run, choose):
     """One random thing: a command, legal or not, a report, late usage, a finished turn, or passes."""
-    local, data = run.local, engine.load('pilot')
+    local, data = run.local, store.load('pilot')
     workers = list(data['workers'].values())
     # Mostly the latest ones: an ended Worker refuses nearly everything, except usage which comes late.
     w = choose.choice(workers[-2:] * 3 + workers) if workers else None

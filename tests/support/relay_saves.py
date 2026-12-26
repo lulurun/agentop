@@ -6,7 +6,7 @@ import os
 import pytest
 
 from agentop.core import Projects
-from agentop.plugins.relay import engine, journal, relay, reuse
+from agentop.plugins.relay import journal, reuse, store
 
 # Not json.loads and json.dumps: tests count and replace those.
 _decode, _encode = json.JSONDecoder().decode, json.JSONEncoder(sort_keys=True).encode
@@ -55,14 +55,13 @@ def check(project, data):
 def verified_saves(request, monkeypatch):
     if request.node.get_closest_marker('unverified_saves'):
         return
-    real = relay.save
+    real = store.save
 
     def save(project, data):
         real(project, data)
         check(project, data)
 
-    monkeypatch.setattr(relay, 'save', save)
-    monkeypatch.setattr(engine, 'save', save)
+    monkeypatch.setattr(store, 'save', save)
 
 
 def verified_reads(monkeypatch):

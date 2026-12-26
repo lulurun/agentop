@@ -21,16 +21,22 @@ from agentop.core import (
 from agentop.core.status import hooks
 
 from . import (
+    attempts,
     budget,
     discovery,
+    documents,
     engine,
+    errors,
     health,
     launching,
     notices,
+    questions,
     quotes,
+    records,
     recovery,
     relay,
     scripts,
+    store,
     telemetry,
     worker_launch,
     worktrees,
@@ -64,16 +70,16 @@ def stale(data, m):
     q = data['questions'].get(m.get('question'))
     if m.get('question') and not q:
         return True
-    if q and (engine.cancelled(q) or q.get('plan') != data['current_plan']
+    if q and (records.cancelled(q) or q.get('plan') != data['current_plan']
               or (m.get('question_open') and q.get('answer'))
-              or ('question_revision' in m and m['question_revision'] != engine.question_revision(q))
-              or ('recommendation_revision' in m and m['recommendation_revision'] != engine.recommendation_revision(q))
-              or ('answer_revision' in m and m['answer_revision'] != engine.answer_revision(q))
+              or ('question_revision' in m and m['question_revision'] != records.question_revision(q))
+              or ('recommendation_revision' in m and m['recommendation_revision'] != records.recommendation_revision(q))
+              or ('answer_revision' in m and m['answer_revision'] != records.answer_revision(q))
               or ('answer_at' in m and m['answer_at'] != q.get('answered_at'))):
         return True
     if m.get('cancelled_question'):
         old = data['questions'].get(m['cancelled_question'])
-        if not old or not engine.cancelled(old) or m['cancellation_revision'] != engine.question_revision(old):
+        if not old or not records.cancelled(old) or m['cancellation_revision'] != records.question_revision(old):
             return True
     return 'plan' in m and m['plan'] != data['current_plan']
 
@@ -93,7 +99,7 @@ def clear_pending(data):
 
 
 def continuation_outcome(data, clear, outcome):
-    engine.event(data, f'continuation.{outcome}', clear_job=clear.get('job_id') or clear.get('id'),
+    records.event(data, f'continuation.{outcome}', clear_job=clear.get('job_id') or clear.get('id'),
                  session=clear.get('session'), generation=clear.get('generation'))
 
 
@@ -105,15 +111,15 @@ def continuation_is_current(data, clear):
 
 def complete_clear(data, clear):
     sid = clear.get('session')
-    if engine.open_workers(data, 'fox'):
+    if records.open_workers(data, 'fox'):
         continuation_outcome(data, clear, 'replaced')
     elif not continuation_is_current(data, clear):
         continuation_outcome(data, clear, 'replaced')
-        engine.queue(data, 'fox', CONTINUE, plan=data['current_plan'])
+        records.queue(data, 'fox', CONTINUE, plan=data['current_plan'])
     elif sid and hooks.prompted_since(sid, clear['at']):
         continuation_outcome(data, clear, 'satisfied')
     else:
-        engine.queue(data, 'fox', CONTINUE, continuation_since=clear['at'],
+        records.queue(data, 'fox', CONTINUE, continuation_since=clear['at'],
                      continuation=clear.copy(), plan=data['current_plan'])
     data.pop('clear_requested', None)
 
@@ -150,18 +156,18 @@ def handle_clear(project, data):
         return
     name = project.name
     sid = clear.get('session')
-    if not clear.get('scheduled') and sid and continuation_is_current(data, clear) and not engine.open_workers(data, 'fox'):
+    if not clear.get('scheduled') and sid and continuation_is_current(data, clear) and not records.open_workers(data, 'fox'):
         # Keep the same request durable while the helper starts, including across a crash.
         clear['scheduled'] = time.time()
         clear['job_id'] = clear.get('id')
-        engine.save(name, data)
+        store.save(name, data)
         try:
             job = ops.clear_after_turn(sid, project=name, since=clear['at'], job_id=clear.get('id'),
                                        guard=CLEAR_GUARD, guard_args={
                                            'file': str(Projects.meta_dir(name) / 'relay.json'), 'role': 'fox',
                                            'request': clear.get('id')})
             clear['job_id'] = (job or {}).get('job_id', clear['job_id'])
-            engine.event(data, 'fox.clear-requested', clear_job=clear['job_id'])
+            records.event(data, 'fox.clear-requested', clear_job=clear['job_id'])
         except (OpsError, OSError):
             complete_clear(data, clear)
     elif not continuation_is_current(data, clear) or not clear_pending(data):
@@ -174,7 +180,7 @@ def handle_clear(project, data):
             except (OSError, ValueError, KeyError, TypeError):
                 pass
         complete_clear(data, clear)
-    engine.save(name, data)
+    store.save(name, data)
 
 
 def marked_prompt(m):
@@ -254,7 +260,7 @@ def receipt(name, m, cache, shared, files):
 def acknowledge(data, m, evidence):
     m.update(state='sent', submission='acknowledged', receipt=evidence)
     m.setdefault('sent_at', time.time())
-    engine.event(data, 'message.acknowledged', effect=m['id'], receipt=evidence)
+    records.event(data, 'message.acknowledged', effect=m['id'], receipt=evidence)
     role = data['roles'].get(m['target'])
     if role and role.get('session') == evidence['session']:
         role['oriented'] = True
@@ -272,12 +278,12 @@ def reconcile(name, data, m, cache, shared, files):
         evidence, same = None, False
     if evidence:
         if m['state'] != 'sent':
-            engine.event(data, 'message.submitted', effect=m['id'], session=m.get('session'),
+            records.event(data, 'message.submitted', effect=m['id'], session=m.get('session'),
                          conversation=m.get('conversation'), source='transcript')
         acknowledge(data, m, evidence)
     elif m['state'] == 'sending' and (not same or time.time() >= m['sending_at'] + 15):
         m.update(state='uncertain', submission='uncertain')
-        engine.event(data, 'message.uncertain', effect=m['id'], session=m.get('session'), conversation=m.get('conversation'))
+        records.event(data, 'message.uncertain', effect=m['id'], session=m.get('session'), conversation=m.get('conversation'))
 
 
 def dispatch(project, data, m):
@@ -286,7 +292,7 @@ def dispatch(project, data, m):
     if stale(data, m):
         if m['state'] == 'queued' and m.get('continuation'):
             continuation_outcome(data, m['continuation'], 'replaced')
-        engine.supersede_message(data, m, 'The delivery scope expired')
+        records.supersede_message(data, m, 'The delivery scope expired')
         return
     if m['state'] != 'queued':
         return
@@ -304,27 +310,27 @@ def dispatch(project, data, m):
         clear = m.get('continuation', {'session': data['roles'].get('fox', {}).get('session')})
         if not continuation_is_current(data, clear):
             continuation_outcome(data, clear, 'replaced')
-            engine.supersede_message(data, m, 'Fox generation changed')
-            engine.queue(data, 'fox', CONTINUE, plan=data['current_plan'])
+            records.supersede_message(data, m, 'Fox generation changed')
+            records.queue(data, 'fox', CONTINUE, plan=data['current_plan'])
             return
         if clear.get('session') and hooks.prompted_since(clear['session'], m['continuation_since']):
             continuation_outcome(data, clear, 'satisfied')
-            engine.supersede_message(data, m, 'Fox received a later prompt')
+            records.supersede_message(data, m, 'Fox received a later prompt')
             return
     entry = relay.ensure_role(project, data, target, defer_prompt=True) if target in ROLE_NAMES else None
     sid = entry['session'] if entry else target
     if m.get('continuation') and not continuation_is_current(data, m['continuation']):
         continuation_outcome(data, m['continuation'], 'replaced')
-        engine.supersede_message(data, m, 'Fox generation changed')
-        engine.queue(data, 'fox', CONTINUE, plan=data['current_plan'])
+        records.supersede_message(data, m, 'Fox generation changed')
+        records.queue(data, 'fox', CONTINUE, plan=data['current_plan'])
         return
     session = Sessions.get(sid)
     if session.project != name:
-        raise relay.Conflict('The recipient session belongs to another project')
+        raise errors.Conflict('The recipient session belongs to another project')
     worker = data['workers'].get(m.get('worker'))
     if (worker and sid == worker['session'] and (identity := worker.get('launch_identity'))
             and (session.pid, session.started_at, session.tool) != (identity['pid'], identity['started_at'], worker['tool'])):
-        raise relay.Conflict('The recipient Worker identity changed')
+        raise errors.Conflict('The recipient Worker identity changed')
     status = hooks.read_status(sid)
     # Codex reports no end of a turn cut off by its limit: that turn is over, as the limit was seen after its last event.
     cut_off = status and m.get('kind') == 'resume' and status.at <= m.get('after_limit', 0)
@@ -341,17 +347,17 @@ def dispatch(project, data, m):
              session_started=session.started_at, payload_sha256=hashlib.sha256(payload.encode()).hexdigest(),
              transport='interactive-degraded')
     telemetry.bind_message(data, m)
-    engine.save(name, data)
+    store.save(name, data)
     m['submission'] = 'attempted'
-    engine.save(name, data)
+    store.save(name, data)
     try:
         session.send(payload, when_idle=True)
     except PromptNotSubmitted as exc:
         m.update(state='queued', submission='not_submitted', error=str(exc))
-        engine.event(data, 'message.rejected', effect=m['id'], reason=str(exc))
+        records.event(data, 'message.rejected', effect=m['id'], reason=str(exc))
         return
     m.update(state='sent', submission='submitted', sent_at=time.time())
-    engine.event(data, 'message.submitted', effect=m['id'], session=sid, conversation=m['conversation'])
+    records.event(data, 'message.submitted', effect=m['id'], session=sid, conversation=m['conversation'])
     if entry:
         entry['oriented'] = True
     if m.get('continuation'):
@@ -366,7 +372,7 @@ def enforce_budgets(project, data):
             continue
         try:
             outcome = launching.end_attempt(project, w) if w.get('launch') != 'queued' else 'not-started'
-        except (relay.Conflict, OpsError, OSError) as exc:
+        except (errors.Conflict, OpsError, OSError) as exc:
             budget.record_stop(data, w, crossing, 'stopping')
             worker_launch.stop_failed(w, str(exc))
             continue
@@ -378,18 +384,18 @@ def enforce_budgets(project, data):
             continue
         try:
             outcome = launching.end_attempt(project, w)
-        except (relay.Conflict, OpsError, OSError) as exc:
+        except (errors.Conflict, OpsError, OSError) as exc:
             worker_launch.stop_failed(w, str(exc))
             continue
         stop.update(outcome=outcome, observed_at=time.time())
         if outcome in ('terminated', 'not-running', 'not-started'):
             worker_launch.stop(w, 'budget')
-        engine.event(data, 'worker.stopped', worker=w['id'], reason='budget', **stop)
+        records.event(data, 'worker.stopped', worker=w['id'], reason='budget', **stop)
         stopped_for_budget(data, w, stop, outcome)
 
 
 def stopped_for_budget(data, w, crossing, outcome):
-    engine.queue(data, w['coordinator'], f'{w["id"]} was stopped: {crossing["scope"]} reached {crossing["observed"]} '
+    records.queue(data, w['coordinator'], f'{w["id"]} was stopped: {crossing["scope"]} reached {crossing["observed"]} '
                  f'of {crossing["limit"]} noncached tokens ({outcome}). Review its partial work, then give it up '
                  'or revise the budget.', worker=w['id'], round=len(w['rounds']))
 
@@ -418,7 +424,7 @@ def tick(name, *, timed=True, shared=None):
         # Settling may let a waiting launch go, such as a retry behind an ended attempt.
         data, launches = passed(project, timed, shared)
     # Git work runs outside the state lock.
-    worktrees.cleanup(project, data, engine.attempt_stopped)
+    worktrees.cleanup(project, data, attempts.attempt_stopped)
 
 
 def passed(project, timed, shared):
@@ -428,35 +434,35 @@ def passed(project, timed, shared):
 
 def reconcile_records(project, timed, shared):
     name = project.name
-    with relay.locked(name, wait=False):
+    with store.locked(name, wait=False):
         shared.fresh()
-        revision = relay.revision(name)
-        data = engine.load(name)
+        revision = store.revision(name)
+        data = store.load(name)
         relay.sync_input_policies(name, data, shared.sessions)
         relay.collect_usage(project, data, shared, revision)
         collected = collection_scope(data)
         scripts.reconcile(data)
         enforce_budgets(project, data)
-        engine.save(name, data)
-        engine.review_questions(data)
-        cfg = engine.settings(project)
+        store.save(name, data)
+        questions.review_questions(data)
+        cfg = records.settings(project)
         for q in list(data['questions'].values()) if timed and data['run_state'] not in ('closing', 'closed') else ():
-            if (not q.get('answer') and not engine.cancelled(q) and q.get('plan') == data['current_plan']
-                    and not q['owner_only'] and engine.current_score(q) and not q.get('stale')
+            if (not q.get('answer') and not records.cancelled(q) and q.get('plan') == data['current_plan']
+                    and not q['owner_only'] and records.current_score(q) and not q.get('stale')
                     and q['score'] is not None and q['score'] > cfg['decision_score']
                     and time.time() >= q['created_at'] + cfg['decision_timeout']):
-                engine.answer(project, data, q['id'], q['recommend'], 'paxton', timeout=True)
+                questions.answer(project, data, q['id'], q['recommend'], 'paxton', timeout=True)
         receipt_cache = {}
         awaiting = awaiting_receipts(data, shared, shared.discovery.progress(name))
         files = conversation_files(awaiting, shared)
         for m in awaiting:
             reconcile(name, data, m, receipt_cache, shared, files)
-        engine.save(name, data)
+        store.save(name, data)
         launches = launching.advance(project, data)
         launching.finish_ends(project, data)
-        engine.save(name, data)
+        store.save(name, data)
         engine.advance_replacements(data)
-        engine.save(name, data)
+        store.save(name, data)
         launching.advance_replacements(project, data, launches)
         roles_ending = data['run_state'] == 'closed' and any(not r.get('stopped') for r in data['roles'].values())
         # A clear or a stop ends a conversation, so it is metered up to then.
@@ -474,17 +480,17 @@ def reconcile_records(project, timed, shared):
                         entry['stopped'] = True
                     except (OpsError, OSError):
                         pass
-            engine.save(name, data)
+            store.save(name, data)
             return data, launches
         for m in list(data['messages'].values()):
             before = m.copy()
             try:
                 dispatch(project, data, m)
-            except (OpsError, OSError, relay.Conflict) as exc:
+            except (OpsError, OSError, errors.Conflict) as exc:
                 m['error'] = str(exc)
             if m != before:
-                engine.save(name, data)
-        for w in engine.open_workers(data) if timed else ():
+                store.save(name, data)
+        for w in records.open_workers(data) if timed else ():
             if w['launch'] != 'started' or w['rounds'][-1].get('reported_at'):
                 continue
             try:
@@ -493,18 +499,18 @@ def reconcile_records(project, timed, shared):
                         and shared.session(w['session'])):
                     r = w['rounds'][-1]
                     if not r.get('reminded_at'):
-                        engine.queue(data, w['session'], 'You are idle without reporting. Finish and run agentop relay worker report --summary TEXT, or report --blocked.', worker=w['id'], round=len(w['rounds']))
+                        records.queue(data, w['session'], 'You are idle without reporting. Finish and run agentop relay worker report --summary TEXT, or report --blocked.', worker=w['id'], round=len(w['rounds']))
                         r['reminded_at'] = time.time()
                     elif time.time() - r['reminded_at'] >= 300 and not r.get('escalated_at'):
-                        engine.queue(data, w['coordinator'], f'{w["id"]} is idle without reporting after a reminder. Inspect its screen; it may need input or be out of quota.')
+                        records.queue(data, w['coordinator'], f'{w["id"]} is idle without reporting after a reminder. Inspect its screen; it may need input or be out of quota.')
                         r['escalated_at'] = time.time()
             except (OpsError, OSError):
                 pass
         if timed:
             health.record(project, data, shared, partial(notices.tell, project, data))
             recovery.advance(project, data, shared, launching.retry)
-        engine.save(name, data)
-        engine.render(project, data, shared.discovery.progress(name).rendered)
+        store.save(name, data)
+        documents.render(project, data, shared.discovery.progress(name).rendered)
         return data, launches
 
 
@@ -515,7 +521,7 @@ def main():
     while time.monotonic() < deadline:
         try:
             tick(name, timed=False, shared=relay.sweep(found))
-            data = engine.load(name)
+            data = store.load(name)
             pending = any(m['state'] in ('queued', 'sending') for m in data['messages'].values())
             effects = data.get('clear_requested') or any(w.get('launch') in ('queued', 'starting')
                 or (w['status'] == 'open' and w.get('launch') == 'replacement-pending' and data['run_state'] != 'closing')
@@ -524,7 +530,7 @@ def main():
                 return
         except BlockingIOError:
             pass
-        except relay.UnsupportedState as exc:
+        except errors.UnsupportedState as exc:
             print(f'{name}: {exc}', file=sys.stderr)
             return
         except (OpsError, OSError, ValueError) as exc:

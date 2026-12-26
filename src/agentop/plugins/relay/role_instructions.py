@@ -4,11 +4,13 @@ import hashlib
 import json
 import os
 import tempfile
+import time
 from pathlib import Path
 
 from agentop import jsonfile
 from agentop.core import Project
 
+from . import records
 from .names import OWNER
 
 FILES = {"paxton": "PAXTON_SKILL.md", "fox": "FOX_SKILL.md"}
@@ -191,3 +193,14 @@ def write(project: Project) -> None:
     for filename, text in contents.items():
         _write(folder / filename, text)
     jsonfile.write_json_atomic(manifest, {'schema_version': 1, 'template_sha256': fingerprint})
+
+
+def mark_refreshed(data, role, via):
+    """Record that a role started a new session or ran a command after an upgrade asked it to reread."""
+    record = data.get('upgrade')
+    entry = record and record.get('roles', {}).get(role)
+    if not entry or entry.get('state') not in ('requested', 'restarting'):
+        return
+    session = data['roles'].get(role, {}).get('session')
+    entry.update(state='completed', via=via, session=session, at=time.time())
+    records.event(data, 'role.upgrade-completed', role=role, session=session, via=via, upgrade=record['id'])

@@ -6,7 +6,7 @@ import time
 from agentop import harnesses
 from agentop.harnesses.transcript_index import SETTLE_NS
 
-from . import discovery, meter
+from . import budget, discovery, meter
 
 THREAD = re.compile(r'[A-Za-z0-9_-]{1,128}')
 # How long after a session was last seen its transcript still counts as being written.
@@ -68,9 +68,6 @@ def collect(project, data, sweep, revision=None):
 
     `revision` names the stored state `data` was loaded from: attribution isn't worked out again for an unchanged one.
     """
-    # budget needs relay, which imports this module.
-    from . import budget
-
     if not data['roles'] and not data['workers']:
         return
     sweep.fresh()

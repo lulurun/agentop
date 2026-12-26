@@ -102,8 +102,6 @@ def _ratio(part: int, whole: int) -> float | None:
     return part / whole if whole else None
 
 
-
-
 def format_text(report):
     tokens = report['measured_usage']['tokens']
     shown = ', '.join(f'{k}: {v if v is not None else "unavailable"}' for k, v in tokens.items())

@@ -12,6 +12,7 @@ from agentop.harnesses import catalogue
 from agentop.harnesses.antigravity import AntigravityHarness
 from agentop.harnesses.claude import ClaudeHarness
 from agentop.harnesses.codex import CodexHarness
+from agentop.plugins.relay import selecting
 
 CLAUDE_MODELS = [
     {"value": "default", "resolvedModel": "claude-opus-9", "displayName": "Default (recommended)", "description": "Opus 9"},
@@ -137,9 +138,8 @@ def test_relay_offers_and_accepts_the_discovered_models(tools):
     rows = {row["tool"]: row for row in relay.catalog(False)}
     assert [m["id"] for m in rows["codex"]["models"]] == ["gpt-9-astra", "gpt-9-sol", "gpt-9-luna"]
     assert rows["codex"]["discovery"]["source"] == "codex debug models"
-    assert relay.pair("codex", "GPT-9-Luna") == {"tool": "codex", "model": "gpt-9-luna"}
+    assert selecting.pair("codex", "GPT-9-Luna") == {"tool": "codex", "model": "gpt-9-luna"}
     with pytest.raises(ValueError):
-        relay.pair("codex", "gpt-6.2-sol")
-    relay_cli = import_module("agentop.plugins.relay.cli")
-    chosen = relay_cli.engine.choose({}, tier="light")
+        selecting.pair("codex", "gpt-6.2-sol")
+    chosen = selecting.choose({}, tier="light")
     assert chosen["model"] in {"claude-haiku-9", "gpt-9-luna", "gemini-9-low"}

@@ -16,7 +16,7 @@ from pathlib import Path
 from agentop.core import Projects
 
 from . import activity_words as say
-from . import engine, journal, overview, relay, results, storage
+from . import errors, journal, overview, records, results, schema
 from .names import ROLE_NAMES
 from .wording import clock
 
@@ -48,7 +48,7 @@ class Whole:
         self.data = data
         self.events = data.get('events')
         if not isinstance(self.events, list):
-            raise relay.UnsupportedState('Invalid events in Relay state')
+            raise errors.UnsupportedState('Invalid events in Relay state')
         self.count = len(self.events)
 
     def root(self, key):
@@ -88,7 +88,7 @@ class Rows:
         self.count, = next(self._select('count(*)', "section = 'events'"))
         if any(self._select('1', "section = 'events' AND key = ?", str(self.count))) or (
                 self.count and not any(self._select('1', "section = 'events' AND key = ?", str(self.count - 1)))):
-            raise relay.UnsupportedState('Relay storage lacks some of the committed events')
+            raise errors.UnsupportedState('Relay storage lacks some of the committed events')
 
     def _select(self, columns, where, *values):
         return self.db.execute(f'SELECT {columns} FROM records WHERE {self.visible} AND {where}', (*self.arguments, *values))
@@ -106,7 +106,7 @@ class Rows:
                 (left_out, *self.arguments, keys)):
             found[int(key)] = kind, payload
         if len(found) != high - low:
-            raise relay.UnsupportedState('Relay storage lacks some of the committed events')
+            raise errors.UnsupportedState('Relay storage lacks some of the committed events')
         for at in range(high - 1, low - 1, -1):
             kind, payload = found[at]
             yield at, kind, json.loads(payload) if payload is not None and wanted(kind) else LEFT_OUT
@@ -139,11 +139,11 @@ def opened(project, use):
         pointer = json.loads(path.read_text())
     except FileNotFoundError:
         journal.require_no_missing_pointer(path)
-        return use(Whole(relay.fresh()))
+        return use(Whole(schema.fresh()))
     except ValueError as exc:
-        raise relay.UnsupportedState(f'Cannot read .project/relay.json: {exc}') from exc
+        raise errors.UnsupportedState(f'Cannot read .project/relay.json: {exc}') from exc
     if not (isinstance(pointer, dict) and pointer.get('schema_version') == journal.SCHEMA and 'storage_generation' in pointer):
-        relay.check_schema(pointer)
+        schema.check_schema(pointer)
         return use(Whole(pointer))
     generation, _ = journal._generation(pointer)
     try:
@@ -151,7 +151,7 @@ def opened(project, use):
             db.execute('BEGIN')
             return use(Rows(db, pointer))
     except sqlite3.Error as exc:
-        raise relay.UnsupportedState(f'Cannot read committed Relay history: {exc}') from exc
+        raise errors.UnsupportedState(f'Cannot read committed Relay history: {exc}') from exc
 
 
 # ---------------------------------------------------------------------- what each event is about
@@ -243,7 +243,7 @@ class Records:
         if self.by_action is None:
             self.by_action = {}
             for pid, plan in self.source.every('plans').items():
-                for aid in engine.actions(plan):
+                for aid in records.actions(plan):
                     self.by_action.setdefault(aid, []).append(pid)
         return self.by_action.get(action, [])
 
@@ -288,14 +288,14 @@ class Wanted:
 def tag(event) -> str:
     """Names one event whatever the storage: the same record gives the same tag in both schemas."""
     own = event.get('id') if isinstance(event, dict) else None
-    return hashlib.sha256((own if isinstance(own, str) and own else storage.encode(event)).encode()).hexdigest()[:12]
+    return hashlib.sha256((own if isinstance(own, str) and own else journal.encode(event)).encode()).hexdigest()[:12]
 
 
 def _place(source, cursor):
     """The position a cursor names, if the same event is still there."""
     at = int(cursor.partition('-')[0])
     if at >= source.count or tag(_event(source, at)) != cursor.partition('-')[2]:
-        raise relay.Conflict('That place in the activity is not there any more: the records of the project were restored or '
+        raise errors.Conflict('That place in the activity is not there any more: the records of the project were restored or '
                              'replaced since. Start again from the newest')
     return at
 
@@ -351,7 +351,7 @@ def read(project, *, show='main', action=None, worker=None, question=None, befor
         records = Records(source)
         current = source.root('current_plan')
         if aid and not (plan or current):
-            raise relay.Conflict('There is no current plan: name the plan too, as in P1/M1A1')
+            raise errors.Conflict('There is no current plan: name the plan too, as in P1/M1A1')
         wanted = Wanted(show, (plan or current) if aid else None, aid or None, worker or None, question or None)
         high = _place(source, before) if before else source.count
         found, reached, skipped = _look(source, records, wanted, high, limit)
@@ -374,10 +374,10 @@ def read(project, *, show='main', action=None, worker=None, question=None, befor
 
     try:
         return opened(project, use)
-    except relay.Conflict:
+    except errors.Conflict:
         raise
     except UNREADABLE as exc:
-        raise relay.UnsupportedState(f'Unreadable records in .project/relay.json: {exc!r}') from exc
+        raise errors.UnsupportedState(f'Unreadable records in .project/relay.json: {exc!r}') from exc
 
 
 def _time(event):
@@ -485,7 +485,7 @@ class Page:
         pid, _, aid = key.partition('/')
         if pid == '?':
             return {'label': aid, 'state': 'which plan it was in is not recorded', 'gone': True}
-        action = engine.actions(self.records.get('plan', pid)).get(aid)
+        action = records.actions(self.records.get('plan', pid)).get(aid)
         if action is None:
             return {**self._missing(aid), 'plan': pid}
         return {'label': aid, 'plan': pid, 'title': say.clean(action.get('title'), 160),
@@ -519,7 +519,7 @@ class Page:
             return self._missing(qid)
         by = {'owner': 'the owner', 'paxton': 'Paxton', 'timeout': 'its recommendation, after the time to answer'}
         state = (f'replaced by {say.identity("question", q.get("replaced_by"))}' if say.identity('question', q.get('replaced_by')) else
-                 'withdrawn' if engine.cancelled(q) else
+                 'withdrawn' if records.cancelled(q) else
                  f'answered by {by.get(q.get("answered_by")) or "someone not recorded"}' if q.get('answer') else 'waiting for an answer')
         return {'label': qid, 'title': say.clean(q.get('question'), 160), 'state': state}
 
@@ -564,7 +564,7 @@ def worker_session(project, wid):
         raise ValueError('That is no Worker ID')
     w = opened(project, lambda source: source.many('workers', [wid]).get(wid))
     if not isinstance(w, dict) or not isinstance(w.get('session'), str):
-        raise relay.Conflict(f'The record of {wid} is gone')
+        raise errors.Conflict(f'The record of {wid} is gone')
     return overview.place(project, wid, w['session'], w.get('artifact'))
 
 

@@ -18,11 +18,12 @@ from agentop.plugins.relay import (
     cli,
     delivery,
     discovery,
-    engine,
     health,
     notices,
+    records,
     recovery,
     relay,
+    store,
 )
 from tests.support.relay import local, pilot, relay_command
 
@@ -46,7 +47,7 @@ def world(local, monkeypatch):
     local.here.session = p.fox
     relay_command(local, "fox", "execute", "M1A1", "--brief", "Do it", "--tool", "codex")
     delivery.tick("pilot")
-    worker = engine.load("pilot")["workers"]["W1"]["session"]
+    worker = store.load("pilot")["workers"]["W1"]["session"]
     local.here.session = None
     w = SimpleNamespace(local=local, p=p, worker=worker, now=time.time(), screens={}, printed={}, ended=set(), mute=False, asked=[],
                         found=discovery.Discovery())
@@ -94,7 +95,7 @@ def world(local, monkeypatch):
             w.now += 600
 
     w.service, w.state = service, state
-    w.told = lambda sid="W1": [m for m in engine.load("pilot")["messages"].values() if m["text"].startswith(f"{sid} needs attention")]
+    w.told = lambda sid="W1": [m for m in store.load("pilot")["messages"].values() if m["text"].startswith(f"{sid} needs attention")]
     w.status = lambda *args: relay_command(local, "status", "--project", "pilot", *args)["health"]
     for sid in local.live:
         local.signal(sid, "Stop")
@@ -125,11 +126,11 @@ def test_the_coordinator_is_told_once_per_change(world, state):
     assert len(world.told()) == 1
     world.state(world.worker, "active")
     world.service(passes=3)
-    assert "health_notice" not in engine.load("pilot")["workers"]["W1"]
+    assert "health_notice" not in store.load("pilot")["workers"]["W1"]
     world.state(world.worker, state)
     world.service(passes=4)
     assert len(world.told()) == 2
-    events = [e for e in engine.load("pilot")["events"] if e["kind"] == "worker.health"]
+    events = [e for e in store.load("pilot")["events"] if e["kind"] == "worker.health"]
     assert [e["state"] for e in events] == [state, state] and events[0]["evidence"]
 
 
@@ -190,7 +191,7 @@ def test_no_state_leads_to_an_act_on_a_session(world, monkeypatch, state, subjec
             if hasattr(owner, name):
                 monkeypatch.setattr(owner, name, lambda *a, _name=name, **k: acts.append((_name, a)))
     launches, sent = len(world.local.launches), list(world.local.messages.get(session, []))
-    workers = engine.load("pilot")["workers"]
+    workers = store.load("pilot")["workers"]
     world.asked.clear()
     world.state(session, state)
     world.service(passes=8 if recovers == "health alone" else 40)
@@ -199,7 +200,7 @@ def test_no_state_leads_to_an_act_on_a_session(world, monkeypatch, state, subjec
     # The session itself gets nothing; only a coordinator is told, by a message of Relay's own.
     assert world.local.messages.get(session, []) == sent
     assert {a[0] for a in world.asked} <= {"list-panes", "capture-pane"}
-    after = engine.load("pilot")["workers"]
+    after = store.load("pilot")["workers"]
     said = {"health_notice"} if recovers == "health alone" else {"health_notice", "recovery"}
     assert {k: v for k, v in after["W1"].items() if k not in said} == workers["W1"] and set(after) == set(workers)
     assert after["W1"].get("recovery", {}).get("state") in (None, "refused")
@@ -250,20 +251,20 @@ def test_no_file_or_a_damaged_one(world, content):
 
 
 def test_a_worker_recorded_before_launch_identities(world):
-    with relay.locked("pilot"):
-        data = relay.load("pilot")
+    with store.locked("pilot"):
+        data = store.load("pilot")
         data["workers"]["W1"].pop("launch_identity", None)
-        relay.save("pilot", data)
+        store.save("pilot", data)
     world.service()
     assert world.status()["subjects"]["W1"]["state"] == "active"
 
 
 def test_a_finished_or_unstarted_worker_has_no_health(world):
     def edit(**fields):
-        with relay.locked("pilot"):
-            data = relay.load("pilot")
+        with store.locked("pilot"):
+            data = store.load("pilot")
             data["workers"]["W1"].update(fields)
-            relay.save("pilot", data)
+            store.save("pilot", data)
     edit(launch="uncertain")
     world.service()
     assert "W1" not in world.status()["subjects"]
@@ -275,29 +276,29 @@ def test_a_finished_or_unstarted_worker_has_no_health(world):
 
 def test_a_failing_look_does_not_hold_up_messages(world, monkeypatch):
     monkeypatch.setattr(observe.HealthObserver, "look", lambda *a, **k: 1 / 0)
-    with relay.locked("pilot"):
-        data = relay.load("pilot")
-        mid = engine.queue(data, "fox", "Still delivered")
-        relay.save("pilot", data)
+    with store.locked("pilot"):
+        data = store.load("pilot")
+        mid = records.queue(data, "fox", "Still delivered")
+        store.save("pilot", data)
     world.service()
-    assert engine.load("pilot")["messages"][mid]["state"] != "queued"
+    assert store.load("pilot")["messages"][mid]["state"] != "queued"
 
 
 @pytest.mark.unverified_saves
 @pytest.mark.parametrize("finished", [0, 200])
 def test_the_cost_of_a_pass(world, monkeypatch, finished):
     """Ten live Workers: one listing, one capture command for those that printed, and nothing for finished ones."""
-    with relay.locked("pilot"):
-        data = relay.load("pilot")
+    with store.locked("pilot"):
+        data = store.load("pilot")
         for n in range(2, 11):
             data["workers"][f"W{n}"] = {**data["workers"]["W1"], "id": f"W{n}", "session": f"live-{n}"}
             world.local.live[f"live-{n}"] = 0
         for n in range(finished):
             data["workers"][f"W{n + 100}"] = {**data["workers"]["W1"], "id": f"W{n + 100}", "session": f"old-{n}",
                                              "status": "accepted", "stopped": True}
-        relay.save("pilot", data)
+        store.save("pilot", data)
     world.service()
-    standing, reads, saves, saved = [], [], [], engine.save
+    standing, reads, saves, saved = [], [], [], store.save
     monkeypatch.setattr(observe, "standing", lambda claim: standing.append(claim) or SimpleNamespace(value="verified"))
     read = hooks.EventReader.read
     monkeypatch.setattr(hooks.EventReader, "read", lambda self: reads.append(self.path.name) or read(self))
@@ -319,7 +320,7 @@ def test_the_cost_of_a_pass(world, monkeypatch, finished):
     assert world.asked[1].count("capture-pane") == 1
     assert len(standing) == looked[1] - looked[0] == 12  # ten Workers, Paxton and Fox
     assert len(saves) == 1 and not any("old-" in name for name in reads)
-    assert (file.stat().st_ino, file.stat().st_mtime_ns) == before and saved is engine.save
+    assert (file.stat().st_ino, file.stat().st_mtime_ns) == before and saved is store.save
 
     # The passes until the next look ask nothing.
     world.asked.clear(), standing.clear(), saves.clear()

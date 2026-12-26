@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 from agentop import harnesses
 from agentop.core import Projects
-from agentop.plugins.relay import engine, relay
+from agentop.plugins.relay import engine, relay, store
 from tests.support.relay import local, pilot, relay_command
 
 __all__ = ['local']
@@ -73,7 +73,7 @@ def test_usage_reconciles_roles_children_epochs_and_rounds(local, monkeypatch):
     from agentop.plugins.relay import meter
 
     project = Projects.find('pilot')
-    data = engine.load('pilot')
+    data = store.load('pilot')
     t = time.time() + 1
     pc, fc = local.conversations[p.paxton], local.conversations[p.fox]
     codex_log(root, pc, t)
@@ -155,7 +155,7 @@ def test_usage_reconciles_roles_children_epochs_and_rounds(local, monkeypatch):
     append(codex_log(root, 'retry', now), sample(now, counts(0, 0, 0), counts(0, 0, 0)))
     relay.collect_usage(project, data)
     assert {r['attempt']: r['tokens']['noncached'] for r in meter.report(data)['attempts']}[other['id']] == 0
-    engine.save(project.name, data)
+    store.save(project.name, data)
     status = relay_command(local, 'status')['usage']
     metrics = relay_command(local, 'metrics')['usage']
     assert status['attempts'] == metrics['attempts']
@@ -164,7 +164,7 @@ def test_usage_reconciles_roles_children_epochs_and_rounds(local, monkeypatch):
 def test_budget_usage_populated_schema_two_no_read_rewrite(local):
     pilot(local)
     project = Projects.find('pilot')
-    data = engine.load('pilot')
+    data = store.load('pilot')
     data.pop('usage_v1', None)
     data['future'] = {'keep': [13]}
     data['plans']['P1']['future'] = {'keep': False}
@@ -172,7 +172,7 @@ def test_budget_usage_populated_schema_two_no_read_rewrite(local):
         'kind': 'request', 'uncached_input_tokens': 8, 'cache_read_input_tokens': 4,
         'cache_write_input_tokens': 4, 'total_input_tokens': 16, 'output_tokens': 3,
     }}
-    engine.save(project.name, data)
+    store.save(project.name, data)
     path = Projects.meta_dir('pilot') / 'relay.json'
     before = path.read_bytes()
     old = relay_command(local, 'metrics')
@@ -181,6 +181,6 @@ def test_budget_usage_populated_schema_two_no_read_rewrite(local):
     assert old['usage']['total']['tokens']['noncached'] is None
     assert path.read_bytes() == before
     relay_command(local, 'paxton', 'budget', '--plan', 'P1', '--limit', '20', '--mode', 'observation-only')
-    updated = engine.load('pilot')
+    updated = store.load('pilot')
     assert updated['schema_version'] == 2 and updated['fox_usage'] == data['fox_usage']
     assert updated['future'] == data['future'] and updated['plans']['P1']['future'] == data['plans']['P1']['future']

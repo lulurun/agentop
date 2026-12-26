@@ -13,19 +13,24 @@ from dataclasses import dataclass
 from agentop.core import OpsError, Projects, Sessions
 
 from . import (
+    attempts,
     budget,
     control,
     engine,
+    errors,
     gitops,
     health,
+    provider_policy,
     providers,
     proving,
     quota,
     quotes,
     recommend,
-    relay,
+    records,
     remains,
+    selecting,
     snapshot,
+    store,
     worker_launch,
     worktrees,
 )
@@ -49,7 +54,7 @@ def memory(progress) -> Memory:
 
 
 def automatic(project) -> bool:
-    return policy.automatic(engine.settings(project))
+    return policy.automatic(records.settings(project))
 
 
 def ended_by(w) -> str:
@@ -57,7 +62,7 @@ def ended_by(w) -> str:
 
 
 def _questions(data) -> list:
-    return [q for q in data['questions'].values() if not engine.cancelled(q)]
+    return [q for q in data['questions'].values() if not records.cancelled(q)]
 
 
 def note_mark(w) -> None:
@@ -97,17 +102,17 @@ def hold_launch(data, w, why, now=None) -> None:
     now = now or time.time()
     code, text = why
     if worker_launch.hold(w, code, text, now):
-        engine.event(data, 'worker.launch-held', worker=w['id'], action=w.get('action'), reason=code, evidence=text)
+        records.event(data, 'worker.launch-held', worker=w['id'], action=w.get('action'), reason=code, evidence=text)
     held = w['writer_hold']
     if code in ('closing', 'plan_replaced'):
         worker_launch.withdraw(w)
-        engine.event(data, 'worker.launch-withdrawn', worker=w['id'], reason=code)
-        engine.queue(data, w['coordinator'], f'{w["id"]} was not started: {text}. Its launch is withdrawn; give it up with '
+        records.event(data, 'worker.launch-withdrawn', worker=w['id'], reason=code)
+        records.queue(data, w['coordinator'], f'{w["id"]} was not started: {text}. Its launch is withdrawn; give it up with '
                      f'`agentop relay fox give-up {w["action"]} --learned TEXT`.')
     elif not held['told'] and code in ('not_stopped', 'remains') and now - held['since'] >= policy.TELL_AFTER:
         worker_launch.hold_told(w)
         old = text.partition(' ')[0]
-        engine.queue(data, w['coordinator'], f'{w["id"]} waits, as {w["action"]} must have one writer: {text}. Relay starts it '
+        records.queue(data, w['coordinator'], f'{w["id"]} waits, as {w["action"]} must have one writer: {text}. Relay starts it '
                      f'once that has ended. Look with `agentop relay fox inspect {old}`; it gives the command to use when '
                      'the owner knows it has ended.')
 
@@ -127,7 +132,7 @@ def look(project, shared) -> None:
     if mem.wanted is None or 0 <= time.time() - mem.evidence_at < policy.EVIDENCE_SECONDS:
         return
     model, = mem.wanted
-    preferences = providers.read(project.settings, {})
+    preferences = provider_policy.read(project.settings, {})
     exclude = None if preferences.problem else recommend.skipped(preferences, None, model)
     mem.evidence = {} if exclude is None else quota.gather(project, None, exclude)
     mem.evidence_at = time.time()
@@ -143,7 +148,7 @@ def advance(project, data, shared, retry) -> None:
     mem.wanted, marking = None, not 0 <= now - mem.marks_at < 60
     if marking:
         mem.marks_at = now
-    for wid in [w['id'] for w in engine.open_workers(data, 'fox')]:
+    for wid in [w['id'] for w in records.open_workers(data, 'fox')]:
         w = data['workers'][wid]
         found = seen.get(wid)
         if found and (found['session'] != w['session'] or abs(now - found['observed_at']) > health.FRESH / 2):
@@ -154,7 +159,7 @@ def advance(project, data, shared, retry) -> None:
             continue
         try:
             _step(project, data, w, found, mem, now, retry)
-        except (relay.Conflict, OpsError, OSError, ValueError) as exc:
+        except (errors.Conflict, OpsError, OSError, ValueError) as exc:
             # The act put the records back, so they are other objects now.
             w = data['workers'][wid]
             if w.get('recovery'):
@@ -218,7 +223,7 @@ def _plan(data, w, cause, seen, now):
     done = policy.used(data, w)
     found = w['recovery'] = {'id': uuid.uuid4().hex, 'cause': cause, 'state': 'waiting', 'because': 'spacing', 'text': None,
                              'found_at': now, 'due_at': policy.due_at(done, now), 'evidence': evidence, 'told': []}
-    engine.event(data, 'worker.recovery-planned', worker=w['id'], action=w['action'], cause=cause, evidence=evidence,
+    records.event(data, 'worker.recovery-planned', worker=w['id'], action=w['action'], cause=cause, evidence=evidence,
                  due_at=found['due_at'], number=done + 1, limit=policy.LIMIT)
 
 
@@ -233,18 +238,18 @@ def _hold(data, w, hold, now):
     """Say why a recovery does not go on. One event per reason, and one message where someone must decide."""
     found = w['recovery']
     if (found['state'], found['because']) != (hold.state, hold.because):
-        engine.event(data, f'worker.recovery-{hold.state}', worker=w['id'], action=w['action'], cause=found['cause'],
+        records.event(data, f'worker.recovery-{hold.state}', worker=w['id'], action=w['action'], cause=found['cause'],
                      reason=hold.because, evidence=hold.text)
         found['changed_at'] = now
     found.update(state=hold.state, because=hold.because, text=hold.text, checked_at=now)
     if hold.tell and hold.because not in found['told']:
         found['told'].append(hold.because)
-        engine.queue(data, w['coordinator'], f'Relay does not recover {w["id"]} by itself: {hold.text}. {policy.commands(w)}')
+        records.queue(data, w['coordinator'], f'Relay does not recover {w["id"]} by itself: {hold.text}. {policy.commands(w)}')
 
 
 def _withdraw(data, w, because, text):
     found = w.pop('recovery')
-    engine.event(data, 'worker.recovery-withdrawn', worker=w['id'], action=w['action'], cause=found['cause'], reason=because,
+    records.event(data, 'worker.recovery-withdrawn', worker=w['id'], action=w['action'], cause=found['cause'], reason=because,
                  evidence=text)
 
 
@@ -271,7 +276,7 @@ def _finish(data, w, how, now, **fields):
     evidence = quotes.evidence(found['evidence'])
     w.setdefault('recoveries', []).append({'at': now, 'how': how, 'cause': found['cause'], 'auto': how != 'resumed',
                                            'evidence': evidence, **fields})
-    engine.event(data, 'worker.recovered', worker=w['id'], action=w['action'], how=how, cause=found['cause'],
+    records.event(data, 'worker.recovered', worker=w['id'], action=w['action'], how=how, cause=found['cause'],
                  evidence=evidence, number=policy.used(data, w), limit=policy.LIMIT, **fields)
 
 
@@ -329,7 +334,7 @@ def _quota(project, data, w, seen, mem, now):
     try:
         selection = engine.replacement_selection(project, data, w, evidence, avoid=w['tool'])
         full = policy.no_room(w, selection)
-    except relay.Conflict as exc:
+    except errors.Conflict as exc:
         full = str(exc)
     if full is not None:
         _hold(data, w, policy.nowhere(found, full), now)
@@ -338,9 +343,9 @@ def _quota(project, data, w, seen, mem, now):
         ends = policy.ends(found.get('until'))
         found.update(state='stopping', because='moving', text=f'moving to {selection["tool"]}: {ends}', changed_at=now)
         w['moved_at'] = now
-        engine.event(data, 'worker.recovery-stopping', worker=w['id'], action=w['action'], cause='quota', to=selection['tool'],
+        records.event(data, 'worker.recovery-stopping', worker=w['id'], action=w['action'], cause='quota', to=selection['tool'],
                      evidence=ends)
-        engine.save(project.name, data)
+        store.save(project.name, data)
     if not policy.stop_due(found, now):
         return
     if mark := w.get('process_mark'):
@@ -352,9 +357,9 @@ def _quota(project, data, w, seen, mem, now):
         found['text'] = f'it was told to stop ({outcome}), but Relay cannot show that nothing of it could still write: {proof.said()}'
         if policy.stop_told(found, now):
             found['told'].append('unproven')
-            engine.event(data, 'worker.recovery-held', worker=w['id'], action=w['action'], cause='quota', reason='unproven',
+            records.event(data, 'worker.recovery-held', worker=w['id'], action=w['action'], cause='quota', reason='unproven',
                          evidence=found['text'])
-            engine.queue(data, w['coordinator'], f'Relay cannot replace {w["id"]} yet: {found["text"]}. {policy.commands(w)}')
+            records.queue(data, w['coordinator'], f'Relay cannot replace {w["id"]} yet: {found["text"]}. {policy.commands(w)}')
         return
     with _whole(data):
         _replace(project, data, w, 'quota', selection, proof, found['evidence'], now)
@@ -371,15 +376,15 @@ def _limit_over(project, data, w, seen, now):
     if step == 'hold':
         _hold(data, w, given, now)
     elif step == 'leave':
-        engine.event(data, 'worker.limit-over', worker=w['id'], action=w['action'], told=False, reason=given)
-        engine.queue(data, w['coordinator'], f'The usage limit of {w["id"]} has ended and it is idle. Relay did not tell it to go '
+        records.event(data, 'worker.limit-over', worker=w['id'], action=w['action'], told=False, reason=given)
+        records.queue(data, w['coordinator'], f'The usage limit of {w["id"]} has ended and it is idle. Relay did not tell it to go '
                      f'on, as {given}. `agentop relay fox steer {w["action"]} --text TEXT` does, or give it up.')
         w.pop('recovery')
     elif step == 'tell' and _allowed(data, w, now):
-        mid = engine.queue(data, w['session'], 'Your usage limit has ended. Go on with your assignment where you stopped: check what '
+        mid = records.queue(data, w['session'], 'Your usage limit has ended. Go on with your assignment where you stopped: check what '
                            'your last step left first, then finish and report as the assignment says.', kind='resume',
                            worker=w['id'], round=len(w['rounds']), plan=w['plan'], after_limit=found.get('seen_at', now))
-        engine.event(data, 'worker.limit-over', worker=w['id'], action=w['action'], told=True)
+        records.event(data, 'worker.limit-over', worker=w['id'], action=w['action'], told=True)
         w['resumed'] = {'at': now, 'message': mid}
         _finish(data, w, 'resumed', now, by='relay')
 
@@ -393,7 +398,7 @@ def _check_resumed(data, w, now):
         return
     w.pop('resumed')
     if came == 'stuck':
-        engine.queue(data, w['coordinator'], f'The usage limit of {w["id"]} has ended, but Relay could not tell it to go on for '
+        records.queue(data, w['coordinator'], f'The usage limit of {w["id"]} has ended, but Relay could not tell it to go on for '
                      f'{policy.STUCK_SECONDS // 60} minutes: its input line is not idle, or a dialog is open, which is for the owner to '
                      f'answer. {policy.commands(w)}')
 
@@ -405,9 +410,9 @@ def _unknown(data, w, seen, now):
         w.pop('unknown_notice')
     elif step == 'tell':
         w['unknown_notice'] = {'at': now, 'detail': seen['detail']}
-        engine.event(data, 'worker.health', subject=w['id'], state='unknown', detail=seen['detail'], since=seen['since'],
+        records.event(data, 'worker.health', subject=w['id'], state='unknown', detail=seen['detail'], since=seen['since'],
                      sure=seen['sure'], observed_at=seen['observed_at'], evidence=seen['evidence'][:1])
-        engine.queue(data, w['coordinator'], f'Relay cannot tell whether {w["id"]} goes on: {health.describe(seen)}. '
+        records.queue(data, w['coordinator'], f'Relay cannot tell whether {w["id"]} goes on: {health.describe(seen)}. '
                      f'{quotes.SEEN}{quotes.quote(seen["evidence"])}. It may well be working; Relay changed nothing and '
                      f'will not repeat this. {policy.commands(w)}', worker=w['id'], round=len(w['rounds']))
 
@@ -422,7 +427,7 @@ CAUSES = {'agent_ended': 'its agent ended without a report', 'quota': 'its tool 
 def _replace(project, data, old, cause, selection, proof, evidence, now, *, statement=None, by=None):
     """In one save: close the ended attempt and record the one which takes over its worktree, brief and history."""
     auto = by is None
-    round_, chain = old['rounds'][-1], engine.lineage_of(data, old)
+    round_, chain = old['rounds'][-1], attempts.lineage_of(data, old)
     budget.admit(data, old)
     round_['sealed'] = engine.seal_round(project, data, old, None, None)
     selection = {**selection, 'why': f'recovery of {old["id"]}: {selection["why"]}'}
@@ -431,25 +436,25 @@ def _replace(project, data, old, cause, selection, proof, evidence, now, *, stat
     old.update(status='replaced', closed_at=now, note=f'Replaced without a report: {CAUSES[cause]}')
     worker, prompt = engine.new_worker(project, data, 'fox', old['brief'], selection, action=old['action'], lineage=lineage,
                                        no_subagents=old.get('no_subagents', False), inherit=old.get('worktree'))
-    engine.record_basis(data, worker, selection.get('basis'))
+    selecting.record_basis(data, worker, selection.get('basis'))
     old['replaced_by'] = worker['id']
     worker['recovered_from'] = old['id']
     worker_launch.await_end(worker, old['id'], prompt + _handoff(project, data, chain, cause, evidence, now), now)
     for m in list(data['messages'].values()):
         if (m.get('worker') == old['id'] and m['target'] in (old['session'], old['coordinator'])
                 and m['state'] not in ('sent', 'dropped')):
-            engine.supersede_message(data, m, f'{old["id"]} was replaced by {worker["id"]}')
-    engine.event(data, 'worker.replaced', action=old['action'], plan=old['plan'], worker=old['id'], replacement=worker['id'])
+            records.supersede_message(data, m, f'{old["id"]} was replaced by {worker["id"]}')
+    records.event(data, 'worker.replaced', action=old['action'], plan=old['plan'], worker=old['id'], replacement=worker['id'])
     fields = {'replacement': worker['id'], 'proof': proof.to_dict(), **({'statement': statement, 'by': by} if by else {})}
     if auto:
         _finish(data, old, 'replaced', now, **fields)
-        engine.queue(data, 'fox', f'{old["id"]} was replaced by {worker["id"]} on {old["action"]}, as {CAUSES[cause]} (automatic '
+        records.queue(data, 'fox', f'{old["id"]} was replaced by {worker["id"]} on {old["action"]}, as {CAUSES[cause]} (automatic '
                      f'recovery {policy.used(data, old)} of {policy.LIMIT}; no push-back). {"; ".join(proof.facts).capitalize()}. {worker["id"]} '
                      'has its brief, instructions and worktree, and checks what is there first. Nothing is needed from you.')
     else:
         old.pop('recovery', None)
         old.setdefault('recoveries', []).append({'at': now, 'how': 'replaced', 'cause': cause, 'auto': False, **fields})
-        engine.event(data, 'worker.recovered', worker=old['id'], action=old['action'], how='replaced', cause=cause, **fields)
+        records.event(data, 'worker.recovered', worker=old['id'], action=old['action'], how='replaced', cause=cause, **fields)
     return worker
 
 
@@ -470,7 +475,7 @@ def _handoff(project, data, chain, cause, evidence, now):
         for item in past['rounds']:
             if item.get('reported_at'):
                 lines.append(f'{past["id"]} reported in round {item["round"]}: {item["summary"]} Result: {item.get("artifact") or "none"}.')
-    return '\n'.join(lines + engine.handoff_history(data, chain))
+    return '\n'.join(lines + attempts.handoff_history(data, chain))
 
 
 def _existing(tree) -> str:
@@ -495,7 +500,7 @@ def _existing(tree) -> str:
 def worker(data, wid):
     w = data['workers'].get(wid)
     if not w or w['coordinator'] != 'fox':
-        raise relay.Conflict(f'No Fox Worker {wid}')
+        raise errors.Conflict(f'No Fox Worker {wid}')
     return w
 
 
@@ -508,8 +513,8 @@ def inspect(project, data, wid) -> dict:
     if w['status'] == 'open':
         if w['rounds'][-1].get('reported_at'):
             choices['review'] = f'It has a report: judge it with push-back or signoff. `agentop relay status {action} --json`'
-        elif w.get('launch') in engine.RETRYABLE_LAUNCHES:
-            choices['relaunch'] = (engine.retryable(data, w) or 'Launches the same attempt again, once nothing of the earlier launch '
+        elif w.get('launch') in records.RETRYABLE_LAUNCHES:
+            choices['relaunch'] = (attempts.retryable(data, w) or 'Launches the same attempt again, once nothing of the earlier launch '
                                    'can start') + f': `agentop relay fox relaunch {action}`'
         elif alive:
             choices['wait'] = 'Leaves it as it is. Relay goes on watching'
@@ -534,44 +539,44 @@ def recover(project, data, wid, *, retry, ended=None, seen=None, tool=None, mode
     w, now = worker(data, wid), time.time()
     if (ended is None) != (seen is None):
         raise ValueError('--ended goes with the --seen token `agentop relay fox inspect` gives')
-    ended = relay.text(ended, "the owner's statement") if ended is not None else None
+    ended = records.text(ended, "the owner's statement") if ended is not None else None
     if w['status'] == 'open':
         if w['rounds'][-1].get('reported_at'):
-            raise relay.Conflict(f'{wid} has a report. Judge it: push-back or signoff')
-        if w.get('launch') in engine.RETRYABLE_LAUNCHES:
+            raise errors.Conflict(f'{wid} has a report. Judge it: push-back or signoff')
+        if w.get('launch') in records.RETRYABLE_LAUNCHES:
             if ended or tool or model:
-                raise relay.Conflict(f'{wid} did not start: `agentop relay fox relaunch {w["action"]}` takes no statement and no tool')
+                raise errors.Conflict(f'{wid} did not start: `agentop relay fox relaunch {w["action"]}` takes no statement and no tool')
             result = retry(project, data, w['action'])
             w.pop('recovery', None)
             return result
         if why := policy.controls(data, w):
-            raise relay.Conflict(f'{wid} is not recovered now: {why[1]}')
+            raise errors.Conflict(f'{wid} is not recovered now: {why[1]}')
         if qid := policy.open_question(w, _questions(data)):
-            raise relay.Conflict(f'{wid} is not recovered while {qid} about {w["action"]} is open')
+            raise errors.Conflict(f'{wid} is not recovered while {qid} about {w["action"]} is open')
         budget.admit(data, w)
         if w.get('launch') not in ('started', 'operator-stopped', 'budget-stopped'):
-            raise relay.Conflict(f'{wid} is {w.get("launch")}: it is on its way. Wait, or give it up')
+            raise errors.Conflict(f'{wid} is {w.get("launch")}: it is on its way. Wait, or give it up')
     elif w['status'] == 'replaced' and w.get('stopped') and ended is None:
-        raise relay.Conflict(f'{wid} was already replaced by {w["replaced_by"]}')
+        raise errors.Conflict(f'{wid} was already replaced by {w["replaced_by"]}')
     proof = proving.prove(project, data, w)
     if why := policy.refusal(w, proof, ended, seen):
-        raise relay.Conflict(why)
+        raise errors.Conflict(why)
     if proof.proven:
         closed = proving.prove(project, data, w, close=True)
         if not closed.proven:
-            raise relay.Conflict(f'{wid}: {closed.said()}. Inspect it again')
+            raise errors.Conflict(f'{wid}: {closed.said()}. Inspect it again')
         proof = closed
     statement = None
     if ended is not None:
         statement = {'text': ended, 'by': by, 'at': now, 'seen': seen, 'accepted': [*proof.running, *proof.unsure]}
         w['end_statement'] = statement
-        engine.event(data, 'worker.end-stated', worker=wid, action=w['action'], statement=ended, by=by, accepted=statement['accepted'])
+        records.event(data, 'worker.end-stated', worker=wid, action=w['action'], statement=ended, by=by, accepted=statement['accepted'])
     if w['status'] != 'open':
         worker_launch.end(w, clear_error=True)
         return {'worker': wid, 'stopped': True, 'next': f'The next Worker of {w["action"]} can start'}
     cause = 'quota' if (w.get('recovery') or {}).get('cause') == 'quota' else 'manual'
     if tool or model:
-        selection = engine.choose(data, tool, model, recommend.asked(data, w)['tier'], evidence,
+        selection = selecting.choose(data, tool, model, recommend.asked(data, w)['tier'], evidence,
                                   policy=providers.current(project, data), by=by, no_subagents=w.get('no_subagents'))
     else:
         selection = engine.replacement_selection(project, data, w, evidence, avoid=w['tool'] if cause == 'quota' else None)
@@ -583,18 +588,18 @@ def recover(project, data, wid, *, retry, ended=None, seen=None, tool=None, mode
 
 def refused(data, wid, exc, by) -> None:
     """Keep a refused manual recovery in the history."""
-    engine.event(data, 'worker.recovery-refused', worker=wid, action=(data['workers'].get(wid) or {}).get('action'),
+    records.event(data, 'worker.recovery-refused', worker=wid, action=(data['workers'].get(wid) or {}).get('action'),
                  cause='manual', reason=_code(exc), evidence=str(exc), by=by)
 
 
 def set_automatic(project, on, *, actor=None) -> None:
-    with relay.locked(project.name):
-        project, data = Projects.find(project.name), engine.load(project.name)
+    with store.locked(project.name):
+        project, data = Projects.find(project.name), store.load(project.name)
         if project.settings.get('auto_recovery', True) is on:
             return
         project.save(settings={**project.settings, 'auto_recovery': on})
-        engine.event(data, 'recovery.setting-changed', automatic=on, actor_session=actor)
-        engine.save(project.name, data)
+        records.event(data, 'recovery.setting-changed', automatic=on, actor_session=actor)
+        store.save(project.name, data)
 
 
 def launch_advice(data, w) -> str | None:
@@ -602,4 +607,4 @@ def launch_advice(data, w) -> str | None:
     project = Projects.find(w['project'])
     if project is None:
         return None
-    return policy.launch_advice(w, automatic(project), policy.used(data, w), engine.retry_command(w))
+    return policy.launch_advice(w, automatic(project), policy.used(data, w), attempts.retry_command(w))

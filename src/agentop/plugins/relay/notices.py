@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import time
 
-from . import engine, health, quotes, recovery
+from . import health, quotes, records, recovery
 from . import recovery_policy as policy
 
 
@@ -38,10 +38,10 @@ def tell(project, data, sid, seen, live):
     text = message(sid, seen)
     if seen['kind'] == 'worker' and target == 'fox':
         text += ' ' + _advice(project, data, entry, seen)
-    mid = engine.queue(data, target, text, **scope)
+    mid = records.queue(data, target, text, **scope)
     entry['health_notice'] = {'state': seen['state'], 'detail': seen['detail'], 'since': seen['since'],
                               'at': time.time(), 'message': mid}
-    engine.event(data, 'worker.health' if seen['kind'] == 'worker' else 'role.health', subject=sid,
+    records.event(data, 'worker.health' if seen['kind'] == 'worker' else 'role.health', subject=sid,
                  state=seen['state'], detail=seen['detail'], since=seen['since'], sure=seen['sure'],
                  observed_at=seen['observed_at'], evidence=seen['evidence'][:1])
 
@@ -55,7 +55,7 @@ def _advice(project, data, w, seen):
 def _withdraw(data, told, why):
     queued = data['messages'].get(told.get('message'))
     if queued and queued['state'] == 'queued':
-        engine.supersede_message(data, queued, why)
+        records.supersede_message(data, queued, why)
 
 
 def message(sid, seen):

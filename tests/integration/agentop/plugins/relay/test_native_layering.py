@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from agentop.plugins.relay import engine, role_instructions
+from agentop.plugins.relay import role_instructions, store
 from tests.support.boundaries import check_unresolved, ratchet, within
 from tests.support.imports import scan
 from tests.support.relay import local, pilot, relay_command
@@ -93,7 +93,7 @@ def test_shipped_templates_carry_none_of_the_removed_restrictions(local):
     relay_command(local, 'fox', 'execute', 'M1A1', '--brief', 'Do it')
     from agentop.plugins.relay import delivery
     delivery.tick('pilot')
-    session = engine.load('pilot')['workers']['W1']['session']
+    session = store.load('pilot')['workers']['W1']['session']
     texts = {**shipped_templates(p.folder), 'worker brief': '\n'.join(local.messages[session])}
     for name, text in texts.items():
         flat = ' '.join(text.split())
@@ -127,7 +127,7 @@ def test_cli_commands_run_from_any_session_of_the_project(local, caller):
     wid = relay_command(local, 'fox', 'execute', 'M1A1', '--brief', 'Do it', '--tool', 'codex')['worker']
     from agentop.plugins.relay import delivery
     delivery.tick('pilot')
-    session = engine.load('pilot')['workers'][wid]['session']
+    session = store.load('pilot')['workers'][wid]['session']
     local.here.session = {'paxton': p.paxton, 'fox': p.fox, 'worker': session, 'external': None}[caller]
     scope = ('--project', 'pilot') if caller == 'external' else ()
     relay_command(local, 'worker', 'tail', wid, *scope)
@@ -136,7 +136,7 @@ def test_cli_commands_run_from_any_session_of_the_project(local, caller):
     relay_command(local, 'paxton', 'append', 'M1', '--title', 'More', '--goal', 'g', '--accept', 'a', *scope)
     relay_command(local, 'fox', 'execute', 'M1A2', '--brief', 'Do it', '--tool', 'claude', *scope)
     relay_command(local, 'fox', 'stop-worker', wid, '--reason', 'enough', *scope)
-    assert engine.load('pilot')['workers'][wid]['stopped']
+    assert store.load('pilot')['workers'][wid]['stopped']
 
 
 def test_the_deferred_clear_guard_is_relays_and_counts_only_its_coordinators_open_workers(tmp_path):

@@ -4,7 +4,7 @@ import os
 import time
 from pathlib import Path
 
-from . import gitops, meter, relay
+from . import errors, gitops, meter, store
 from .gitops import git
 
 TREES = 'relay-worktrees'
@@ -18,11 +18,11 @@ def resolve(project, data, repo, base=None):
     check_location(project, path)
     git_dir = path / '.git'
     if git_dir.is_symlink() or not git_dir.is_dir():
-        raise relay.Conflict(f'{path} is not the top of a Git repository with its own .git folder')
+        raise errors.Conflict(f'{path} is not the top of a Git repository with its own .git folder')
     sha = git(path, 'rev-parse', '--verify', '--quiet', '--end-of-options', f'{base or "HEAD"}^{{commit}}',
               check=False)
     if not sha:
-        raise relay.Conflict(f'{base or "HEAD"} is not a commit in {path}')
+        raise errors.Conflict(f'{base or "HEAD"} is not a commit in {path}')
     return {'repo': str(path), 'base': sha, 'request': [repo, base],
             'inside_project': path.is_relative_to(project.dir.resolve())}
 
@@ -31,7 +31,7 @@ def check_location(project, path):
     """Relay's own records and other Workers' checkouts are not repositories to branch from."""
     own = project.dir.resolve()
     if path.is_relative_to(own / '.project') or path.is_relative_to(own / TREES):
-        raise relay.Conflict(f'{path} is not a repository a worktree can be made from')
+        raise errors.Conflict(f'{path} is not a repository a worktree can be made from')
 
 
 def reserve(data, project, worker, resolved):
@@ -103,7 +103,7 @@ def inspect(record):
 def cleanup(project, data, stopped):
     """Remove the trees of ended Workers in `data`; each is read again before and after its Git work."""
     for wid in pending_cleanup(data, stopped):
-        record = relay.load(project.name)['worktrees'][wid]
+        record = store.load(project.name)['worktrees'][wid]
         state, reason, head = 'removed', None, None
         try:
             head = tip(record)
@@ -115,8 +115,8 @@ def cleanup(project, data, stopped):
             except (gitops.GitError, OSError, ValueError) as exc:
                 reason = str(exc)
             state = 'retained' if reason else 'removed'
-        with relay.locked(project.name, bounded=False):
-            data = relay.load(project.name)
+        with store.locked(project.name, bounded=False):
+            data = store.load(project.name)
             record = data['worktrees'][wid]
             if record['state'] not in ACTIVE or data['workers'][record['worker']]['status'] == 'open':
                 continue
@@ -124,4 +124,4 @@ def cleanup(project, data, stopped):
                           **({'final_commit': head} if head else {}))
             meter.event(data, f'worktree.{state}', worktree=wid, path=record['path'], branch=record['branch'],
                         commit=head, **({'reason': reason} if reason else {}))
-            relay.save(project.name, data)
+            store.save(project.name, data)
