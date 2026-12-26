@@ -31,6 +31,7 @@ from . import (
     worker_launch,
     worktrees,
 )
+from .names import ROLE_NAMES
 from .role_instructions import DISCUSSION
 
 DEFAULTS = {'decision_timeout': 3600, 'decision_score': 70, 'push_backs': 5, 'auto_recovery': True}
@@ -617,7 +618,7 @@ def cancel_question(data, q, reason, *, replacement=None, historical=False):
         supersede_message(data, message, reason)
         if message['state'] in ('sent', 'sending', 'uncertain') and message.get('submission') != 'prepared':
             target = message['target']
-            if target in relay.ROLE_NAMES:
+            if target in ROLE_NAMES:
                 queue(data, target,
                       f'{qid} ({q["plan"]}, {q.get("action") or "plan decision"}) was cancelled: {reason}. '
                       f'Disregard Relay message {message["id"]} and review the current decision.',
@@ -1497,8 +1498,6 @@ def current_role(project, data, here):
 
 
 def overview(project, data, here=None, identity=None, history=False):
-    from . import recovery
-
     role = current_role(project, data, here)
     current = data.get('current_plan')
     refs = actions(plan(data))
@@ -1516,7 +1515,7 @@ def overview(project, data, here=None, identity=None, history=False):
         questions = [q if not q.get('answer') else {k: q.get(k) for k in _ANSWERED_KEEPS}
                      for q in active_questions if not q.get('answer') or (current and q.get('plan') == current)]
     result = {'project': project.name, 'folder': str(project.dir), 'current_role': role,
-              'roles': {r: {**project.settings[r], **data['roles'].get(r, {}), 'effective_model': project.settings[r].get('model') or 'Configured default'} for r in relay.ROLE_NAMES},
+              'roles': {r: {**project.settings[r], **data['roles'].get(r, {}), 'effective_model': project.settings[r].get('model') or 'Configured default'} for r in ROLE_NAMES},
               'decision_clock': {'runs_during_pause': True, 'runs_during_plan_drain': True,
                                  'owner_only_exempt': True, 'infers_owner_availability': False},
               'provider_policy': providers.view(project, data),
@@ -1554,7 +1553,6 @@ def overview(project, data, here=None, identity=None, history=False):
     result['instructions'] = [m for w in workers if w['status'] == 'open' or history
                               for m in instructions(data, w['id'])]
     result['usage'] = meter.report(data)
-    result['recovery'] = recovery.view(project, data)
     result['lineage'] = lineage_report(data, history)
     result['budgets'] = budget.report(data)
     track = track_reference(project, data)

@@ -176,8 +176,12 @@ def local(tmp_path, monkeypatch, capsys):
             raise SessionNotFound(f"No running session called {sid}")
         return FakeSession(sid)
 
+    def listed(**_):
+        saved = registry.load()['sessions']
+        return [FakeSession(sid) for sid in list(live) if saved.get(sid, {}).get('agent_pid')]
+
     monkeypatch.setattr(Sessions, 'get', get)
-    monkeypatch.setattr(Sessions, 'list', lambda **_: [FakeSession(sid) for sid in list(live) if sid in registry.load()['sessions']])
+    monkeypatch.setattr(Sessions, 'list', listed)
     monkeypatch.setattr(delivery, 'kick', lambda name: None)
     monkeypatch.setattr(ops, 'stop_session', stop)
     monkeypatch.setattr(ops, 'clear_after_turn', lambda sid, project=None, **kwargs: clears.append(sid))

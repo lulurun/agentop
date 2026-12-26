@@ -7,6 +7,7 @@ from tests.support.boundaries import (
     check_core_depends_on_nothing_above,
     check_cycles,
     check_only_the_cores_interface_is_used,
+    check_reads_nothing,
     check_unresolved,
     components,
     fixture_tree,
@@ -189,3 +190,35 @@ def test_a_module_loading_itself_is_no_cycle(tmp_path):
     s = relay(tmp_path, a="import sys\nsys.modules[__name__]\nHERE = 'agentop.plugins.relay.a:main'\n")
     check_cycles(s, RELAY, {})
     check_unresolved(s, (RELAY,), [])
+
+
+POLICY = {f"{RELAY}.policy": {"dataclasses", f"{RELAY}.words"}, f"{RELAY}.words": {"time"}}
+DECIDES = {"policy": "from dataclasses import dataclass\nfrom .words import clock\n",
+           "words": "import time\ndef clock(at):\n    return time.strftime('%H', time.localtime(at))\n", "engine": ""}
+
+
+def test_a_module_which_only_decides_passes(tmp_path):
+    check_reads_nothing(relay(tmp_path, **DECIDES), f"{RELAY}.policy", POLICY)
+
+
+@pytest.mark.parametrize(("name", "text"), [
+    ("policy", "import os\n"),
+    ("policy", "import time\n"),
+    ("policy", "import subprocess as s\n"),
+    ("policy", "from . import engine\n"),
+    ("policy", "from agentop.core import Sessions\n"),
+    ("policy", "def f():\n    from pathlib import Path\n"),
+    ("policy", "def f(name):\n    return open(name)\n"),
+    ("policy", "import importlib\nimportlib.import_module('os')\n"),
+    ("words", "import os\n"),
+    ("words", "from . import engine\n"),
+    ("words", "NOW = time.time()\n"),
+])
+def test_a_module_which_only_decides_may_reach_nothing_else(tmp_path, name, text):
+    with pytest.raises(AssertionError):
+        check_reads_nothing(relay(tmp_path, **{**DECIDES, name: DECIDES[name] + text}), f"{RELAY}.policy", POLICY)
+
+
+def test_a_module_no_longer_reached_goes_off_the_list(tmp_path):
+    with pytest.raises(AssertionError, match="No longer reached"):
+        check_reads_nothing(relay(tmp_path, **{**DECIDES, "policy": "from dataclasses import dataclass\n"}), f"{RELAY}.policy", POLICY)

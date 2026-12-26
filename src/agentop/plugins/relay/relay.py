@@ -23,11 +23,10 @@ from agentop.measure import MEASURES
 from agentop.plugin import read_flags
 
 from . import discovery, meter, role_instructions, snapshot, telemetry
-from .names import OWNER
+from .names import OWNER, ROLE_NAMES
 
 LOG = logging.getLogger(__name__)
 STATE_SCHEMA = 2
-ROLE_NAMES = {"paxton": "Paxton", "fox": "Fox"}
 INPUT_NOTICE = "For new requests, please talk to Paxton."
 LOCK_WAIT_SECONDS = 60
 # A role starts under the state lock, so its start keeps the old budget rather than the shell and agent limits.

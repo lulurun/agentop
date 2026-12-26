@@ -1,5 +1,6 @@
 """The checks behind the dependency tests, over any source tree, so that fixtures can show each one failing."""
 
+import ast
 from collections import Counter
 from pathlib import Path
 
@@ -123,6 +124,35 @@ def check_cycles(scan: Scan, package: str, baseline: dict[str, set[str]]) -> Non
             "New imports inside an import cycle; remove them, or move what both sides need into a module "
             "which imports neither",
             "No longer in a cycle; take them out of the baseline, which only shrinks")
+
+
+def check_reads_nothing(scan: Scan, module: str, may_use: dict[str, set[str]]) -> None:
+    """Fails unless `module`, and each module of agentop it reaches, imports only what `may_use` gives it by full name.
+
+    `may_use` has an entry for each module reached. The packages on the way run first whatever a module does, so they
+    are not counted. Opening a file needs no import, so that is refused by its name.
+    """
+    waiting, reached = [module], set()
+    problems = []
+    while waiting:
+        name = waiting.pop()
+        if name in reached:
+            continue
+        reached.add(name)
+        found = {i.target for i in scan.imports if i.source == name and i.kind != "implied"}
+        if extra := found - may_use.get(name, set()):
+            problems.append(f"{name} may not import {sorted(extra)}")
+        waiting += [t for t in found if t in scan.modules]
+        tree = ast.parse(scan.modules[name].read_text())
+        used = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)} & {"open", "input", "breakpoint"}
+        used |= {f"time.{n.attr}" for n in ast.walk(tree) if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)
+                 and n.value.id == "time" and n.attr not in ("strftime", "localtime")}
+        if used:
+            problems.append(f"{name} may not use {sorted(used)}")
+    if stale := set(may_use) - reached:
+        problems.append(f"No longer reached; take them off: {sorted(stale)}")
+    check_unresolved(scan, tuple(reached), [])
+    assert not problems, "It decides from what it is handed, so pass this in instead:\n" + "\n".join(problems)
 
 
 def fixture_tree(root: Path, files: dict[str, str]) -> Path:

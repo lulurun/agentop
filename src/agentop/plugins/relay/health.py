@@ -1,7 +1,6 @@
-"""The health of started Workers and roles: looked at by the service's passes, kept in a file of its own, told once.
+"""The health of started Workers and roles: looked at by the service's passes and kept in a file of its own.
 
-It never acts on a session: the only effect is one message to the coordinator per change (docs/0_13_01_relay.md 6.2).
-recovery.py reads what it found, and acts only on proof of its own.
+It only observes (docs/0_13_01_relay.md 6.2). notices.py tells of it, recovery.py acts on proof of its own, status.py shows it.
 """
 
 from __future__ import annotations
@@ -16,14 +15,12 @@ from dataclasses import dataclass, field
 from agentop.core import Health, HealthObserver, HealthTarget, Projects
 from agentop.measure import MEASURES
 
-from . import engine, quotes, relay
-from .quotes import clock
+from .names import ROLE_NAMES
+from .wording import clock
 
 LOG = logging.getLogger(__name__)
 FILENAME = 'relay-health.json'
 LOOK_EVERY = 10
-# A state must last this long before it is told, or before its end lets it be told again: dialogs can come and go.
-SETTLED = 10
 # A reader calls a look older than this unknown: no service is looking, or it was just restarted.
 FRESH = 60
 
@@ -58,8 +55,8 @@ def memory(progress) -> Memory:
 def watched(data, sessions) -> dict[str, dict]:
     """The subjects to look at: open Workers whose launch succeeded, and the roles while the project is open."""
     found = {}
-    for w in engine.open_workers(data):
-        if w.get('launch') == 'started' and not w.get('stopped'):
+    for w in data['workers'].values():
+        if w['status'] == 'open' and w.get('launch') == 'started' and not w.get('stopped'):
             found[w['id']] = _target(w['session'], w['tool'], w.get('launch_identity') or {}, sessions, kind='worker')
     for role, entry in data['roles'].items() if data['run_state'] != 'closed' else ():
         if entry.get('ready') and not entry.get('stopped'):
@@ -106,8 +103,11 @@ def _looked(mem, shared, now):
             for sid, t in mem.targets.items()}
 
 
-def record(project, data, shared):
-    """Under the state lock: keep what was seen, tell the coordinators of changes, and note whom to look at next."""
+def record(project, data, shared, tell):
+    """Under the state lock: keep what was seen, and note whom to look at next.
+
+    `tell(sid, health, live)` is called for each subject after a look, before what was seen is saved.
+    """
     mem = memory(shared.discovery.progress(project.name))
     mem.targets = watched(data, shared.sessions)
     if mem.found is None:
@@ -115,53 +115,10 @@ def record(project, data, shared):
     kept = {sid: v for sid, v in mem.found.items() if mem.targets.get(sid, {}).get('session') == v['session']}
     if mem.pending:
         for sid, health in kept.items():
-            notify(project, data, sid, health, shared.live or {})
+            tell(sid, health, shared.live or {})
     if mem.pending or kept != mem.found:
         _save(project, kept)
     mem.found, mem.pending = kept, False
-
-
-def notify(project, data, sid, health, live):
-    """Tell the coordinator once that `sid` needs attention; its return to work lets the next change be told."""
-    entry = data['workers'].get(sid) or data['roles'][sid]
-    told = entry.get('health_notice')
-    if health['observed_at'] - health['since'] < SETTLED:
-        return
-    if health['state'] not in ATTENTION:
-        if told and health['state'] == 'active':
-            entry.pop('health_notice')
-            _withdraw(data, told, f'{sid} is active again')
-        return
-    # Another dialog is another thing to decide; another sign of the same state is not.
-    if told and told['state'] == health['state'] and (
-            health['state'] != 'waiting_permission' or told['detail'] == health['detail']):
-        return
-    if health['kind'] == 'role':
-        # A role that has gone is started by its next message; Paxton's own trouble is for the owner to see.
-        if sid != 'fox' or health['state'] == 'disconnected' or (data['roles'].get('paxton') or {}).get('session') not in live:
-            return
-        target, scope = 'paxton', {}
-    else:
-        target, scope = entry['coordinator'], {'worker': sid, 'round': len(entry['rounds'])}
-    if told:
-        _withdraw(data, told, f'{sid} is now {health["state"]}')
-    text = message(sid, health)
-    if health['kind'] == 'worker' and target == 'fox':
-        from . import recovery
-
-        text += ' ' + recovery.advice(project, data, entry, health)
-    mid = engine.queue(data, target, text, **scope)
-    entry['health_notice'] = {'state': health['state'], 'detail': health['detail'], 'since': health['since'],
-                              'at': time.time(), 'message': mid}
-    engine.event(data, 'worker.health' if health['kind'] == 'worker' else 'role.health', subject=sid,
-                 state=health['state'], detail=health['detail'], since=health['since'], sure=health['sure'],
-                 observed_at=health['observed_at'], evidence=health['evidence'][:1])
-
-
-def _withdraw(data, told, why):
-    queued = data['messages'].get(told.get('message'))
-    if queued and queued['state'] == 'queued':
-        engine.supersede_message(data, queued, why)
 
 
 def describe(health):
@@ -172,12 +129,6 @@ def describe(health):
     if health.get('resets_at') and health['state'] == 'quota_exhausted':
         text += f', until {clock(health["resets_at"])}'
     return f'{text} ({health["sure"]}, since {clock(health["since"])}, seen {clock(health["observed_at"])})'
-
-
-def message(sid, health):
-    return (f'{sid} needs attention: {describe(health)}. {quotes.NOTICE}{quotes.quote(health["evidence"])}. '
-            'Relay changed nothing and will not repeat this. Inspect the session before you act; '
-            'a dialog is for the owner to answer.')
 
 
 def _path(project):
@@ -228,47 +179,12 @@ def view(project, expected=None):
             continue
         why = ('Not looked at yet, or the running service is older than this check or not running.' if health is None else
                f'Last looked at {clock(health["observed_at"])}; the service has not looked since.')
-        found[sid] = {'session': session, 'kind': 'role' if sid in relay.ROLE_NAMES else 'worker', 'state': 'unknown',
+        found[sid] = {'session': session, 'kind': 'role' if sid in ROLE_NAMES else 'worker', 'state': 'unknown',
                       'detail': 'not_observed', 'sure': 'certain', 'observed_at': health and health['observed_at'],
                       'since': None, 'evidence': [{'signal': 'observer', 'text': why, 'at': health and health['observed_at']}],
                       'resets': None, 'resets_at': None, **({'last': health} if health else {})}
     return found
 
 
-def attach(project, status):
-    """The status with `health` added: each started Worker's and role's, and who needs attention."""
-    expected = {w['id']: w['session'] for w in status['tasks']
-                if w.get('status') == 'open' and w.get('launch') == 'started' and not w.get('stopped')}
-    if status['run_state'] != 'closed':
-        expected.update({role: entry['session'] for role, entry in status['roles'].items()
-                         if entry.get('session') and entry.get('ready') and not entry.get('stopped')})
-    return {**status, 'health': section(view(project, expected))}
-
-
 def section(found):
     return {'subjects': found, 'attention': [sid for sid, h in found.items() if h['state'] in ATTENTION]}
-
-
-def text(status):
-    """`status --text`: the project, its Workers and roles, and the evidence of each one's health."""
-    lines = [f'{status["project"]}: {status["run_state"]}, plan {(status["plan"] or {}).get("id") or "none"}; '
-             f'eligible {", ".join(status["eligible"]) or "none"}; reports waiting {", ".join(status["waiting_reports"]) or "none"}']
-    subjects = status.get('health', {}).get('subjects', {})
-    for w in (w for w in status['tasks'] if w.get('status') == 'open'):
-        lines.append(f'{w["id"]} {w.get("action") or w.get("question") or "consultation"} ({w["tool"]})')
-        lines += _health_lines(subjects.get(w['id'])) if w['id'] in subjects else [f'  launch {w.get("launch")}']
-        if pending := status.get('recovery', {}).get('pending', {}).get(w['id']):
-            from . import recovery
-
-            lines.append(f'  {recovery.text(pending)}')
-    for role in relay.ROLE_NAMES:
-        if role in subjects:
-            lines += [relay.ROLE_NAMES[role], *_health_lines(subjects[role])]
-    return '\n'.join(lines)
-
-
-def _health_lines(health):
-    if health['since'] is None:
-        lines = [f'  unknown: {health["evidence"][0]["text"]}']
-        return lines + ([f'  before that: {describe(health["last"])}'] if 'last' in health else [])
-    return [f'  {describe(health)}', *(f'    {e["signal"]} at {clock(e["at"])}: "{e["text"]}"' for e in health['evidence'])]

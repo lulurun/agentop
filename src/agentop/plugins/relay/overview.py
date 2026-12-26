@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from agentop.core import OpsError, Projects, SessionNotFound, Sessions
 
 from . import budget, decisions, engine, health, meter, providers, relay, results
-from .names import OWNER
+from .names import OWNER, ROLE_NAMES
 from .wording import clip
 
 LOG = logging.getLogger(__name__)
@@ -140,7 +140,7 @@ def worker_waits(w, state):
     """What holds this open Worker up, by its records."""
     about = {'worker': w['id'], 'action': w.get('action')}
     coordinator, last = w['coordinator'], w['rounds'][-1]
-    name = relay.ROLE_NAMES.get(coordinator, coordinator)
+    name = ROLE_NAMES.get(coordinator, coordinator)
     if state in ('review', 'blocked'):
         said = 'says it is blocked' if state == 'blocked' else f'reported and waits for {name} to review it'
         return item('report', coordinator, f'{w["id"]} {said}', since=last['reported_at'],
@@ -223,7 +223,7 @@ def digest(data):
         failure = entry.get('startup_failure')
         if entry.get('startup_error') and not entry.get('ready'):
             sure = isinstance(failure, dict) and failure.get('confirmed')
-            waits.append(item('role', 'owner', f'{relay.ROLE_NAMES.get(role, role)} did not start: {entry["startup_error"]}',
+            waits.append(item('role', 'owner', f'{ROLE_NAMES.get(role, role)} did not start: {entry["startup_error"]}',
                               since=failure.get('at') if isinstance(failure, dict) else None, role=role,
                               detail='Relay tries again by itself.' if sure else
                               f'It may still be starting. Close the tmux session {entry.get("session")} to let Relay try again.'))
@@ -275,11 +275,11 @@ def question_wait(asked, body, cfg, service):
 
 
 def health_wait(sid, seen, action):
-    role = sid in relay.ROLE_NAMES
+    role = sid in ROLE_NAMES
     needs = 'owner' if sid == 'paxton' or seen['state'] == 'waiting_permission' else 'paxton' if role else 'fox'
     why = health.DETAILS.get(seen['detail'], seen['detail'].replace('_', ' '))
     evidence = clip((seen['evidence'] or [{}])[0].get('text'), TITLE)
-    return item('health', needs, f'{relay.ROLE_NAMES.get(sid, sid)} {HEALTH_WORDS.get(seen["state"], seen["state"].replace("_", " "))}: {why}',
+    return item('health', needs, f'{ROLE_NAMES.get(sid, sid)} {HEALTH_WORDS.get(seen["state"], seen["state"].replace("_", " "))}: {why}',
                 since=seen['since'], seen_at=seen['observed_at'], resets_at=seen.get('resets_at'), detail=evidence,
                 **({'role': sid} if role else {'worker': sid, 'action': action}))
 
@@ -308,7 +308,7 @@ def compose(project, found):
         waits.append(item('providers', 'owner', 'The provider preferences cannot be read, so nothing new starts', detail=clip(policy.problem)))
     waits.sort(key=lambda w: (ORDER.index(w['needs']) if w['needs'] in ORDER else len(ORDER), w['since'] or float('inf')))
     roles = {}
-    for role in relay.ROLE_NAMES:
+    for role in ROLE_NAMES:
         entry, chosen = found['roles'].get(role, {}), project.settings.get(role) or {}
         roles[role] = {'tool': entry.get('tool') or chosen.get('tool'), 'model': chosen.get('model'),
                        'started': bool(entry.get('session')), 'health': health_view(seen[role]) if role in seen else None}

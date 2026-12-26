@@ -87,6 +87,8 @@ src/agentop/
     ops/                 /ops/update, /ops/restart, /ops/stop, /ops/signout
     conn/                /conn/health (no token), /conn/info, /conn/diagnostics, /conn/harnesses, /conn/default_models
   plugins/               attention/, changes/, dialogue/, email_code/, files/, input/, memory/, relay/, viewer/, ...: one folder per plugin
+                         relay/: what looks, decides, carries out and shows is in modules of its own (docs/0_13_01_relay.md
+                         6.2 health and status, 7.7 launches, 7.10 recovery)
 ui/                      The app: React and TypeScript, built by Vite; ui/src/plugins/ holds plugin UIs
 webdist/                 The built app (ui/, by scripts/build-ui.sh), served at / (not committed)
 desktop/                 The Tauri desktop app: runs this computer's service, shows its UI

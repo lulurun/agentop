@@ -16,7 +16,8 @@ from agentop.core.status import health as status_health
 from agentop.harnesses.antigravity import AntigravityHarness
 from agentop.harnesses.claude import ClaudeHarness
 from agentop.harnesses.codex import CodexHarness
-from agentop.plugins.relay import engine, health, http, storage
+from agentop.plugins.relay import engine, health, http, status, storage
+from agentop.plugins.relay.wording import clock
 from tests.integration.agentop.plugins.relay.test_health import world
 from tests.integration.agentop.plugins.relay.test_recovery import r, stored, unnamed
 from tests.support import secret_screens as screens
@@ -150,7 +151,7 @@ QUOTED = f'Bash command {VALUE[:40]} {VALUE[40:]} Do you want to proceed? ❯ 1.
 def old_records(w):
     """The records of the version before, with its words, in every place it kept them."""
     seen = [{'signal': 'screen', 'text': QUOTED, 'at': w.now}, {'signal': 'hook', 'text': 'PermissionRequest: input', 'at': w.now}]
-    at = health.clock(w.now)
+    at = clock(w.now)
     both = f'screen at {at}: "{QUOTED}"; hook at {at}: "PermissionRequest: input"'
     ids = {}
 
@@ -193,7 +194,9 @@ def test_old_records_are_shown_safely_and_not_rewritten(w, caplog):
         # Its projection holds the old words too.
         storage.rebuild(project)
         with sqlite3.connect(project.meta_dir / storage.FILENAME) as db:
-            db.execute('UPDATE projection SET current_status = ?', (json.dumps(storage.engine.overview(project, engine.load('pilot'))),))
+            data = engine.load('pilot')
+            shown = status.with_recovery(engine.overview(project, data), data)
+            db.execute('UPDATE projection SET current_status = ?', (json.dumps(shown),))
     before = {p: p.read_bytes() for p in project.meta_dir.iterdir() if p.is_file()}
     assert any(screens.leaked(VALUE, raw.decode('utf-8', 'replace')) for raw in before.values())
     assert w.status()['subjects']['W1']['state'] == 'waiting_permission'

@@ -33,6 +33,7 @@ from agentop.plugins.relay import (
     results,
     storage,
 )
+from agentop.plugins.relay.names import ROLE_NAMES
 from agentop.service.v3.common import plugins as plugin_mod
 from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.stream import SessionStream
@@ -400,7 +401,7 @@ def test_narrow_summary_matches_full_overview_across_varied_states(local, schema
             'run_state': full['run_state'],
             'open_questions': sum(1 for q in full['decisions'] if not q.get('answer')),
             'roles': {r: {'tool': full['roles'][r]['tool'], 'effective_model': full['roles'][r]['effective_model']}
-                      for r in relay.ROLE_NAMES},
+                      for r in ROLE_NAMES},
         }
         assert narrow['run_state'] == expected_state
         # Detailed CLI views remain compatible.

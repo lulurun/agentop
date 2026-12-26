@@ -18,7 +18,6 @@ from . import (
     control,
     delivery,
     engine,
-    health,
     journal,
     launching,
     meter,
@@ -29,12 +28,13 @@ from . import (
     recovery,
     relay,
     scripts,
+    status,
     storage,
     upgrade,
     worktrees,
 )
 from . import metrics as usage
-from .names import OWNER
+from .names import OWNER, ROLE_NAMES
 
 READ_COMMANDS = ('status', 'metrics', 'activity')
 
@@ -57,7 +57,7 @@ def register_cli(cli):
 
     create = command(commands, 'create')
     create.add_argument('name')
-    for role in relay.ROLE_NAMES:
+    for role in ROLE_NAMES:
         create.add_argument(f'--{role}-tool', required=True)
         create.add_argument(f'--{role}-model')
     status = command(commands, 'status')
@@ -87,7 +87,7 @@ def register_cli(cli):
     policy.add_argument('--clear', action='store_true', help='Remove the policy: Relay chooses among every tool again')
     chosen = command(commands, 'role')
     chosen.description = 'Choose the tool and model Paxton or Fox uses from its next start'
-    chosen.add_argument('role', choices=tuple(relay.ROLE_NAMES))
+    chosen.add_argument('role', choices=tuple(ROLE_NAMES))
     chosen.add_argument('--tool', required=True)
     chosen.add_argument('--model')
     recovering = command(commands, 'recovery')
@@ -266,7 +266,7 @@ def project_of(args):
 
 
 def project_status(project):
-    return health.attach(project, status_of(project, ops.current_session()))
+    return status.with_health(project, status_of(project, ops.current_session()))
 
 
 def status_of(project, here, identity=None, history=False):
@@ -278,19 +278,21 @@ def _status_of(project, here, identity, history):
         cached = storage.current(project, here)
         if cached is not None:
             return cached
-        return engine.overview(project, engine.load(project.name, view='current'), here)
-    return engine.overview(project, engine.load(project.name), here, identity, history=history)
+        data = engine.load(project.name, view='current')
+        return status.with_recovery(engine.overview(project, data, here), data)
+    data = engine.load(project.name)
+    return status.with_recovery(engine.overview(project, data, here, identity, history=history), data)
 
 
 def invoke(args):
     if args.relay_command == 'create':
         return relay.create_project(args.name, {r: {'tool': getattr(args, f'{r}_tool'), 'model': getattr(args, f'{r}_model')}
-                                               for r in relay.ROLE_NAMES})
+                                               for r in ROLE_NAMES})
     project, here = project_of(args)
     if args.relay_command == 'status':
         found = status_of(project, here, args.identity, args.history)
         # The history is the stored record as it is; health is about now.
-        return found if args.history else health.attach(project, found)
+        return found if args.history else status.with_health(project, found)
     if args.relay_command == 'activity':
         return activity.read(project, show=args.show, action=args.action, worker=args.worker, question=args.question,
                              before=args.before, limit=args.limit)
@@ -369,7 +371,8 @@ def invoke(args):
         engine.review_questions(data)
         engine.save(project.name, data)
         engine.render(project, data)
-        result = {**result, 'status': health.attach(project, quotes.record(engine.overview(project, data, here)))}
+        found = quotes.record(status.with_recovery(engine.overview(project, data, here), data))
+        result = {**result, 'status': status.with_health(project, found)}
     try:
         delivery.kick(project.name)
     except (OpsError, OSError) as exc:
@@ -420,7 +423,7 @@ def recovery_command(project, here, a):
     if a.auto is not None:
         recovery.set_automatic(project, a.auto == 'on', actor=here[0] if here else None)
         project = Projects.find(project.name)
-    return recovery.view(project, engine.load(project.name))
+    return status.recovery(engine.load(project.name), recovery.automatic(project))
 
 
 def prepare_execute(project, args):
@@ -563,7 +566,7 @@ def run(args):
         if args.relay_command == 'metrics' and not args.json:
             print(usage.format_text(result))
         elif args.relay_command == 'status' and args.text and not args.json:
-            print(health.text(result))
+            print(status.text(result))
         elif args.relay_command == 'activity' and not args.json:
             print(activity.text(result))
         elif args.relay_command == 'recommend' and not args.json:

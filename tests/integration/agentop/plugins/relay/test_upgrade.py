@@ -9,6 +9,7 @@ import pytest
 from agentop.core import Projects
 from agentop.plugins.relay import delivery, engine, relay, upgrade
 from agentop.plugins.relay import role_instructions as instructions
+from agentop.plugins.relay.names import ROLE_NAMES
 from tests.support.relay import local, pilot, relay_command, snapshot
 
 __all__ = ['local']
@@ -211,10 +212,10 @@ def test_role_restart_resumes_conversations_and_never_restarts_its_caller(local,
     assert engine.load('pilot') == before and not local.stops
     local.here.session = None
     relay_command(local, 'upgrade', '--project', 'pilot', '--apply')
-    conversations = {r: local.conversations[before['roles'][r]['session']] for r in relay.ROLE_NAMES}
+    conversations = {r: local.conversations[before['roles'][r]['session']] for r in ROLE_NAMES}
     relay_command(local, 'upgrade', '--project', 'pilot', '--apply', '--restart-roles')
     after = engine.load('pilot')
-    assert sorted(local.stops) == sorted(before['roles'][r]['session'] for r in relay.ROLE_NAMES)
+    assert sorted(local.stops) == sorted(before['roles'][r]['session'] for r in ROLE_NAMES)
     resumed = {launch.role.lower(): launch.resumed for launch in local.launches[-2:]}
     assert resumed == conversations
     assert {r: (e['state'], e['via']) for r, e in after['upgrade']['roles'].items()} == {

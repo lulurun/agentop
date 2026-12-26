@@ -20,6 +20,7 @@ from agentop.plugins.relay import (
     discovery,
     engine,
     health,
+    notices,
     recovery,
     relay,
 )
@@ -52,6 +53,7 @@ def world(local, monkeypatch):
     start = w.now
     clock = SimpleNamespace(time=lambda: w.now, strftime=time.strftime, localtime=time.localtime)
     monkeypatch.setattr(health, "time", clock)
+    monkeypatch.setattr(notices, "time", clock)
     names = {}
 
     def run(*args, **_):

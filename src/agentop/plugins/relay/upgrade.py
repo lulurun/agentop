@@ -11,6 +11,7 @@ from importlib import metadata
 from agentop import ops
 
 from . import engine, providers, relay, role_instructions
+from .names import ROLE_NAMES
 
 SUPPORTED = (relay.STATE_SCHEMA, 3)
 
@@ -64,7 +65,7 @@ def plan(project, data):
     # The service refreshes files at startup without telling live roles; the record says what they were asked to read.
     current = installed == target and record.get('to') == target
     roles = {}
-    for role in relay.ROLE_NAMES:
+    for role in ROLE_NAMES:
         session, live = _live(data, role)
         pending = record.get('roles', {}).get(role, {}).get('state') in ('requested', 'restarting')
         if current and not pending:
@@ -135,7 +136,7 @@ def apply_locked(project, data, *, restart=False):
             'started': time.time(), 'roles': {}}
         engine.save(project.name, data)
     role_instructions.write(project)
-    for role in relay.ROLE_NAMES:
+    for role in ROLE_NAMES:
         entry = record['roles'].get(role)
         if entry is None:
             if record['state'] != 'running':
@@ -158,6 +159,6 @@ def apply_locked(project, data, *, restart=False):
 def check_restart_caller(project, data, here):
     """A role cannot restart the session the command runs in: the command would end with it."""
     if here and here[1] == project.name and any(
-            data['roles'].get(r, {}).get('session') == here[0] for r in relay.ROLE_NAMES):
+            data['roles'].get(r, {}).get('session') == here[0] for r in ROLE_NAMES):
         raise relay.Conflict('--restart-roles would restart the session running this command. '
                              'Run it from a terminal or another session')

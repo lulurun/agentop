@@ -14,6 +14,7 @@ from agentop import harnesses
 from agentop.core import OpsError, Projects, Sessions
 
 from . import chooser, quota, relay
+from .names import ROLE_NAMES
 
 KEY = 'providers'
 # Relay's own record that a policy was set, so one lost from project.json is noticed rather than taken as none.
@@ -157,7 +158,7 @@ def require_worker(project, data, w):
 
 def require_role(project, data, role):
     require(project, data, project.settings[role]['tool'],
-            hint=f'{relay.ROLE_NAMES[role]} is set to it: choose another with `agentop relay role {role} --tool TOOL`')
+            hint=f'{ROLE_NAMES[role]} is set to it: choose another with `agentop relay role {role} --tool TOOL`')
 
 
 def launch_refusal(project, data, w) -> dict | None:
@@ -344,7 +345,7 @@ def report(project, data) -> dict:
             break
         if event['kind'] == 'provider.quota-observed':
             observed.setdefault(event['tool'], event)
-    roles = {role: (project.settings.get(role) or {}).get('tool') for role in relay.ROLE_NAMES}
+    roles = {role: (project.settings.get(role) or {}).get('tool') for role in ROLE_NAMES}
     rows = []
     ranked = [*policy.prefer, *policy.fallback]
     for name in (*ranked, *(n for n in harnesses.names() if n not in ranked)):
@@ -362,7 +363,7 @@ def report(project, data) -> dict:
             reason, detail = 'recent-launch-failure', 'its last launch failed within the hour'
         rows.append({'tool': name, 'role': policy.role(name), 'installed': name in installed,
                      'available': reason is None, 'reason': reason, 'detail': detail,
-                     'used_by': [relay.ROLE_NAMES[role] for role, tool in roles.items() if tool == name]})
+                     'used_by': [ROLE_NAMES[role] for role, tool in roles.items() if tool == name]})
     record = data.get(RECORD)
     warnings = []
     if policy.configured and not any(row['installed'] and row['role'] != 'excluded' for row in rows):
@@ -390,7 +391,7 @@ def change(project, lists: dict, *, token=None, actor=None) -> dict:
         if policy.problem and set(lists) != set(LISTS):
             raise relay.Conflict(f'{_unreadable(policy)}. All three lists are needed, as the saved ones are lost')
         wanted = parse({**policy.lists(), **lists})
-        for role, name in relay.ROLE_NAMES.items():
+        for role, name in ROLE_NAMES.items():
             if (tool := (project.settings.get(role) or {}).get('tool')) in wanted['exclude']:
                 raise relay.Conflict(f'{name} is set to {tool}, so it cannot be excluded yet. Choose another first: '
                                      f'agentop relay role {role} --tool TOOL')
@@ -455,4 +456,4 @@ def set_role(project, role, tool, model=None, *, actor=None) -> dict:
     except OpsError:
         running = None
     return {'role': role, **selection, 'session': session, 'running_tool': running,
-            'next': f'{relay.ROLE_NAMES[role]} uses it when it next starts; a running session is left as it is.'}
+            'next': f'{ROLE_NAMES[role]} uses it when it next starts; a running session is left as it is.'}

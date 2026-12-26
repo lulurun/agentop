@@ -6,6 +6,7 @@ import hashlib
 import json
 import sys
 import time
+from functools import partial
 from pathlib import Path
 
 from agentop import ops
@@ -25,6 +26,7 @@ from . import (
     engine,
     health,
     launching,
+    notices,
     quotes,
     recovery,
     relay,
@@ -33,6 +35,7 @@ from . import (
     worker_launch,
     worktrees,
 )
+from .names import ROLE_NAMES
 
 CONTINUE = 'Read FOX_SKILL.md completely, read PROJECT_GUIDE.md, run agentop relay status --json, read the current track DISCUSSION.md, and pursue the next eligible action. Do not wait for acknowledgement of clearing.'
 
@@ -308,7 +311,7 @@ def dispatch(project, data, m):
             continuation_outcome(data, clear, 'satisfied')
             engine.supersede_message(data, m, 'Fox received a later prompt')
             return
-    entry = relay.ensure_role(project, data, target, defer_prompt=True) if target in relay.ROLE_NAMES else None
+    entry = relay.ensure_role(project, data, target, defer_prompt=True) if target in ROLE_NAMES else None
     sid = entry['session'] if entry else target
     if m.get('continuation') and not continuation_is_current(data, m['continuation']):
         continuation_outcome(data, m['continuation'], 'replaced')
@@ -498,7 +501,7 @@ def reconcile_records(project, timed, shared):
             except (OpsError, OSError):
                 pass
         if timed:
-            health.record(project, data, shared)
+            health.record(project, data, shared, partial(notices.tell, project, data))
             recovery.advance(project, data, shared, launching.retry)
         engine.save(name, data)
         engine.render(project, data, shared.discovery.progress(name).rendered)
