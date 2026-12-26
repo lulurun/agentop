@@ -11,7 +11,7 @@ from agentop import harnesses, ops
 from agentop.core import Sessions, StartFailed, StartFailure, tmux
 from agentop.core import launch as launcher
 from agentop.core import records as registry
-from agentop.plugins.relay import budget, delivery, engine, relay
+from agentop.plugins.relay import budget, delivery, engine, launching, relay
 from tests.integration.agentop.core.test_launch_stages import wait_until
 from tests.integration.agentop.plugins.relay.test_launch_failures import (
     dead_claim,
@@ -40,7 +40,7 @@ class Stage:
         self.local, self.stage, self.act = local, stage, act
         self.withdrawn, self.killed, self.stops, self.done = [], [], [], False
         agent = harnesses.get_agent('codex')
-        real_start, real_run = agent.start_session, delivery.run_launch
+        real_start, real_run = agent.start_session, launching.run_launch
 
         def run(project, plan):
             if stage == 'before':
@@ -61,7 +61,7 @@ class Stage:
             return real_start(cwd, short_name, params, name=name, on_progress=on_progress)
 
         self.pending = None
-        monkeypatch.setattr(delivery, 'run_launch', run)
+        monkeypatch.setattr(launching, 'run_launch', run)
         monkeypatch.setattr(agent, 'start_session', start)
         monkeypatch.setattr(Sessions, 'start_pending', lambda sid: sid == self.pending)
         monkeypatch.setattr(Sessions, 'withdraw_start', lambda sid: sid == self.pending and not self.withdrawn.append(sid))
@@ -272,9 +272,9 @@ def test_a_launch_whose_claim_was_taken_stops_the_session_it_started(local, monk
     project = relay.Projects.find('pilot')
     with relay.locked('pilot'):
         data = engine.load('pilot')
-        plan = delivery.claim_launch(project, data, data['workers'][wid])
+        plan = launching.claim_launch(project, data, data['workers'][wid])
         engine.save('pilot', data)
-    delivery.record_launch(project, plan, delivery.run_launch(project, plan))
+    launching.record_launch(project, plan, launching.run_launch(project, plan))
     assert session in local.stops and session not in local.live
 
 
@@ -284,7 +284,7 @@ def test_stop_worker_on_a_session_not_started_yet_is_never_reported_not_running(
     project = relay.Projects.find('pilot')
     with relay.locked('pilot'):
         data = engine.load('pilot')
-        delivery.claim_launch(project, data, data['workers'][wid])
+        launching.claim_launch(project, data, data['workers'][wid])
         engine.save('pilot', data)
     assert registry.load()['sessions'].get(worker(wid)['session']) is None
     result = fox(local, p, 'stop-worker', wid, '--reason', 'Wrong')

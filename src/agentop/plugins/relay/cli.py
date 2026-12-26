@@ -20,6 +20,7 @@ from . import (
     engine,
     health,
     journal,
+    launching,
     meter,
     providers,
     quota,
@@ -526,11 +527,12 @@ def mutate(project, data, here, a):
         if not text and not a.fresh:
             raise ValueError('Give --gap or --better')
         return engine.push_back(project, data, a.action, read(text), 'gap' if a.gap else 'better' if a.better else None,
-                                fresh=a.fresh, evidence=a.evidence)
+                                retry=launching.retry, fresh=a.fresh, evidence=a.evidence)
     if kind == 'relaunch':
-        return engine.retry_launch(project, data, a.action)
+        return launching.retry(project, data, a.action)
     if kind == 'recover':
-        return recovery.recover(project, data, a.worker, ended=None if a.ended is None else read(a.ended), seen=a.seen,
+        return recovery.recover(project, data, a.worker, retry=launching.retry,
+                                ended=None if a.ended is None else read(a.ended), seen=a.seen,
                                 tool=a.tool, model=a.model, evidence=a.evidence, by=here[0] if here else None)
     if kind == 'steer':
         return engine.steer(project, data, a.action, read(a.text), worker=a.worker, plan_id=a.plan)

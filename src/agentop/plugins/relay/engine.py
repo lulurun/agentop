@@ -1011,14 +1011,15 @@ def charge_push_back(data, action, limit):
         event(data, 'fox.push-back-limit', action=action, plan=data['current_plan'])
 
 
-def push_back(project, data, action, text, kind, *, fresh=False, evidence=None):
+def push_back(project, data, action, text, kind, *, retry, fresh=False, evidence=None):
+    """`retry(project, data, action)` launches a replacement which did not start again: `fresh` alone asks for that."""
     if data['run_state'] in ('closing', 'closed'):
         raise relay.Conflict('During close, sign off or give up; do not push back')
     w = worker_for(data, action)
     r = w['rounds'][-1]
     # Only a replacement's first round is launched from its stored handoff.
     if fresh and w.get('replaces') and len(w['rounds']) == 1 and not r.get('reported_at'):
-        return retry_launch(project, data, action)
+        return retry(project, data, action)
     if not r.get('reported_at'):
         raise relay.Conflict('No report is waiting for review')
     a = actions(plan(data))[action]
@@ -1218,14 +1219,12 @@ def retryable(data, w):
     return None
 
 
-def retry_launch(project, data, action, settled=None):
+def retry_launch(project, data, action, settled, adopt):
     """Launch an attempt which did not start again: same Worker, brief, worktree and lineage, no push-back.
 
     `settled(project, w)` ends what is left of the earlier launch, raising Conflict while it could still start,
-    and returns 'adopted' when its tool has appeared after all.
+    and returns 'adopted' when its tool has appeared after all; `adopt(project, data, w)` then records that tool.
     """
-    if settled is None:
-        from .delivery import launch_settled as settled
     w = worker_for(data, action)
     if why := retryable(data, w):
         raise relay.Conflict(why)
@@ -1233,9 +1232,7 @@ def retry_launch(project, data, action, settled=None):
     budget.admit(data, w)
     previous = w.get('launch')
     if settled(project, w) == 'adopted':
-        from . import delivery
-
-        delivery.adopt_late(project, data, w)
+        adopt(project, data, w)
         if w.get('launch') == 'started':
             return {'worker': w['id'], 'action': action, 'launch': 'started', 'adopted': True}
         raise relay.Conflict(f'{w["session"]} runs, but not as {w["id"]}; inspect it')

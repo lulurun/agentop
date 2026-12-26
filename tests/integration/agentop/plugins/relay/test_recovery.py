@@ -20,6 +20,7 @@ from agentop.plugins.relay import (
     discovery,
     engine,
     journal,
+    launching,
     meter,
     recovery,
     relay,
@@ -593,7 +594,7 @@ def test_a_crash_at_each_save_leaves_one_writer_and_ends_in_one_replacement(stor
             except Crash:
                 crashes.append((point, before))
                 # A new service: nothing it kept in memory is left, and a claim of the dead one is nobody's.
-                delivery._LAUNCHING.clear()
+                launching._LAUNCHING.clear()
                 r.found = discovery.Discovery()
             finally:
                 monkeypatch.setattr(engine, 'save', save)
@@ -716,7 +717,7 @@ def test_a_pass_with_nothing_to_recover_costs_almost_nothing(r, monkeypatch):
     began = time.perf_counter()
     for _ in range(100):
         recovery.look(project, shared)
-        recovery.advance(project, data, shared)
+        recovery.advance(project, data, shared, launching.retry)
     each = (time.perf_counter() - began) / 100
     print(f'recovery: {each * 1e6:.0f} us a pass with 10 live and 200 finished Workers')
     assert each < 0.005 and not r.reads

@@ -7,13 +7,12 @@ from tests.support.boundaries import RELAY, check_cycles, check_unresolved
 from tests.support.imports import scan
 
 SRC = Path(agentop.__file__).parent
-# Every import inside a cycle at 7177dac, by module below agentop.plugins.relay: one component of 19 modules.
+# Every import inside a cycle, by module below agentop.plugins.relay: one component of 17 modules.
 CYCLIC_BASELINE = {
     "archive": {"relay"},
     "budget": {"relay"},
     "control": {"relay"},
-    "delivery": {"budget", "control", "engine", "health", "providers", "recovery", "relay", "scripts", "telemetry", "worktrees"},
-    "engine": {"budget", "delivery", "metrics", "providers", "recommend", "recovery", "relay", "telemetry", "worktrees"},
+    "engine": {"budget", "metrics", "providers", "recommend", "recovery", "relay", "telemetry", "worktrees"},
     "gitops": {"relay"},
     "health": {"engine", "recovery", "relay"},
     "journal": {"archive", "engine", "relay", "storage"},
@@ -23,7 +22,6 @@ CYCLIC_BASELINE = {
     "recovery": {"budget", "control", "engine", "gitops", "health", "providers", "recommend", "relay", "worktrees"},
     "relay": {"engine", "health", "journal", "providers", "reuse", "telemetry", "upgrade"},
     "reuse": {"journal"},
-    "scripts": {"engine", "relay"},
     "storage": {"budget", "engine", "relay"},
     "telemetry": {"budget"},
     "upgrade": {"engine", "providers", "relay"},

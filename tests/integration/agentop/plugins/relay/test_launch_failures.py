@@ -11,7 +11,7 @@ import pytest
 from agentop import harnesses, procid
 from agentop.core import Sessions, StartFailed, StartResult
 from agentop.core import records as registry
-from agentop.plugins.relay import budget, delivery, engine, quota, relay
+from agentop.plugins.relay import budget, delivery, engine, launching, quota, relay
 from tests.support.relay import local, pilot, relay_command
 
 __all__ = ['local']
@@ -240,7 +240,7 @@ def test_two_simultaneous_relaunches_start_one_launch(local, monkeypatch):
         try:
             with relay.locked('pilot'):
                 data = engine.load('pilot')
-                results.append(engine.retry_launch(project, data, 'M1A1'))
+                results.append(launching.retry(project, data, 'M1A1'))
                 engine.save('pilot', data)
         except relay.Conflict as exc:
             results.append(str(exc))
@@ -305,7 +305,7 @@ def test_a_launch_whose_starter_died_is_settled_from_its_session(local, monkeypa
                                                                      'started_at': 5.0})())
     with relay.locked('pilot'):
         data = engine.load('pilot')
-        delivery.recover_launch(relay.Projects.find('pilot'), data, data['workers'][wid])
+        launching.recover_launch(relay.Projects.find('pilot'), data, data['workers'][wid])
         engine.save('pilot', data)
     w = worker(wid)
     assert w['launch'] == launch and 'launch_claim' not in w
@@ -358,7 +358,7 @@ def test_older_starting_records_without_a_claim_are_recovered(local, monkeypatch
     data = engine.load('pilot')
     data['workers'][wid]['launch'] = 'starting'
     engine.save('pilot', data)
-    monkeypatch.setattr(delivery, 'claim_launch', lambda *a: pytest.fail('a starting launch is not claimed again'))
+    monkeypatch.setattr(launching, 'claim_launch', lambda *a: pytest.fail('a starting launch is not claimed again'))
     delivery.tick('pilot')
     w = worker(wid)
     assert w['launch'] == 'failed' and w['launch_failure']['reason'] == 'interrupted'
@@ -433,7 +433,7 @@ def test_a_failed_pass_lets_go_only_of_launches_it_claimed(local, monkeypatch):
             m.setattr(delivery, 'reconcile_records', lambda *a: (_ for _ in ()).throw(RuntimeError('another pass')))
             with pytest.raises(RuntimeError):
                 delivery.tick('pilot')
-        assert delivery.claimer_alive(engine.load('pilot')['workers'][short_name])
+        assert launching.claimer_alive(engine.load('pilot')['workers'][short_name])
         delivery.tick('pilot')
         seen.append(worker(short_name)['launch'])
         return real(cwd, short_name, params, name=name, on_progress=on_progress)
@@ -442,4 +442,4 @@ def test_a_failed_pass_lets_go_only_of_launches_it_claimed(local, monkeypatch):
     wid = execute(local, p)
     delivery.tick('pilot')
     assert seen == ['starting'] and worker(wid)['launch'] == 'started'
-    assert not delivery._LAUNCHING
+    assert not launching._LAUNCHING

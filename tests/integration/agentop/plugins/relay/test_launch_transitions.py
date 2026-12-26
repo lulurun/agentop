@@ -8,7 +8,7 @@ import pytest
 
 from agentop import harnesses
 from agentop.core import Sessions
-from agentop.plugins.relay import delivery, engine, relay
+from agentop.plugins.relay import delivery, engine, launching, relay
 from tests.integration.agentop.plugins.relay.test_launch_failures import (
     dead_claim,
     execute,
@@ -82,7 +82,7 @@ def test_rival_starters_of_one_queued_worker_make_one_launch(local, monkeypatch)
 
 OUTCOMES = {
     'started': {'started': {'pid': 1, 'started_at': 1.0, 'conversation': 'late', 'stages': {'shell': 1.0}, 'mark': None}},
-    'failed': {'failure': delivery.launch_failure('No shell', 'shell_not_ready', True, 'w')},
+    'failed': {'failure': launching.launch_failure('No shell', 'shell_not_ready', True, 'w')},
     'held': {'held': ('remains', 'W0 left something')},
     'ended': {'ended': True},
 }
@@ -100,10 +100,10 @@ def test_a_starter_whose_claim_was_taken_changes_nothing_of_the_new_state(local,
     p = pilot(local)
     wid = execute(local, p)
     project = relay.Projects.find('pilot')
-    plan = edit(lambda data: delivery.claim_launch(project, data, data['workers'][wid]))
+    plan = edit(lambda data: launching.claim_launch(project, data, data['workers'][wid]))
     edit(lambda data: TAKEN[taken](data['workers'][wid]))
     before = copy.deepcopy(engine.load('pilot'))
-    delivery.record_launch(project, plan, OUTCOMES[outcome])
+    launching.record_launch(project, plan, OUTCOMES[outcome])
     after = engine.load('pilot')
     assert after['workers'] == before['workers'] and after['events'] == before['events']
     assert after['messages'] == before['messages']
@@ -146,7 +146,7 @@ def test_an_old_uncertain_launch_without_evidence_is_adopted(local, monkeypatch)
     session = type('S', (), {'project': 'pilot', 'tool': 'codex', 'pid': 9, 'started_at': 5.0})()
     monkeypatch.setattr(Sessions, 'adopt', lambda sid: session if sid == worker(wid)['session'] else None)
     project = relay.Projects.find('pilot')
-    edit(lambda data: delivery.adopt_late(project, data, data['workers'][wid]))
+    edit(lambda data: launching.adopt_late(project, data, data['workers'][wid]))
     w = worker(wid)
     assert w['launch'] == 'started' and w['launch_identity'] == {'pid': 9, 'started_at': 5.0} and 'error' not in w
     assert w['launch_adopted']['failure'] is None and launched(local, wid) == 0
