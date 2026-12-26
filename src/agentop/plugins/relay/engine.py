@@ -20,7 +20,6 @@ from . import (
     meter,
     metrics,
     plans,
-    provider_policy,
     providers,
     questions,
     recommend,
@@ -380,27 +379,6 @@ def seal_round(project, data, w, feedback, kind):
             'instructions': [m['id'] for m in attempts.instructions(data, w['id'])]}
 
 
-def replacement_selection(project, data, old, evidence=None, avoid=None):
-    """The provider which carries `old`'s work on: the same one, unless the policy excludes it now.
-
-    An approval to use an excluded provider was for `old` alone. `avoid` is a tool at its limit, which is left too.
-    """
-    policy = providers.current(project, data)
-    refused = provider_policy.refusal(policy, old['tool'])
-    if not refused and avoid != old['tool']:
-        return {'tool': old['tool'], 'model': old['model'], 'why': f'fresh replacement of {old["id"]}'}
-    if policy.problem:
-        raise refused
-    asked = recommend.asked(data, old)
-    selection = selecting.choose(data, model=asked['model'], tier=asked['tier'], evidence=evidence, policy=policy,
-                       no_subagents=old.get('no_subagents'), avoid=avoid)
-    left = 'is excluded by the project policy' if refused else 'reached its usage limit'
-    why = f'fresh replacement of {old["id"]}, whose {old["tool"]} {left}; '
-    selection['why'] = why + selection['why']
-    selection['basis']['choice']['sentence'] = why + selection['basis']['choice']['sentence']
-    return selection
-
-
 def replace_worker(project, data, old, feedback, kind, limit, evidence=None):
     """Seal the reviewed round, close its attempt and record one linked replacement to launch."""
     r = old['rounds'][-1]
@@ -408,7 +386,7 @@ def replace_worker(project, data, old, feedback, kind, limit, evidence=None):
     sealed = seal_round(project, data, old, feedback, kind)
     r.update(feedback=feedback, feedback_kind=kind, sealed=sealed)
     chain = attempts.lineage_of(data, old)
-    selection = replacement_selection(project, data, old, evidence)
+    selection = selecting.replacement(data, old, providers.current(project, data), evidence)
     lineage = {'replaces': old['id'], 'generation': len(chain) + 1}
     old.update(status='replaced', closed_at=time.time(), note='Replaced by a fresh attempt')
     worker, prompt = new_worker(project, data, 'fox', old['brief'], selection, action=action, lineage=lineage,

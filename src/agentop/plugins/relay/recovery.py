@@ -302,7 +302,7 @@ def _replace_ended(project, data, w, mem, now):
     if not proof.proven:
         _hold(data, w, policy.unproven(found, proof.said(), now), now)
         return
-    selection = engine.replacement_selection(project, data, w, _evidence(mem, now))
+    selection = selecting.replacement(data, w, providers.current(project, data), _evidence(mem, now))
     with _whole(data):
         _replace(project, data, w, 'agent_ended', selection, proof, found['evidence'], now)
 
@@ -332,7 +332,7 @@ def _quota(project, data, w, seen, mem, now):
     if policy.looked_elsewhere(found, now):
         return
     try:
-        selection = engine.replacement_selection(project, data, w, evidence, avoid=w['tool'])
+        selection = selecting.replacement(data, w, providers.current(project, data), evidence, avoid=w['tool'])
         full = policy.no_room(w, selection)
     except errors.Conflict as exc:
         full = str(exc)
@@ -579,7 +579,8 @@ def recover(project, data, wid, *, retry, ended=None, seen=None, tool=None, mode
         selection = selecting.choose(data, tool, model, recommend.asked(data, w)['tier'], evidence,
                                   policy=providers.current(project, data), by=by, no_subagents=w.get('no_subagents'))
     else:
-        selection = engine.replacement_selection(project, data, w, evidence, avoid=w['tool'] if cause == 'quota' else None)
+        selection = selecting.replacement(data, w, providers.current(project, data), evidence,
+                                          avoid=w['tool'] if cause == 'quota' else None)
     seen_before = (w.get('recovery') or {}).get('evidence', [])
     new = _replace(project, data, w, cause, selection, proof, seen_before, now, statement=statement, by=by or 'outside')
     return {'worker': new['id'], 'replaces': wid, 'round': 1, 'artifact': new['artifact'], 'tool': new['tool'],

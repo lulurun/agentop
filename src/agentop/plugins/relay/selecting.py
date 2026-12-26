@@ -61,6 +61,26 @@ def require_launch(tool, no_subagents):
         raise errors.Conflict(f'{tool} {NO_SUBAGENTS_OPTION}. Dispatch without --no-subagents, or choose a tool which has one')
 
 
+def replacement(data, old, policy, evidence=None, avoid=None):
+    """The provider which carries `old`'s work on: the same one, unless the policy excludes it now.
+
+    An approval to use an excluded provider was for `old` alone. `avoid` is a tool at its limit, which is left too.
+    """
+    refused = provider_policy.refusal(policy, old['tool'])
+    if not refused and avoid != old['tool']:
+        return {'tool': old['tool'], 'model': old['model'], 'why': f'fresh replacement of {old["id"]}'}
+    if policy.problem:
+        raise refused
+    asked = recommend.asked(data, old)
+    selection = choose(data, model=asked['model'], tier=asked['tier'], evidence=evidence, policy=policy,
+                       no_subagents=old.get('no_subagents'), avoid=avoid)
+    left = 'is excluded by the project policy' if refused else 'reached its usage limit'
+    why = f'fresh replacement of {old["id"]}, whose {old["tool"]} {left}; '
+    selection['why'] = why + selection['why']
+    selection['basis']['choice']['sentence'] = why + selection['basis']['choice']['sentence']
+    return selection
+
+
 def record_basis(data, worker, basis):
     """Keep why this Worker's provider was taken, and what each provider's quota surface showed."""
     if not basis:
