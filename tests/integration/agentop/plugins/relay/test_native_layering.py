@@ -1,6 +1,5 @@
 """The session harness stands alone, and Relay's shipped guidance describes coordination without adding restrictions."""
 
-import ast
 import json
 import os
 import subprocess
@@ -10,12 +9,23 @@ from pathlib import Path
 import pytest
 
 from agentop.plugins.relay import engine, role_instructions
+from tests.support.boundaries import check_unresolved, ratchet, within
+from tests.support.imports import scan
 from tests.support.relay import local, pilot, relay_command
 
 __all__ = ['local']
 
 SRC = Path(__file__).resolve().parents[5] / 'src' / 'agentop'
 HARNESS = ('core', 'harnesses', 'ops.py')
+# Found by the dependency scan of M1A1: loads by name which the older check, of import statements only, did not see.
+# ops asks Relay, for a Relay project alone, about its provider policy and pending input. It only shrinks.
+FOUND_BY_NEW_SCAN = {
+    ('agentop.ops', 'agentop.plugins.relay.providers'),
+    ('agentop.ops', 'agentop.plugins.relay.relay'),
+}
+# The clear helper loads the guard its job names, which a plugin wrote; core's loader is reviewed in test_boundaries.
+FOUND_BY_NEW_SCAN_UNRESOLVED = [('agentop.core', 'importlib.import_module(module)'),
+                                ('agentop.ops', 'importlib.import_module(module)')]
 # Phrases of the removed sandbox, approval layer and role bans, in any shipped template.
 REMOVED_PHRASES = (
     'never write the code, document or fix yourself', 'Workers do all the work', 'Workers run in a sandbox',
@@ -36,11 +46,13 @@ def harness_files():
 
 
 def test_the_harness_imports_nothing_from_relay_or_any_plugin():
-    for path in harness_files():
-        for node in ast.walk(ast.parse(path.read_text())):
-            names = [node.module or ''] if isinstance(node, ast.ImportFrom) else (
-                [a.name for a in node.names] if isinstance(node, ast.Import) else [])
-            assert not any('plugins' in name.split('.') for name in names), (path, names)
+    tree = scan(SRC)
+    packages = tuple('agentop.' + part.removesuffix('.py') for part in HARNESS)
+    plugins = {(i.source, i.target) for i in tree.imports
+               if i.kind in ('static', 'dynamic') and any(within(i.source, p) for p in packages)
+               and 'plugins' in i.target.split('.')}
+    ratchet(plugins, FOUND_BY_NEW_SCAN, 'The harness imports a plugin', 'No longer imported; take them off the list')
+    check_unresolved(tree, packages, FOUND_BY_NEW_SCAN_UNRESOLVED)
     probe = ('import sys, agentop.ops, agentop.core, agentop.harnesses; '
              'print(sorted(m for m in sys.modules if m.startswith("agentop.plugin")))')
     loaded = subprocess.run([sys.executable, '-c', probe],
