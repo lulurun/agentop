@@ -12,7 +12,15 @@ from collections import Counter
 import pytest
 
 from agentop.core import Projects
-from agentop.plugins.relay import delivery, discovery, engine, journal, relay, reuse
+from agentop.plugins.relay import (
+    delivery,
+    discovery,
+    engine,
+    journal,
+    launching,
+    relay,
+    reuse,
+)
 from tests.integration.agentop.plugins.relay.test_unchanged_reconciliation import (
     SCENARIOS,
     Crash,
@@ -44,7 +52,7 @@ class Run:
         patch.setattr(journal, 'uuid4', uuid.uuid4)
         patch.setattr(time, 'time', self.time)
         patch.setattr(journal, 'SETTLE_NS', 15_000_000)
-        patch.setattr(delivery, '_LAUNCHING', set())
+        patch.setattr(launching, '_LAUNCHING', set())
         random.seed(seed)
         self.reused, self.hits, self.log, self.totals = reused, 0, [], Counter()
         self.cache = None
@@ -64,7 +72,7 @@ class Run:
         self.cache, self.found = reuse.Cache(), discovery.Discovery()
         self.cache.on = self.reused
         self.patch.setattr(reuse, 'CACHE', self.cache)
-        delivery._LAUNCHING.clear()
+        launching._LAUNCHING.clear()
 
     def tick(self, seconds=2):
         self.now += seconds

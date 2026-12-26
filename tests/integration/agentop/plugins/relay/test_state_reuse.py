@@ -20,6 +20,7 @@ from agentop.plugins.relay import (
     discovery,
     engine,
     journal,
+    launching,
     recovery,
     relay,
     reuse,
@@ -551,18 +552,18 @@ def test_the_checks_before_a_launch_see_what_another_process_just_did(local, cac
     with relay.locked('pilot'):
         data = relay.load('pilot')
         launches = []
-        delivery.begin(project, data, data['workers']['W1'], launches)
+        launching.begin(project, data, data['workers']['W1'], launches)
     plan, = launches
     warm()
-    assert delivery.still_wanted(project, plan) and delivery.second_writer(project, plan) is None
+    assert launching.still_wanted(project, plan) and launching.second_writer(project, plan) is None
     assert cache.report()['hits']
     here, reuse.CACHE = reuse.CACHE, reuse.Cache()
     edit(lambda data: data['workers']['W1'].update(status='failed'))
     reuse.CACHE = here
-    assert not delivery.still_wanted(project, plan)
+    assert not launching.still_wanted(project, plan)
     seen = []
     blocked = recovery.blocked
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(recovery, 'blocked', lambda *args: seen.append(args[2]['status']) or blocked(*args))
-        delivery.second_writer(project, plan)
+        launching.second_writer(project, plan)
     assert seen == ['failed']

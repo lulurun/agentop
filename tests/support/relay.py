@@ -25,7 +25,7 @@ from agentop.core.status.feed import SessionStatus
 from agentop.core.tmux import Session
 from agentop.harnesses.base import Harness, QuotaWindow
 from agentop.plugin import DEFAULT_ROOT
-from agentop.plugins.relay import delivery, engine
+from agentop.plugins.relay import delivery, engine, launching
 from agentop.service.v3.common import plugins as plugin_mod
 from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.stream import SessionStream
@@ -46,7 +46,7 @@ def local(tmp_path, monkeypatch, capsys):
     # A supervisor starts its delivery helper through tmux: a socket with no server keeps it off the real one.
     monkeypatch.setenv("AGENTOP_TMUX_SOCKET", f"relay-test-{os.getpid()}")
     # This process outlives a test which claims a launch and never settles it.
-    monkeypatch.setattr(delivery, "_LAUNCHING", set())
+    monkeypatch.setattr(launching, "_LAUNCHING", set())
     here = SimpleNamespace(session=None, fail_prompt=False, drop_brief=False, drop_wake=False, transcript=False, clear_mode='confirm')
     live, launches, prompts, wakes, stops = {}, [], {}, [], []
     drafts, status, messages, cleared = {}, {}, {}, {}

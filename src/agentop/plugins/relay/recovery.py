@@ -195,7 +195,7 @@ def note_mark(w) -> None:
 def blocked(project, data, w) -> tuple | None:
     """(code, text) while starting `w` could give its action a second writer, or its recovery may not go on now.
 
-    Asked when a launch is claimed and again right before its session is made (delivery.begin, run_launch).
+    Asked when a launch is claimed and again right before its session is made (launching.begin, run_launch).
     """
     recovered = w.get('recovered_from')
     if recovered and (why := _held_by_controls(data, w)):
@@ -272,8 +272,11 @@ def look(project, shared) -> None:
     mem.evidence_at = time.time()
 
 
-def advance(project, data, shared) -> None:
-    """Under the state lock, after health was recorded: one step for each Worker which needs one."""
+def advance(project, data, shared, retry) -> None:
+    """Under the state lock, after health was recorded: one step for each Worker which needs one.
+
+    `retry(project, data, action)` launches an attempt which did not start again (launching.retry).
+    """
     progress = shared.discovery.progress(project.name)
     mem, seen, now = memory(progress), health.memory(progress).found or {}, time.time()
     mem.wanted, marking = None, not 0 <= now - mem.marks_at < 60
@@ -289,7 +292,7 @@ def advance(project, data, shared) -> None:
         if not _needed(w, found):
             continue
         try:
-            _step(project, data, w, found, mem, now)
+            _step(project, data, w, found, mem, now, retry)
         except (relay.Conflict, OpsError, OSError, ValueError) as exc:
             # The act put the records back, so they are other objects now.
             w = data['workers'][wid]
@@ -328,7 +331,7 @@ def _cause(w, seen) -> str | None:
     return {'disconnected': 'agent_ended', 'quota_exhausted': 'quota'}.get(seen['state'])
 
 
-def _step(project, data, w, seen, mem, now):
+def _step(project, data, w, seen, mem, now, retry):
     _unknown(data, w, seen, now)
     _check_resumed(data, w, now)
     found = w.get('recovery')
@@ -379,7 +382,7 @@ def _step(project, data, w, seen, mem, now):
         if found['cause'] == 'agent_ended':
             _replace_ended(project, data, w, mem, now)
         else:
-            _relaunch(project, data, w, now)
+            _relaunch(project, data, w, now, retry)
 
 
 def _closed(w) -> bool:
@@ -469,7 +472,7 @@ def _finish(data, w, how, now, **fields):
                  evidence=evidence, number=used(data, w), limit=LIMIT, **fields)
 
 
-def _relaunch(project, data, w, now):
+def _relaunch(project, data, w, now, retry):
     """The same attempt again: the launch gate shows that no agent of it works or can still start."""
     left = None
     if w['launch_failure']['reason'] == 'agent_exited':
@@ -479,7 +482,7 @@ def _relaunch(project, data, w, now):
         return
     reason = w['launch_failure']['reason']
     with _whole(data):
-        engine.retry_launch(project, data, w['action'])
+        retry(project, data, w['action'])
         _finish(data, w, 'relaunched', now, reason=reason)
 
 
@@ -785,7 +788,7 @@ def _recover_command(w, proof):
     return command if proof.proven else f'{command} --ended "THE OWNER\'S WORDS" --seen {proof.token(w)}'
 
 
-def recover(project, data, wid, *, ended=None, seen=None, tool=None, model=None, evidence=None, by=None) -> dict:
+def recover(project, data, wid, *, retry, ended=None, seen=None, tool=None, model=None, evidence=None, by=None) -> dict:
     """Replace a Worker which has ended. Without proof it takes the owner's statement about exactly what was shown."""
     w, now = worker(data, wid), time.time()
     if (ended is None) != (seen is None):
@@ -797,7 +800,7 @@ def recover(project, data, wid, *, ended=None, seen=None, tool=None, model=None,
         if w.get('launch') in engine.RETRYABLE_LAUNCHES:
             if ended or tool or model:
                 raise relay.Conflict(f'{wid} did not start: `agentop relay fox relaunch {w["action"]}` takes no statement and no tool')
-            result = engine.retry_launch(project, data, w['action'])
+            result = retry(project, data, w['action'])
             w.pop('recovery', None)
             return result
         if why := _held_by_controls(data, w):

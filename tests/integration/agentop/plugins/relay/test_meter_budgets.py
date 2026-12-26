@@ -84,7 +84,7 @@ def test_usage_reconciles_roles_children_epochs_and_rounds(local, monkeypatch):
     w = data['workers'][worker['worker']]
     c = data['workers'][consult['worker']]
     w['rounds'][0]['reported_at'] = t + 1
-    engine.push_back(project, data, 'M1A1', 'new round', 'gap')
+    engine.push_back(project, data, 'M1A1', 'new round', 'gap', retry=None)
     w['rounds'][1]['sent_at'] = t + 2
     effect1, effect2 = [m for m in data['messages'].values() if m['target'] == w['session']]
     for effect, at in ((effect1, t), (effect2, t + 2)):

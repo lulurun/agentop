@@ -20,7 +20,7 @@ from tests.integration.agentop.plugins.relay.test_launch_ends import (
     tmux_sessions,
 )
 from tests.support.fixtures import own_processes, tmux_server
-from tests.support.launch_shells import Agent, agents_in, shell
+from tests.support.launch_shells import Agent, agents_in, shell, starter
 from tests.support.relay import local, pilot, relay_command
 
 __all__ = ['local', 'own_processes', 'shell', 'system_path', 'tmux_server']
@@ -208,3 +208,79 @@ def test_a_second_agent_in_the_old_terminal_before_the_launch_holds_it(real, she
     real.service(passes=20)
     assert len(real.data()['workers']) == 1 and real.running() == [session]
     assert 'something runs in its terminal' in real.w()['recovery']['text']
+
+
+# Claims and carries out W1's launch as a service does, up to `point`, where it prints `there` and waits to be killed.
+STARTER = """
+import time
+from agentop import harnesses
+from agentop.core import launch as launcher
+from agentop.plugins.relay import engine, launching, relay
+from tests.support.launch_shells import Agent
+
+def there(*args):
+    print('there', flush=True)
+    time.sleep(120)
+
+harnesses.get_agent('codex').start_session = lambda cwd, short_name, params, *, name, on_progress=None: (
+    launcher.launch(Agent(shell_timeout=60.0), 'fakeagent', str(cwd), name=name))
+if {point!r} != 'shell':
+    setattr(launching, {point!r}, there)
+project = relay.Projects.find('pilot')
+with relay.locked('pilot'):
+    data = engine.load('pilot')
+    plan = launching.claim_launch(project, data, data['workers']['W1'])
+    engine.save('pilot', data)
+launching.carry_out(project, [plan])
+"""
+
+
+def killed_starter(real, point):
+    """The launch as a service leaves it which is killed at `point`."""
+    real.fox('execute', 'M1A1', '--brief', 'Work on it', '--tool', 'codex')
+    session = real.w()['session']
+    child = starter(STARTER.format(point=point))
+    try:
+        if point == 'shell':
+            wait(lambda: (launcher.launch_dir(session) / 'cmd').exists(), 30)
+        else:
+            assert child.stdout.readline() == 'there\n', child.stdout.read()
+        # While its starter lives, a pass leaves the launch alone.
+        real.service(seconds=0)
+        assert real.w()['launch'] == 'starting' and real.w()['launch_claim']['pid'] == child.pid
+    finally:
+        child.kill()
+        child.communicate()
+    return session
+
+
+@pytest.mark.parametrize('point', ['run_launch', 'shell'])
+def test_a_launch_whose_starter_is_killed_before_the_agent_is_a_confirmed_failure(real, shell, point):
+    session = killed_starter(real, point)
+    real.service(seconds=0)
+    w = real.w()
+    assert (w['launch'], w['launch_failure']['reason'], w['launch_failure']['confirmed']) == ('failed', 'interrupted', True)
+    assert 'launch_claim' not in w and (session in tmux_sessions()) == (point == 'shell')
+    # The interrupted shell gets ready only now: it starts nothing, and the retry starts one agent.
+    shell.open_gate()
+    time.sleep(0.5)
+    assert not real.running()
+    assert real.fox('relaunch', 'M1A1')['launch'] == 'queued'
+    real.service(passes=2)
+    assert real.w()['launch'] == 'started' and real.running() == [session] and len(real.agents) == 1
+    assert len([e for e in real.data()['events'] if e['kind'] == 'worker.launch-failed']) == 1
+
+
+def test_an_agent_whose_starter_was_killed_before_recording_it_is_taken_over(real, shell, local):
+    shell.open_gate()
+    session = killed_starter(real, 'record_launch')
+    pid, = agents_in(session)
+    real.left.append(pid)
+    local.conversations[session] = 'taken-over'
+    real.service(seconds=0, passes=2)
+    w = real.w()
+    assert w['launch'] == 'started' and w['launch_identity']['pid'] == w['process_mark']['pid'] == pid
+    assert 'launch_claim' not in w and 'launch_failure' not in w
+    assert agents_in(session) == [pid] and real.agents == []
+    assert [e['kind'] for e in real.data()['events'] if e['kind'].startswith('worker.launch')] == ['worker.launch-recovered']
+    assert sum('You are Worker W1' in text for text in local.messages[session]) == 1

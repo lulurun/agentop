@@ -11,7 +11,15 @@ from agentop.core import OpsError, Projects, project_records
 from agentop.harnesses import catalogue
 from agentop.harnesses.base import Model
 from agentop.harnesses.base import QuotaWindow as ToolWindow
-from agentop.plugins.relay import chooser, delivery, engine, providers, relay, storage
+from agentop.plugins.relay import (
+    chooser,
+    delivery,
+    engine,
+    launching,
+    providers,
+    relay,
+    storage,
+)
 from agentop.plugins.relay.quota_readers import QuotaReading, QuotaWindow
 from tests.integration.agentop.plugins.relay.test_narrow_reads_and_progress_locks import (
     _make_app,
@@ -253,7 +261,7 @@ def test_a_worker_queued_when_its_provider_is_excluded_does_not_start(host, monk
     w = execute(host, 'M1A1', '--tool', 'antigravity')
     owner(host, *SET)
     with monkeypatch.context() as patch:
-        patch.setattr(delivery, 'run_launch', lambda *a: pytest.fail('its launch, and any worktree, is not begun'))
+        patch.setattr(launching, 'run_launch', lambda *a: pytest.fail('its launch, and any worktree, is not begun'))
         delivery.tick('pilot')
     failed = worker(w['id'])
     assert started(host) == [] and (failed['launch'], failed['launch_failure']['reason']) == ('failed', 'provider_excluded')
@@ -275,14 +283,14 @@ def test_a_worker_queued_when_its_provider_is_excluded_does_not_start(host, monk
 
 def test_a_launch_already_claimed_is_stopped_before_its_session_is_made(host, monkeypatch):
     w = execute(host, 'M1A1', '--tool', 'antigravity')
-    real = delivery.run_launch
+    real = launching.run_launch
 
     def excluded_meanwhile(project, plan):
         assert worker(w['id'])['launch'] == 'starting'
         providers.change(project, OWNER_POLICY)
         return real(project, plan)
 
-    monkeypatch.setattr(delivery, 'run_launch', excluded_meanwhile)
+    monkeypatch.setattr(launching, 'run_launch', excluded_meanwhile)
     delivery.tick('pilot')
     assert started(host) == [] and worker(w['id'])['launch_failure']['reason'] == 'provider_excluded'
 
