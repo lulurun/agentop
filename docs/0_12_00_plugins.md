@@ -152,7 +152,7 @@ The web and desktop builds are static, and the desktop app has a strict script C
 | `login` | `login` | A way to sign in, on the sign-in screen ([0_06_security.md 4](0_06_security.md#4-ways-to-sign-in)) |
 | `terminal-input` | `terminalInput` | A strip below a session's terminal ([0_12_04_input.md](0_12_04_input.md)) |
 
-Besides the slots, `palette` gives a plugin's entries in the [command palette](0_10_ui.md#command-palette), for each service where it is enabled; the service declares nothing for it.
+Besides the slots, `palette` gives a plugin's entries in the [command palette](0_10_ui.md#command-palette), for each service where it is enabled; the service declares nothing for it. `terminalInputSwitch` is how the core's key, input lock and palette switch typing between a `terminal-input` piece and the terminal ([0_12_04_input.md](0_12_04_input.md#1-how-it-works)).
 
 **Status → Plugins** lists every plugin the service reported, with its description, version, state, and any error, and a switch to enable or disable it. A `failed` plugin shows its error and that a restart is needed to retry it. An `incompatible` one says which side is too old. A plugin the service has but this app doesn't know is listed as "Not available in this app".
 

@@ -10,7 +10,6 @@ import { featureKey, keyHint } from "../hotkeys";
 import { inputLocked } from "../inputLock";
 import { areasKey, areaToggle, OVERLAYS, parseAreas, runLayoutAction } from "../layoutActions";
 import { guarded } from "../plugins/guarded";
-import { modeStore } from "../plugins/input/state";
 import { pluginsFor, UI_PLUGINS } from "../plugins/registry";
 import { linkWords, serviceNames } from "../serviceNames";
 import { openLayouts, runUndo } from "../snapshots/state";
@@ -208,10 +207,11 @@ function shownActions(state: AppState, features: FeatureInfo[], docked: boolean)
       project, state: "session, asks first", stamp, off: isBusy(stopKey(session.id)) ? `${name} is stopping already.` : undefined,
       ask: { text: stopWords(name), yes: `Stop ${name}`, no: "Cancel" },
     });
-    const input = pluginsFor("terminal-input", state.plugins).some(({ info }) => info.id === "input");
-    if (input && !session.readonly && !inputLocked(state.activeId, session)) {
-      const bar = modeStore.snapshot() === "bar";
-      action("input-bar", bar ? "Hide the input bar, to type in the terminal" : "Show the input bar", () => runLayoutAction({ do: "toggle-input" }), { state: keyHint("M"), stamp: String(bar) });
+    if (!session.readonly && !inputLocked(state.activeId, session)) {
+      for (const { info, ui } of pluginsFor("terminal-input", state.plugins)) {
+        const entry = guarded(info.id, "palette input action", () => ui.terminalInputSwitch?.action(), undefined);
+        if (entry) action(entry.id, entry.name, () => runLayoutAction({ do: "toggle-input" }), { state: keyHint("M"), stamp: entry.stamp });
+      }
     }
   } else if (session.status === "exited" || session.status === "failed") {
     action(`close/${session.id}`, `Close ${name}`, () => closeSession(session.id), {
@@ -340,10 +340,12 @@ export function collect(state: AppState = useApp.getState(), docked = window.inn
 
 /** Tell when any of what `collect` reads may have changed. */
 export function watchEntries(changed: () => void): () => void {
-  const stops = [useApp.subscribe(changed), useProjects.subscribe(changed), useSaved.subscribe(changed), useUndo.subscribe(changed), onBusy(changed), modeStore.subscribe(changed)];
+  const stops = [useApp.subscribe(changed), useProjects.subscribe(changed), useSaved.subscribe(changed), useUndo.subscribe(changed), onBusy(changed)];
   for (const [plugin, ui] of Object.entries(UI_PLUGINS)) {
-    const stop = guarded(plugin, "palette changes", () => ui.palette?.subscribe?.(changed), undefined);
-    if (stop) stops.push(stop);
+    for (const source of [ui.palette, ui.terminalInputSwitch]) {
+      const stop = guarded(plugin, "palette changes", () => source?.subscribe?.(changed), undefined);
+      if (stop) stops.push(stop);
+    }
   }
   return () => stops.forEach((stop) => stop());
 }

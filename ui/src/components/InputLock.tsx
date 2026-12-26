@@ -1,12 +1,17 @@
 import type { Session } from "../api/client";
 import type { useInputLock } from "../inputLock";
-import { modeStore } from "../plugins/input/state";
+import { guarded } from "../plugins/guarded";
+import { UI_PLUGINS } from "../plugins/registry";
 import { InputBarShell } from "./InputBarShell";
+
+function selectTerminalInput() {
+  for (const [plugin, ui] of Object.entries(UI_PLUGINS)) guarded(plugin, "input selection", () => ui.terminalInputSwitch?.select(), undefined);
+}
 
 export function InputLock({ session, guard }: { session: Session; guard: ReturnType<typeof useInputLock> }) {
   const toggle = guard.unlockable && (
     <button type="button" role="switch" aria-label={`Unlock input to ${session.display_name}`} aria-checked={!guard.locked}
-      onClick={() => { if (guard.locked) modeStore.set("bar"); guard.toggle(); }}>
+      onClick={() => { if (guard.locked) selectTerminalInput(); guard.toggle(); }}>
       {guard.locked ? "Unlock input" : "Lock input"}
     </button>
   );

@@ -459,4 +459,13 @@ function InputBar({ session, plugin, terminal }: { session: Session; plugin: Plu
 export const plugin: UiPlugin = {
   terminalGuard: (session) => loadDraft(session.id) ? "Input bar has a saved draft" : undefined,
   terminalInput: InputBar,
+  terminalInputSwitch: {
+    toggle: () => modeStore.set(modeStore.snapshot() === "bar" ? "terminal" : "bar"),
+    select: () => modeStore.set("bar"),
+    action() {
+      const bar = modeStore.snapshot() === "bar";
+      return { id: "input-bar", name: bar ? "Hide the input bar, to type in the terminal" : "Show the input bar", stamp: String(bar) };
+    },
+    subscribe: modeStore.subscribe,
+  },
 };

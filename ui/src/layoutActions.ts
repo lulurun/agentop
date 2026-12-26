@@ -4,7 +4,8 @@ import { featuresFor } from "./features";
 import { keyHint, layoutAction, type LayoutAction, type PanelOrArea } from "./hotkeys";
 import { inputLocked } from "./inputLock";
 import { keyIsHeld, togglePalette, usePalette } from "./palette/open";
-import { modeStore } from "./plugins/input/state";
+import { guarded } from "./plugins/guarded";
+import { UI_PLUGINS } from "./plugins/registry";
 import { currentFeature, layoutOf, layoutReady, panelsOf, useApp } from "./store";
 import { visibleTab, type Area } from "./tabs";
 
@@ -59,7 +60,7 @@ export function runLayoutAction(action: Exclude<LayoutAction, { do: "palette" }>
   switch (action.do) {
     case "toggle-input":
       if (inputLocked(app.activeId, selectedSession(app))) break;
-      modeStore.set(modeStore.snapshot() === "bar" ? "terminal" : "bar");
+      for (const [plugin, ui] of Object.entries(UI_PLUGINS)) guarded(plugin, "input toggle", () => ui.terminalInputSwitch?.toggle(), undefined);
       break;
     case "toggle-left":
       if (here?.left) app.toggleLeft();
