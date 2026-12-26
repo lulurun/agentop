@@ -7,6 +7,7 @@ from tests.support.boundaries import (
     check_core_depends_on_nothing_above,
     check_cycles,
     check_only_the_cores_interface_is_used,
+    check_reaches_none,
     check_reads_nothing,
     check_unresolved,
     components,
@@ -222,3 +223,24 @@ def test_a_module_which_only_decides_may_reach_nothing_else(tmp_path, name, text
 def test_a_module_no_longer_reached_goes_off_the_list(tmp_path):
     with pytest.raises(AssertionError, match="No longer reached"):
         check_reads_nothing(relay(tmp_path, **{**DECIDES, "policy": "from dataclasses import dataclass\n"}), f"{RELAY}.policy", POLICY)
+
+
+def test_a_layer_which_reaches_none_of_another_passes(tmp_path):
+    s = relay(tmp_path, rule="from . import words\n", words="", store="from . import words\n", engine="from . import rule, store\n")
+    check_reaches_none(s, RELAY, {"rule", "words"}, {"store", "engine"})
+
+
+@pytest.mark.parametrize(("words", "path"), [
+    ("from . import store\n", "rule -> words -> store"),
+    ("def f():\n    from .far import x\n", "rule -> words -> far -> store"),
+    ("GUARD = 'agentop.plugins.relay.store:guard'\n", "rule -> words -> store"),
+])
+def test_a_layer_which_reaches_another_through_any_module_fails(tmp_path, words, path):
+    s = relay(tmp_path, rule="from . import words\n", words=words, far="from . import store\nx = 1\n", store="")
+    with pytest.raises(AssertionError, match=path):
+        check_reaches_none(s, RELAY, {"rule"}, {"store"})
+
+
+def test_a_layer_naming_a_module_which_is_gone_fails(tmp_path):
+    with pytest.raises(AssertionError, match="No such modules.*gone"):
+        check_reaches_none(relay(tmp_path, rule=""), RELAY, {"rule"}, {"gone"})

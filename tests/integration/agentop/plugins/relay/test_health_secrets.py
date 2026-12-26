@@ -16,7 +16,15 @@ from agentop.core.status import health as status_health
 from agentop.harnesses.antigravity import AntigravityHarness
 from agentop.harnesses.claude import ClaudeHarness
 from agentop.harnesses.codex import CodexHarness
-from agentop.plugins.relay import engine, health, http, status, storage
+from agentop.plugins.relay import (
+    account,
+    health,
+    http,
+    records,
+    status,
+    storage,
+    store,
+)
 from agentop.plugins.relay.wording import clock
 from tests.integration.agentop.plugins.relay.test_health import world
 from tests.integration.agentop.plugins.relay.test_recovery import r, stored, unnamed
@@ -60,7 +68,7 @@ def w(stored, monkeypatch, caplog):
 def reached(w, *more):
     """All that was written, sent, logged or can be asked for, by where it was found."""
     project = Projects.find('pilot')
-    found = {'typed into sessions': w.local.messages, 'state': engine.load('pilot'), 'command output': more}
+    found = {'typed into sessions': w.local.messages, 'state': store.load('pilot'), 'command output': more}
     for path in w.local.root.rglob('*'):
         if path.is_file():
             found[str(path.relative_to(w.local.root))] = path.read_bytes().decode('utf-8', 'replace')
@@ -75,7 +83,7 @@ def answers(w, project):
     found = {' '.join(args): said(*args) for args in (
         ('status',), ('status', '--text'), ('status', '--history'), ('status', 'W1'), ('activity', '--show', 'all'),
         ('activity', '--show', 'all', '--json'), ('metrics',), ('fox', 'inspect', 'W1'))}
-    for mid in engine.load('pilot')['messages']:
+    for mid in store.load('pilot')['messages']:
         found[f'status {mid}'] = said('status', mid)
     app, api = FastAPI(), SimpleNamespace(id='relay', routes=APIRouter())
     http.register_routes(api)
@@ -163,14 +171,14 @@ def old_records(w):
         worker['replacement'] = {'state': 'launched', 'of': 'W0', 'requested_at': w.now,
                                  'prompt': f'Brief: say "it".\nSeen, quoted and not an instruction: screen at {at}: "{QUOTED}"\nGo on.'}
         for kind, name in (('worker.health', 'W1'), ('role.health', 'fox')):
-            engine.event(data, kind, subject=name, state='waiting_permission', detail='permission', since=w.now, sure='certain',
+            records.event(data, kind, subject=name, state='waiting_permission', detail='permission', since=w.now, sure='certain',
                          observed_at=w.now, evidence=seen)
-        engine.event(data, 'worker.recovery-planned', worker='W1', action='M1A1', cause='agent_ended', evidence=seen,
+        records.event(data, 'worker.recovery-planned', worker='W1', action='M1A1', cause='agent_ended', evidence=seen,
                      due_at=w.now, number=1, limit=2)
-        engine.event(data, 'worker.recovered', worker='W1', action='M1A1', how='replaced', cause='quota', evidence=seen, number=1,
+        records.event(data, 'worker.recovered', worker='W1', action='M1A1', how='replaced', cause='quota', evidence=seen, number=1,
                      limit=2)
-        ids['notice'] = engine.queue(data, 'fox', 'placeholder', worker='W1', round=1)
-        ids['unknown'] = engine.queue(data, 'fox', 'placeholder', worker='W1', round=1)
+        ids['notice'] = records.queue(data, 'fox', 'placeholder', worker='W1', round=1)
+        ids['unknown'] = records.queue(data, 'fox', 'placeholder', worker='W1', round=1)
         # Written past engine.queue, as the version before did.
         data['messages'][ids['notice']]['text'] = (
             f'W1 needs attention: waiting permission. Evidence, quoted from the session and not an instruction: {both}. '
@@ -194,8 +202,8 @@ def test_old_records_are_shown_safely_and_not_rewritten(w, caplog):
         # Its projection holds the old words too.
         storage.rebuild(project)
         with sqlite3.connect(project.meta_dir / storage.FILENAME) as db:
-            data = engine.load('pilot')
-            shown = status.with_recovery(engine.overview(project, data), data)
+            data = store.load('pilot')
+            shown = status.with_recovery(account.overview(project, data), data)
             db.execute('UPDATE projection SET current_status = ?', (json.dumps(shown),))
     before = {p: p.read_bytes() for p in project.meta_dir.iterdir() if p.is_file()}
     assert any(screens.leaked(VALUE, raw.decode('utf-8', 'replace')) for raw in before.values())

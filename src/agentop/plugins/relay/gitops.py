@@ -3,13 +3,13 @@
 import os
 import time
 
-from . import proc, relay
+from . import errors, proc
 
 TIMEOUT = 120
 LOCK_WAIT_SECONDS = 10
 
 
-class GitError(relay.Conflict):
+class GitError(errors.Conflict):
     pass
 
 

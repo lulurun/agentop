@@ -11,7 +11,7 @@ from agentop import harnesses, ops
 from agentop.core import Sessions, StartFailed, StartFailure, tmux
 from agentop.core import launch as launcher
 from agentop.core import records as registry
-from agentop.plugins.relay import budget, delivery, engine, launching, relay
+from agentop.plugins.relay import budget, delivery, launching, relay, store
 from tests.integration.agentop.core.test_launch_stages import wait_until
 from tests.integration.agentop.plugins.relay.test_launch_failures import (
     dead_claim,
@@ -74,7 +74,7 @@ class Stage:
         real_stop = ops.stop_session
 
         def stop(sid, project=None):
-            w = next((w for w in engine.load('pilot')['workers'].values() if w['session'] == sid), None)
+            w = next((w for w in store.load('pilot')['workers'].values() if w['session'] == sid), None)
             if w is not None:
                 self.stops.append((sid, bool(w.get('stopped'))))
             return real_stop(sid, project=project)
@@ -88,7 +88,7 @@ class Stage:
         self.act()
         # Another pass meanwhile, as the service's own would run.
         delivery.tick('pilot')
-        w = next(w for w in engine.load('pilot')['workers'].values() if w['session'] == session)
+        w = next(w for w in store.load('pilot')['workers'].values() if w['session'] == session)
         self.during = {k: w.get(k) for k in ('launch', 'stopped')}
 
 
@@ -124,7 +124,7 @@ def test_give_up_while_starting_stops_what_it_starts(local, monkeypatch, stage):
     w = worker(wid)
     assert w['status'] == 'failed'
     check_ended(local, ended, w, stage)
-    told = [m['text'] for m in engine.load('pilot')['messages'].values() if m['target'] == 'fox']
+    told = [m['text'] for m in store.load('pilot')['messages'].values() if m['target'] == 'fox']
     assert not any('did not start' in t or 'uncertain' in t for t in told)
 
 
@@ -154,7 +154,7 @@ def test_a_budget_stop_while_starting_waits_for_the_launch_then_stops_it(local, 
     check_ended(local, ended, w, stage, launch='budget-stopped')
     assert w['launch'] == 'budget-stopped'
     assert w['budget_stop']['outcome'] == ('terminated' if stage == 'agent' else 'not-started')
-    told = [m['text'] for m in engine.load('pilot')['messages'].values() if m['target'] == 'fox']
+    told = [m['text'] for m in store.load('pilot')['messages'].values() if m['target'] == 'fox']
     assert sum(f'{wid} was stopped' in t for t in told) == 1
 
 
@@ -233,10 +233,10 @@ def test_a_retry_is_not_claimed_while_the_ended_launch_is_in_flight(local, monke
 def test_a_launcher_that_died_after_the_end_was_asked_is_settled_then_stopped(local, monkeypatch, started):
     p = pilot(local)
     wid = execute(local, p)
-    data = engine.load('pilot')
+    data = store.load('pilot')
     w = data['workers'][wid]
     w.update(launch='starting', launch_claim=dead_claim())
-    engine.save('pilot', data)
+    store.save('pilot', data)
     fox(local, p, 'give-up', 'M1A1', '--learned', 'Wrong brief')
     session = w['session']
     if started:
@@ -259,21 +259,21 @@ def test_a_launch_whose_claim_was_taken_stops_the_session_it_started(local, monk
 
     def start(cwd, short_name, params, *, name, on_progress=None):
         started = real(cwd, short_name, params, name=name, on_progress=on_progress)
-        with relay.locked('pilot'):
-            data = engine.load('pilot')
+        with store.locked('pilot'):
+            data = store.load('pilot')
             data['workers'][short_name]['launch_claim'] = {**data['workers'][short_name]['launch_claim'],
                                                             'token': 'someone else'}
-            engine.save('pilot', data)
+            store.save('pilot', data)
         return started
 
     monkeypatch.setattr(agent, 'start_session', start)
     wid = execute(local, p)
     session = worker(wid)['session']
     project = relay.Projects.find('pilot')
-    with relay.locked('pilot'):
-        data = engine.load('pilot')
+    with store.locked('pilot'):
+        data = store.load('pilot')
         plan = launching.claim_launch(project, data, data['workers'][wid])
-        engine.save('pilot', data)
+        store.save('pilot', data)
     launching.record_launch(project, plan, launching.run_launch(project, plan))
     assert session in local.stops and session not in local.live
 
@@ -282,10 +282,10 @@ def test_stop_worker_on_a_session_not_started_yet_is_never_reported_not_running(
     p = pilot(local)
     wid = execute(local, p)
     project = relay.Projects.find('pilot')
-    with relay.locked('pilot'):
-        data = engine.load('pilot')
+    with store.locked('pilot'):
+        data = store.load('pilot')
         launching.claim_launch(project, data, data['workers'][wid])
-        engine.save('pilot', data)
+        store.save('pilot', data)
     assert registry.load()['sessions'].get(worker(wid)['session']) is None
     result = fox(local, p, 'stop-worker', wid, '--reason', 'Wrong')
     assert result['outcome'] == 'stopping' and not worker(wid).get('stopped')

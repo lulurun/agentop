@@ -48,3 +48,9 @@ def _update(old, value, depth):
     if depth and isinstance(value, list) and isinstance(old, list):
         return [_update(old[i] if i < len(old) else None, item, depth - 1) for i, item in enumerate(value)]
     return old if type(old) is type(value) and old == value else copy(value)
+
+
+class Loaded(dict):
+    """State which, read under the project lock, carries `stored`: the file's stamp and a copy of what it holds."""
+
+    stored = None

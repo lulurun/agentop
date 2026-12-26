@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from agentop import harnesses
 
-from . import budget, outcomes, providers, relay
+from . import budget, errors, outcomes, provider_policy
 
 DECIDED = {'named': 'named by the caller', 'model': 'the only allowed tool which lists the model asked for',
            'preference': "the first in the project's order which can run", 'only': 'the only one which can run',
@@ -31,11 +31,11 @@ def offering(policy, model, installed) -> dict:
         return allowed
     if listing:
         names = ' and '.join(listing)
-        raise providers.Refused(
+        raise provider_policy.Refused(
             f"{model} is listed only by {names}, excluded by this project's provider policy, and Relay does not swap a "
             f'model asked for. Name another, leave out --model, or, if the owner approves, use --tool {next(iter(listing))} '
             '--allow-excluded "THE OWNER\'S APPROVAL"', 'provider_excluded')
-    raise relay.Conflict(f'No installed tool lists the model {model!r}, and Relay does not swap a model asked for. '
+    raise errors.Conflict(f'No installed tool lists the model {model!r}, and Relay does not swap a model asked for. '
                          f'Listed: {_listed(policy, installed) or "none"}')
 
 
@@ -53,7 +53,7 @@ def skipped(policy, tool, model) -> tuple | None:
     installed = [h.name for h in harnesses.installed()]
     try:
         found = offering(policy, model, installed)
-    except relay.Conflict:
+    except errors.Conflict:
         return None
     return tuple(n for n in installed if n not in found) if len(found) > 1 else None
 
@@ -96,7 +96,7 @@ def _considered(name, selection, trace, policy, records, now) -> dict:
         return {**entry, 'reason': trace['decided_by'], 'detail': DECIDED[trace['decided_by']]}
     if verdict['state'] == 'excluded':
         return {**entry, 'reason': 'excluded', 'detail': verdict['reason']}
-    reason, detail = providers._finding(name, verdict, now)
+    reason, detail = provider_policy.finding(name, verdict, now)
     if verdict['state'] != 'unavailable':
         at = verdict.get('observed_at')
         entry['quota'] = {'state': verdict['state'], 'used_percent': verdict['used_percent'], 'reason': verdict['reason'],
@@ -166,27 +166,7 @@ def answer(selection) -> dict:
     return {'tool': selection['tool'], 'model': selection['model'], **choice}
 
 
-# ---------------------------------------------------------------------- a dry run
-
-
-def dry_run(project, data, action, *, tool, model, tier, evidence) -> dict:
-    """The choice `fox execute` would make now, refused where it would be. Records nothing."""
-    from . import engine
-
-    pid = data.get('current_plan')
-    if not pid:
-        raise relay.Conflict('There is no current plan to start a Worker in')
-    launch = {}
-    if action:
-        if action not in engine.eligible(data):
-            raise relay.Conflict(f'{action} cannot start: inspect status, dependencies, questions and run controls')
-        launch = engine.launch_policy(data, action)
-    policy = providers.current(project, data)
-    selection = engine.choose(data, tool, model, tier, evidence, policy=policy, no_subagents=launch.get('no_subagents'))
-    engine.require_launch(selection['tool'], launch.get('no_subagents'))
-    budget.admit(data, {'plan': pid, 'action': action})
-    with_budget(selection['basis'], data, pid, action)
-    return {'dry_run': True, 'plan': pid, 'action': action, **answer(selection)}
+# ---------------------------------------------------------------------- in words
 
 
 def format_text(found) -> str:

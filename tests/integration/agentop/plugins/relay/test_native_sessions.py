@@ -10,7 +10,15 @@ import pytest
 
 from agentop import harnesses
 from agentop.core import Projects
-from agentop.plugins.relay import budget, delivery, engine, relay, storage
+from agentop.plugins.relay import (
+    budget,
+    delivery,
+    errors,
+    relay,
+    schema,
+    storage,
+    store,
+)
 from tests.support.fixtures import catalogue_from_path
 from tests.support.relay import local, pilot, relay_command
 
@@ -68,7 +76,7 @@ def test_workers_of_every_tool_start_as_native_sessions_without_sandbox_programs
     p = pilot(local)
     wid = execute(local, p, tool=tool)['worker']
     delivery.tick('pilot')
-    worker = engine.load('pilot')['workers'][wid]
+    worker = store.load('pilot')['workers'][wid]
     launch = local.launches[-1]
     assert worker['launch'] == 'started' and launch.tool == tool and launch.name == worker['session']
     # Relay hands the session no environment, home or config of its own: it runs with the owner's sign-in.
@@ -87,7 +95,7 @@ def test_no_subagents_and_worktree_start_the_interactive_session_in_its_checkout
         subprocess.run(['git', *command], cwd=repo, check=True)
     wid = execute(local, p, '--worktree', 'code/repo', '--no-subagents', tool='claude')['worker']
     delivery.tick('pilot')
-    data = engine.load('pilot')
+    data = store.load('pilot')
     tree = data['worktrees'][wid]
     launch = local.launches[-1]
     assert launch.cwd == tree['path'] and launch.params == {'model': launch.model, 'no_subagents': True}
@@ -101,7 +109,7 @@ def test_no_subagents_and_worktree_start_the_interactive_session_in_its_checkout
     relay_command(local, 'fox', 'give-up', 'M1A1', '--learned', 'enough')
     for _ in range(2):
         delivery.tick('pilot')
-    tree = engine.load('pilot')['worktrees'][wid]
+    tree = store.load('pilot')['worktrees'][wid]
     assert tree['state'] == 'removed' and tree['final_commit'] and not (p.folder / 'relay-worktrees' / wid).exists()
     head = subprocess.run(['git', 'rev-parse', tree['branch']], cwd=repo, capture_output=True, text=True,
                           check=True).stdout.strip()
@@ -111,10 +119,10 @@ def test_no_subagents_and_worktree_start_the_interactive_session_in_its_checkout
 def test_no_subagents_names_a_tool_without_that_option(local):
     install_antigravity(local)
     p = pilot(local)
-    before = engine.load('pilot')
+    before = store.load('pilot')
     refused = execute(local, p, '--no-subagents', tool='antigravity', code=3)
     assert 'no option to turn off subagents' in refused.err
-    assert engine.load('pilot')['workers'] == before['workers']
+    assert store.load('pilot')['workers'] == before['workers']
 
 
 def test_stop_worker_stops_the_exact_session_from_any_caller(local):
@@ -127,10 +135,10 @@ def test_stop_worker_stops_the_exact_session_from_any_caller(local):
     relay_command(local, 'fox', 'give-up', 'M1A1', '--learned', 'stopped early')
     wid = execute(local, p)['worker']
     delivery.tick('pilot')
-    session = engine.load('pilot')['workers'][wid]['session']
+    session = store.load('pilot')['workers'][wid]['session']
     local.here.session = p.paxton
     result = relay_command(local, 'fox', 'stop-worker', wid, '--reason', 'Wrong track')
-    worker = engine.load('pilot')['workers'][wid]
+    worker = store.load('pilot')['workers'][wid]
     assert result['outcome'] == 'terminated' and local.stops == [session]
     assert worker['stopped'] and worker['launch'] == 'operator-stopped' and worker['status'] == 'open'
 
@@ -139,7 +147,7 @@ def test_tail_reads_the_session_conversation_and_changes_nothing(local):
     p = pilot(local)
     wid = execute(local, p)['worker']
     delivery.tick('pilot')
-    session = engine.load('pilot')['workers'][wid]['session']
+    session = store.load('pilot')['workers'][wid]['session']
     local.record(session, 'assistant says \x1b[31mred\x1b[0m')
     path = Projects.meta_dir('pilot') / 'relay.json'
     before = path.read_bytes()
@@ -155,7 +163,7 @@ def test_tail_marks_a_long_message_it_cuts(local):
     p = pilot(local)
     wid = execute(local, p)['worker']
     delivery.tick('pilot')
-    session = engine.load('pilot')['workers'][wid]['session']
+    session = store.load('pilot')['workers'][wid]['session']
     local.record(session, 'x' * 600 + 'END')
     view = relay_command(local, 'worker', 'tail', wid, '--lines', '1')
     line, = view['lines']
@@ -172,10 +180,10 @@ def test_an_owner_budget_stops_the_session_once_observed_usage_reaches_it(local,
     relay_command(local, 'paxton', 'budget', '--plan', 'P1', '--action', 'M1A1', '--limit', '100', '--mode', mode)
     wid = execute(local, p)['worker']
     delivery.tick('pilot')
-    session = engine.load('pilot')['workers'][wid]['session']
+    session = store.load('pilot')['workers'][wid]['session']
     monkeypatch.setattr(budget, 'coverage', lambda data, pid, aid=None: (130, 1))
     delivery.tick('pilot')
-    data = engine.load('pilot')
+    data = store.load('pilot')
     worker = data['workers'][wid]
     if mode == 'observation-only':
         assert not local.stops and 'budget_stop' not in worker
@@ -203,7 +211,7 @@ def test_strict_budgets_are_refused_at_admission(local):
 def test_obsolete_runtime_state_is_refused_without_effects(local, obsolete, monkeypatch):
     p = pilot(local)
     execute(local, p)
-    data = engine.load('pilot')
+    data = store.load('pilot')
     if obsolete == 'worker':
         data['workers']['W1'].update(controlled=True, launch='queued')
     elif obsolete == 'round':
@@ -215,11 +223,11 @@ def test_obsolete_runtime_state_is_refused_without_effects(local, obsolete, monk
     path.write_bytes(original)
     if obsolete == 'worker':
         with monkeypatch.context() as patch:
-            patch.setattr(relay, 'check_optional_fields', lambda data: None)
+            patch.setattr(schema, 'check_optional_fields', lambda data: None)
             patch.setattr(storage, 'VERSION', 1)
             storage.rebuild(Projects.find('pilot'))
     launches, deliveries = list(local.launches), dict(local.prompts)
-    with pytest.raises(relay.UnsupportedState, match='removed headless or sandbox runtime'):
+    with pytest.raises(errors.UnsupportedState, match='removed headless or sandbox runtime'):
         delivery.tick('pilot')
     for args in (('status',), ('status', '--history'), ('fox', 'stop-worker', 'W1', '--reason', 'fixture'),
                  ('migrate-storage', '--apply'), ('upgrade', '--apply'), ('gc', '--dry-run')):
@@ -249,10 +257,10 @@ def test_owner_answers_and_corrections_are_typed_into_the_current_worker_only(lo
     p = pilot(local)
     wid = execute(local, p)['worker']
     delivery.tick('pilot')
-    session = engine.load('pilot')['workers'][wid]['session']
+    session = store.load('pilot')['workers'][wid]['session']
     other = relay_command(local, 'fox', 'execute', 'M1A2', '--brief', 'Other', '--tool', 'claude')['worker']
     delivery.tick('pilot')
-    other_session = engine.load('pilot')['workers'][other]['session']
+    other_session = store.load('pilot')['workers'][other]['session']
     question = relay_command(local, 'fox', 'confirm', '--question', 'Which format?', '--recommend', 'JSON',
                              '--action', 'M1A1')['id']
     local.here.session = p.paxton
@@ -266,5 +274,5 @@ def test_owner_answers_and_corrections_are_typed_into_the_current_worker_only(lo
     assert len(typed) == 2 and 'Use JSON' in typed[0] and 'Use YAML instead' in typed[1]
     assert 'replaces answer revision 1' in typed[1]
     assert not any('Use JSON' in text or 'YAML' in text for text in local.messages[other_session])
-    kinds = [(e['kind'], e.get('worker')) for e in engine.load('pilot')['events']]
+    kinds = [(e['kind'], e.get('worker')) for e in store.load('pilot')['events']]
     assert kinds.count(('decision.forwarded', wid)) == 2 and ('decision.forwarded', other) not in kinds

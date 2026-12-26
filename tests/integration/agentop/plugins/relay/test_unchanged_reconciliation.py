@@ -12,13 +12,16 @@ from agentop import jsonfile, ops
 from agentop.core import Projects, SessionNotFound, Sessions
 from agentop.core import records as registry
 from agentop.plugins.relay import (
+    attempts,
     delivery,
     discovery,
-    engine,
+    documents,
+    errors,
     journal,
+    migration,
     relay,
     snapshot,
-    storage,
+    store,
 )
 from tests.support.relay import local, pilot, relay_command
 
@@ -32,7 +35,7 @@ def path():
 
 
 def stored():
-    return json.loads(json.dumps(relay.load('pilot')))
+    return json.loads(json.dumps(store.load('pilot')))
 
 
 def identity():
@@ -42,14 +45,14 @@ def identity():
 
 def migrate(schema):
     if schema == 3:
-        journal.migrate(Projects.find('pilot'), apply=True)
+        migration.migrate(Projects.find('pilot'), apply=True)
 
 
 def edit(change):
-    with relay.locked('pilot'):
-        data = relay.load('pilot')
+    with store.locked('pilot'):
+        data = store.load('pilot')
         change(data)
-        relay.save('pilot', data)
+        store.save('pilot', data)
 
 
 def service(found=None):
@@ -87,7 +90,7 @@ def second_plan(data):
 def operations(monkeypatch):
     """State decodes, records encoded, documents built and documents read."""
     counts = Counter()
-    decode, encode, write, read = json.loads, storage.encode, engine.write_text, Path.read_text
+    decode, encode, write, read = json.loads, journal.encode, documents.write_text, Path.read_text
     full = journal.read
 
     def loads(text, *args, **kwargs):
@@ -113,8 +116,8 @@ def operations(monkeypatch):
 
     monkeypatch.setattr(json, 'loads', loads)
     monkeypatch.setattr(journal, 'read', read_journal)
-    monkeypatch.setattr(storage, 'encode', encoded)
-    monkeypatch.setattr(engine, 'write_text', built)
+    monkeypatch.setattr(journal, 'encode', encoded)
+    monkeypatch.setattr(documents, 'write_text', built)
     monkeypatch.setattr(Path, 'read_text', read_text)
     return counts
 
@@ -142,17 +145,17 @@ def test_a_changed_record_is_all_that_schema3_encodes(local, operations, workers
     pilot(local)
     edit(lambda data: grow(data, workers, usage))
     migrate(3)
-    with relay.locked('pilot'):
-        data = relay.load('pilot')
+    with store.locked('pilot'):
+        data = store.load('pilot')
         data['workers']['W100']['note'] = 'seen'
         operations.clear()
-        relay.save('pilot', data)
+        store.save('pilot', data)
         # The Worker's record, and nothing for its round or for any other history.
         assert operations['records encoded'] == 1 and not operations['state decodes']
         data['usage_v1']['rows']['u0']['tokens']['noncached'] = 2
         data['events'].append({'id': 'new', 'at': 1.0, 'kind': 'test'})
         operations.clear()
-        relay.save('pilot', data)
+        store.save('pilot', data)
         assert operations['records encoded'] == 2 and not operations['state decodes']
     assert stored() == data
 
@@ -165,13 +168,13 @@ def test_a_pass_renders_only_what_can_have_changed(local, monkeypatch, schema):
     tick, _ = service()
     tick()
     written = []
-    real = engine.write_text
+    real = documents.write_text
 
     def write_text(target, text):
         written.append(f'{target.parent.name}/{target.name}')
         return real(target, text)
 
-    monkeypatch.setattr(engine, 'write_text', write_text)
+    monkeypatch.setattr(documents, 'write_text', write_text)
 
     def after(change=lambda data: None):
         edit(change)
@@ -221,7 +224,7 @@ def test_a_document_is_remembered_only_once_written(local, monkeypatch, failure)
     tick()
     target = p.folder / 'track/1/PLAN.md'
     edit(lambda d: d['plans']['P1']['milestones'][0]['actions'][0].update(goal='A new goal'))
-    real = engine.write_text
+    real = documents.write_text
 
     def write_text(path, text):
         if path == target:
@@ -229,7 +232,7 @@ def test_a_document_is_remembered_only_once_written(local, monkeypatch, failure)
         return real(path, text)
 
     with monkeypatch.context() as patch:
-        patch.setattr(engine, 'write_text', write_text)
+        patch.setattr(documents, 'write_text', write_text)
         with pytest.raises(failure):
             tick()
     assert 'A new goal' not in target.read_text()
@@ -239,10 +242,10 @@ def test_a_document_is_remembered_only_once_written(local, monkeypatch, failure)
 
 def test_what_was_rendered_is_remembered_apart_from_the_state(local):
     p = pilot(local)
-    project, data, memory = Projects.find('pilot'), relay.load('pilot'), {}
-    engine.render(project, data, memory)
+    project, data, memory = Projects.find('pilot'), store.load('pilot'), {}
+    documents.render(project, data, memory)
     data['plans']['P1']['milestones'][0]['actions'][0]['acceptance'].append('More')
-    engine.render(project, data, memory)
+    documents.render(project, data, memory)
     assert '- More\n' in (p.folder / 'track/1/PLAN.md').read_text()
 
 
@@ -251,7 +254,7 @@ def test_a_restarted_service_renders_again_and_forgets_removed_projects(local, m
     tick, found = service()
     tick()
     # New code, so a new process: nothing remembered, and other text for the same state.
-    monkeypatch.setattr(engine, '_direction', lambda pid, direction: f'# {pid} as a newer version writes it\n')
+    monkeypatch.setattr(documents, '_direction', lambda pid, direction: f'# {pid} as a newer version writes it\n')
     service()[0]()
     assert (p.folder / 'track/1/DIRECTION.md').read_text() == '# P1 as a newer version writes it\n'
     assert found.progress('pilot').rendered
@@ -328,27 +331,27 @@ def test_any_change_at_any_depth_is_in_the_next_save(local, schema):
     edit(extend)
     migrate(schema)
     done, refused = Counter(), Counter()
-    with relay.locked('pilot'):
-        data = relay.load('pilot')
+    with store.locked('pilot'):
+        data = store.load('pilot')
         for route, kind, mutate in mutations(copy.deepcopy(data)):
             target = route[:-1] if kind == 'change' else route
             original = copy.deepcopy(data)
             mutate(reach(data, target))
             before = identity()
             try:
-                relay.save('pilot', data)
-            except (relay.Conflict, AttributeError, KeyError, TypeError):
+                store.save('pilot', data)
+            except (errors.Conflict, AttributeError, KeyError, TypeError):
                 # Refused as malformed: what is stored stays.
                 refused[kind] += 1
                 assert identity() == before
-                data = relay.load('pilot')
+                data = store.load('pilot')
                 continue
             done[kind] += 1
             assert identity() != before, (route, kind)
-            assert order(relay.load('pilot')) == order(data), (route, kind)
+            assert order(store.load('pilot')) == order(data), (route, kind)
             data.clear()
             data.update(original)
-            relay.save('pilot', data)
+            store.save('pilot', data)
     assert min(done[kind] for kind in ('add', 'change', 'delete', 'reorder', 'append')) > 3, (done, refused)
 
 
@@ -357,16 +360,16 @@ def test_the_copy_of_what_is_stored_shares_no_container_with_the_state(local, sc
     pilot(local)
     edit(lambda data: grow(data, 2, 2))
     migrate(schema)
-    with relay.locked('pilot'):
-        data = relay.load('pilot')
+    with store.locked('pilot'):
+        data = store.load('pilot')
         live = {id(box) for _, box in containers(data)}
         for _ in range(2):
             _, copied = data.stored
             assert not live & {id(box) for _, box in containers(copied)}
             data['workers']['W100']['rounds'].append({'round': 2, 'nested': {'list': []}})
-            relay.save('pilot', data)
+            store.save('pilot', data)
             data['workers']['W100']['rounds'][-1]['nested']['list'].append(1)
-            relay.save('pilot', data)
+            store.save('pilot', data)
             assert stored()['workers']['W100']['rounds'][-1]['nested'] == {'list': [1]}
             live = {id(box) for _, box in containers(data)}
     assert snapshot.copy({'a': ([1],)})['a'][0] == [1]
@@ -379,27 +382,27 @@ def test_the_copy_of_what_is_stored_shares_no_container_with_the_state(local, sc
 def test_an_unchanged_save_leaves_the_file(local, schema):
     pilot(local)
     migrate(schema)
-    before, found = identity(), relay.revision('pilot')
-    with relay.locked('pilot'):
-        relay.save('pilot', relay.load('pilot'))
-    assert identity() == before and relay.revision('pilot') == found
+    before, found = identity(), store.revision('pilot')
+    with store.locked('pilot'):
+        store.save('pilot', store.load('pilot'))
+    assert identity() == before and store.revision('pilot') == found
 
 
 @pytest.mark.unverified_saves
 def test_a_file_replaced_or_removed_since_the_load_is_not_taken_for_unchanged(local):
     pilot(local)
-    with relay.locked('pilot'):
-        data = relay.load('pilot')
+    with store.locked('pilot'):
+        data = store.load('pilot')
         wanted = stored()
         jsonfile.write_json_atomic(path(), {**wanted, 'run_state': 'paused'})
-        relay.save('pilot', data)
+        store.save('pilot', data)
         assert stored() == wanted
         path().unlink()
-        relay.save('pilot', data)
+        store.save('pilot', data)
         assert stored() == wanted
         path().write_text(json.dumps({**wanted, 'schema_version': 9}))
-        with pytest.raises(relay.UnsupportedState):
-            relay.save('pilot', data)
+        with pytest.raises(errors.UnsupportedState):
+            store.save('pilot', data)
         assert json.loads(path().read_text())['schema_version'] == 9
 
 
@@ -409,19 +412,19 @@ def test_schema3_refuses_an_unchanged_save_over_other_storage(local, change):
     pilot(local)
     original = stored()
     migrate(3)
-    with relay.locked('pilot'):
-        data = relay.load('pilot')
+    with store.locked('pilot'):
+        data = store.load('pilot')
         if change == 'moved':
-            other = relay.load('pilot')
+            other = store.load('pilot')
             other['run_state'] = 'paused'
-            relay.save('pilot', other)
+            store.save('pilot', other)
         elif change == 'rolled back':
             journal.publish(path(), original)
         else:
             path().unlink()
         before = path().read_bytes() if path().exists() else None
-        with pytest.raises(relay.Conflict):
-            relay.save('pilot', data)
+        with pytest.raises(errors.Conflict):
+            store.save('pilot', data)
         assert (path().read_bytes() if path().exists() else None) == before
 
 
@@ -429,14 +432,14 @@ def test_schema3_refuses_an_unchanged_save_over_other_storage(local, change):
 def test_state_saved_after_the_lock_was_released_is_checked_again(local, schema):
     pilot(local)
     migrate(schema)
-    with relay.locked('pilot'):
-        data = relay.load('pilot')
+    with store.locked('pilot'):
+        data = store.load('pilot')
     if schema == 3:
-        with pytest.raises(relay.Conflict):
-            relay.save('pilot', data)
+        with pytest.raises(errors.Conflict):
+            store.save('pilot', data)
     else:
         before = identity()
-        relay.save('pilot', data)
+        store.save('pilot', data)
         assert identity() == before
 
 
@@ -455,30 +458,30 @@ def refused(*_args, **_kwargs):
 def test_a_failed_write_is_written_by_the_next_save(local, monkeypatch, schema, owner, name, failure):
     pilot(local)
     migrate(schema)
-    with relay.locked('pilot'):
-        data = relay.load('pilot')
+    with store.locked('pilot'):
+        data = store.load('pilot')
         data['run_state'] = 'paused'
         with monkeypatch.context() as patch:
             patch.setattr(owner, name, failure)
             with pytest.raises(OSError):
-                relay.save('pilot', data)
+                store.save('pilot', data)
         assert stored()['run_state'] == 'running'
-        relay.save('pilot', data)
+        store.save('pilot', data)
         assert stored()['run_state'] == 'paused'
 
 
 def test_schema3_failing_after_the_pointer_was_replaced_still_conflicts(local, monkeypatch):
     pilot(local)
     migrate(3)
-    with relay.locked('pilot'):
-        data = relay.load('pilot')
+    with store.locked('pilot'):
+        data = store.load('pilot')
         data['run_state'] = 'paused'
         with monkeypatch.context() as patch:
             patch.setattr(journal, '_sync_dir', refused)
             with pytest.raises(OSError):
-                relay.save('pilot', data)
-        with pytest.raises(relay.Conflict):
-            relay.save('pilot', data)
+                store.save('pilot', data)
+        with pytest.raises(errors.Conflict):
+            store.save('pilot', data)
     assert stored()['run_state'] == 'paused'
 
 
@@ -508,7 +511,7 @@ def command(local, p, *args):
 
 
 def report(local, p, wid):
-    worker = relay.load('pilot')['workers'][wid]
+    worker = store.load('pilot')['workers'][wid]
     result = p.folder / worker['artifact']
     result.parent.mkdir(exist_ok=True)
     result.write_text('done')
@@ -519,7 +522,7 @@ def report(local, p, wid):
 def running(local, p):
     wid = command(local, p, 'execute', 'M1A1', '--brief', 'Work', '--tool', 'codex')['worker']
     delivery.tick('pilot')
-    session = relay.load('pilot')['workers'][wid]['session']
+    session = store.load('pilot')['workers'][wid]['session']
     local.signal(session, 'Stop')
     delivery.tick('pilot')
     local.signal(session, 'Stop')
@@ -534,15 +537,15 @@ def confirmed_interruption(worker):
     """A launch cut off before its session was made is a confirmed failure, which a relaunch can retry."""
     if worker['launch'] == 'failed':
         assert worker['launch_failure']['confirmed'] and worker['launch_failure']['reason'] == 'interrupted'
-        assert engine.retryable(relay.load('pilot'), worker) is None
+        assert attempts.retryable(store.load('pilot'), worker) is None
 
 
 def launch(local, p):
     wid = command(local, p, 'execute', 'M1A1', '--brief', 'Work', '--tool', 'codex')['worker']
-    session = relay.load('pilot')['workers'][wid]['session']
+    session = store.load('pilot')['workers'][wid]['session']
 
     def judge():
-        worker = relay.load('pilot')['workers'][wid]
+        worker = store.load('pilot')['workers'][wid]
         done = launches(local, session)
         assert (worker['launch'], done) in (('started', 1), ('uncertain', 0), ('failed', 0))
         confirmed_interruption(worker)
@@ -555,7 +558,7 @@ def send(local, p):
     mid = command(local, p, 'steer', 'M1A1', '--text', 'Use blue')['instruction']
 
     def judge():
-        message = relay.load('pilot')['messages'][mid]
+        message = store.load('pilot')['messages'][mid]
         done = sum(text.startswith(f'[relay message {mid}]') for text in local.messages[session])
         assert (message['submission'], done) in (('submitted', 1), ('acknowledged', 1), ('uncertain', 0))
 
@@ -566,10 +569,10 @@ def clear(local, p):
     wid, _ = running(local, p)
     report(local, p, wid)
     command(local, p, 'signoff', 'M1A1', '--checked', 'Read it')
-    request = relay.load('pilot')['clear_requested']['id']
+    request = store.load('pilot')['clear_requested']['id']
 
     def judge():
-        data = relay.load('pilot')
+        data = store.load('pilot')
         continued = [m for m in data['messages'].values() if m.get('continuation', {}).get('id') == request]
         # Never repeated, and done or not Fox is told once to continue.
         assert 'clear_requested' not in data and len(continued) == 1 and local.clears.count(p.fox) <= 1
@@ -582,7 +585,7 @@ def stop(local, p):
     command(local, p, 'give-up', 'M1A1', '--learned', 'No')
 
     def judge():
-        assert relay.load('pilot')['workers'][wid]['stopped'] and local.stops.count(session) == 1
+        assert store.load('pilot')['workers'][wid]['stopped'] and local.stops.count(session) == 1
 
     return judge
 
@@ -602,7 +605,7 @@ def budget_stop(local, p):
     edit(spend)
 
     def judge():
-        data = relay.load('pilot')
+        data = store.load('pilot')
         worker = data['workers'][wid]
         assert worker['launch'] == 'budget-stopped' and local.stops.count(session) == 1
         assert sum(e['kind'] == 'worker.stopped' for e in data['events']) == 1
@@ -615,10 +618,10 @@ def replacement(local, p):
     wid, session = running(local, p)
     report(local, p, wid)
     new = command(local, p, 'push-back', 'M1A1', '--better', 'Again', '--fresh')['worker']
-    fresh = relay.load('pilot')['workers'][new]['session']
+    fresh = store.load('pilot')['workers'][new]['session']
 
     def judge():
-        workers = relay.load('pilot')['workers']
+        workers = store.load('pilot')['workers']
         assert workers[wid]['stopped'] and local.stops.count(session) == 1
         assert (workers[new]['launch'], launches(local, fresh)) in (('started', 1), ('uncertain', 0), ('failed', 0))
         confirmed_interruption(workers[new])
@@ -701,7 +704,7 @@ def test_each_effect_happens_only_after_its_checkpoint_is_on_disk(local, monkeyp
     real, lifecycle = jsonfile.write_json_atomic, []
     wid = command(local, p, 'execute', 'M1A1', '--brief', 'Work', '--tool', 'codex')['worker']
     delivery.tick('pilot')
-    session = relay.load('pilot')['workers'][wid]['session']
+    session = store.load('pilot')['workers'][wid]['session']
     local.signal(session, 'Stop')
     mid = command(local, p, 'steer', 'M1A1', '--text', 'Use blue')['instruction']
 

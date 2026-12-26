@@ -6,7 +6,7 @@ import threading
 from agentop.core import OpsError, Projects
 from agentop.measure import MEASURES
 
-from . import delivery, discovery, http, relay, reuse, role_instructions
+from . import delivery, discovery, http, relay, reuse, role_instructions, store
 from .names import OWNER
 
 
@@ -15,8 +15,8 @@ def register(api):
     reuse.CACHE.clear()
     for project in Projects.list(owner=OWNER):
         try:
-            with relay.locked(project.name, wait=False):
-                relay.sync_input_policies(project.name, relay.state(project.name))
+            with store.locked(project.name, wait=False):
+                relay.sync_input_policies(project.name, store.state(project.name))
                 role_instructions.write(project)
         except (BlockingIOError, OSError, ValueError) as exc:
             api.log.warning('Cannot initialize Relay %s: %s', project.name, exc)

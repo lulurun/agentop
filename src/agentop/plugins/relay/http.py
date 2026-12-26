@@ -8,7 +8,19 @@ from pydantic import BaseModel, ConfigDict
 
 from agentop.core import OpsError, Project, ProjectError, Projects
 
-from . import activity, cli, decisions, engine, overview, progress, providers, relay, reuse
+from . import (
+    activity,
+    cli,
+    decisions,
+    errors,
+    overview,
+    progress,
+    provider_policy,
+    providers,
+    relay,
+    reuse,
+    store,
+)
 from .names import ROLE_NAMES
 
 
@@ -62,7 +74,7 @@ def register_routes(api) -> None:
             return await asyncio.to_thread(operation, *args)
         except decisions.Refused as exc:
             raise HTTPException(409, exc.detail) from None
-        except (relay.Conflict, ProjectError) as exc:
+        except (errors.Conflict, ProjectError) as exc:
             raise HTTPException(409, str(exc)) from None
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
@@ -135,11 +147,11 @@ def register_routes(api) -> None:
     @api.routes.get("/projects/{name}/providers")
     async def read_providers(name: str):
         project = own(name)
-        return await call(lambda: providers.report(project, engine.load(name)))
+        return await call(lambda: provider_policy.report(project, store.load(name)))
 
     @api.routes.post("/projects/{name}/providers")
     async def set_providers(name: str, body: ProviderPolicy):
-        project, lists = own(name), body.model_dump(include=set(providers.LISTS))
+        project, lists = own(name), body.model_dump(include=set(provider_policy.LISTS))
         return await call(lambda: providers.change(project, lists, token=body.token))
 
     @api.routes.delete("/projects/{name}/providers")

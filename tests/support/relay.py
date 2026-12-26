@@ -25,7 +25,7 @@ from agentop.core.status.feed import SessionStatus
 from agentop.core.tmux import Session
 from agentop.harnesses.base import Harness, QuotaWindow
 from agentop.plugin import DEFAULT_ROOT
-from agentop.plugins.relay import delivery, engine, launching
+from agentop.plugins.relay import delivery, launching, store
 from agentop.service.v3.common import plugins as plugin_mod
 from agentop.service.v3.common.instance import Config, Identity
 from agentop.service.v3.common.stream import SessionStream
@@ -260,6 +260,6 @@ def pilot(local, *, count=2, dependent=False):
     source.write_text(json.dumps(document(count, dependent)))
     relay_command(local, 'paxton', 'new-plan', str(source), '--approval', 'Owner approved')
     delivery.tick('pilot')
-    data = engine.load('pilot')
+    data = store.load('pilot')
     return SimpleNamespace(folder=Path(created['folder']), paxton=created['paxton_session'],
                            fox=data['roles']['fox']['session'])

@@ -17,10 +17,12 @@ from agentop.plugins.relay import (
     activity,
     activity_words,
     delivery,
-    engine,
+    errors,
     http,
     journal,
-    relay,
+    migration,
+    records,
+    store,
 )
 from tests.support.relay import local, pilot, relay_command
 
@@ -36,11 +38,11 @@ def project(local):
 
 
 def add(project, *events):
-    with relay.locked(project.name):
-        data = relay.load(project.name)
+    with store.locked(project.name):
+        data = store.load(project.name)
         for kind, fields in events:
-            engine.event(data, kind, **fields)
-        relay.save(project.name, data)
+            records.event(data, kind, **fields)
+        store.save(project.name, data)
 
 
 def pages(project, **options):
@@ -64,11 +66,11 @@ def test_pages_neither_repeat_nor_skip_and_survive_new_events_and_migration(proj
     add(project, ('paxton.pause', {}))
     assert first['items'] + activity.read(project, limit=200, before=first['older'])['items'] == whole
     before = pages(project, limit=7, show='all')
-    journal.migrate(project, apply=True)
+    migration.migrate(project, apply=True)
     assert stable(pages(project, limit=7, show='all')) == stable(before)
     assert stable(activity.read(project, limit=200, before=first['older'])['items']) == stable(whole[7:])
     at = first['older'].partition('-')[0]
-    with pytest.raises(relay.Conflict, match='restored or'):
+    with pytest.raises(errors.Conflict, match='restored or'):
         activity.read(project, before=f'{at}-000000000000')
 
 
@@ -79,7 +81,7 @@ def test_secrets_unknown_kinds_and_missing_records(project, schema):
     add(project, *[(kind, dict.fromkeys(fields, SECRET)) for kind in (*activity_words.KINDS, 'future.kind', SECRET)],
         ('fox.give-up', {'worker': 'W77'}))
     if schema == 3:
-        journal.migrate(project, apply=True)
+        migration.migrate(project, apply=True)
     path = project.meta_dir / 'relay.json'
     stored = path.read_bytes()
     answer = activity.read(project, show='all', limit=200)
@@ -91,7 +93,7 @@ def test_secrets_unknown_kinds_and_missing_records(project, schema):
 
 
 def test_one_actions_story_and_the_command(project, local):
-    local.here.session = engine.load('pilot')['roles']['fox']['session']
+    local.here.session = store.load('pilot')['roles']['fox']['session']
     relay_command(local, 'fox', 'execute', 'M1A1', '--brief', 'a private brief', '--tool', 'codex')
     add(project, ('worker.launch-failed', {'worker': 'W1', 'action': 'M1A1', 'reason': 'tool_missing', 'confirmed': True}))
     found = activity.read(project, action='M1A1')
@@ -103,16 +105,16 @@ def test_one_actions_story_and_the_command(project, local):
 
 
 def test_new_steps_record_the_round_they_judge_and_a_blocked_report(project, local):
-    fox = local.here.session = engine.load('pilot')['roles']['fox']['session']
+    fox = local.here.session = store.load('pilot')['roles']['fox']['session']
     relay_command(local, 'fox', 'execute', 'M1A1', '--brief', 'B', '--tool', 'codex')
     delivery.tick('pilot')
-    w = engine.load('pilot')['workers']['W1']
+    w = store.load('pilot')['workers']['W1']
     (project.dir / w['artifact']).write_text('x')
     local.here.session = w['session']
     relay_command(local, 'worker', 'report', '--summary', 'Stuck', '--blocked')
     local.here.session = fox
     relay_command(local, 'fox', 'push-back', 'M1A1', '--gap', 'Test the edge')
-    events = {e['kind']: e for e in engine.load('pilot')['events']}
+    events = {e['kind']: e for e in store.load('pilot')['events']}
     assert events['worker.report']['blocked'] is True and events['fox.push-back']['round'] == 1
     back = next(i for i in activity.read(project, worker='W1')['items'] if i['kind'] == 'fox.push-back')
     assert back['why'] == 'Test the edge'
@@ -159,7 +161,7 @@ def test_every_kind_relay_writes_has_words():
 @pytest.mark.parametrize('schema', [2, 3])
 def test_a_clock_set_back_keeps_the_recorded_order_and_says_so(project, schema):
     if schema == 3:
-        journal.migrate(project, apply=True)
+        migration.migrate(project, apply=True)
     add(project, ('worker.steered', {'worker': 'W1', 'at': 5000.0}), ('worker.steered', {'worker': 'W2', 'at': 1000.0}),
         ('worker.steered', {'worker': 'W3', 'at': 1000.0}), ('worker.steered', {'worker': 'W4', 'at': 'noon'}))
     page = activity.read(project, limit=4)
@@ -173,16 +175,16 @@ def test_a_clock_set_back_keeps_the_recorded_order_and_says_so(project, schema):
 
 def test_places_hold_through_a_rollback(project):
     add(project, *[('worker.steered', {'worker': f'W{n}'}) for n in range(1, 9)])
-    journal.migrate(project, apply=True)
+    migration.migrate(project, apply=True)
     first = activity.read(project, limit=3)
     rest = activity.read(project, limit=200, before=first['older'])['items']
-    journal.migrate(project, apply=True, rollback=True)
+    migration.migrate(project, apply=True, rollback=True)
     assert json.loads((project.meta_dir / 'relay.json').read_text())['schema_version'] == 2
     assert stable(activity.read(project, limit=200, before=first['older'])['items']) == stable(rest)
 
 
 def test_a_save_cut_off_before_it_was_published_shows_nothing_and_then_once(project, monkeypatch):
-    journal.migrate(project, apply=True)
+    migration.migrate(project, apply=True)
     before = pages(project, show='all')
 
     def cut(*_):
@@ -202,7 +204,7 @@ def test_a_save_cut_off_before_it_was_published_shows_nothing_and_then_once(proj
 def test_another_process_gives_the_same_list_and_reading_writes_nothing(project, schema):
     add(project, ('fox.give-up', {'worker': 'W7', 'action': 'M1A1', 'plan': 'P1', 'reason': 'No use'}))
     if schema == 3:
-        journal.migrate(project, apply=True)
+        migration.migrate(project, apply=True)
     stored = files(project)
     here = activity.read(project, show='all')
     code = ('import json; from agentop.core import Projects; from agentop.plugins.relay import activity; '
@@ -218,7 +220,7 @@ def test_a_rare_step_is_found_in_bounded_looks(project, schema, monkeypatch):
     monkeypatch.setattr(activity, 'CHUNK', 7)
     add(project, ('fox.give-up', {'worker': 'W1', 'reason': 'Early'}), *[('message.acknowledged', {'n': n}) for n in range(100)])
     if schema == 3:
-        journal.migrate(project, apply=True)
+        migration.migrate(project, apply=True)
     page, looks = activity.read(project, worker='W1'), 1
     assert not page['items'] and page['looked_back_to'] and page['older']
     while not page['items']:
@@ -228,7 +230,7 @@ def test_a_rare_step_is_found_in_bounded_looks(project, schema, monkeypatch):
 
 def test_schema_3_decodes_only_what_a_page_shows(project, monkeypatch):
     add(project, *[(kind, {'worker': 'W1'}) for _ in range(300) for kind in ('worker.steered', 'message.acknowledged')])
-    journal.migrate(project, apply=True)
+    migration.migrate(project, apply=True)
     decoded = []
     loads = json.loads
     monkeypatch.setattr(activity.json, 'loads', lambda text, **k: decoded.append(text) or loads(text, **k))
@@ -240,23 +242,23 @@ def test_schema_3_decodes_only_what_a_page_shows(project, monkeypatch):
 
 @pytest.mark.parametrize('schema', [2, 3])
 def test_nested_fields_and_linked_records_hold_no_secret(project, local, schema):
-    local.here.session = engine.load('pilot')['roles']['fox']['session']
+    local.here.session = store.load('pilot')['roles']['fox']['session']
     relay_command(local, 'fox', 'execute', 'M1A1', '--brief', f'BRIEFWORD {SECRET}', '--tool', 'codex')
     relay_command(local, 'fox', 'confirm', '--question', f'Use {SECRET}?', '--recommend', SECRET, '--action', 'M1A1')
     nested = {k: {'facts': [SECRET], SECRET: SECRET, 'action': {'deep': [SECRET]}} for k in (
         'policy', 'budget', 'changes', 'proof', 'scope', 'selection_basis', 'undelivered', 'evidence', 'reason', 'by')}
     lists = {k: [SECRET, {SECRET: SECRET}] for k in nested}
-    with relay.locked('pilot'):
-        data = relay.load('pilot')
+    with store.locked('pilot'):
+        data = store.load('pilot')
         next(iter(data['plans']['P1']['milestones']))['actions'][0]['title'] = f'Title {SECRET}'
         data['workers']['W1'].update(model=SECRET, artifact=f'results/{SECRET}/r.md')
         data['workers']['W1']['rounds'][-1].update(summary=f'token={SECRET}', artifact=f'results/{SECRET}/r.md', feedback=SECRET)
         for kind in activity_words.KINDS:
             for fields in (nested, lists):
-                engine.event(data, kind, worker='W1', action='M1A1', plan='P1', question='Q1', round=1, **fields)
-        relay.save('pilot', data)
+                records.event(data, kind, worker='W1', action='M1A1', plan='P1', question='Q1', round=1, **fields)
+        store.save('pilot', data)
     if schema == 3:
-        journal.migrate(project, apply=True)
+        migration.migrate(project, apply=True)
     for show in activity.SHOW:
         for item in pages(project, show=show, limit=200):
             assert SECRET not in json.dumps(item)

@@ -7,6 +7,8 @@ from pathlib import Path
 
 from agentop.core import Projects
 
+from .role_instructions import DISCUSSION
+
 TRACK_DIR = "track"
 DIRECTION_PLACEHOLDER = '(What the project pursues now, and what "done" means.)'
 
@@ -56,3 +58,29 @@ def parse_plan(text: str) -> dict:
         else:
             plan["head"].append(line)
     return plan
+
+
+TRACK_MARKERS = frozenset({'PLAN.md', 'DIRECTION.md', 'EXECUTIONS.md', 'DECISIONS.md', 'CLOSED.md'})
+
+
+def track_reference(project, data):
+    numbers = [int(k[1:]) for k in data['plans']]
+    if pin := data.get('next_direction_track'):
+        return pin
+    root = project.dir / 'track'
+    if root.is_dir():
+        numbers.extend(int(p.name) for p in root.iterdir() if re.fullmatch(r'[1-9][0-9]*', p.name)
+                       and p.is_dir() and any((p / name).exists() for name in TRACK_MARKERS))
+    return f'track/{max(numbers, default=0) + 1}'
+
+
+def ambiguous_track(project, track):
+    path = project.dir / track
+    return (path.is_symlink() or path.parent.is_symlink()
+            or (path.exists() and (not path.is_dir() or any(f.name != DISCUSSION for f in path.iterdir()))))
+
+
+def pin_next_track(project, data):
+    track = track_reference(project, data)
+    if not ambiguous_track(project, track):
+        data['next_direction_track'] = track

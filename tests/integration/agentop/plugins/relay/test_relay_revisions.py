@@ -8,7 +8,17 @@ import pytest
 from agentop.core import OpsError, Projects
 from agentop.core import records as registry
 from agentop.harnesses.usage import FIELDS
-from agentop.plugins.relay import delivery, engine, relay
+from agentop.plugins.relay import (
+    delivery,
+    documents,
+    engine,
+    errors,
+    plans,
+    questions,
+    records,
+    schema,
+    store,
+)
 from tests.support.relay import document, local, pilot, relay_command, snapshot
 
 from .test_relay import EXPERT, execute, report_worker
@@ -34,19 +44,19 @@ def test_promotes_pinned_draft_with_attachments(local):
 
     def approve():
         start.wait()
-        with relay.locked('pilot'):
-            data = engine.load('pilot')
+        with store.locked('pilot'):
+            data = store.load('pilot')
             try:
                 plan = engine.new_plan(project, data, document(1), 'Approved', expected_track='track/2')
-            except relay.Conflict:
+            except errors.Conflict:
                 return None
-            engine.save('pilot', data)
-            engine.render(project, data)
+            store.save('pilot', data)
+            documents.render(project, data)
             return plan['plan']
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         assert list(executor.map(lambda _: approve(), range(2))).count('P2') == 1
-    assert engine.load('pilot')['queued_plan'] == 'P2'
+    assert store.load('pilot')['queued_plan'] == 'P2'
     relay_command(local, *args, code=3)
     report_worker(local, p, w)
     relay_command(local, 'fox', 'signoff', 'M1A1', '--checked', 'Checked')
@@ -54,7 +64,7 @@ def test_promotes_pinned_draft_with_attachments(local):
     relay_command(local, *args, code=3)
     assert path.read_text() == 'Keep this discussion.'
     assert draft.exists()
-    data = engine.load('pilot')
+    data = store.load('pilot')
     assert next(e for e in data['events'] if e.get('plan') == 'P2')['track'] == 'track/2'
 
     project = Projects.create('legacy', owner='relay', settings=Projects.find('pilot').settings)
@@ -64,8 +74,8 @@ def test_promotes_pinned_draft_with_attachments(local):
     uncertain = project.dir / 'track/13'
     uncertain.mkdir()
     (uncertain / 'mystery.txt').write_text('A file with unknown provenance')
-    data = engine.load('legacy')
-    with pytest.raises(relay.Conflict, match='track/13'):
+    data = store.load('legacy')
+    with pytest.raises(errors.Conflict, match='track/13'):
         engine.new_plan(project, data, document(1), 'Approved')
     assert engine.new_plan(project, data, document(1), 'Approved', expected_track='track/13')['plan'] == 'P13'
 
@@ -76,7 +86,7 @@ def test_reported_round_preserves_sent_and_reconciles_interrupted_receipt(local)
     delivery.tick('pilot')
     report_worker(local, p, wid)
     relay_command(local, 'fox', 'push-back', 'M1A1', '--gap', 'More evidence')
-    data = engine.load('pilot')
+    data = store.load('pilot')
     sid = data['workers'][wid]['session']
     original = next(m for m in data['messages'].values() if m['target'] == sid and m['round'] == 1)
     interrupted = next(m for m in data['messages'].values() if m['target'] == sid and m['round'] == 2)
@@ -84,11 +94,11 @@ def test_reported_round_preserves_sent_and_reconciles_interrupted_receipt(local)
                        sending_at=time.time() - 20)
     local.record(sid, f'[relay message {interrupted["id"]}]\n' + interrupted['text'])
     local.record(sid, f'[relay message {interrupted["id"]}]\n' + interrupted['text'])
-    engine.save('pilot', data)
+    store.save('pilot', data)
     report_worker(local, p, wid)
     delivery.tick('pilot')
     delivery.tick('pilot')
-    data = engine.load('pilot')
+    data = store.load('pilot')
     persisted = data['messages'][original['id']]
     assert persisted['state'] == 'sent'
     recovered = data['messages'][interrupted['id']]
@@ -103,32 +113,32 @@ def test_reported_round_preserves_sent_and_reconciles_interrupted_receipt(local)
 
 def test_uncertain_send_never_retyped_after_clear(local, monkeypatch):
     p = pilot(local)
-    data = engine.load('pilot')
-    mid = engine.queue(data, 'fox', 'An effect with an unknown outcome')
+    data = store.load('pilot')
+    mid = records.queue(data, 'fox', 'An effect with an unknown outcome')
     data['messages'][mid].update(state='sending', sending_at=time.time()-20, session=p.fox,
                                  conversation=local.conversations[p.fox])
-    engine.save('pilot', data)
+    store.save('pilot', data)
     local.confirm_clear(p.fox)
     local.signal(p.fox, 'Stop')
     delivery.tick('pilot')
     delivery.tick('pilot')
-    record = engine.load('pilot')['messages'][mid]
+    record = store.load('pilot')['messages'][mid]
     assert record['state'] == 'uncertain'
     assert record['submission'] == 'uncertain'
     assert not any(mid in message for message in local.messages[p.fox])
     project = Projects.find('pilot')
-    data = engine.load('pilot')
-    prepared = engine.queue(data, 'fox', 'Crash before entering the send boundary')
+    data = store.load('pilot')
+    prepared = records.queue(data, 'fox', 'Crash before entering the send boundary')
     data['messages'][prepared].update(state='sending', submission='prepared')
-    engine.save('pilot', data)
+    store.save('pilot', data)
     delivery.tick('pilot')
-    assert engine.load('pilot')['messages'][prepared]['state'] == 'sent'
+    assert store.load('pilot')['messages'][prepared]['state'] == 'sent'
 
     local.signal(p.fox, 'Stop')
-    data = engine.load('pilot')
-    pending = engine.queue(data, 'fox', 'Crash after submitting with a transcript receipt')
-    engine.save('pilot', data)
-    save = engine.save
+    data = store.load('pilot')
+    pending = records.queue(data, 'fox', 'Crash after submitting with a transcript receipt')
+    store.save('pilot', data)
+    save = store.save
 
     class Crash(Exception):
         pass
@@ -139,37 +149,37 @@ def test_uncertain_send_never_retyped_after_clear(local, monkeypatch):
         save(name, data)
 
     with monkeypatch.context() as patch:
-        patch.setattr(engine, 'save', crash_before_save)
+        patch.setattr(store, 'save', crash_before_save)
         with pytest.raises(Crash):
             delivery.tick('pilot')
-    pending_on_disk = engine.load('pilot')['messages'][pending]
+    pending_on_disk = store.load('pilot')['messages'][pending]
     assert pending_on_disk['submission'] == 'attempted'
     archived = local.root / f'{pending_on_disk["conversation"]}.jsonl'
     archived.write_text(json.dumps({'id': 'archived-receipt', 'text': local.messages[p.fox][-1]}) + '\n')
     local.clears.append(p.fox)
     local.confirm_clear(p.fox)
     delivery.tick('pilot')
-    assert engine.load('pilot')['messages'][pending]['receipt']['id'] == 'archived-receipt'
+    assert store.load('pilot')['messages'][pending]['receipt']['id'] == 'archived-receipt'
     assert sum(pending in message for message in local.messages[p.fox]) == 1
 
-    data = engine.load('pilot')
-    mismatch = engine.queue(data, 'fox', 'A conflicting session cannot supply receipt evidence')
+    data = store.load('pilot')
+    mismatch = records.queue(data, 'fox', 'A conflicting session cannot supply receipt evidence')
     data['messages'][mismatch].update(state='sending', sending_at=time.time()-20, session=p.fox,
                                       session_pid=9999, conversation=local.conversations[p.fox])
     local.record(p.fox, f'[relay message {mismatch}]\nWrong process')
-    engine.save('pilot', data)
+    store.save('pilot', data)
     delivery.tick('pilot')
-    assert engine.load('pilot')['messages'][mismatch]['state'] == 'uncertain'
+    assert store.load('pilot')['messages'][mismatch]['state'] == 'uncertain'
 
-    data = engine.load('pilot')
-    engine.request_clear(data)
+    data = store.load('pilot')
+    plans.request_clear(data)
     request = data['clear_requested']
-    engine.save('pilot', data)
+    store.save('pilot', data)
     local.record(p.fox, 'A newer valid wake')
     local.signal(p.fox, 'Stop')
     delivery.tick('pilot')
     delivery.tick('pilot')
-    data = engine.load('pilot')
+    data = store.load('pilot')
     assert any(e['kind'] == 'continuation.satisfied' and e['clear_job'] == request['id'] for e in data['events'])
     assert not any(delivery.CONTINUE in message for message in local.messages[p.fox])
 
@@ -177,10 +187,10 @@ def test_uncertain_send_never_retyped_after_clear(local, monkeypatch):
         raise OpsError('Clear unsupported')
 
     monkeypatch.setattr(delivery.ops, 'clear_after_turn', unsupported)
-    engine.request_clear(data)
-    engine.save('pilot', data)
+    plans.request_clear(data)
+    store.save('pilot', data)
     delivery.tick('pilot')
-    data = engine.load('pilot')
+    data = store.load('pilot')
     fallback = next(m for m in data['messages'].values() if m.get('continuation'))
     assert fallback['continuation']['generation'] == data['roles']['fox']['generation']
     now = time.time()
@@ -194,10 +204,10 @@ def test_uncertain_send_never_retyped_after_clear(local, monkeypatch):
 def test_foreign_and_unmanaged_read_only_cli(local, monkeypatch):
     p = pilot(local)
     w = execute(local, p)['worker']
-    data = engine.load('pilot')
+    data = store.load('pilot')
     sid = data['workers'][w]['session']
     foreign = Projects.create('foreign', owner='relay', settings=Projects.find('pilot').settings)
-    engine.save(foreign.name, relay.fresh({'fox': {'session': p.fox}}))
+    store.save(foreign.name, schema.fresh({'fox': {'session': p.fox}}))
     lock = foreign.dir / '.project/relay.lock'
     before = snapshot(foreign.dir)
     local.here.session = p.fox
@@ -222,89 +232,89 @@ def test_withdraw_and_supersede_are_atomic_at_deadline(local):
     p = pilot(local)
     w = execute(local, p)['worker']
     project = Projects.find('pilot')
-    data = engine.load('pilot')
-    action = engine.actions(engine.plan(data))['M1A1']
+    data = store.load('pilot')
+    action = records.actions(records.plan(data))['M1A1']
     action['push_backs'] = 5
-    q = engine.confirm(project, data, 'Continue?', 'Yes', 'M1A1')
+    q = questions.confirm(project, data, 'Continue?', 'Yes', 'M1A1')
     expert = engine.consult(project, data, q['id'], 'Yes', EXPERT)
     q.update(score=99, created_at=0)
-    engine.control(project, data, 'pause')
+    plans.control(project, data, 'pause')
     engine.new_plan(project, data, document(1), 'Approved')
     worker = data['workers'][w]
-    mid = engine.queue(data, worker['session'], 'Obsolete', worker=w, round=1, question=q['id'], plan=q['plan'])
-    engine.save('pilot', data)
+    mid = records.queue(data, worker['session'], 'Obsolete', worker=w, round=1, question=q['id'], plan=q['plan'])
+    store.save('pilot', data)
     local.here.session = p.paxton
     relay_command(local, 'paxton', 'withdraw', q['id'], '--reason', 'Scope changed')
     delivery.tick('pilot')
-    data = engine.load('pilot')
+    data = store.load('pilot')
     assert data['questions'][q['id']]['answer'] is None
     assert data['messages'][mid]['state'] == 'dropped'
     assert data['workers'][expert['worker']]['status'] == 'failed'
-    with pytest.raises(relay.Conflict):
+    with pytest.raises(errors.Conflict):
         engine.report(project, data, expert['session'], 'Late', True)
-    q = engine.confirm(project, data, 'Continue now?', 'Yes', 'M1A1')
+    q = questions.confirm(project, data, 'Continue now?', 'Yes', 'M1A1')
     q.update(score=99, created_at=0)
     qid = q['id']
-    engine.save('pilot', data)
+    store.save('pilot', data)
     local.signal(p.fox, 'Stop')
     delivery.tick('pilot')
-    data = engine.load('pilot')
+    data = store.load('pilot')
     assert data['questions'][qid]['answered_by'] == 'timeout'
     outbound = next(m for m in data['messages'].values() if m.get('question') == qid and m.get('answer_revision'))
     assert outbound['state'] == 'sent'
-    assert engine.actions(engine.plan(data))['M1A1']['allowance'] == 10
-    engine.answer(project, data, qid, 'Owner override', 'owner')
-    replacement = engine.confirm(project, data, 'Reconsider?', 'Check', 'M1A1', True, supersedes=qid)
-    assert engine.actions(engine.plan(data))['M1A1']['allowance'] == 0
+    assert records.actions(records.plan(data))['M1A1']['allowance'] == 10
+    questions.answer(project, data, qid, 'Owner override', 'owner')
+    replacement = questions.confirm(project, data, 'Reconsider?', 'Check', 'M1A1', True, supersedes=qid)
+    assert records.actions(records.plan(data))['M1A1']['allowance'] == 0
     assert data['questions'][qid]['replaced_by'] == replacement['id']
     assert outbound['state'] == 'sent' and outbound['disposition'] == 'superseded'
     correction = next(m for m in data['messages'].values() if m.get('correction_for') == outbound['id'])
     assert correction['cancelled_question'] == qid and correction['target'] == 'fox'
-    with pytest.raises(relay.Conflict):
-        engine.answer(project, data, qid, 'Late', 'owner')
+    with pytest.raises(errors.Conflict):
+        questions.answer(project, data, qid, 'Late', 'owner')
     result = engine.consult(project, data, None, 'Review separately', EXPERT, supersedes=replacement['id'])
     new = data['questions'][result['question']]
     assert new['owner_only'] and new['supersedes'] == replacement['id']
     new.update(score=100, created_at=0)
-    engine.save('pilot', data)
+    store.save('pilot', data)
     delivery.tick('pilot')
-    assert engine.load('pilot')['questions'][new['id']]['answer'] is None
+    assert store.load('pilot')['questions'][new['id']]['answer'] is None
 
 
 def test_cancelled_revision_cannot_leak_into_the_next_plan(local):
     p = pilot(local)
     wid = execute(local, p)['worker']
     project = Projects.find('pilot')
-    data = engine.load('pilot')
-    q = engine.confirm(project, data, 'Pick?', 'A', 'M1A1')
+    data = store.load('pilot')
+    q = questions.confirm(project, data, 'Pick?', 'A', 'M1A1')
     first = engine.consult(project, data, q['id'], 'A', EXPERT)
     engine.consult(project, data, q['id'], 'B', EXPERT)
-    with pytest.raises(relay.Conflict):
+    with pytest.raises(errors.Conflict):
         engine.report(project, data, first['session'], 'Old score', blocked=True)
     q.update(score=100, score_revision=2, created_at=0)
-    current_wait = engine.queue(data, data['workers'][wid]['session'], 'Right worker, wrong plan',
+    current_wait = records.queue(data, data['workers'][wid]['session'], 'Right worker, wrong plan',
                                 worker=wid, round=1, plan='P200', question=q['id'])
-    wrong_question = engine.queue(data, data['workers'][wid]['session'], 'Right worker, old question revision',
+    wrong_question = records.queue(data, data['workers'][wid]['session'], 'Right worker, old question revision',
                                   worker=wid, round=1, plan=q['plan'], question=q['id'], question_revision=q['revision'])
     q['revision'] += 1
-    engine.save('pilot', data)
+    store.save('pilot', data)
     delivery.tick('pilot')
-    data = engine.load('pilot')
+    data = store.load('pilot')
     assert data['questions'][q['id']]['answer'] is None
     assert data['messages'][current_wait]['state'] == 'dropped'
     assert data['messages'][wrong_question]['state'] == 'dropped'
 
     q = data['questions'][q['id']]
-    engine.answer(project, data, q['id'], 'Owner', 'owner')
+    questions.answer(project, data, q['id'], 'Owner', 'owner')
     answer = next(m for m in data['messages'].values() if m.get('answer_revision'))
     engine.new_plan(project, data, document(1), 'Approved')
-    engine.save('pilot', data)
+    store.save('pilot', data)
     relay_command(local, 'fox', 'give-up', 'M1A1', '--learned', 'Switch plans')
-    data = engine.load('pilot')
+    data = store.load('pilot')
     assert data['current_plan'] == 'P2'
     assert data['messages'][answer['id']]['state'] == 'dropped'
     assert data['questions'][q['id']]['answers'][-1]['text'] == 'Owner'
-    assert engine.actions(engine.plan(data))['M1A1']['allowance'] == 0
+    assert records.actions(records.plan(data))['M1A1']['allowance'] == 0
 
 
 def test_populated_schema_two_preserves_unknown_keys_and_optional_defaults(local):
@@ -312,7 +322,7 @@ def test_populated_schema_two_preserves_unknown_keys_and_optional_defaults(local
     wid = execute(local, p)['worker']
     project = Projects.find('pilot')
     path = p.folder / '.project/relay.json'
-    data = engine.load('pilot')
+    data = store.load('pilot')
     data.pop('next_direction_track', None)
     data['future_root'] = {'opaque': [42, None]}
     data['fox_usage']['legacy:sample'] = {'plan': 'P1', 'action': 'M1A1', 'session': p.fox,
@@ -338,7 +348,7 @@ def test_populated_schema_two_preserves_unknown_keys_and_optional_defaults(local
     assert path.read_bytes() == payload
 
     relay_command(local, 'paxton', 'answer', 'Q1', 'B', '--by', 'owner')
-    changed = engine.load('pilot')
+    changed = store.load('pilot')
     assert changed['schema_version'] == 2
     assert changed['future_root'] == data['future_root']
     assert changed['fox_usage'] == data['fox_usage']
@@ -350,6 +360,6 @@ def test_populated_schema_two_preserves_unknown_keys_and_optional_defaults(local
     assert {mid: changed['messages'][mid] for mid in original} == original
 
     changed['questions']['Q1']['answer_revision'] = 'invalid'
-    with pytest.raises(relay.UnsupportedState, match='answer_revision'):
-        engine.save(project.name, changed)
-    assert engine.load(project.name)['questions']['Q1']['answer_revision'] == 1
+    with pytest.raises(errors.UnsupportedState, match='answer_revision'):
+        store.save(project.name, changed)
+    assert store.load(project.name)['questions']['Q1']['answer_revision'] == 1

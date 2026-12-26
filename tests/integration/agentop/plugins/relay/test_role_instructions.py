@@ -11,6 +11,7 @@ import pytest
 from agentop import ops
 from agentop.core import Project, Projects
 from agentop.core import records as registry
+from agentop.plugins.relay import store
 from tests.support.relay import (
     PAIR_ARGS,
     local,
@@ -278,20 +279,20 @@ def test_role_files_do_not_modify_legacy_projects(local):
 
 def close_kept_session(local):
     result = create(local)
-    data = relay.state('pilot')
+    data = store.state('pilot')
     data.update(run_state='closed', closed_by='Paxton')
-    relay.save('pilot', data)
+    store.save('pilot', data)
     return result['paxton_session']
 
 
 def test_reopen_drops_pending_messages_and_keeps_plan_idle(local):
     session = close_kept_session(local)
-    data = relay.state('pilot')
+    data = store.state('pilot')
     data['messages']['old'] = {'state':'queued', 'target':'fox', 'text':'Old work'}
-    relay.save('pilot', data)
+    store.save('pilot', data)
     reopened = relay.reopen_project('pilot')
     assert reopened['paxton_session'] == session
-    data = relay.state('pilot')
+    data = store.state('pilot')
     assert data['run_state'] == 'idle' and data['messages']['old']['state'] == 'dropped'
     assert not local.clears
 
@@ -339,8 +340,7 @@ def test_short_router_preserves_role_specific_context_and_owner_text(local, monk
 
     local.here.session = p.fox
     relay_command(local, 'fox', 'execute', 'M1A1', '--brief', 'Do it')
-    engine_module = import_module('agentop.plugins.relay.engine')
-    worker = engine_module.load('pilot')['workers']['W1']
+    worker = store.load('pilot')['workers']['W1']
     delivery = import_module('agentop.plugins.relay.delivery')
     delivery.tick('pilot')
     brief = local.prompts[worker['session']]
@@ -394,9 +394,9 @@ def test_short_router_preserves_role_specific_context_and_owner_text(local, monk
         role = relay_command(local, 'status')['current_role']
         local.confirm_clear(session)
         assert relay_command(local, 'status')['current_role'] == role
-    data = relay.state('pilot')
+    data = store.state('pilot')
     data.update(run_state='closed', closed_by='Paxton')
-    relay.save('pilot', data)
+    store.save('pilot', data)
     saved = {name: (p.folder / name).read_bytes() for name in (*instructions.bundle(), instructions.GUIDE)}
     local.here.session = None
     relay.reopen_project('pilot')

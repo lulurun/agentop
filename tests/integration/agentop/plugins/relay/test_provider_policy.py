@@ -16,9 +16,14 @@ from agentop.plugins.relay import (
     delivery,
     engine,
     launching,
+    provider_policy,
     providers,
+    quota,
+    records,
     relay,
+    selecting,
     storage,
+    store,
 )
 from agentop.plugins.relay.quota_readers import QuotaReading, QuotaWindow
 from tests.integration.agentop.plugins.relay.test_narrow_reads_and_progress_locks import (
@@ -77,7 +82,7 @@ def execute(p, action='M1A1', *args, code=0):
 
 
 def worker(wid):
-    return engine.load('pilot')['workers'][wid]
+    return store.load('pilot')['workers'][wid]
 
 
 def report(p, w):
@@ -142,7 +147,7 @@ def test_consult_follows_the_policy_and_refuses_an_excluded_name(host):
     assert w['tool'] == 'codex' and considered(w)['claude'] == ('ruled-out', 'limit-reached')
     refused = relay_command(host.local, 'paxton', 'consult', '--recommend', 'Do it', '--tool', 'antigravity', code=3)
     assert "antigravity is excluded by this project's provider policy" in refused.err
-    assert len(engine.load('pilot')['workers']) == 1
+    assert len(store.load('pilot')['workers']) == 1
 
 
 def test_nothing_allowed_and_available_stops_naming_each_provider(host):
@@ -153,7 +158,7 @@ def test_nothing_allowed_and_available_stops_naming_each_provider(host):
     for part in ('claude (preferred): at 100%', 'codex (fallback): not installed', 'antigravity: excluded',
                  'never used instead'):
         assert part in refused.err
-    assert engine.load('pilot')['workers'] == {}
+    assert store.load('pilot')['workers'] == {}
     # Named by the caller, an allowed provider is tried even so.
     assert execute(host, 'M1A1', '--tool', 'claude')['tool'] == 'claude'
 
@@ -173,10 +178,10 @@ def test_quota_only_moves_the_choice_when_a_preferred_provider_has_no_room(host,
 
 def test_a_recent_failed_launch_moves_to_the_fallback_until_there_is_no_other(host):
     owner(host, *SET)
-    with relay.locked('pilot'):
-        data = engine.load('pilot')
-        engine.event(data, 'worker.launch-denied', tool='claude')
-        engine.save('pilot', data)
+    with store.locked('pilot'):
+        data = store.load('pilot')
+        records.event(data, 'worker.launch-denied', tool='claude')
+        store.save('pilot', data)
     got = execute(host)
     assert got['tool'] == 'codex' and considered(got)['claude'] == ('ruled-out', 'recent-launch-failure')
     install('claude', 'antigravity')
@@ -204,7 +209,7 @@ def test_a_named_provider_beats_the_preference_but_not_an_exclusion(host):
     for extra in ((), ('--model', 'anything')):
         refused = execute(host, 'M1A2', '--tool', 'antigravity', *extra, code=3)
         assert 'Allowed: claude (preferred) or codex (fallback)' in refused.err and '--allow-excluded' in refused.err
-    assert len(engine.load('pilot')['workers']) == 1
+    assert len(store.load('pilot')['workers']) == 1
 
 
 def test_an_approved_exception_is_recorded_shown_and_ends_with_its_worker(host):
@@ -216,7 +221,7 @@ def test_an_approved_exception_is_recorded_shown_and_ends_with_its_worker(host):
     shown = owner(host, 'status')['provider_policy']
     assert [(o['worker'], o['provider']) for o in shown['overrides']] == [(w['id'], 'antigravity')]
     assert shown['excluded_open'] == [w['id']]
-    assert [e['worker'] for e in engine.load('pilot')['events'] if e['kind'] == 'provider.exclusion-overridden'] == [w['id']]
+    assert [e['worker'] for e in store.load('pilot')['events'] if e['kind'] == 'provider.exclusion-overridden'] == [w['id']]
     delivery.tick('pilot')
     assert worker(w['id'])['launch'] == 'started' and started(host) == ['antigravity']
 
@@ -241,7 +246,7 @@ def test_an_exception_needs_an_excluded_name_and_an_approval(host):
     execute(host, 'M1A1', '--tool', 'antigravity', '--allow-excluded', ' ', code=2)
     owner(host, 'providers', '--clear')
     execute(host, 'M1A1', '--tool', 'antigravity', '--allow-excluded', 'Owner said so', code=2)
-    assert engine.load('pilot')['workers'] == {}
+    assert store.load('pilot')['workers'] == {}
 
 
 def test_an_exception_lapses_when_the_policy_changes_before_the_launch(host):
@@ -266,7 +271,7 @@ def test_a_worker_queued_when_its_provider_is_excluded_does_not_start(host, monk
     failed = worker(w['id'])
     assert started(host) == [] and (failed['launch'], failed['launch_failure']['reason']) == ('failed', 'provider_excluded')
     assert failed['launch_failure']['confirmed'] is True
-    told = [m['text'] for m in engine.load('pilot')['messages'].values() if m['target'] == 'fox' and w['id'] in m['text']]
+    told = [m['text'] for m in store.load('pilot')['messages'].values() if m['target'] == 'fox' and w['id'] in m['text']]
     assert any('is excluded by this project' in t and 'execute M1A1 again' in t for t in told)
     shown = owner(host, 'status')['launch_failures'][w['id']]
     assert shown['reason'] == 'provider_excluded'
@@ -274,7 +279,7 @@ def test_a_worker_queued_when_its_provider_is_excluded_does_not_start(host, monk
     # Neither retry starts it, and the policy is no mark against the tool.
     assert 'excluded' in fox(host, 'relaunch', 'M1A1', code=3).err
     owner(host, 'providers', '--clear')
-    past = engine.quota.history(engine.load('pilot'), ['antigravity'], relay.time.time())['antigravity']
+    past = quota.history(store.load('pilot'), ['antigravity'], relay.time.time())['antigravity']
     assert past['failed'] == 0
     assert fox(host, 'relaunch', 'M1A1')['launch'] == 'queued'
     delivery.tick('pilot')
@@ -347,9 +352,9 @@ def test_an_allowed_provider_is_kept_by_its_replacement_whatever_is_preferred(ho
 def test_no_worker_is_recorded_for_an_excluded_provider_however_it_was_picked(host):
     """A caller which forgets the policy, as a future automatic replacement could, is refused."""
     owner(host, *SET)
-    data = engine.load('pilot')
-    with pytest.raises(providers.Refused) as refused:
-        engine.execute(Projects.get('pilot'), data, 'M1A1', 'brief', engine.choose(data, 'antigravity'))
+    data = store.load('pilot')
+    with pytest.raises(provider_policy.Refused) as refused:
+        engine.execute(Projects.get('pilot'), data, 'M1A1', 'brief', selecting.choose(data, 'antigravity'))
     assert refused.value.reason == 'provider_excluded' and data['workers'] == {}
 
 
@@ -357,15 +362,15 @@ def test_no_worker_is_recorded_for_an_excluded_provider_however_it_was_picked(ho
 
 
 def restart_fox(p):
-    p.local.live.pop(engine.load('pilot')['roles']['fox']['session'])
-    with relay.locked('pilot'):
-        relay.ensure_role(Projects.get('pilot'), engine.load('pilot'), 'fox')
+    p.local.live.pop(store.load('pilot')['roles']['fox']['session'])
+    with store.locked('pilot'):
+        relay.ensure_role(Projects.get('pilot'), store.load('pilot'), 'fox')
     return p.local.launches[-1]
 
 
 def test_a_roles_provider_cannot_be_excluded_until_it_is_changed(host):
     assert restart_fox(host).resumed, 'on the same tool its conversation goes on'
-    host.fox = engine.load('pilot')['roles']['fox']['session']
+    host.fox = store.load('pilot')['roles']['fox']['session']
     refused = owner(host, 'providers', '--exclude', 'claude', code=3)
     assert 'Fox is set to claude' in refused.err and 'agentop relay role fox --tool TOOL' in refused.err
     changed = owner(host, 'role', 'fox', '--tool', 'codex')
@@ -384,12 +389,12 @@ def test_a_role_set_to_an_excluded_provider_by_hand_does_not_start(host, role):
     write_policy({'exclude': ['antigravity']}, **{role: {'tool': 'antigravity', 'model': None}})
     session = getattr(host, role)
     before = len(host.local.launches)
-    with relay.locked('pilot'):
+    with store.locked('pilot'):
         # Its running session is still the role's.
-        assert relay.ensure_role(Projects.get('pilot'), engine.load('pilot'), role)['session'] == session
+        assert relay.ensure_role(Projects.get('pilot'), store.load('pilot'), role)['session'] == session
         host.local.live.pop(session)
-        with pytest.raises(providers.Refused, match=f'agentop relay role {role} --tool'):
-            relay.ensure_role(Projects.get('pilot'), engine.load('pilot'), role)
+        with pytest.raises(provider_policy.Refused, match=f'agentop relay role {role} --tool'):
+            relay.ensure_role(Projects.get('pilot'), store.load('pilot'), role)
     assert len(host.local.launches) == before
 
 
@@ -397,16 +402,16 @@ def test_restarting_and_reopening_check_the_policy_before_they_stop_or_change_an
     write_policy({'exclude': ['antigravity']}, fox={'tool': 'antigravity', 'model': None})
     monkeypatch.setattr('agentop.plugins.relay.role_instructions.bundle', lambda: {'AGENTS.md': 'changed'})
     monkeypatch.setattr('agentop.plugins.relay.role_instructions.write', lambda project: None)
-    data = engine.load('pilot')
-    with pytest.raises(providers.Refused):
+    data = store.load('pilot')
+    with pytest.raises(provider_policy.Refused):
         from agentop.plugins.relay import upgrade
         upgrade._restart(Projects.get('pilot'), data, 'fox', {})
     assert host.fox in host.local.live and host.local.stops == []
     data['run_state'] = 'closed'
-    engine.save('pilot', data)
-    with pytest.raises(providers.Refused):
+    store.save('pilot', data)
+    with pytest.raises(provider_policy.Refused):
         relay.reopen_project('pilot')
-    assert engine.load('pilot')['run_state'] == 'closed'
+    assert store.load('pilot')['run_state'] == 'closed'
 
 
 # ---------------------------------------------------------------------- sessions started by hand
@@ -461,7 +466,7 @@ def test_resuming_an_ended_session_obeys_exclusions(host, monkeypatch):
 ])
 def test_an_invalid_policy_is_refused_when_set_and_stops_every_start_when_found(host, value, message):
     with pytest.raises(ValueError, match=message):
-        providers.parse(value)
+        provider_policy.parse(value)
     write_policy(value)
     for args in ((), ('--tool', 'claude'), ('--tool', 'antigravity', '--allow-excluded', 'Owner: yes')):
         refused = execute(host, 'M1A1', *args, code=3)
@@ -492,7 +497,7 @@ def test_an_unreadable_project_file_during_a_pass_starts_nothing(host, monkeypat
     w = execute(host, 'M1A1', '--tool', 'antigravity')
     project = Projects.get('pilot')
     monkeypatch.setattr(providers.Projects, 'find', staticmethod(lambda name: None))
-    refused = providers.launch_refusal(project, engine.load('pilot'), w)
+    refused = providers.launch_refusal(project, store.load('pilot'), w)
     assert refused['reason'] == 'provider_policy_unreadable' and refused['confirmed']
 
 
@@ -506,7 +511,7 @@ def test_a_list_given_replaces_that_list_and_keeps_the_exclusions(host):
     owner(host, 'providers', '--clear', '--prefer', 'claude', code=2)
     cleared = owner(host, 'providers', '--clear')
     assert not cleared['configured'] and cleared['problem'] is None and cleared['revision'] == 3
-    changes = [e for e in engine.load('pilot')['events'] if e['kind'] == 'providers.policy-changed']
+    changes = [e for e in store.load('pilot')['events'] if e['kind'] == 'providers.policy-changed']
     assert [c['policy'] and c['policy']['exclude'] for c in changes] == [['antigravity'], ['antigravity'], None]
     assert changes[1]['previous'] == OWNER_POLICY
 
@@ -517,7 +522,7 @@ def test_the_policy_survives_storage_and_the_other_settings(host, schema):
     if schema == 3:
         relay_command(host.local, 'migrate-storage', '--apply', '--project', 'pilot')
     owner(host, *SET)
-    assert engine.settings(Projects.get('pilot'))['push_backs'] == 2
+    assert records.settings(Projects.get('pilot'))['push_backs'] == 2
     assert Projects.get('pilot').settings['fox'] == {'tool': 'claude', 'model': 'claude-sonnet-5-5'}
     execute(host, 'M1A1', '--tool', 'antigravity', code=3)
     lose_policy()
@@ -587,12 +592,12 @@ def test_with_no_policy_the_choice_is_the_choosers_own(tier, used, installed):
     past = {'codex': {'admissions': 3, 'last_failed': 990.0}, 'claude': {'admissions': 1}}
     for name in (None, *installed):
         expected = chooser.choose(tier, installed, seen, named_tool=name, history=past, now=1000.0)
-        assert providers.choose(providers.NONE, tier, installed, seen, named_tool=name, history=past, now=1000.0) == expected
+        assert provider_policy.choose(provider_policy.NONE, tier, installed, seen, named_tool=name, history=past, now=1000.0) == expected
 
 
 def test_a_project_without_a_policy_starts_what_it_did(host):
     host.used.update(claude=60, codex=50, antigravity=0)
     w = execute(host)
     assert w['tool'] == 'antigravity' and 'policy' not in w['selection_basis'] and 'policy' not in w['selection']
-    assert 'provider_policy' not in engine.load('pilot') and 'providers' not in Projects.get('pilot').settings
+    assert 'provider_policy' not in store.load('pilot') and 'providers' not in Projects.get('pilot').settings
     assert set(host.asked) == {'claude', 'codex', 'antigravity'}

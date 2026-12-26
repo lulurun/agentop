@@ -1,4 +1,4 @@
-"""Status as its readers get it: engine's account of the records, with recovery and health put in.
+"""Status as its readers get it: account.py's account of the records, with recovery and health put in.
 
 Neither of those knows of the other or of status. What is added here is only read, never decided.
 """
@@ -12,7 +12,7 @@ from .wording import clock
 
 
 def with_recovery(found, data):
-    """engine.overview's answer with `recovery`, which readers have always found after `usage`."""
+    """account.overview's answer with `recovery`, which readers have always found after `usage`."""
     shown = {}
     for key, value in found.items():
         shown[key] = value

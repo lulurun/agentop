@@ -18,11 +18,15 @@ from agentop.core import Projects
 from agentop.plugins.relay import (
     decisions,
     delivery,
+    documents,
     engine,
     http,
-    journal,
+    migration,
     overview,
-    relay,
+    plans,
+    questions,
+    records,
+    store,
 )
 from tests.support.relay import document, local, pilot, relay_command
 
@@ -47,29 +51,29 @@ def app(local, monkeypatch):
 
 
 def ask(question='Which way?', recommend='Go left', *, name='pilot', score=None, age=0, consult=False, **fields):
-    with relay.locked(name):
-        project, data = Projects.find(name), engine.load(name)
-        q = engine.confirm(project, data, question, recommend, **fields)
+    with store.locked(name):
+        project, data = Projects.find(name), store.load(name)
+        q = questions.confirm(project, data, question, recommend, **fields)
         if consult:
             wid = engine.consult(project, data, q['id'], recommend, EXPERT)['worker']
             data['workers'][wid].update(status='accepted', closed_at=time.time(), launch='started')
         q['created_at'] -= age
         if score is not None:
             q.update(score=score, score_revision=q['recommendation_revision'])
-        engine.save(name, data)
+        store.save(name, data)
     return q['id']
 
 
 def change(edit, name='pilot'):
-    with relay.locked(name):
-        data = engine.load(name)
+    with store.locked(name):
+        data = store.load(name)
         found = edit(Projects.find(name), data)
-        engine.save(name, data)
+        store.save(name, data)
     return found
 
 
 def stored(qid='Q1', name='pilot'):
-    return engine.load(name)['questions'][qid]
+    return store.load(name)['questions'][qid]
 
 
 def waits(app, name='pilot'):
@@ -102,8 +106,8 @@ def test_the_list_says_what_waits_what_is_recommended_and_what_happens_without_a
     ask(owner_only=True, action='M1A1')
     ask('Checked?', score=71, consult=True)
     ask('Unchecked?', score=70)
-    stale = ask('Moved?', score=99, if_revision=[engine.revisions(engine.load('pilot'))['plan']])
-    change(lambda p, d: engine.append(p, d, 'M1', 'More', 'G', ['A']))
+    stale = ask('Moved?', score=99, if_revision=[questions.revisions(store.load('pilot'))['plan']])
+    change(lambda p, d: plans.append(p, d, 'M1', 'More', 'G', ['A']))
     found, _ = waits(app)
     due = {qid: stored(qid)['created_at'] + 3600 for qid in found}
     assert {qid: (w['ask']['rule'], w['ask']['at'], w['until']) for qid, w in found.items()} == {
@@ -122,7 +126,7 @@ def test_an_answer_is_recorded_as_the_owners_and_reaches_fox_and_paxton(app):
     found = answer.json()
     assert (found['repeated'], found['question']['state'], found['question']['yours']) == (False, 'answered', 'current')
     assert (found['question']['answer']['text'], found['question']['answer']['by']) == ('Go right', 'owner')
-    q, data = stored(), engine.load('pilot')
+    q, data = stored(), store.load('pilot')
     assert (q['answer'], q['answered_by'], len(q['answers'])) == ('Go right', 'owner', 1)
     told = [(m['target'], m['text']) for m in data['messages'].values() if m.get('answer_revision') == 1]
     assert [t for t, _ in told] == ['fox', 'paxton'] and 'Do not ask for it again' in told[1][1]
@@ -165,7 +169,7 @@ def test_a_name_given_to_another_project_while_the_answer_waits_for_the_lock(app
     ask(owner_only=True)
     view, old = look(app), Projects.find('pilot')
     with ThreadPoolExecutor(1) as pool:
-        with relay.locked('pilot'):
+        with store.locked('pilot'):
             waiting = pool.submit(send, app, body(view))
             time.sleep(.3)
             assert not waiting.done()
@@ -195,7 +199,7 @@ def test_what_changed_after_it_was_seen_refuses_the_answer_and_shows_it_as_it_is
 def test_a_superseded_question_says_what_replaced_it_and_keeps_its_answer_out(app):
     ask(owner_only=True)
     view = look(app)
-    change(lambda p, d: engine.confirm(p, d, 'Which way now?', 'Go up', supersedes='Q1'))
+    change(lambda p, d: questions.confirm(p, d, 'Which way now?', 'Go up', supersedes='Q1'))
     now = refused(send(app, body(view)), 'cancelled')['question']
     assert (now['state'], now['cancelled']['replaced_by']) == ('cancelled', 'Q2')
     assert stored('Q2')['answer'] is None and stored('Q2')['owner_only'] is True
@@ -208,16 +212,16 @@ def test_a_question_that_no_longer_waits_takes_no_answer(app, how):
 
     def edit(project, data):
         if how == 'withdrawn':
-            engine.withdraw(data, 'Q1', 'Not needed')
+            questions.withdraw(data, 'Q1', 'Not needed')
         elif how == 'obsolete':
             # Written, but not yet reviewed by a command or the loop.
-            engine.plan(data)['milestones'][0]['actions'].append(
-                {**engine.actions(engine.plan(data))['M1A2'], 'id': 'M1A3', 'title': 'Third'})
+            records.plan(data)['milestones'][0]['actions'].append(
+                {**records.actions(records.plan(data))['M1A2'], 'id': 'M1A3', 'title': 'Third'})
         elif how == 'new plan':
             engine.new_plan(project, data, document(1), 'Approved')
         else:
             engine.new_worker(project, data, 'fox', 'b', EXPERT, action='M1A1')
-            engine.control(project, data, 'close', 'Done with it')
+            plans.control(project, data, 'close', 'Done with it')
     change(edit)
     now = refused(send(app, body(view)), 'closing' if how == 'closing' else 'cancelled')
     assert stored()['answer'] is None
@@ -321,7 +325,7 @@ def test_an_answer_is_told_as_recorded_when_only_what_follows_it_fails(app, monk
     def fail(*args):
         raise OSError('disk full')
 
-    monkeypatch.setattr(engine, 'render', fail)
+    monkeypatch.setattr(documents, 'render', fail)
     monkeypatch.setattr(delivery, 'kick', fail)
     assert send(app, body(look(app))).status_code == 200
     assert stored()['answer'] == 'Go right'
@@ -331,7 +335,7 @@ def test_a_failed_save_is_no_refusal_and_its_retry_records_it(app, monkeypatch):
     ask(owner_only=True)
     given = body(look(app))
     with monkeypatch.context() as patch:
-        patch.setattr(engine, 'answer', lambda *a, **k: (_ for _ in ()).throw(OSError('disk full')))
+        patch.setattr(questions, 'answer', lambda *a, **k: (_ for _ in ()).throw(OSError('disk full')))
         assert send(app, given).status_code == 502
     assert stored()['answer'] is None
     assert send(app, given).json()['repeated'] is False
@@ -341,15 +345,15 @@ def test_a_failed_save_is_no_refusal_and_its_retry_records_it(app, monkeypatch):
 def test_the_settled_ones_are_listed_in_short_with_who_and_when(app, schema):
     for n in range(1, 25):
         ask(f'Question {n}?' + ' long' * 200)
-        change(lambda p, d, n=n: engine.answer(p, d, f'Q{n}', f'Answer {n}' + ' long' * 200, 'owner'))
+        change(lambda p, d, n=n: questions.answer(p, d, f'Q{n}', f'Answer {n}' + ' long' * 200, 'owner'))
     ask('Withdrawn?')
-    change(lambda p, d: engine.withdraw(d, 'Q25', 'Not needed'))
+    change(lambda p, d: questions.withdraw(d, 'Q25', 'Not needed'))
     ask('Late?', score=99, age=4000)
     delivery.tick('pilot')
     ask('Open?', owner_only=True)
     if schema == 3:
         change(lambda p, d: d.pop('clear_requested', None))
-        journal.migrate(Projects.find('pilot'), apply=True)
+        migration.migrate(Projects.find('pilot'), apply=True)
     found = app.client.get('/relay/projects/pilot/questions/settled').json()
     assert (len(found['questions']), found['more']) == (decisions.SETTLED, 6)
     late, withdrawn, last = found['questions'][:3]
@@ -371,7 +375,7 @@ def test_a_project_that_never_asked_costs_nothing_more(app, monkeypatch):
 def test_more_questions_than_one_answer_holds_are_counted(app):
     def many(project, data):
         for n in range(60):
-            engine.confirm(project, data, f'Question {n}? ' + 'x' * 1000, 'y' * 1000, owner_only=True)
+            questions.confirm(project, data, f'Question {n}? ' + 'x' * 1000, 'y' * 1000, owner_only=True)
     change(many)
     found, project = waits(app)
     assert (len(found), project['owner_more']) == (50, 10)

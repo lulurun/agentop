@@ -5,7 +5,7 @@ import time
 from agentop import ops
 from agentop.core import OpsError, SessionNotFound, Sessions, read_conversation
 
-from . import meter, proc, relay, worker_launch
+from . import errors, meter, proc, records, store, worker_launch
 
 TAIL_CHARS = 500
 POLL_SECONDS = 0.5
@@ -15,8 +15,8 @@ def request_stop(data, wid, reason, by):
     """Record the intent under the state lock. Returns the stop record; `target` still needs stopping."""
     worker = data['workers'].get(wid)
     if not worker:
-        raise relay.Conflict(f'No Worker {wid}')
-    reason = relay.text(reason, 'reason')
+        raise errors.Conflict(f'No Worker {wid}')
+    reason = records.text(reason, 'reason')
     record = {'reason': reason, 'requested_at': time.time(), 'by': by, 'round': len(worker['rounds']),
               'outcome': None, 'target': None}
     if worker.get('launch') in ('queued', 'replacement-pending'):
@@ -76,7 +76,7 @@ def read_output(data, wid):
     """(messages, source) through the generic read of the Worker's session or its saved transcript."""
     worker = data['workers'].get(wid)
     if not worker:
-        raise relay.Conflict(f'No Worker {wid}')
+        raise errors.Conflict(f'No Worker {wid}')
     try:
         session = Sessions.get(worker['session'])
         if session.project == worker['project'] and session.tool == worker['tool']:
@@ -87,7 +87,7 @@ def read_output(data, wid):
         pass
     conversation = conversation_of(data, worker)
     if not conversation:
-        raise relay.Conflict(f'{wid} has no output yet')
+        raise errors.Conflict(f'{wid} has no output yet')
     return read_conversation(worker['tool'], conversation), 'saved transcript'
 
 
@@ -123,11 +123,11 @@ def follow(project_name, wid, offset, emit, *, raw=False, number=None, warn=None
     """Print new messages until the Worker is closed or its session is gone; announce a replaced transcript."""
     warn = warn or (lambda text: emit(f'WARNING: {text}'))
     while True:
-        data = relay.load(project_name)
+        data = store.load(project_name)
         worker = data['workers'][wid]
         try:
             messages, source = read_output(data, wid)
-        except (relay.Conflict, OSError) as exc:
+        except (errors.Conflict, OSError) as exc:
             warn(f'lost the output of {wid} ({exc}); nothing more can be shown')
             return
         if len(messages) < offset:

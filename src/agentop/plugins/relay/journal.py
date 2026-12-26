@@ -1,20 +1,17 @@
-"""Versioned Relay records with a schema-3 JSON commit pointer."""
+"""Schema-3 storage: versioned records in SQLite, committed by the JSON pointer in relay.json."""
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
 import sqlite3
 import time
 from contextlib import closing
-from pathlib import Path
-from uuid import uuid4
 
-from agentop import jsonfile, ops
+from agentop import jsonfile
 
-from . import archive, artifacts, engine, relay, storage
+from . import errors, records, schema, snapshot
 
 SCHEMA = 3
 ROOT = 'relay-storage'
@@ -38,7 +35,7 @@ FILTERS = {
 POINTER_ROOT = ('roles', 'run_state', 'current_plan', 'queued_plan', 'next_direction_track', 'clear_requested')
 
 
-class State(relay.Loaded):
+class State(snapshot.Loaded):
     """Full schema-2 API data tied to the exact on-disk generation and revision."""
 
     def __init__(self, data, pointer, baseline, storage=None):
@@ -79,7 +76,7 @@ def flatten(data, stored=None, rows=None):
         old = before.get(at)
         unchanged = (at in before and type(old) is type(value) and old == value
                      and (not isinstance(value, dict) or list(old) == list(value)))
-        result[at] = (order, rows[at][1] if unchanged else storage.encode(value), kind)
+        result[at] = (order, rows[at][1] if unchanged else encode(value), kind)
     return result
 
 
@@ -107,7 +104,7 @@ def projection(data, generation, revision):
             'workers': {key: {**worker, 'rounds': worker['rounds'][-1:]}
                         for key, worker in data['workers'].items() if worker['status'] == 'open'},
             'questions': {key: q for key, q in data['questions'].items()
-                          if not q.get('answer') and not engine.cancelled(q)},
+                          if not q.get('answer') and not records.cancelled(q)},
             'messages': {key: msg for key, msg in data['messages'].items()
                          if msg['state'] not in ('sent', 'dropped') or msg.get('submission') == 'submitted'}}
 
@@ -116,7 +113,7 @@ def _generation(pointer):
     generation, revision = pointer.get('storage_generation'), pointer.get('storage_revision')
     if (not isinstance(generation, str) or not GENERATION.fullmatch(generation)
             or type(revision) is not int or revision < 1 or not isinstance(pointer.get('workers'), dict)):
-        raise relay.UnsupportedState('Invalid Relay storage generation or current-state projection')
+        raise errors.UnsupportedState('Invalid Relay storage generation or current-state projection')
     return generation, revision
 
 
@@ -154,7 +151,7 @@ def _connect(path, *, readonly=False):
 
 def _visible(db, generation, revision):
     if db.execute('SELECT generation FROM commits WHERE revision = ?', (revision,)).fetchone() != (generation,):
-        raise relay.UnsupportedState('Relay storage lacks the committed generation and revision')
+        raise errors.UnsupportedState('Relay storage lacks the committed generation and revision')
     latest, = db.execute('SELECT max(revision) FROM commits').fetchone()
     if latest == revision:
         return 'last IS NULL', ()
@@ -181,15 +178,15 @@ def check_pointer(path, pointer):
             stored = {key: json.loads(payload) for key, payload in db.execute(
                 f"SELECT key, payload FROM records WHERE {visible} AND section = '' "
                 f"AND key IN ({','.join('?' * len(keys))})", (*arguments, *keys))}
-        relay.check_schema(stored)
+        schema.check_schema(stored)
         agrees = ({**stored, 'schema_version': SCHEMA} == {key: pointer[key] for key in keys if key in pointer}
-                  and not any(q.get('answer') or engine.cancelled(q) for q in pointer['questions'].values()))
-    except relay.UnsupportedState:
+                  and not any(q.get('answer') or records.cancelled(q) for q in pointer['questions'].values()))
+    except errors.UnsupportedState:
         raise
     except (sqlite3.Error, AttributeError, KeyError, TypeError, ValueError) as exc:
-        raise relay.UnsupportedState(f'Cannot read committed Relay history: {exc}') from exc
+        raise errors.UnsupportedState(f'Cannot read committed Relay history: {exc}') from exc
     if not agrees:
-        raise relay.UnsupportedState('Relay current-state projection does not match the committed history')
+        raise errors.UnsupportedState('Relay current-state projection does not match the committed history')
 
 
 def read_progress(path, pointer, folders, wanted):
@@ -223,12 +220,12 @@ def read_progress(path, pointer, folders, wanted):
                 worker['rounds'] = [json.loads(payload) for payload, in (
                     rounds if worker['plan'] == shown else rounds.fetchmany(1))][::-1]
     except (sqlite3.Error, KeyError, TypeError, ValueError) as exc:
-        if isinstance(exc, relay.UnsupportedState):
+        if isinstance(exc, errors.UnsupportedState):
             raise
-        raise relay.UnsupportedState(f'Cannot read committed Relay history: {exc}') from exc
+        raise errors.UnsupportedState(f'Cannot read committed Relay history: {exc}') from exc
     expected = projection(data, generation, revision)
     if expected != {**pointer, 'messages': expected['messages'], 'questions': expected['questions']}:
-        raise relay.UnsupportedState('Relay current-state projection does not match the committed history')
+        raise errors.UnsupportedState('Relay current-state projection does not match the committed history')
     return data, found, current, n
 
 
@@ -249,13 +246,13 @@ def read(path, pointer, view=None, *, recover=False):
             rows = _rows(db, generation, revision, view)
             data = expand(rows)
     except (sqlite3.Error, KeyError, TypeError, ValueError) as exc:
-        if isinstance(exc, relay.UnsupportedState):
+        if isinstance(exc, errors.UnsupportedState):
             raise
-        raise relay.UnsupportedState(f'Cannot read committed Relay history: {exc}') from exc
+        raise errors.UnsupportedState(f'Cannot read committed Relay history: {exc}') from exc
     expected = projection(data, generation, revision)
     omit = {'current': ('messages',), 'overview': ('messages',), 'progress': ('messages', 'questions')}.get(view, ())
     if expected != {**pointer, **{key: expected[key] for key in omit}}:
-        raise relay.UnsupportedState('Relay current-state projection does not match the committed history')
+        raise errors.UnsupportedState('Relay current-state projection does not match the committed history')
     if view:
         return data
     return State(data, (generation, revision), rows)
@@ -291,7 +288,7 @@ def publish(path, data):
 def save(path, pointer, data):
     """Commit `data` over the `pointer` now on disk."""
     if not isinstance(data, State) or data.pointer != _generation(pointer):
-        raise relay.Conflict('Relay storage changed during this operation. Reload and retry.')
+        raise errors.Conflict('Relay storage changed during this operation. Reload and retry.')
     commit(path, data)
 
 
@@ -303,9 +300,9 @@ def _reread(path, data):
             db.execute('BEGIN')
             rows = _rows(db, *data.pointer)
     except sqlite3.Error as exc:
-        raise relay.UnsupportedState(f'Cannot read committed Relay history: {exc}') from exc
+        raise errors.UnsupportedState(f'Cannot read committed Relay history: {exc}') from exc
     if data.storage is None or storage_stamp(file) != data.storage:
-        raise relay.Conflict('Relay storage changed during this operation. Reload and retry.')
+        raise errors.Conflict('Relay storage changed during this operation. Reload and retry.')
     return rows
 
 
@@ -346,89 +343,15 @@ def _create_db(path, data, generation):
             CREATE TABLE commits (revision INTEGER PRIMARY KEY, generation TEXT NOT NULL);
         """)
         _changes(db, generation, 1, {}, flatten(data))
-        if storage.encode(expand(_rows(db, generation, 1))) != storage.encode(data):
-            raise relay.Conflict('Relay migration failed the lossless reverse-export check')
-
-
-def _source_archive(folder, generation, payload):
-    with (folder / 'original.json').open('xb') as file:
-        os.fchmod(file.fileno(), 0o600)
-        file.write(payload)
-        file.flush()
-        os.fsync(file.fileno())
-    manifest = archive.envelope({'format': 1, 'scope': 'relay-storage-original',
-                                 'generation': generation, 'path': 'relay.json', 'bytes': len(payload),
-                                 'sha256': hashlib.sha256(payload).hexdigest()})
-    publish(folder / 'manifest.json', manifest)
-    return manifest['sha256']
-
-
-def blockers(path, data):
-    found = []
-    if data.get('clear_requested'):
-        found.append('Relay deferred clear is outstanding')
-    ids = {role.get('session') for role in data['roles'].values()} - {None}
-    for job in ops._after_turn_job('relay-probe').parent.glob('*.json'):
-        if job.stem in ids:
-            found.append(f'Deferred helper job {job.stem} is still registered')
-            continue
-        try:
-            recorded = json.loads(job.read_text())
-            guard = (recorded.get('guard_args') or {}).get('file') or recorded.get('guard_file')
-            if isinstance(guard, str) and Path(guard).resolve() == path.resolve():
-                found.append(f'Deferred helper job {job.stem} is still registered')
-        except (OSError, ValueError, AttributeError, RuntimeError):
-            continue
-    for worker in data['workers'].values():
-        stop = worker.get('operator_stop', {})
-        if (stop.get('target') and stop.get('outcome') is None) or 'stopping' in (
-                stop.get('outcome'), worker.get('budget_stop', {}).get('outcome')):
-            found.append(f'Worker {worker["id"]} stop is still outstanding')
-    for item in data.get('scripts', {}).values():
-        if item['state'] == 'running':
-            found.append(f'Script {item["id"]} is still running')
-    for item in data.get('worktrees', {}).values():
-        worker = data['workers'].get(item['worker'])
-        if item['state'] in ('reserved', 'ready') and (not worker or worker['status'] != 'open'):
-            found.append(f'Closed Worker worktree {item["id"]} still needs reconciliation')
-    return found
+        if encode(expand(_rows(db, generation, 1))) != encode(data):
+            raise errors.Conflict('Relay migration failed the lossless reverse-export check')
 
 
 def require_no_missing_pointer(path):
     if _directory(path, '').exists():
-        raise relay.UnsupportedState('Relay has a storage generation but relay.json is missing. Recover its commit pointer.')
+        raise errors.UnsupportedState('Relay has a storage generation but relay.json is missing. Recover its commit pointer.')
 
 
-def migrate(project, *, apply=False, rollback=False, here=None):
-    path = project.meta_dir / 'relay.json'
-    if not (apply or rollback):
-        payload = path.read_bytes()
-        raw = json.loads(payload)
-        data = relay._read_state(path, raw)
-        return {'dry_run': True, 'schema': raw['schema_version'], 'source_bytes': len(payload),
-                'blockers': blockers(path, data)}
-    with relay.locked(project.name):
-        payload = path.read_bytes()
-        raw = json.loads(payload)
-        data = relay._read_state(path, raw, recover=True)
-        modern = raw['schema_version'] == SCHEMA
-        if modern != rollback:
-            return {'schema': raw['schema_version'], 'already': True}
-        if found := blockers(path, data):
-            raise relay.Conflict('; '.join(found))
-        if rollback:
-            # The full committed revision includes all post-cutover records.
-            publish(path, data)
-            return {'schema': relay.STATE_SCHEMA, 'retained_generation': raw['storage_generation']}
-        generation = uuid4().hex
-        folder = _directory(path, generation)
-        with artifacts.directory(path.parent, (ROOT, generation), create=True):
-            pass
-        checksum = _source_archive(folder, generation, payload)
-        try:
-            _create_db(folder / DB, data, generation)
-        except sqlite3.Error as exc:
-            raise OSError(f'Cannot prepare Relay storage: {exc}') from exc
-        _sync_dir(folder)
-        publish(path, projection(data, generation, 1))
-        return {'schema': SCHEMA, 'generation': generation, 'original_manifest_sha256': checksum}
+def encode(value):
+    # Preserve map order, including historical iteration order used by status and metrics.
+    return json.dumps(value, separators=(',', ':'), ensure_ascii=True)

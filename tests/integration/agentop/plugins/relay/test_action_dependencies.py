@@ -4,7 +4,7 @@ from threading import Thread
 import pytest
 
 from agentop.core import Projects
-from agentop.plugins.relay import engine, relay
+from agentop.plugins.relay import engine, plans, records, store
 from tests.support.relay import document, local, pilot, relay_command, snapshot
 
 from .test_action_closure import answer, close, confirm
@@ -41,7 +41,7 @@ def sign(local, p, aid, wid):
 
 
 def deps(plan='P1'):
-    return {aid: a['depends_on'] for aid, a in engine.actions(engine.load('pilot')['plans'][plan]).items()}
+    return {aid: a['depends_on'] for aid, a in records.actions(store.load('pilot')['plans'][plan]).items()}
 
 
 def refused(local, p, command, message, code):
@@ -80,7 +80,7 @@ def test_queued_plan_edits_validate_dag_before_adoption(local):
     assert status['queued']['revision'] == 4
     assert [a['id'] for a in status['queued']['milestones'][0]['actions']][-1] == 'M1A5'
     assert status['eligible'] == []
-    data = engine.load('pilot')
+    data = store.load('pilot')
     assert not [m for m in data['messages'].values() if 'appended' in m['text'] or 'edited' in m['text']]
 
     adopted = sign(local, p, 'M1A1', attempt['worker'])['status']
@@ -95,11 +95,11 @@ def test_chain_gates_eligibility_until_each_prerequisite_is_done(local):
     p = pilot(local, count=1)
     append(local, p, 'Second', *after('M1A1'))
     append(local, p, 'Third', *after('M1A2'))
-    assert engine.eligible(engine.load('pilot')) == ['M1A1']
+    assert plans.eligible(store.load('pilot')) == ['M1A1']
     for aid, following in (('M1A1', ['M1A2']), ('M1A2', ['M1A3'])):
         attempt = execute(local, p, aid)
         assert sign(local, p, aid, attempt['worker'])['status']['eligible'] == following
-    messages = [m['text'] for m in engine.load('pilot')['messages'].values()]
+    messages = [m['text'] for m in store.load('pilot')['messages'].values()]
     assert any(m.startswith('Paxton appended M1A3') for m in messages)
 
 
@@ -107,10 +107,10 @@ def test_append_reopens_a_complete_plan_only_for_its_dependencies(local):
     p = pilot(local, count=1)
     attempt = execute(local, p)
     sign(local, p, 'M1A1', attempt['worker'])
-    assert engine.load('pilot')['run_state'] == 'complete'
+    assert store.load('pilot')['run_state'] == 'complete'
     append(local, p, 'Follow up', *after('M1A1'), '--plan', 'P1')
-    assert engine.load('pilot')['run_state'] == 'running'
-    assert engine.eligible(engine.load('pilot')) == ['M1A2']
+    assert store.load('pilot')['run_state'] == 'running'
+    assert plans.eligible(store.load('pilot')) == ['M1A2']
 
 
 @pytest.mark.parametrize('arguments,message,code', [
@@ -158,7 +158,7 @@ def test_only_pending_actions_in_the_current_or_queued_plan_can_be_edited(local)
     attempt = execute(local, p, 'M1A3')
     queue_plan(local, p)
     sign(local, p, 'M1A3', attempt['worker'])
-    assert engine.load('pilot')['current_plan'] == 'P2'
+    assert store.load('pilot')['current_plan'] == 'P2'
     reject('M1A4', 'P1 is history', '--plan', 'P1')
     refused(local, p, lambda c: append(local, p, 'Late', '--plan', 'P1', code=c), 'P1 is history', 3)
     local.here.session = p.paxton
@@ -173,7 +173,7 @@ def test_edit_replaces_clears_and_records_previous_values(local):
     edit(local, p, 'M1A3', *after('M1A2'))
     assert deps()['M1A3'] == ['M1A2']
     edit(local, p, 'M1A3', '--title', 'Renamed', '--goal', 'Better', '--accept', 'One', '--accept', 'Two')
-    action = engine.actions(engine.plan(engine.load('pilot')))['M1A3']
+    action = records.actions(records.plan(store.load('pilot')))['M1A3']
     assert (action['title'], action['goal'], action['acceptance'], action['depends_on']) == (
         'Renamed', 'Better', ['One', 'Two'], ['M1A2'])
     assert edit(local, p, 'M1A3', '--clear-after')['revision'] == 5
@@ -183,7 +183,7 @@ def test_edit_replaces_clears_and_records_previous_values(local):
     assert snapshot(p.folder) == before
 
     append(local, p, 'Fourth', *after('M1A3'))
-    events = [e for e in engine.load('pilot')['events'] if e['kind'].startswith('action.')]
+    events = [e for e in store.load('pilot')['events'] if e['kind'].startswith('action.')]
     assert [e['revision'] for e in events] == [2, 3, 4, 5, 6]
     assert all(e['plan'] == 'P1' and e['actor'] == 'paxton' and e['actor_session'] == p.paxton for e in events)
     assert events[1]['previous'] == {'depends_on': ['M1A1']} and events[1]['changes'] == {'depends_on': ['M1A2']}
@@ -213,9 +213,9 @@ def test_action_ids_are_never_reused(local):
     answer(local, p, skip, 'approve skipped')
     close(local, p, skip, 'M1A3', 'skipped')
     assert append(local, p, 'Third')['action'] == 'M1A4'
-    data = engine.load('pilot')
-    del engine.plan(data)['milestones'][0]['actions'][1]
-    engine.save('pilot', data)
+    data = store.load('pilot')
+    del records.plan(data)['milestones'][0]['actions'][1]
+    store.save('pilot', data)
     assert append(local, p, 'Fifth')['action'] == 'M1A5'
 
 
@@ -224,9 +224,9 @@ def test_changing_an_action_cancels_its_closure_approval(local):
     qid = confirm(local, p)
     answer(local, p, qid)
     edit(local, p, 'M1A1', '--after', 'M1A2')
-    assert not engine.cancelled(engine.load('pilot')['questions'][qid])
+    assert not records.cancelled(store.load('pilot')['questions'][qid])
     edit(local, p, 'M1A1', '--clear-after', '--goal', 'A larger goal')
-    assert engine.cancelled(engine.load('pilot')['questions'][qid])
+    assert records.cancelled(store.load('pilot')['questions'][qid])
     close(local, p, qid, code=3)
 
 
@@ -245,18 +245,18 @@ def test_append_waiting_on_the_lock_sees_the_adopted_plan(local, targeted):
         results.append(relay_command(local, 'paxton', 'append', 'M1', '--title', 'Late', '--goal', 'Later',
                                      '--accept', 'Evidence', '--after', 'M1A3', *extra, '--project', 'pilot'))
 
-    with relay.locked('pilot'):
+    with store.locked('pilot'):
         waiting = Thread(target=late)
         waiting.start()
         waiting.join(0.3)
         assert waiting.is_alive()
-        data = engine.load('pilot')
+        data = store.load('pilot')
         engine.finish(Projects.find('pilot'), data, 'M1A1', 'Verified', True)
-        engine.save('pilot', data)
+        store.save('pilot', data)
     waiting.join(10)
     assert results[0]['plan'] == 'P2' and results[0]['action'] == 'M1A4'
     assert deps('P2') == {'M1A1': [], 'M1A2': ['M1A1'], 'M1A3': [], 'M1A4': ['M1A3']}
-    assert engine.eligible(engine.load('pilot')) == ['M1A1', 'M1A3']
+    assert plans.eligible(store.load('pilot')) == ['M1A1', 'M1A3']
 
 
 def legacy_action(n, status, depends_on):
@@ -282,7 +282,7 @@ def test_schema_2_state_without_revisions_loads_and_behaves_unchanged(local):
     assert path.read_bytes() == raw
 
     assert append(local, p, 'Newer', *after('M1A3'))['revision'] == 2
-    saved = engine.load('pilot')
+    saved = store.load('pilot')
     assert saved['plans']['P1']['milestones'][0]['actions'][:3] == actions
     assert saved['events'][0] == legacy['events'][0]
 

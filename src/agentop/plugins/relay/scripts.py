@@ -12,7 +12,8 @@ import psutil
 
 from agentop.core import Projects
 
-from . import meter, proc, relay
+from . import errors, meter, proc
+from .records import actions, plan
 
 DEFAULT_SECONDS = 300
 MAX_SECONDS = 3600
@@ -55,13 +56,11 @@ def hashes(argv, cwd):
 
 def start(project, data, action, argv, *, cwd=None, timeout=DEFAULT_SECONDS, env=(), launched_by=None):
     """Admit one run and record it before it starts. Returns the record."""
-    from .engine import actions, plan
-
     if data['run_state'] == 'closed':
-        raise relay.Conflict('This project is closed')
+        raise errors.Conflict('This project is closed')
     target = actions(plan(data)).get(action)
     if not target:
-        raise relay.Conflict(f'No current action {action}')
+        raise errors.Conflict(f'No current action {action}')
     if not argv:
         raise ValueError('Give the command after --cmd')
     if any('\0' in a for a in argv):
@@ -75,10 +74,10 @@ def start(project, data, action, argv, *, cwd=None, timeout=DEFAULT_SECONDS, env
     tree = next((t for t in data.get('worktrees', {}).values()
                  if t['state'] != 'removed' and cwd.is_relative_to(Path(t['path']))), None)
     if not cwd.is_dir():
-        raise relay.Conflict(f'{cwd} is not a folder')
+        raise errors.Conflict(f'{cwd} is not a folder')
     program = os.path.abspath(cwd / argv[0]) if os.sep in argv[0] else shutil.which(argv[0])
     if not program or not Path(program).is_file():
-        raise relay.Conflict(f'{argv[0]} is not a program on PATH. Give its path')
+        raise errors.Conflict(f'{argv[0]} is not a program on PATH. Give its path')
     argv = [program, *argv[1:]]
     records = data.setdefault('scripts', {})
     sid = f'S{len(records) + 1}'

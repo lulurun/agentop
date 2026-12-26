@@ -8,14 +8,15 @@ import time
 
 from agentop import jsonfile, ops
 from agentop.core import OpsError, Projects
-from agentop.plugins.relay import delivery, engine
+from agentop.plugins.relay import delivery, store
+from agentop.plugins.relay import records as relay_records
 from tests.support.relay import document, local, pilot, relay_command
 
 __all__ = ['local']
 
 
 def instructions(wid):
-    return [m for m in engine.load('pilot')['messages'].values()
+    return [m for m in store.load('pilot')['messages'].values()
             if m.get('kind') == 'instruction' and m['worker'] == wid]
 
 
@@ -32,7 +33,7 @@ def test_steer_reaches_an_interactive_worker_once(local):
     local.here.session = p.fox
     wid = relay_command(local, 'fox', 'execute', 'M1A1', '--brief', 'Work')['worker']
     delivery.tick('pilot')
-    session = engine.load('pilot')['workers'][wid]['session']
+    session = store.load('pilot')['workers'][wid]['session']
     local.signal(session, 'Stop')
     mid = relay_command(local, 'fox', 'steer', 'M1A1', '--text', 'Use blue')['instruction']
     for _ in range(3):
@@ -40,13 +41,13 @@ def test_steer_reaches_an_interactive_worker_once(local):
         local.signal(session, 'Stop')
     delivery.tick('pilot')
     assert sum('Use blue' in text for text in local.messages[session]) == 1
-    assert engine.load('pilot')['messages'][mid]['submission'] == 'acknowledged'
+    assert store.load('pilot')['messages'][mid]['submission'] == 'acknowledged'
 
     # Typed delivery waits for an idle session; the report cannot get ahead of the instruction.
     local.drafts[session] = True
     relay_command(local, 'fox', 'steer', 'M1A1', '--text', 'Use green')
     local.here.session = session
-    result = p.folder / engine.load('pilot')['workers'][wid]['artifact']
+    result = p.folder / store.load('pilot')['workers'][wid]['artifact']
     result.parent.mkdir(exist_ok=True)
     result.write_text('done')
     assert 'Use green' in relay_command(local, 'worker', 'report', '--summary', 'done', code=3).err
@@ -58,7 +59,7 @@ def test_steer_reaches_an_interactive_worker_once(local):
 
 
 def interactive_report(local, folder, wid):
-    worker = engine.load('pilot')['workers'][wid]
+    worker = store.load('pilot')['workers'][wid]
     result = folder / worker['artifact']
     result.parent.mkdir(exist_ok=True)
     result.write_text(f'round {len(worker["rounds"])} of {wid}')
@@ -71,7 +72,7 @@ def test_a_report_that_could_not_be_saved_can_be_made_again_with_more_in_its_res
     local.here.session = p.fox
     wid = relay_command(local, 'fox', 'execute', 'M1A1', '--brief', 'Work')['worker']
     delivery.tick('pilot')
-    worker = engine.load('pilot')['workers'][wid]
+    worker = store.load('pilot')['workers'][wid]
     result = p.folder / worker['artifact']
     result.parent.mkdir(exist_ok=True)
     result.write_text('cut sh')
@@ -85,19 +86,19 @@ def test_a_report_that_could_not_be_saved_can_be_made_again_with_more_in_its_res
 
     monkeypatch.setattr(jsonfile, 'write_json_atomic', full)
     local.run('relay', 'worker', 'report', '--summary', 'first', code=1)
-    assert not engine.load('pilot')['workers'][wid]['rounds'][0].get('reported_at')
+    assert not store.load('pilot')['workers'][wid]['rounds'][0].get('reported_at')
     monkeypatch.setattr(jsonfile, 'write_json_atomic', write)
 
     result.write_text('whole')
     relay_command(local, 'worker', 'report', '--summary', 'second')
-    found = engine.load('pilot')['workers'][wid]['rounds'][0]
+    found = store.load('pilot')['workers'][wid]['rounds'][0]
     assert found['summary'] == 'second' and (p.folder / found['artifact']).read_text() == 'whole'
     assert found['sha256'] == hashlib.sha256(b'whole').hexdigest()
     local.run('relay', 'worker', 'report', '--summary', 'third', code=3)
 
 
 def test_checkpoint_continues_without_a_push_back(local, monkeypatch):
-    monkeypatch.setitem(engine.DEFAULTS, 'push_backs', 1)
+    monkeypatch.setitem(relay_records.DEFAULTS, 'push_backs', 1)
     p = pilot(local)
     local.here.session = p.fox
     wid = relay_command(local, 'fox', 'execute', 'M1A1', '--brief', 'Work')['worker']
@@ -109,7 +110,7 @@ def test_checkpoint_continues_without_a_push_back(local, monkeypatch):
         local.here.session = p.fox
         found = relay_command(local, 'fox', 'continue', 'M1A1', '--checkpoint', '--note', f'phase {number}')
         assert found['new_round'] and found['round'] == number
-    data = engine.load('pilot')
+    data = store.load('pilot')
     action = data['plans']['P1']['milestones'][0]['actions'][0]
     assert (action['push_backs'], action['allowance']) == (0, 0)
     worker = data['workers'][wid]
@@ -130,7 +131,7 @@ def test_interactive_replacement_waits_for_the_old_session_to_stop(local, monkey
     wid = relay_command(local, 'fox', 'execute', 'M1A1', '--brief', 'Work')['worker']
     delivery.tick('pilot')
     interactive_report(local, p.folder, wid)
-    old = engine.load('pilot')['workers'][wid]
+    old = store.load('pilot')['workers'][wid]
     stop = ops.stop_session
 
     def stuck(sid, project=None):
@@ -142,9 +143,9 @@ def test_interactive_replacement_waits_for_the_old_session_to_stop(local, monkey
     launches = len(local.launches)
     for _ in range(3):
         delivery.tick('pilot')
-    data = engine.load('pilot')
+    data = store.load('pilot')
     assert data['workers'][new]['launch'] == 'replacement-pending' and len(local.launches) == launches
-    assert [w['id'] for w in engine.open_workers(data)] == [new]
+    assert [w['id'] for w in relay_records.open_workers(data)] == [new]
     local.here.session = p.fox
     assert 'already pending' in relay_command(local, 'fox', 'push-back', 'M1A1', '--fresh', code=3).err
     local.here.session = old['session']
@@ -155,7 +156,7 @@ def test_interactive_replacement_waits_for_the_old_session_to_stop(local, monkey
     relay_command(local, 'fox', 'steer', 'M1A1', '--text', 'Arrived while pending')
     delivery.tick('pilot')
     delivery.tick('pilot')
-    data = engine.load('pilot')
+    data = store.load('pilot')
     worker = data['workers'][new]
     assert worker['launch'] == 'started' and len(local.launches) == launches + 1
     assert worker['session'] != old['session'] and old['session'] not in local.live
@@ -175,7 +176,7 @@ def test_fresh_pushback_seals_the_reviewed_round_and_hands_it_to_an_interactive_
                         '--recommend', 'JSON')['id']
     local.here.session = p.paxton
     relay_command(local, 'paxton', 'answer', qid, 'Use YAML', '--by', 'owner')
-    reviewed = engine.load('pilot')['workers'][old]['rounds'][0]
+    reviewed = store.load('pilot')['workers'][old]['rounds'][0]
     assert reviewed['artifact'] and reviewed['sha256']
 
     # A reviewed result which changed after the report cannot be sealed, and the refusal changes nothing.
@@ -190,7 +191,7 @@ def test_fresh_pushback_seals_the_reviewed_round_and_hands_it_to_an_interactive_
     snapshot.write_text(text)
 
     new = relay_command(local, 'fox', 'push-back', 'M1A1', '--fresh', '--gap', 'Missing proof')['worker']
-    data = engine.load('pilot')
+    data = store.load('pilot')
     assert data['workers'][old]['status'] == 'replaced' and new != old
     sealed = data['workers'][old]['rounds'][0]['sealed']
     assert sealed['sha256'] == reviewed['sha256'] and sealed['feedback'] == 'Missing proof'
@@ -200,7 +201,7 @@ def test_fresh_pushback_seals_the_reviewed_round_and_hands_it_to_an_interactive_
 
     for _ in range(2):
         delivery.tick('pilot')
-    data = engine.load('pilot')
+    data = store.load('pilot')
     worker = data['workers'][new]
     assert worker['launch'] == 'started' and worker['session'] != data['workers'][old]['session']
     first = local.messages[worker['session']][0]
@@ -212,9 +213,9 @@ def test_fresh_pushback_seals_the_reviewed_round_and_hands_it_to_an_interactive_
 
 def checked(qid):
     """Make a question eligible for the timeout answer."""
-    data = engine.load('pilot')
+    data = store.load('pilot')
     data['questions'][qid].update(score=95, score_revision=1, created_at=time.time() - 7200)
-    engine.save('pilot', data)
+    store.save('pilot', data)
 
 
 def append(local, p, title):
@@ -233,7 +234,7 @@ def tokens(local):
 
 
 def question(qid):
-    return engine.load('pilot')['questions'][qid]
+    return store.load('pilot')['questions'][qid]
 
 
 def test_confirm_detects_stale_revision_and_only_obsoletes_typed_conditions(local):
@@ -260,17 +261,17 @@ def test_confirm_detects_stale_revision_and_only_obsoletes_typed_conditions(loca
     relay_command(local, 'paxton', 'answer', answered, 'no', '--by', 'owner')
     for qid in (typed, whole):
         checked(qid)
-    grants = engine.load('pilot').get('grants')
+    grants = store.load('pilot').get('grants')
 
     assert append(local, p, 'Fourth') == 'M1A4'
     delivery.tick('pilot')
-    data = engine.load('pilot')
-    assert question(typed)['obsolete']['predicate']['ids'] == ['M1A4'] and engine.cancelled(question(typed))
+    data = store.load('pilot')
+    assert question(typed)['obsolete']['predicate']['ids'] == ['M1A4'] and relay_records.cancelled(question(typed))
     assert question(typed)['answer'] is None and question(typed)['score'] is None
-    assert question(answered)['answer'] == 'no' and not engine.cancelled(question(answered))
+    assert question(answered)['answer'] == 'no' and not relay_records.cancelled(question(answered))
     # Wording alone resolves nothing; a moved snapshot only holds the answer back.
-    assert not engine.cancelled(question(missing)) and 'stale' not in question(missing)
-    assert not engine.cancelled(question(text_only)) and 'stale' not in question(text_only)
+    assert not relay_records.cancelled(question(missing)) and 'stale' not in question(missing)
+    assert not relay_records.cancelled(question(text_only)) and 'stale' not in question(text_only)
     assert question(whole)['stale']['changed'] == [now['plan']] and question(whole)['answer'] is None
     assert question(whole)['owner_only'] and data.get('grants') == grants
     assert kinds(data).count('question.obsolete') == 1 and kinds(data).count('question.stale') == 1
@@ -296,11 +297,11 @@ def test_confirm_detects_stale_revision_and_only_obsoletes_typed_conditions(loca
 
     # A condition already true at the deadline wins over the timer.
     due = confirm(local, p, '--obsolete-if', 'actions_exist(plan=P1, ids=[M1A5])')['id']
-    data = engine.load('pilot')
+    data = store.load('pilot')
     data['questions'][due].update(score=95, score_revision=1, created_at=time.time() - 7200)
     data['plans']['P1']['milestones'][0]['actions'].append(
         {**data['plans']['P1']['milestones'][0]['actions'][-1], 'id': 'M1A5', 'title': 'Fifth'})
-    engine.save('pilot', data)
+    store.save('pilot', data)
     delivery.tick('pilot')
     assert question(due)['answer'] is None and question(due)['obsolete']
 
@@ -313,7 +314,7 @@ def test_action_ids_reused_by_a_new_plan_do_not_match_old_revisions(local):
     source = local.root / 'next.json'
     source.write_text(json.dumps(document(3)))
     relay_command(local, 'paxton', 'new-plan', str(source), '--approval', 'yes')
-    assert engine.cancelled(question(old)) and 'obsolete' not in question(old)
+    assert relay_records.cancelled(question(old)) and 'obsolete' not in question(old)
     confirm(local, p, '--if-revision', seen['actions']['M1A1'], '--action', 'M1A1', code=3)
     confirm(local, p, '--obsolete-if', 'actions_exist(plan=P1, ids=[M1A9])', code=3)
     assert tokens(local)['actions']['M1A1'].startswith('action:P2/M1A1:')

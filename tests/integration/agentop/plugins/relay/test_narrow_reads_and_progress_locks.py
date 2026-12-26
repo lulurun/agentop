@@ -25,14 +25,19 @@ from agentop.core import Projects, project_records
 from agentop.plugin import DEFAULT_ROOT
 from agentop.plugins.relay import (
     cli,
-    engine,
+    documents,
+    errors,
     http,
     journal,
+    migration,
+    plans,
     progress,
     relay,
     results,
+    schema,
     storage,
 )
+from agentop.plugins.relay import store as relay_store
 from agentop.plugins.relay.names import ROLE_NAMES
 from agentop.service.v3.common import plugins as plugin_mod
 from agentop.service.v3.common.instance import Config, Identity
@@ -47,8 +52,8 @@ def _make_project(local, name='pilot', count=1):
     local.set_flags(relay=True)
     relay_command(local, 'create', name, *PAIR_ARGS)
     project = Projects.find(name)
-    data = relay.load(name)
-    plan = engine.normalize({
+    data = relay_store.load(name)
+    plan = plans.normalize({
         'schema_version': 1,
         'direction': 'Verify Relay',
         'milestones': [{'title': 'Pilot', 'actions': [
@@ -60,9 +65,9 @@ def _make_project(local, name='pilot', count=1):
     data.update(plans={'P1': plan}, current_plan='P1', run_state='running')
     fox = f'{name}-fox'
     data['roles']['fox'] = {'session': fox, 'generation': fox, 'ready': True, 'oriented': True}
-    with relay.locked(name):
-        relay.save(name, data)
-    engine.render(project, data)
+    with relay_store.locked(name):
+        relay_store.save(name, data)
+    documents.render(project, data)
     return project
 
 
@@ -76,7 +81,7 @@ def _make_app():
 
 def _populate_history(name: str, ended_workers: int, usage_rows: int, *, second_plan: bool = False):
     project = Projects.find(name)
-    data = relay.load(name)
+    data = relay_store.load(name)
     data['plans']['P1']['milestones'][0]['actions'][0]['status'] = 'in_progress'
     for i in range(1, ended_workers + 1):
         wid = f'W{i}'
@@ -136,9 +141,9 @@ def _populate_history(name: str, ended_workers: int, usage_rows: int, *, second_
             'opened_at': 20_001.0, 'closed_at': 20_002.0, 'stopped': True,
             'rounds': [{'round': 1, 'sent_at': 20_001.0, 'reported_at': 20_002.0, 'summary': 'p2 done'}],
         }
-    with relay.locked(name):
-        relay.save(name, data)
-    engine.render(project, data)
+    with relay_store.locked(name):
+        relay_store.save(name, data)
+    documents.render(project, data)
     return project, data
 
 
@@ -206,12 +211,12 @@ def test_schema3_narrow_reads_independent_of_history_size(local, reads, staged):
     for name, workers, rows in (('small', 20, 200), ('large', 400, 20_000)):
         project = _make_project(local, name)
         _populate_history(name, workers, rows, second_plan=True)
-        journal.migrate(project, apply=True)
+        migration.migrate(project, apply=True)
         if staged:
             # A writer that died before publishing leaves a later revision, so "last IS NULL" no longer finds the rows.
             with closing(sqlite3.connect(_db_file(project))) as db, db:
                 db.execute("INSERT INTO commits SELECT 2, generation FROM commits")
-    _, full = _counted(reads, lambda: relay.state('large'))
+    _, full = _counted(reads, lambda: relay_store.state('large'))
     assert full['rows'] > 20_000
 
     with TestClient(_make_app()) as client:
@@ -231,7 +236,7 @@ def test_progress_expands_only_the_requested_direction(local, reads):
     project = _make_project(local, 'hist')
     _populate_history(project.name, 200, 500, second_plan=True)
     before = {n: progress.read(project.name, n) for n in (None, 1, 2, 9)}
-    journal.migrate(project, apply=True)
+    migration.migrate(project, apply=True)
 
     views, rows = {}, {}
     for n in before:
@@ -252,10 +257,10 @@ def test_progress_expands_only_the_requested_direction(local, reads):
 def test_progress_still_checks_the_pointer_against_open_records(local, change):
     project = _make_project(local, 'tampered')
     _populate_history(project.name, 3, 5, second_plan=True)
-    journal.migrate(project, apply=True)
+    migration.migrate(project, apply=True)
     with closing(sqlite3.connect(_db_file(project))) as db, db:
         db.execute(change)
-    with pytest.raises(relay.UnsupportedState):
+    with pytest.raises(errors.UnsupportedState):
         progress.read(project.name, 2)
 
 
@@ -280,7 +285,7 @@ def test_schema2_decodes_once_per_change_across_routes_and_clients(local, reads)
         assert reads['decodes'] == 2
 
         data['run_state'] = 'paused'
-        relay.save(project.name, data)
+        relay_store.save(project.name, data)
         after, cost = _counted(reads, lambda: a.get(summary).json())
         assert after['run_state'] == 'paused' and cost == {'decodes': 1}
         assert _counted(reads, lambda: (b.get(summary).json(), len(b.get('/relay/projects').json()))) == ((after, 2), {})
@@ -293,7 +298,7 @@ def test_the_summary_does_not_depend_on_the_schema2_index(local, index):
     storage.rebuild(project)
     if index == 'stale':
         data['run_state'] = 'paused'
-        relay.save(project.name, data)
+        relay_store.save(project.name, data)
     elif index == 'corrupt':
         (project.meta_dir / storage.FILENAME).write_bytes(b'corrupt')
     else:
@@ -360,9 +365,9 @@ def test_a_file_replaced_during_the_read_is_not_kept_as_current(local, monkeypat
     with ThreadPoolExecutor(1) as pool:
         old = pool.submit(relay.status_summary, project)
         assert entered.wait(10)
-        data = relay.load(project.name)
+        data = relay_store.load(project.name)
         data['run_state'] = 'paused'
-        relay.save(project.name, data)
+        relay_store.save(project.name, data)
         resume.set()
         assert old.result(10)['run_state'] == 'running'
     assert relay.status_summary(project)['run_state'] == 'paused'
@@ -389,7 +394,7 @@ def test_narrow_summary_matches_full_overview_across_varied_states(local, schema
     p = _make_project(local, name=f'cmp-{schema}', count=1)
     project, data = _populate_history(p.name, ended_workers=5, usage_rows=20, second_plan=True)
     if schema == 3:
-        journal.migrate(project, apply=True)
+        migration.migrate(project, apply=True)
     here = (data['roles']['fox']['session'], p.name)
     local.here.session = here[0]
 
@@ -410,15 +415,15 @@ def test_narrow_summary_matches_full_overview_across_varied_states(local, schema
 
     check('running')
     for state_name in ('paused', 'closing', 'closed'):
-        with relay.locked(p.name):
-            current = relay.load(p.name)
+        with relay_store.locked(p.name):
+            current = relay_store.load(p.name)
             current['run_state'] = state_name
-            relay.save(p.name, current)
+            relay_store.save(p.name, current)
         check(state_name)
-    with relay.locked(p.name):
-        current = relay.load(p.name)
+    with relay_store.locked(p.name):
+        current = relay_store.load(p.name)
         current['questions']['Q1'].update(answer='yes', answered_by='owner', answered_at=9.0)
-        relay.save(p.name, current)
+        relay_store.save(p.name, current)
     check('closed')
     project_records.save(p.name, settings={**project.settings, 'paxton': {'tool': 'claude', 'model': 'claude-opus-5-5'}})
     check('closed')
@@ -429,10 +434,10 @@ def test_narrow_summary_matches_full_overview_across_varied_states(local, schema
 def test_listing_and_summary_error_handling_auth_and_isolation(local, caplog):
     good_open = _make_project(local, name='good-open', count=1)
     good_closed = _make_project(local, name='good-closed', count=1)
-    closed_data = relay.load(good_closed.name)
+    closed_data = relay_store.load(good_closed.name)
     closed_data['run_state'] = 'closed'
-    relay.save(good_closed.name, closed_data)
-    journal.migrate(Projects.find(good_closed.name), apply=True)
+    relay_store.save(good_closed.name, closed_data)
+    migration.migrate(Projects.find(good_closed.name), apply=True)
 
     settings = {'paxton': {'tool': 'codex', 'model': None}, 'fox': {'tool': 'codex', 'model': None}}
     def make_bad(name, raw):
@@ -445,38 +450,38 @@ def test_listing_and_summary_error_handling_auth_and_isolation(local, caplog):
     make_bad('bad-missing-schema', b'{}')
     make_bad('bad-malformed', b'{not json')
     make_bad('bad-array', b'[]')
-    make_bad('bad-questions', json.dumps({**relay.fresh(), 'questions': []}).encode())
-    make_bad('bad-run-state', json.dumps({**relay.fresh(), 'run_state': None}).encode())
-    make_bad('bad-roles', json.dumps({**relay.fresh(), 'roles': {'paxton': 1}}).encode())
-    make_bad('bad-track-pin', json.dumps({**relay.fresh(), 'next_direction_track': 'oops'}).encode())
+    make_bad('bad-questions', json.dumps({**schema.fresh(), 'questions': []}).encode())
+    make_bad('bad-run-state', json.dumps({**schema.fresh(), 'run_state': None}).encode())
+    make_bad('bad-roles', json.dumps({**schema.fresh(), 'roles': {'paxton': 1}}).encode())
+    make_bad('bad-track-pin', json.dumps({**schema.fresh(), 'next_direction_track': 'oops'}).encode())
 
     missing_db = _make_project(local, name='bad-s3-missing-db', count=1)
-    journal.migrate(Projects.find(missing_db.name), apply=True)
+    migration.migrate(Projects.find(missing_db.name), apply=True)
     _db_file(Projects.find(missing_db.name)).unlink()
 
     corrupt_db = _make_project(local, name='bad-s3-corrupt-db', count=1)
-    journal.migrate(Projects.find(corrupt_db.name), apply=True)
+    migration.migrate(Projects.find(corrupt_db.name), apply=True)
     _db_file(Projects.find(corrupt_db.name)).write_bytes(b'not sqlite')
 
     missing_commit = _make_project(local, name='bad-s3-missing-commit', count=1)
-    journal.migrate(Projects.find(missing_commit.name), apply=True)
+    migration.migrate(Projects.find(missing_commit.name), apply=True)
     with closing(sqlite3.connect(_db_file(Projects.find(missing_commit.name)))) as db, db:
         db.execute('DELETE FROM commits')
 
     bad_root = _make_project(local, name='bad-s3-root-mismatch', count=1)
-    journal.migrate(Projects.find(bad_root.name), apply=True)
+    migration.migrate(Projects.find(bad_root.name), apply=True)
     with closing(sqlite3.connect(_db_file(Projects.find(bad_root.name)))) as db, db:
         db.execute("UPDATE records SET payload = '\"closed\"' WHERE section = '' AND key = 'run_state'")
 
     bad_question = _make_project(local, name='bad-s3-cancelled-q', count=1)
-    journal.migrate(Projects.find(bad_question.name), apply=True)
+    migration.migrate(Projects.find(bad_question.name), apply=True)
     ptr_path = Projects.meta_dir(bad_question.name) / 'relay.json'
     ptr = json.loads(ptr_path.read_text())
     ptr['questions']['Q9'] = {'id': 'Q9', 'answer': None, 'cancelled_at': 1.0}
     jsonfile.write_json_atomic(ptr_path, ptr)
 
     missing_ptr = _make_project(local, name='bad-s3-missing-ptr', count=1)
-    journal.migrate(Projects.find(missing_ptr.name), apply=True)
+    migration.migrate(Projects.find(missing_ptr.name), apply=True)
     (Projects.meta_dir(missing_ptr.name) / 'relay.json').unlink()
 
     Projects.create('foreign', owner='project-relay', fresh=True, settings=settings)
@@ -522,7 +527,7 @@ def test_listing_and_summary_error_handling_auth_and_isolation(local, caplog):
 
 
 def _hold_exclusive_lock(name: str, ready, release, gave_up):
-    with relay.locked(name):
+    with relay_store.locked(name):
         ready.set()
         if not release.wait(10):
             gave_up.set()
@@ -533,7 +538,7 @@ def test_progress_returns_while_other_process_holds_exclusive_relay_lock(local, 
     p = _make_project(local, name=f'lockfree-{schema}', count=1)
     project, _ = _populate_history(p.name, ended_workers=5, usage_rows=20)
     if schema == 3:
-        journal.migrate(project, apply=True)
+        migration.migrate(project, apply=True)
 
     ctx = multiprocessing.get_context('fork')
     ready, release, gave_up = ctx.Event(), ctx.Event(), ctx.Event()
@@ -556,7 +561,7 @@ def test_slow_artifact_scan_does_not_block_writer(local, monkeypatch, schema):
     p = _make_project(local, name=f'scan-{schema}', count=1)
     project, _ = _populate_history(p.name, ended_workers=3, usage_rows=10)
     if schema == 3:
-        journal.migrate(project, apply=True)
+        migration.migrate(project, apply=True)
 
     in_scan, allow_finish = threading.Event(), threading.Event()
     real_by_action = results.by_action
@@ -573,12 +578,12 @@ def test_slow_artifact_scan_does_not_block_writer(local, monkeypatch, schema):
     assert in_scan.wait(10)
 
     # Writer must acquire LOCK_EX immediately without waiting for the artifact scan.
-    with relay.locked(p.name, wait=False):
-        data = relay.load(p.name)
+    with relay_store.locked(p.name, wait=False):
+        data = relay_store.load(p.name)
         data['plans']['P1']['direction'] = 'Updated during scan'
         data['plans']['P1']['milestones'][0]['actions'][0]['status'] = 'done'
-        relay.save(p.name, data)
-        engine.render(project, data)
+        relay_store.save(p.name, data)
+        documents.render(project, data)
 
     allow_finish.set()
     reader.join(10)
@@ -591,15 +596,15 @@ def test_slow_artifact_scan_does_not_block_writer(local, monkeypatch, schema):
 
 def _commit_steps(name, steps, read_done, finished):
     for step in range(1, steps + 1):
-        with relay.locked(name):
-            data = relay.load(name)
+        with relay_store.locked(name):
+            data = relay_store.load(name)
             action = data['plans']['P1']['milestones'][0]['actions'][0]
             action['title'] = f'rev-{step}'
             data['workers'][f'WC{step}'] = {**data['workers']['W1'], 'id': f'WC{step}', 'goal': f'rev-{step}'}
             data['run_state'] = 'paused' if step % 2 else 'running'
             data['questions'] = {f'Q{n}': {'id': f'Q{n}', 'plan': 'P1', 'answer': None} for n in range(step % 2)}
-            relay.save(name, data)
-            engine.render(Projects.find(name), data)
+            relay_store.save(name, data)
+            documents.render(Projects.find(name), data)
         # Every commit is followed by a whole read, so the reads are spread over the commits.
         for _ in range(2):
             assert read_done.acquire(timeout=20)
@@ -610,12 +615,12 @@ def _commit_steps(name, steps, read_done, finished):
 def test_reads_during_another_process_commits_are_never_torn(local, schema):
     project = _make_project(local, f'race-{schema}')
     _populate_history(project.name, 2, 10)
-    with relay.locked(project.name):
-        data = relay.load(project.name)
+    with relay_store.locked(project.name):
+        data = relay_store.load(project.name)
         data['questions'] = {}
-        relay.save(project.name, data)
+        relay_store.save(project.name, data)
     if schema == 3:
-        journal.migrate(project, apply=True)
+        migration.migrate(project, apply=True)
     ctx = multiprocessing.get_context('fork')
     read_done, finished = ctx.Semaphore(0), ctx.Event()
     writer = ctx.Process(target=_commit_steps, args=(project.name, 20, read_done, finished))
@@ -641,7 +646,7 @@ def test_reads_during_another_process_commits_are_never_torn(local, schema):
 def test_progress_sees_old_revision_while_schema3_writer_staged_next_and_handles_migration_rollback(local, monkeypatch):
     p = _make_project(local, name='staged', count=1)
     project, _ = _populate_history(p.name, ended_workers=2, usage_rows=10)
-    journal.migrate(project, apply=True)
+    migration.migrate(project, apply=True)
 
     staged, resume = threading.Event(), threading.Event()
     real_publish = journal.publish
@@ -655,10 +660,10 @@ def test_progress_sees_old_revision_while_schema3_writer_staged_next_and_handles
     monkeypatch.setattr(journal, 'publish', pause_publish)
 
     def writer():
-        with relay.locked(p.name):
-            data = relay.load(p.name)
+        with relay_store.locked(p.name):
+            data = relay_store.load(p.name)
             data['plans']['P1']['milestones'][0]['actions'][0]['title'] = 'next-rev'
-            relay.save(p.name, data)
+            relay_store.save(p.name, data)
 
     t = threading.Thread(target=writer)
     t.start()
@@ -670,9 +675,9 @@ def test_progress_sees_old_revision_while_schema3_writer_staged_next_and_handles
 
     # Rollback to schema 2 and back to schema 3 while reader runs across the boundary.
     monkeypatch.setattr(journal, 'publish', real_publish)
-    assert journal.migrate(project, rollback=True)['schema'] == 2
+    assert migration.migrate(project, rollback=True)['schema'] == 2
     assert progress.read(p.name)['actions'][0]['title'] == 'next-rev'
-    assert journal.migrate(project, apply=True)['schema'] == 3
+    assert migration.migrate(project, apply=True)['schema'] == 3
     assert progress.read(p.name)['actions'][0]['title'] == 'next-rev'
 
 
@@ -681,13 +686,13 @@ def test_generated_documents_follow_the_umask_and_keep_their_mode_and_links(tmp_
     document, linked = tmp_path / 'PLAN.md', tmp_path / 'linked.md'
     previous = os.umask(umask)
     try:
-        engine.write_text(document, 'one')
+        documents.write_text(document, 'one')
     finally:
         os.umask(previous)
     assert document.stat().st_mode & 0o777 == mode
     document.chmod(0o640)
     linked.symlink_to(document)
-    engine.write_text(linked, 'two')
+    documents.write_text(linked, 'two')
     assert linked.is_symlink() and document.read_text() == 'two'
     assert document.stat().st_mode & 0o777 == 0o640
     assert sorted(p.name for p in tmp_path.iterdir()) == ['PLAN.md', 'linked.md']
@@ -699,7 +704,7 @@ def test_atomic_render_and_disappearing_result_file(local, monkeypatch):
     plan_path = project.dir / 'track/1/PLAN.md'
     old_ino = plan_path.stat().st_ino
     data['plans']['P1']['milestones'][0]['actions'][0]['title'] = 'Replaced atomically'
-    engine.render(project, data)
+    documents.render(project, data)
     assert plan_path.stat().st_ino != old_ino
     assert 'Replaced atomically' in plan_path.read_text()
 

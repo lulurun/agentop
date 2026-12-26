@@ -15,12 +15,16 @@ from agentop import ops, procid
 from agentop.core import OpsError, SessionNotFound, Sessions, StartFailed
 
 from . import (
+    attempts,
     control,
     engine,
+    errors,
     providers,
+    records,
     recovery,
     relay,
     remains,
+    store,
     worker_launch,
     worktrees,
 )
@@ -50,7 +54,7 @@ def advance(project, data):
             elif ending(w):
                 # Ended during the shell stage: the launcher sees the withdrawal and starts nothing.
                 Sessions.withdraw_start(w['session'])
-            engine.save(project.name, data)
+            store.save(project.name, data)
         if w.get('launch') == 'starting':
             continue
         if (w['status'] == 'open' and w.get('launch') == 'uncertain'
@@ -69,9 +73,9 @@ def advance(project, data):
                 else:
                     adopted = Sessions.get(w['session'])
                     worker_launch.start(w, adopted.pid, adopted.started_at)
-            except (relay.Conflict, OpsError, OSError) as exc:
+            except (errors.Conflict, OpsError, OSError) as exc:
                 worker_launch.stop_failed(w, str(exc))
-            engine.save(project.name, data)
+            store.save(project.name, data)
         if w['status'] != 'open' and not w.get('stopped'):
             try:
                 identity = w.get('launch_identity')
@@ -87,7 +91,7 @@ def advance(project, data):
                     worker_launch.end(w)
             except (OpsError, OSError) as exc:
                 worker_launch.stop_failed(w, str(exc))
-            engine.save(project.name, data)
+            store.save(project.name, data)
     return launches
 
 
@@ -135,7 +139,7 @@ def run_launch(project, plan):
         if tree:
             worktrees.create(tree)
             cwd = Path(tree['path'])
-    except (relay.Conflict, OSError) as exc:
+    except (errors.Conflict, OSError) as exc:
         return {'failure': launch_failure(str(exc), 'worktree', True,
                                           'The worktree could not be prepared, so no session was made.')}
     if not still_wanted(project, plan):
@@ -169,22 +173,22 @@ def ending(w):
 
 def still_wanted(project, plan):
     """Under the lock: whether this process still holds the launch and nobody has ended the Worker since."""
-    with relay.locked(project.name):
-        w = engine.load(project.name)['workers'].get(plan['worker'])
+    with store.locked(project.name):
+        w = store.load(project.name)['workers'].get(plan['worker'])
         return bool(w and w.get('launch') == 'starting' and w.get('launch_claim') == plan['claim'] and not ending(w))
 
 
 def policy_refusal(project, plan):
     """Under the lock, right before the session is made: why the provider policy no longer lets this launch start."""
-    with relay.locked(project.name):
-        data = engine.load(project.name)
+    with store.locked(project.name):
+        data = store.load(project.name)
         return providers.launch_refusal(project, data, data['workers'][plan['worker']])
 
 
 def second_writer(project, plan):
     """Under the lock, right before the session is made: why starting it could give its action a second writer."""
-    with relay.locked(project.name):
-        data = engine.load(project.name)
+    with store.locked(project.name):
+        data = store.load(project.name)
         return recovery.blocked(project, data, data['workers'][plan['worker']])
 
 
@@ -198,7 +202,7 @@ def begin(project, data, w, launches):
         recovery.hold_launch(data, w, held)
     else:
         launches.append(claim_launch(project, data, w))
-    engine.save(project.name, data)
+    store.save(project.name, data)
 
 
 def launch_failure(message, reason, confirmed, why, evidence=None):
@@ -210,12 +214,12 @@ def record_launch(project, plan, outcome):
     """Settle the launch this process claimed. One whose claim was taken from it is stopped, unless it was adopted."""
     name = project.name
     started = outcome.get('started')
-    with relay.locked(name):
-        data = engine.load(name)
+    with store.locked(name):
+        data = store.load(name)
         w = data['workers'].get(plan['worker'])
         if w is not None and w.get('launch') == 'starting' and w.get('launch_claim') == plan['claim']:
             settle_launch(data, w, outcome)
-            engine.save(name, data)
+            store.save(name, data)
             return
         identity = (w or {}).get('launch_identity') or {}
         if not started or (identity.get('pid'), identity.get('started_at')) == (started['pid'], started['started_at']):
@@ -228,12 +232,12 @@ def record_launch(project, plan, outcome):
 def settle_launch(data, w, outcome):
     if outcome.get('ended'):
         worker_launch.withdraw(w)
-        engine.event(data, 'worker.launch-withdrawn', worker=w['id'])
+        records.event(data, 'worker.launch-withdrawn', worker=w['id'])
         return
     tree = data.get('worktrees', {}).get(w.get('worktree'))
     if tree and outcome.get('tree_ready') and tree['state'] == 'reserved':
         tree['state'] = 'ready'
-        engine.event(data, 'worktree.created', worktree=tree['id'], worker=w['id'], path=tree['path'],
+        records.event(data, 'worktree.created', worktree=tree['id'], worker=w['id'], path=tree['path'],
                      branch=tree['branch'], base=tree['base'])
     if held := outcome.get('held'):
         if ending(w):
@@ -254,11 +258,11 @@ def failed(data, w, failure):
     failure = {**failure, 'evidence': trimmed(failure.get('evidence') or {})}
     confirmed = bool(failure.get('confirmed'))
     worker_launch.fail(w, failure)
-    engine.event(data, 'worker.launch-failed', worker=w['id'], action=w.get('action'), reason=failure['reason'],
+    records.event(data, 'worker.launch-failed', worker=w['id'], action=w.get('action'), reason=failure['reason'],
                  confirmed=confirmed)
     if ending(w):
         return
-    retry = engine.retry_command(w)
+    retry = attempts.retry_command(w)
     remedies = ' '.join(failure['evidence'].get('remedies') or ())
     if confirmed:
         text = (f'{w["id"]} did not start: {failure["message"]}. Nothing of it runs or can still start: '
@@ -272,7 +276,7 @@ def failed(data, w, failure):
                 'tool appears.' + (f' `{retry}` retries once nothing of this launch can still start; until then '
                                    'it refuses. Inspect its session, or give it up.' if retry else
                                    ' Inspect its session, then give it up if needed.'))
-    engine.queue(data, w['coordinator'], text)
+    records.queue(data, w['coordinator'], text)
 
 
 def trimmed(evidence):
@@ -318,7 +322,7 @@ def recover_launch(project, data, w):
             return
         worker_launch.start(w, session.pid, session.started_at)
         recovery.note_mark(w)
-        engine.event(data, 'worker.launch-recovered', worker=w['id'])
+        records.event(data, 'worker.launch-recovered', worker=w['id'])
         return
     if status == 'failed' and isinstance(record.get('failure'), dict):
         failed(data, w, {**record['failure'], 'at': time.time()})
@@ -340,8 +344,8 @@ def adopt_late(project, data, w):
         return
     worker_launch.adopt(w, session.pid, session.started_at, time.time())
     recovery.note_mark(w)
-    engine.event(data, 'worker.launch-adopted', worker=w['id'], action=w.get('action'))
-    engine.queue(data, w['coordinator'], f'{w["id"]} started after all: its tool appeared in {w["session"]}, so Relay '
+    records.event(data, 'worker.launch-adopted', worker=w['id'], action=w.get('action'))
+    records.queue(data, w['coordinator'], f'{w["id"]} started after all: its tool appeared in {w["session"]}, so Relay '
                  'adopted it. No new launch was made.')
 
 
@@ -359,17 +363,17 @@ def launch_settled(project, w):
     if adopted := Sessions.adopt(session):
         if adopted.project == project.name and adopted.tool == w['tool']:
             return 'adopted'
-        raise relay.Conflict(f'{session} runs something else; inspect it')
+        raise errors.Conflict(f'{session} runs something else; inspect it')
     withdrawn = False
     if Sessions.start_pending(session):
         withdrawn = Sessions.withdraw_start(session)
         if not withdrawn:
-            raise relay.Conflict(f'The shell in {session} took the earlier launch, so its tool may still appear. '
+            raise errors.Conflict(f'The shell in {session} took the earlier launch, so its tool may still appear. '
                                  'Inspect it; close its tmux session to retry')
     # A confirmed failure's shell may still be in its startup files; nothing of the launch can start there.
     certain = withdrawn or (w.get('launch_failure') or {}).get('confirmed') is True
     if not certain and Sessions.pane_busy(session):
-        raise relay.Conflict(f'Something still runs in {session}. Inspect it; close its tmux session to retry')
+        raise errors.Conflict(f'Something still runs in {session}. Inspect it; close its tmux session to retry')
     relay.Session.kill(session)
     return 'settled'
 
@@ -401,7 +405,7 @@ def finish_ends(project, data):
             continue
         try:
             outcome = end_attempt(project, w)
-        except (relay.Conflict, OpsError, OSError) as exc:
+        except (errors.Conflict, OpsError, OSError) as exc:
             worker_launch.stop_failed(w, str(exc))
             continue
         record['target'] = {'session': w['session'], **w.get('launch_identity', {})}

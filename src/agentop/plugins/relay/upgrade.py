@@ -10,10 +10,10 @@ from importlib import metadata
 
 from agentop import ops
 
-from . import engine, providers, relay, role_instructions
+from . import errors, providers, records, relay, role_instructions, schema, store
 from .names import ROLE_NAMES
 
-SUPPORTED = (relay.STATE_SCHEMA, 3)
+SUPPORTED = (schema.STATE_SCHEMA, 3)
 
 
 def _version():
@@ -40,16 +40,16 @@ def check_compatible(project):
     try:
         raw = json.loads(path.read_text())
     except FileNotFoundError:
-        return relay.STATE_SCHEMA
+        return schema.STATE_SCHEMA
     except ValueError as exc:
-        raise relay.UnsupportedState(f'Cannot read .project/relay.json ({exc}); it was left unchanged') from None
+        raise errors.UnsupportedState(f'Cannot read .project/relay.json ({exc}); it was left unchanged') from None
     found = raw.get('schema_version') if isinstance(raw, dict) else None
     if type(found) is int and found > max(SUPPORTED):
-        raise relay.UnsupportedState(
+        raise errors.UnsupportedState(
             f'Relay state schema {found} was written by a newer agentop (this one supports '
             f'{min(SUPPORTED)}–{max(SUPPORTED)}). Upgrade agentop; nothing was changed.')
     if found not in SUPPORTED:
-        relay.check_schema(raw)
+        schema.check_schema(raw)
     return found
 
 
@@ -87,23 +87,12 @@ def plan(project, data):
     }
 
 
-def mark_refreshed(data, role, via):
-    """Record that a role started a new session or ran a command after an upgrade asked it to reread."""
-    record = data.get('upgrade')
-    entry = record and record.get('roles', {}).get(role)
-    if not entry or entry.get('state') not in ('requested', 'restarting'):
-        return
-    session = data['roles'].get(role, {}).get('session')
-    entry.update(state='completed', via=via, session=session, at=time.time())
-    engine.event(data, 'role.upgrade-completed', role=role, session=session, via=via, upgrade=record['id'])
-
-
 def _restart(project, data, role, entry):
     session, live = _live(data, role)
     # Before the stop: a role the policy no longer lets start keeps its running session.
     providers.require_role(project, data, role)
     entry.update(state='restarting', session=session)
-    engine.save(project.name, data)
+    store.save(project.name, data)
     if live:
         ops.stop_session(session, project=project.name)
     relay.ensure_role(project, data, role)
@@ -113,9 +102,9 @@ def upgrade(project, *, apply=False, restart=False):
     """Refresh shipped instructions and ask live roles to reread them, keeping every record and session."""
     check_compatible(project)
     if not apply:
-        return {**plan(project, engine.load(project.name)), 'apply': False}
-    with relay.locked(project.name):
-        return apply_locked(project, engine.load(project.name), restart=restart)
+        return {**plan(project, store.load(project.name)), 'apply': False}
+    with store.locked(project.name):
+        return apply_locked(project, store.load(project.name), restart=restart)
 
 
 def apply_locked(project, data, *, restart=False):
@@ -128,13 +117,13 @@ def apply_locked(project, data, *, restart=False):
         return {**before, 'apply': True, 'changed': False}
     if recovered:
         record['to'] = before['instructions']['shipped']
-        engine.event(data, 'role.upgrade-recovered', upgrade=record['id'], roles=sorted(record['roles']))
+        records.event(data, 'role.upgrade-recovered', upgrade=record['id'], roles=sorted(record['roles']))
     elif not before['instructions']['current']:
         record = data['upgrade'] = {
             'id': uuid.uuid4().hex, 'state': 'running', 'agentop_version': before['agentop_version'],
             'from': before['instructions']['installed'], 'to': before['instructions']['shipped'],
             'started': time.time(), 'roles': {}}
-        engine.save(project.name, data)
+        store.save(project.name, data)
     role_instructions.write(project)
     for role in ROLE_NAMES:
         entry = record['roles'].get(role)
@@ -144,15 +133,15 @@ def apply_locked(project, data, *, restart=False):
             session, live = _live(data, role)
             entry = record['roles'][role] = {'state': 'requested', 'session': session}
             if not live:
-                mark_refreshed(data, role, 'not running')
+                role_instructions.mark_refreshed(data, role, 'not running')
                 continue
-            engine.event(data, 'role.upgrade-requested', role=role, session=session, upgrade=record['id'],
+            records.event(data, 'role.upgrade-requested', role=role, session=session, upgrade=record['id'],
                          to=record['to'])
         if entry['state'] == 'restarting' or restart and entry['state'] == 'requested':
             _restart(project, data, role, entry)
     record.setdefault('completed', time.time())
     record['state'] = 'completed'
-    engine.save(project.name, data)
+    store.save(project.name, data)
     return {**plan(project, data), 'apply': True, 'changed': True, 'recovered': recovered, 'upgrade': record['id']}
 
 
@@ -160,5 +149,5 @@ def check_restart_caller(project, data, here):
     """A role cannot restart the session the command runs in: the command would end with it."""
     if here and here[1] == project.name and any(
             data['roles'].get(r, {}).get('session') == here[0] for r in ROLE_NAMES):
-        raise relay.Conflict('--restart-roles would restart the session running this command. '
+        raise errors.Conflict('--restart-roles would restart the session running this command. '
                              'Run it from a terminal or another session')

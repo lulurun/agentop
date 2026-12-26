@@ -98,7 +98,6 @@ def _usage_windows(text: str, now: float) -> tuple[QuotaWindow, ...]:
     return tuple(windows)
 
 
-
 def claude(agent) -> QuotaReading:
     """From the local `/usage` command in print mode, with the stored sign-in."""
     # Without these the command reports the stored sign-in, which is what Relay's Workers use.
@@ -200,8 +199,6 @@ def _live_reading(account: dict, limits: dict) -> QuotaReading:
                         quota_probe.account_id(result.get("accountId")), current_signin=True, blocked=blocked)
 
 
-
-
 def _recorded_reading(agent) -> QuotaReading:
     found = _latest_rate_limits(agent.dir / "sessions")
     if found is None:
@@ -251,7 +248,6 @@ def antigravity(agent) -> QuotaReading:
     except (quota_probe.Unavailable, AttributeError, TypeError) as e:
         return QuotaReading(reason=f"agy usage: {quota_probe.clean(e)}")
     return QuotaReading(tuple(windows), time.time(), "agy usage --json", current_signin=True)
-
 
 
 READERS = ((ClaudeHarness, claude), (CodexHarness, codex), (AntigravityHarness, antigravity))

@@ -11,36 +11,33 @@ import tempfile
 from contextlib import closing
 from pathlib import Path
 
-from . import budget, engine, relay, status
+from . import account, budget, errors, journal, schema, status, store
+from .role_instructions import DISCUSSION
+from .track import track_reference
 
 FILENAME = 'relay-index.sqlite3'
 VERSION = 3
 SECTIONS = ('events', 'messages', 'fox_usage', 'usage_v1')
 
 
-def encode(value):
-    # Preserve map order, including historical iteration order used by status and metrics.
-    return json.dumps(value, separators=(',', ':'), ensure_ascii=True)
-
-
 def stamp(info):
-    return encode([info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns])
+    return journal.encode([info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns])
 
 
 def records(data):
     for section, value in data.items():
         if section in SECTIONS and isinstance(value, (dict, list)):
-            yield 'root', section, encode([] if isinstance(value, list) else {}), None
+            yield 'root', section, journal.encode([] if isinstance(value, list) else {}), None
             for key, item in (value.items() if isinstance(value, dict) else enumerate(value)):
                 if section == 'usage_v1' and key == 'rows':
-                    yield section, key, encode({}), None
+                    yield section, key, journal.encode({}), None
                     for row_id, row in item.items():
-                        yield 'usage_v1.rows', row_id, encode(row), None
+                        yield 'usage_v1.rows', row_id, journal.encode(row), None
                 else:
                     event_id = item.get('id') if section == 'events' and isinstance(item, dict) else None
-                    yield section, str(key), encode(item), event_id if isinstance(event_id, str) else None
+                    yield section, str(key), journal.encode(item), event_id if isinstance(event_id, str) else None
         else:
-            yield 'root', section, encode(value), None
+            yield 'root', section, journal.encode(value), None
 
 
 def export(db):
@@ -72,31 +69,31 @@ def _fill(db, project, data, source_stamp, digest):
     """)
     with db:
         db.executemany('INSERT INTO records(section, key, payload, event_id) VALUES (?, ?, ?, ?)', records(data))
-        if encode(export(db)) != encode(data):
-            raise relay.Conflict('Relay index failed its lossless export check')
-        overview = status.with_recovery(engine.overview(project, data), data)
+        if journal.encode(export(db)) != journal.encode(data):
+            raise errors.Conflict('Relay index failed its lossless export check')
+        overview = status.with_recovery(account.overview(project, data), data)
         highest_plan = max(data['plans'], key=lambda pid: int(pid[1:]), default=None)
         track = {'plans': {highest_plan: None} if highest_plan else {},
                  'next_direction_track': data.get('next_direction_track')}
         sessions = {role: record.get('session') for role, record in data['roles'].items()}
         db.execute('INSERT INTO projection VALUES (?, ?, ?, ?, ?, ?)',
-                   (source_stamp, digest, encode(project.settings), encode(overview), encode(track), encode(sessions)))
+                   (source_stamp, digest, journal.encode(project.settings), journal.encode(overview), journal.encode(track), journal.encode(sessions)))
         db.execute(f'PRAGMA user_version = {VERSION}')
 
 
 def rebuild(project):
-    with relay.locked(project.name):
+    with store.locked(project.name):
         authority = project.meta_dir / 'relay.json'
         with authority.open('rb') as file:
             before = stamp(os.fstat(file.fileno()))
             payload = file.read()
             if stamp(os.fstat(file.fileno())) != before or stamp(authority.stat()) != before:
-                raise relay.Conflict('Relay state changed while building its index. Retry.')
+                raise errors.Conflict('Relay state changed while building its index. Retry.')
         data = json.loads(payload)
         if not isinstance(data, dict):
-            raise relay.UnsupportedState('Expected an object in authoritative Relay JSON')
-        relay.check_schema(data)
-        relay.check_optional_fields(data)
+            raise errors.UnsupportedState('Expected an object in authoritative Relay JSON')
+        schema.check_schema(data)
+        schema.check_optional_fields(data)
         digest = hashlib.sha256(payload).hexdigest()
         index = project.meta_dir / FILENAME
         # Each build uses a private inode. A killed build may leave staging files, never a half-published index.
@@ -107,7 +104,7 @@ def rebuild(project):
                 _fill(db, project, data, before, digest)
                 os.fsync(file.fileno())
             if stamp(authority.stat()) != before:
-                raise relay.Conflict('Relay state changed while building its index. Retry.')
+                raise errors.Conflict('Relay state changed while building its index. Retry.')
             os.replace(name, index)
             folder = os.open(project.meta_dir, os.O_DIRECTORY | os.O_RDONLY)
             try:
@@ -132,7 +129,7 @@ def current(project, here):
             if db.execute('PRAGMA user_version').fetchone() != (VERSION,):
                 return None
             row = db.execute('SELECT current_status, track, sessions FROM projection WHERE source = ? AND settings = ?',
-                             (source, encode(project.settings))).fetchone()
+                             (source, journal.encode(project.settings))).fetchone()
         if row is None:
             return None
         status, track_data, sessions = map(json.loads, row)
@@ -140,9 +137,9 @@ def current(project, here):
             return None
         status['current_role'] = next((role for role, session in sessions.items()
                                        if here and here[:2] == (session, project.name)), None)
-        track = engine.track_reference(project, track_data)
+        track = track_reference(project, track_data)
         status['next_direction_track'] = track
-        status['discussion']['next_direction'] = f'{track}/{engine.DISCUSSION}'
+        status['discussion']['next_direction'] = f'{track}/{DISCUSSION}'
         status['budgets']['capabilities'] = budget.capabilities()
         return status
     except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, AttributeError):

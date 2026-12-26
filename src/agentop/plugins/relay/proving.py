@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from agentop import procid
 from agentop.core import Sessions
 
-from . import engine, relay, remains
+from . import records, relay, remains
 
 
 @dataclass
@@ -28,7 +28,7 @@ class Proof:
 
     def token(self, w) -> str:
         """Names exactly what is not proven, so a statement covers what was shown and nothing that came later."""
-        return engine.digest([w['id'], w['session'], w['status'], sorted([k['code'], k.get('pid', 0), k.get('started', 0)]
+        return records.digest([w['id'], w['session'], w['status'], sorted([k['code'], k.get('pid', 0), k.get('started', 0)]
                                                                         for k in (*self.running, *self.unsure))])
 
     def said(self) -> str:

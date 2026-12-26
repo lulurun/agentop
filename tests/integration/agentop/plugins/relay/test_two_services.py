@@ -15,7 +15,7 @@ import pytest
 
 import agentop
 from agentop.core import Projects
-from agentop.plugins.relay import journal
+from agentop.plugins.relay import migration
 from agentop.service.v3.common.instance import Identity
 from tests.support import relay_service
 from tests.support.relay_history import World, used, write
@@ -82,7 +82,7 @@ def test_nothing_is_lost_or_done_twice_with_one_of_two_services_killed(tmp_path,
         for thread in ended:
             world.rollout(thread, used(time.time(), 5, 5))
         if schema == 3:
-            journal.migrate(Projects.find('p'), apply=True)
+            migration.migrate(Projects.find('p'), apply=True)
     env = pytest.MonkeyPatch()
     root = tmp_path / 'home'
     for name, value in {'HOME': root, 'AGENTOP_HOME': root / 'state', 'AGENTOP_PLUGIN_DIRS': '', 'CODEX_HOME': root / 'codex',

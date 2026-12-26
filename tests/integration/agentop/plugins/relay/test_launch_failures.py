@@ -11,7 +11,16 @@ import pytest
 from agentop import harnesses, procid
 from agentop.core import Sessions, StartFailed, StartResult
 from agentop.core import records as registry
-from agentop.plugins.relay import budget, delivery, engine, launching, quota, relay
+from agentop.plugins.relay import (
+    budget,
+    delivery,
+    errors,
+    launching,
+    quota,
+    records,
+    relay,
+    store,
+)
 from tests.support.relay import local, pilot, relay_command
 
 __all__ = ['local']
@@ -47,7 +56,7 @@ def failing(local, monkeypatch, reason='shell_not_ready', confirmed=True, times=
 
 
 def worker(wid):
-    return engine.load('pilot')['workers'][wid]
+    return store.load('pilot')['workers'][wid]
 
 
 def assignments(local, session):
@@ -64,7 +73,7 @@ def test_a_confirmed_failure_is_failed_with_its_evidence_and_offers_a_relaunch(l
     failure = w['launch_failure']
     assert (failure['reason'], failure['confirmed']) == ('shell_not_ready', True)
     assert failure['evidence']['slow'][0]['name'] == 'pyenv-rehash' and len(failure['evidence']['screen']) == 15
-    data = engine.load('pilot')
+    data = store.load('pilot')
     told = [m['text'] for m in data['messages'].values() if m['target'] == 'fox' and wid in m['text']]
     assert any('did not start' in t and 'agentop relay fox relaunch M1A1' in t and 'pyenv-shim' in t for t in told)
     assert not any('uncertain' in t for t in told)
@@ -90,8 +99,8 @@ def test_relaunch_reuses_the_attempt_brief_and_lineage_and_costs_no_push_back(lo
     assert w['launch'] == 'started' and w['session'] == before['session'] and w['brief'] == before['brief']
     assert w['launch_attempts'][0]['failure']['reason'] == 'shell_not_ready' and 'launch_failure' not in w
     assert len(assignments(local, w['session'])) == 1
-    data = engine.load('pilot')
-    assert engine.actions(engine.plan(data))['M1A1']['push_backs'] == 0
+    data = store.load('pilot')
+    assert records.actions(records.plan(data))['M1A1']['push_backs'] == 0
     assert [w for w in data['workers'].values() if w.get('action') == 'M1A1'] == [w]
     fox(local, p, 'relaunch', 'M1A1', code=3)
 
@@ -110,11 +119,11 @@ def test_relaunch_keeps_the_worktree(local, monkeypatch):
     failing(local, monkeypatch, reason='tool_missing')
     wid = execute(local, p, '--worktree', 'code/repo')
     delivery.tick('pilot')
-    tree = engine.load('pilot')['worktrees'][wid]
+    tree = store.load('pilot')['worktrees'][wid]
     assert worker(wid)['launch'] == 'failed' and tree['state'] == 'ready'
     fox(local, p, 'relaunch', 'M1A1')
     delivery.tick('pilot')
-    data = engine.load('pilot')
+    data = store.load('pilot')
     assert data['workers'][wid]['launch'] == 'started' and data['worktrees'][wid] == tree
     assert local.launches[-1].cwd == tree['path']
 
@@ -149,7 +158,7 @@ def test_relaunch_refuses_while_the_earlier_launch_could_still_start(local, monk
     delivery.tick('pilot')
     w = worker(wid)
     assert w['launch'] == 'uncertain'
-    told = [m['text'] for m in engine.load('pilot')['messages'].values() if m['target'] == 'fox' and wid in m['text']]
+    told = [m['text'] for m in store.load('pilot')['messages'].values() if m['target'] == 'fox' and wid in m['text']]
     assert any('uncertain' in t and 'refuses' in t for t in told)
     monkeypatch.setattr(Sessions, 'adopt', lambda sid: None)
     monkeypatch.setattr(Sessions, 'start_pending', lambda sid: True)
@@ -205,7 +214,7 @@ def test_an_uncertain_launch_whose_tool_appears_is_adopted_not_duplicated(local,
     assert w['launch'] == 'started' and w['launch_identity'] == {'pid': 4242, 'started_at': 2.0}
     assert w['launch_adopted']['failure']['reason'] == 'agent_not_seen'
     assert len(local.launches) == launched and len(assignments(local, session)) == 1
-    assert 'worker.launch-adopted' in [e['kind'] for e in engine.load('pilot')['events']]
+    assert 'worker.launch-adopted' in [e['kind'] for e in store.load('pilot')['events']]
 
 
 def test_a_relaunch_of_a_tool_that_appeared_adopts_it(local, monkeypatch):
@@ -238,11 +247,11 @@ def test_two_simultaneous_relaunches_start_one_launch(local, monkeypatch):
     def retry():
         gate.wait()
         try:
-            with relay.locked('pilot'):
-                data = engine.load('pilot')
+            with store.locked('pilot'):
+                data = store.load('pilot')
                 results.append(launching.retry(project, data, 'M1A1'))
-                engine.save('pilot', data)
-        except relay.Conflict as exc:
+                store.save('pilot', data)
+        except errors.Conflict as exc:
             results.append(str(exc))
 
     threads = [threading.Thread(target=retry) for _ in range(2)]
@@ -264,8 +273,8 @@ def test_the_launch_runs_without_the_state_lock_after_its_claim_is_saved(local, 
     real, seen = agent.start_session, []
 
     def start(cwd, short_name, params, *, name, on_progress=None):
-        with relay.locked('pilot', wait=False):
-            claim = engine.load('pilot')['workers'][short_name]
+        with store.locked('pilot', wait=False):
+            claim = store.load('pilot')['workers'][short_name]
             seen.append((claim['launch'], claim['launch_claim']['pid']))
         # A second starter in the meantime begins nothing.
         delivery.tick('pilot')
@@ -296,17 +305,17 @@ def dead_claim():
 def test_a_launch_whose_starter_died_is_settled_from_its_session(local, monkeypatch, record, launch, reason, confirmed):
     p = pilot(local)
     wid = execute(local, p)
-    data = engine.load('pilot')
+    data = store.load('pilot')
     data['workers'][wid].update(launch='starting', launch_claim=dead_claim())
-    engine.save('pilot', data)
+    store.save('pilot', data)
     monkeypatch.setattr(Sessions, 'settle_start', lambda sid: None if record is None else {**record, 'project': 'pilot'})
     monkeypatch.setattr(Sessions, 'start_pending', lambda sid: False)
     monkeypatch.setattr(Sessions, 'get', lambda sid: type('S', (), {'project': 'pilot', 'tool': 'codex', 'pid': 9,
                                                                      'started_at': 5.0})())
-    with relay.locked('pilot'):
-        data = engine.load('pilot')
+    with store.locked('pilot'):
+        data = store.load('pilot')
         launching.recover_launch(relay.Projects.find('pilot'), data, data['workers'][wid])
-        engine.save('pilot', data)
+        store.save('pilot', data)
     w = worker(wid)
     assert w['launch'] == launch and 'launch_claim' not in w
     if reason:
@@ -318,13 +327,13 @@ def test_a_launch_whose_starter_died_is_settled_from_its_session(local, monkeypa
 def test_a_live_claimer_is_left_to_finish(local, monkeypatch):
     p = pilot(local)
     wid = execute(local, p)
-    data = engine.load('pilot')
+    data = store.load('pilot')
     w = data['workers'][wid]
     child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])
     try:
         w.update(launch='starting', launch_claim={'pid': child.pid, 'started': procid.started_of(child.pid),
                                                   'at': time.time(), 'token': 'elsewhere'})
-        engine.save('pilot', data)
+        store.save('pilot', data)
         launched = len(local.launches)
         delivery.tick('pilot')
         assert worker(wid)['launch'] == 'starting' and len(local.launches) == launched
@@ -336,17 +345,17 @@ def test_a_live_claimer_is_left_to_finish(local, monkeypatch):
 def test_older_uncertain_records_still_read_and_relaunch(local, monkeypatch):
     p = pilot(local)
     wid = execute(local, p)
-    data = engine.load('pilot')
+    data = store.load('pilot')
     w = data['workers'][wid]
     # As a release before this one saved it.
     w.update(launch='uncertain', error='claude did not start within 30s')
-    engine.save('pilot', data)
+    store.save('pilot', data)
     shown = relay_command(local, 'status', '--project', 'pilot')['launch_failures'][wid]
     assert shown == {'launch': 'uncertain', 'certain': False, 'reason': 'unknown',
                      'message': 'claude did not start within 30s',
                      'why': 'Recorded without evidence. A relaunch checks the session first.',
                      'retry': 'agentop relay fox relaunch M1A1'}
-    assert quota.history(engine.load('pilot'), ['codex'], time.time())['codex']['failed'] == 1
+    assert quota.history(store.load('pilot'), ['codex'], time.time())['codex']['failed'] == 1
     assert fox(local, p, 'relaunch', 'M1A1')['launch'] == 'queued'
     delivery.tick('pilot')
     assert worker(wid)['launch'] == 'started'
@@ -355,9 +364,9 @@ def test_older_uncertain_records_still_read_and_relaunch(local, monkeypatch):
 def test_older_starting_records_without_a_claim_are_recovered(local, monkeypatch):
     p = pilot(local)
     wid = execute(local, p)
-    data = engine.load('pilot')
+    data = store.load('pilot')
     data['workers'][wid]['launch'] = 'starting'
-    engine.save('pilot', data)
+    store.save('pilot', data)
     monkeypatch.setattr(launching, 'claim_launch', lambda *a: pytest.fail('a starting launch is not claimed again'))
     delivery.tick('pilot')
     w = worker(wid)
@@ -371,7 +380,7 @@ def test_quota_history_counts_only_failures_of_the_tool(local, monkeypatch, reas
     failing(local, monkeypatch, reason=reason)
     execute(local, p)
     delivery.tick('pilot')
-    assert quota.history(engine.load('pilot'), ['codex'], time.time())['codex']['failed'] == counted
+    assert quota.history(store.load('pilot'), ['codex'], time.time())['codex']['failed'] == counted
 
 
 def test_a_replacement_which_did_not_start_relaunches_through_push_back_and_relaunch(local, monkeypatch):
@@ -393,7 +402,7 @@ def test_a_replacement_which_did_not_start_relaunches_through_push_back_and_rela
     for _ in range(3):
         delivery.tick('pilot')
     assert worker(new)['launch'] == 'started'
-    assert engine.actions(engine.plan(engine.load('pilot')))['M1A1']['push_backs'] == 1
+    assert records.actions(records.plan(store.load('pilot')))['M1A1']['push_backs'] == 1
 
 
 def test_a_start_result_without_stages_still_records(local, monkeypatch):
@@ -433,7 +442,7 @@ def test_a_failed_pass_lets_go_only_of_launches_it_claimed(local, monkeypatch):
             m.setattr(delivery, 'reconcile_records', lambda *a: (_ for _ in ()).throw(RuntimeError('another pass')))
             with pytest.raises(RuntimeError):
                 delivery.tick('pilot')
-        assert launching.claimer_alive(engine.load('pilot')['workers'][short_name])
+        assert launching.claimer_alive(store.load('pilot')['workers'][short_name])
         delivery.tick('pilot')
         seen.append(worker(short_name)['launch'])
         return real(cwd, short_name, params, name=name, on_progress=on_progress)

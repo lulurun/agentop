@@ -12,10 +12,12 @@ from agentop.plugins.relay import (
     control,
     delivery,
     discovery,
-    engine,
+    errors,
     launching,
     relay,
     remains,
+    selecting,
+    store,
 )
 from tests.integration.agentop.plugins.relay.test_health import world
 from tests.integration.agentop.plugins.relay.test_recovery import (
@@ -54,17 +56,17 @@ def found_wrong(r, wrong):
 
 def saves(monkeypatch, at):
     """Call `at(n, before)` before and after the n-th save which changes the state. Returns how many there were."""
-    real, count = engine.save, [0]
+    real, count = store.save, [0]
 
     def save(name, data):
-        changed = data != engine.load(name)
+        changed = data != store.load(name)
         count[0] += changed
         if changed:
             at(count[0], True)
         real(name, data)
         if changed:
             at(count[0], False)
-    monkeypatch.setattr(engine, 'save', save)
+    monkeypatch.setattr(store, 'save', save)
     return count
 
 
@@ -111,7 +113,7 @@ def test_a_service_which_dies_at_a_save_of_a_recovery_leaves_one_writer(r, monke
     if heir != 'a new service':
         delivery.tick('pilot', shared=relay.sweep(beside))
     found_wrong(r, wrong)
-    save, crashed = engine.save, []
+    save, crashed = store.save, []
 
     def die(n, is_before):
         if (n, is_before) == (point, before):
@@ -125,7 +127,7 @@ def test_a_service_which_dies_at_a_save_of_a_recovery_leaves_one_writer(r, monke
         # What it kept in memory has gone, and its claims are nobody's.
         launching._LAUNCHING.clear()
         r.found = beside
-    monkeypatch.setattr(engine, 'save', save)
+    monkeypatch.setattr(store, 'save', save)
     assert crashed and len(writers(r)) <= 1
     finish(r, passes=90)
     recovered_once(r)
@@ -140,7 +142,7 @@ def together(r, *found):
         for _ in range(8):
             try:
                 delivery.tick('pilot', shared=relay.sweep(mine))
-            except (relay.Conflict, BlockingIOError):
+            except (errors.Conflict, BlockingIOError):
                 time.sleep(0.01)
             except Exception as exc:  # noqa: BLE001 - reported by the test
                 failures.append(''.join(traceback.format_exception(exc)))
@@ -191,13 +193,13 @@ def test_what_was_told_is_not_told_again_by_the_next_service(r):
 
 def test_a_replacement_refused_half_way_leaves_the_records_as_they_were(r, monkeypatch):
     found_wrong(r, ended)
-    record, refusing = engine.record_basis, [True]
+    record, refusing = selecting.record_basis, [True]
 
     def refuse(data, worker, basis):
         if refusing:
-            raise relay.Conflict('Refused after the old attempt was closed and the new one recorded')
+            raise errors.Conflict('Refused after the old attempt was closed and the new one recorded')
         return record(data, worker, basis)
-    monkeypatch.setattr(engine, 'record_basis', refuse)
+    monkeypatch.setattr(selecting, 'record_basis', refuse)
     before = r.w()
     r.service(seconds=5, passes=6)
     data = r.data()

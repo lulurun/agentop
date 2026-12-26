@@ -10,7 +10,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import artifacts, relay
+from . import artifacts, errors, relay
 
 ROOT = ('.project', 'relay-archive')
 FORMAT = 1
@@ -83,7 +83,7 @@ def fingerprint(folder, name, *, durable=False):
             os.fsync(file.fileno())
         after = os.fstat(file.fileno())
         if fields(before) != fields(after) or before.st_ctime_ns != after.st_ctime_ns:
-            raise relay.Conflict(f'{name} changed while it was being read')
+            raise errors.Conflict(f'{name} changed while it was being read')
     return {**fields(after), 'ctime_ns': after.st_ctime_ns, 'sha256': digest}
 
 
@@ -102,7 +102,7 @@ def dry_run(project, data):
                     if not reason:
                         try:
                             found = fingerprint(folder, name)
-                        except (ValueError, OSError, relay.Conflict):
+                        except (ValueError, OSError, errors.Conflict):
                             reason = 'unsafe or changed'
                         else:
                             entries.append({'path': path, **found})
@@ -118,23 +118,23 @@ def dry_run(project, data):
 
 def validate(project, document):
     if not isinstance(document, dict) or not isinstance(document.get('manifest'), dict):
-        raise relay.Conflict('Invalid archive manifest')
+        raise errors.Conflict('Invalid archive manifest')
     body = document['manifest']
     if (document.get('sha256') != envelope(body)['sha256'] or body.get('format') != FORMAT
             or body.get('scope') != 'worker-scratch' or body.get('project') != project_id(project)
             or not isinstance(body.get('entries'), list)):
-        raise relay.Conflict('Manifest has the wrong checksum, format, scope or project')
+        raise errors.Conflict('Manifest has the wrong checksum, format, scope or project')
     paths = set()
     for entry in body['entries']:
         if not isinstance(entry, dict):
-            raise relay.Conflict('Invalid manifest entry')
+            raise errors.Conflict('Invalid manifest entry')
         path, digest = entry.get('path'), entry.get('sha256')
         if (not isinstance(path, str) or path != Path(path).as_posix() or path in paths
                 or not re.fullmatch(r'results/(?:P[1-9][0-9]*|unplanned)/W[1-9][0-9]*/scratch/[a-zA-Z0-9][a-zA-Z0-9._-]*', path)
                 or not isinstance(digest, str) or not DIGEST.fullmatch(digest)
                 or set(entry) != {'path', 'sha256', 'size', 'mtime_ns', 'ctime_ns', 'mode', 'device', 'inode', 'uid', 'gid'}
                 or any(type(entry[key]) is not int for key in set(entry) - {'path', 'sha256'})):
-            raise relay.Conflict('Invalid manifest entry')
+            raise errors.Conflict('Invalid manifest entry')
         paths.add(path)
     return body['entries']
 
@@ -166,7 +166,7 @@ def move(source, name, target, destination):
     symbol, flag = ('renameatx_np', 0x4) if sys.platform == 'darwin' else ('renameat2', 1)
     rename = getattr(libc, symbol, None)
     if rename is None:
-        raise relay.Conflict(f'Relay archive requires exclusive rename ({symbol})')
+        raise errors.Conflict(f'Relay archive requires exclusive rename ({symbol})')
     rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
     if rename(source, os.fsencode(name), target, os.fsencode(destination), flag) != 0:
         error = ctypes.get_errno()
@@ -179,9 +179,9 @@ def _match(folder, name, entry, *, strict=False, durable=False):
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as exc:
-        raise relay.Conflict(f'Unsafe artifact {entry["path"]}: {exc}') from None
+        raise errors.Conflict(f'Unsafe artifact {entry["path"]}: {exc}') from None
     if any(value != entry[key] for key, value in found.items() if strict or key != 'ctime_ns'):
-        raise relay.Conflict(f'Artifact changed since manifest: {entry["path"]}')
+        raise errors.Conflict(f'Artifact changed since manifest: {entry["path"]}')
     return found
 
 
@@ -190,9 +190,9 @@ def _check(folder, path, archive, stored, entry, *, restore):
     archived = _match(archive, stored, entry)
     original = _match(folder, path.name, entry, strict=not restore, durable=not restore)
     if bool(archived) == bool(original):
-        raise relay.Conflict(f'Missing artifact or destination collision: {path}')
+        raise errors.Conflict(f'Missing artifact or destination collision: {path}')
     if archived and entry['device'] != os.fstat(folder).st_dev:
-        raise relay.Conflict(f'Artifact directory has moved to another filesystem: {path}')
+        raise errors.Conflict(f'Artifact directory has moved to another filesystem: {path}')
     return bool(archived)
 
 
@@ -204,7 +204,7 @@ def _transfer(folder, path, archive, stored, entry, *, restore):
     move(source, name, target, destination)
     try:
         if not _match(target, destination, entry, durable=True):
-            raise relay.Conflict(f'Artifact moved while being archived: {path}')
+            raise errors.Conflict(f'Artifact moved while being archived: {path}')
     except (OSError, ValueError):
         move(target, destination, source, name)
         raise
@@ -215,7 +215,7 @@ def _transfer(folder, path, archive, stored, entry, *, restore):
 
 def collect(project, data, document, *, restore_id=None):
     if restore_id is not None and not DIGEST.fullmatch(restore_id):
-        raise relay.Conflict('Restore needs the archive SHA-256 printed by dry-run/apply')
+        raise errors.Conflict('Restore needs the archive SHA-256 printed by dry-run/apply')
     restore = restore_id is not None
     entries = None if restore else validate(project, document)
     archive_id = restore_id if restore else document['sha256']
@@ -226,23 +226,23 @@ def collect(project, data, document, *, restore_id=None):
             document = _read_manifest(archive)
             entries = validate(project, document)
             if archive_id != document['sha256']:
-                raise relay.Conflict('Archive ID does not match the saved manifest')
+                raise errors.Conflict('Archive ID does not match the saved manifest')
         else:
             try:
                 prior = _read_manifest(archive)
             except FileNotFoundError:
                 prior = None
             if prior is not None and prior != envelope(document['manifest']):
-                raise relay.Conflict('Archive folder has a different manifest')
+                raise errors.Conflict('Archive folder has a different manifest')
         dirs, refs = scratch_dirs(data), list(references(data))
         for index, entry in enumerate(entries):
             path = Path(entry['path'])
             worker = dirs.get(path.parent.as_posix())
             if not worker or active(worker) or (not restore and referenced(project, entry['path'], refs)):
-                raise relay.Conflict(f'Unknown, active or referenced artifact: {path}')
+                raise errors.Conflict(f'Unknown, active or referenced artifact: {path}')
             with artifacts.directory(project.dir, path.parent.parts) as folder:
                 if os.fstat(archive).st_dev != os.fstat(folder).st_dev:
-                    raise relay.Conflict(f'Cannot archive across filesystems: {path}')
+                    raise errors.Conflict(f'Cannot archive across filesystems: {path}')
                 _check(folder, path, archive, f'{index}.file', entry, restore=restore)
         if not restore and prior is None:
             _save_manifest(archive, document)

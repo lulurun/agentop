@@ -8,7 +8,7 @@ import pytest
 
 from agentop import harnesses
 from agentop.core import Sessions
-from agentop.plugins.relay import delivery, engine, launching, relay
+from agentop.plugins.relay import delivery, launching, relay, store
 from tests.integration.agentop.plugins.relay.test_launch_failures import (
     dead_claim,
     execute,
@@ -21,15 +21,15 @@ __all__ = ['local']
 
 
 def edit(change):
-    with relay.locked('pilot'):
-        data = engine.load('pilot')
+    with store.locked('pilot'):
+        data = store.load('pilot')
         result = change(data)
-        engine.save('pilot', data)
+        store.save('pilot', data)
     return result
 
 
 def events(kind):
-    return [e for e in engine.load('pilot')['events'] if e['kind'] == kind]
+    return [e for e in store.load('pilot')['events'] if e['kind'] == kind]
 
 
 def launched(local, wid):
@@ -102,9 +102,9 @@ def test_a_starter_whose_claim_was_taken_changes_nothing_of_the_new_state(local,
     project = relay.Projects.find('pilot')
     plan = edit(lambda data: launching.claim_launch(project, data, data['workers'][wid]))
     edit(lambda data: TAKEN[taken](data['workers'][wid]))
-    before = copy.deepcopy(engine.load('pilot'))
+    before = copy.deepcopy(store.load('pilot'))
     launching.record_launch(project, plan, OUTCOMES[outcome])
-    after = engine.load('pilot')
+    after = store.load('pilot')
     assert after['workers'] == before['workers'] and after['events'] == before['events']
     assert after['messages'] == before['messages']
 
@@ -119,7 +119,7 @@ def test_an_interrupted_claim_is_settled_once(local):
     assert w['launch'] == 'failed' and w['launch_failure']['reason'] == 'interrupted' and 'launch_claim' not in w
     assert w['error'] == w['launch_failure']['message'] and launched(local, wid) == 0
     assert len(events('worker.launch-failed')) == 1
-    told = [m for m in engine.load('pilot')['messages'].values() if m['target'] == 'fox' and 'did not start' in m['text']]
+    told = [m for m in store.load('pilot')['messages'].values() if m['target'] == 'fox' and 'did not start' in m['text']]
     assert len(told) == 1
 
 
