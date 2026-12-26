@@ -7,6 +7,7 @@ Each checkout and schema has a process with its own temporary home; their runs a
 """
 
 import argparse
+import importlib.util
 import json
 import math
 import os
@@ -44,10 +45,20 @@ def options():
 # ---------------------------------------------------------------------- the process of one checkout and schema
 
 
+def older_names():
+    """In a revision which kept these in other modules, let them be found where they are now."""
+    package = importlib.import_module('agentop.plugins.relay')
+    for name, before in {'store': 'relay', 'schema': 'relay', 'records': 'engine', 'plans': 'engine', 'migration': 'journal'}.items():
+        if importlib.util.find_spec(f'agentop.plugins.relay.{name}') is None:
+            module = importlib.import_module(f'agentop.plugins.relay.{before}')
+            sys.modules[f'agentop.plugins.relay.{name}'] = module
+            setattr(package, name, module)
+
+
 def build(world, args, names):
     from relay_history import said, used
 
-    from agentop.plugins.relay import engine
+    from agentop.plugins.relay import store
 
     each = args.workers // args.projects
     rows = math.ceil(args.usage / args.workers)
@@ -61,7 +72,7 @@ def build(world, args, names):
             else:
                 world.rollout(thread, *(used(now, 5 * i, 5) for i in range(1, rows + 1)), day=f'2026/01/{n % 28 + 1:02d}')
         world.rollout(f'{name}-paxton-thread', used(now, 5, 5))
-        data = engine.load(name)
+        data = store.load(name)
         for worker in data['workers'].values():
             worker.update(brief=f'brief of {worker["id"]} ' * 500, goal='Measure', acceptance=['Done'])
         world.save(name, data)
@@ -76,12 +87,15 @@ def child(args):
     # The checkout under test comes first on the path; the world is this script's checkout's, the same for both.
     sys.path.append(str(ROOT / 'tests/support'))
     import pytest
+
+    older_names()
     from relay_history import World, used, write
 
     from agentop.core import Projects
-    from agentop.plugins.relay import engine, journal, relay
+    from agentop.plugins.relay import migration, store
 
-    reads, real = [0], relay._read_state
+    decode = 'read_state' if hasattr(store, 'read_state') else '_read_state'
+    reads, real = [0], getattr(store, decode)
 
     def counted(*a, **k):
         reads[0] += 1
@@ -97,8 +111,8 @@ def child(args):
             world.sweep(5)
         if args.child == 3:
             for name in names:
-                journal.migrate(Projects.find(name), apply=True)
-        relay._read_state = counted
+                migration.migrate(Projects.find(name), apply=True)
+        setattr(store, decode, counted)
         world.sweep(later=300)
         time.sleep(2)
         world.sweep(5)
@@ -117,8 +131,8 @@ def child(args):
 
         def load():
             for name in names:
-                with relay.locked(name):
-                    engine.load(name)
+                with store.locked(name):
+                    store.load(name)
 
         def measure(what):
             if 'changed' in what:
@@ -153,7 +167,7 @@ def child(args):
                 peak = max(peak, rss())
             return {'rss': rss(), 'peak': peak}
 
-        print(json.dumps({'rows': done, 'state': sum(len(json.dumps(engine.load(n), indent=2)) for n in names),
+        print(json.dumps({'rows': done, 'state': sum(len(json.dumps(store.load(n), indent=2)) for n in names),
                           'warnings': world.warnings}), flush=True)
         for line in sys.stdin:
             what = line.strip()
