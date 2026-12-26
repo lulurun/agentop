@@ -5,12 +5,14 @@ import type { Session } from "./api/client";
 import { InputLock } from "./components/InputLock";
 import { ExitedCurtain, SessionBanner } from "./components/MainArea";
 import { inputLocked, useInputLock } from "./inputLock";
-import { modeStore } from "./plugins/input/state";
+import { UI_PLUGINS } from "./plugins/registry";
 import { useApp } from "./store";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const original = useApp.getState();
+const inputSwitch = UI_PLUGINS.input.terminalInputSwitch!;
+const barSelected = () => inputSwitch.action().stamp === "true";
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 const session = (id: string, human_input: Session["human_input"]) => ({
@@ -26,13 +28,13 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
   act(() => useApp.setState({ activeId: "host-a" }));
-  modeStore.set("terminal");
+  if (barSelected()) inputSwitch.toggle();
 });
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
   act(() => useApp.setState(original));
-  modeStore.set("bar");
+  inputSwitch.select();
 });
 
 it("starts a generic guarded session locked, explicitly unlocks into the input bar, and can relock", () => {
@@ -43,7 +45,7 @@ it("starts a generic guarded session locked, explicitly unlocks into the input b
   expect(inputLocked("host-a", guarded)).toBe(true);
   act(() => host.querySelector<HTMLButtonElement>('[role="switch"]')!.click());
   expect(inputLocked("host-a", guarded)).toBe(false);
-  expect(modeStore.snapshot()).toBe("bar");
+  expect(barSelected()).toBe(true);
   expect(host.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("true");
   act(() => host.querySelector<HTMLButtonElement>('[role="switch"]')!.click());
   expect(inputLocked("host-a", guarded)).toBe(true);

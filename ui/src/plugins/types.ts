@@ -1,7 +1,7 @@
 import type { ComponentType } from "react";
 import type { SessionRegistration } from "../sdk";
 import type { ClientToken, PluginInfo, Session } from "../api/client";
-import type { PaletteSource } from "../palette/types";
+import type { PaletteItem, PaletteSource } from "../palette/types";
 import type { FileRef } from "../tabs";
 
 /** The UI slots a plugin can fill. They match `ui` in a plugin's plugin.toml. */
@@ -60,6 +60,20 @@ export interface TerminalInputControl {
    * is taken, and returns false when the terminal isn't connected.
    */
   type(data: string): boolean;
+}
+
+/**
+ * How the core's key, input lock and palette switch between typing in a plugin's `terminal-input` piece and in the
+ * terminal. The key and the lock reach it whether or not the plugin is enabled; the palette only while it is.
+ */
+export interface TerminalInputSwitch {
+  toggle(): void;
+  /** Make the piece the one typed in. */
+  select(): void;
+  /** The palette's words for `toggle`, as things are now. `id` must differ from the core's own entries' IDs. */
+  action(): Pick<PaletteItem, "id" | "name" | "stamp">;
+  /** Listen for changes of what `action` reads. Returns a function that stops listening. */
+  subscribe(changed: () => void): () => void;
 }
 
 /** A view a plugin's tab shows. `viewKey` tells apart tabs of the same view, such as one per dialogue. */
@@ -129,6 +143,7 @@ export interface UiPlugin {
   login?: ComponentType<{ login: LoginContext }>;
   /** Drawn below a session's terminal, such as a box to type prompts in. */
   terminalInput?: ComponentType<{ session: Session; plugin: PluginContext; terminal: TerminalInputControl }>;
+  terminalInputSwitch?: TerminalInputSwitch;
   /**
    * Asked before Settings turns the plugin off. A message warns the user, who
    * then confirms; null turns it off at once. A failure counts as null.
