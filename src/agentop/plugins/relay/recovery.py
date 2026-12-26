@@ -26,6 +26,7 @@ from . import (
     relay,
     remains,
     snapshot,
+    worker_launch,
     worktrees,
 )
 
@@ -185,7 +186,7 @@ def note_mark(w) -> None:
     """For a Worker started before marks were kept."""
     identity = w.get('launch_identity') or {}
     if identity and (found := remains.mark(identity.get('pid'), identity.get('started_at'))):
-        w['process_mark'] = found
+        worker_launch.note_mark(w, found)
 
 
 # ---------------------------------------------------------------------- one writer per action
@@ -234,18 +235,16 @@ def hold_launch(data, w, why, now=None) -> None:
     """Keep `w` queued: nothing was started. Its coordinator is told once it lasts."""
     now = now or time.time()
     code, text = why
-    held = w.get('writer_hold')
-    if not held or held['code'] != code:
-        held = w['writer_hold'] = {'code': code, 'since': now, 'told': False}
+    if worker_launch.hold(w, code, text, now):
         engine.event(data, 'worker.launch-held', worker=w['id'], action=w.get('action'), reason=code, evidence=text)
-    held.update(text=text, at=now)
+    held = w['writer_hold']
     if code in ('closing', 'plan_replaced'):
-        w['launch'] = 'withdrawn'
+        worker_launch.withdraw(w)
         engine.event(data, 'worker.launch-withdrawn', worker=w['id'], reason=code)
         engine.queue(data, w['coordinator'], f'{w["id"]} was not started: {text}. Its launch is withdrawn; give it up with '
                      f'`agentop relay fox give-up {w["action"]} --learned TEXT`.')
     elif not held['told'] and code in ('not_stopped', 'remains') and now - held['since'] >= TELL_AFTER:
-        held['told'] = True
+        worker_launch.hold_told(w)
         old = text.partition(' ')[0]
         engine.queue(data, w['coordinator'], f'{w["id"]} waits, as {w["action"]} must have one writer: {text}. Relay starts it '
                      f'once that has ended. Look with `agentop relay fox inspect {old}`; it gives the command to use when '
@@ -679,15 +678,14 @@ def _replace(project, data, old, cause, selection, proof, evidence, now, *, stat
     round_['sealed'] = engine.seal_round(project, data, old, None, None)
     selection = {**selection, 'why': f'recovery of {old["id"]}: {selection["why"]}'}
     lineage = {'replaces': old['id'], 'generation': len(chain) + 1}
-    old.update(status='replaced', stopped=True, closed_at=now, note=f'Replaced without a report: {CAUSES[cause]}')
-    old.pop('stop_error', None)
+    worker_launch.end(old, clear_error=True)
+    old.update(status='replaced', closed_at=now, note=f'Replaced without a report: {CAUSES[cause]}')
     worker, prompt = engine.new_worker(project, data, 'fox', old['brief'], selection, action=old['action'], lineage=lineage,
                                        no_subagents=old.get('no_subagents', False), inherit=old.get('worktree'))
     engine.record_basis(data, worker, selection.get('basis'))
     old['replaced_by'] = worker['id']
     worker['recovered_from'] = old['id']
-    worker['replacement'] = {'state': 'pending', 'of': old['id'], 'requested_at': now,
-                             'prompt': prompt + _handoff(project, data, chain, cause, evidence, now)}
+    worker_launch.await_end(worker, old['id'], prompt + _handoff(project, data, chain, cause, evidence, now), now)
     for m in list(data['messages'].values()):
         if (m.get('worker') == old['id'] and m['target'] in (old['session'], old['coordinator'])
                 and m['state'] not in ('sent', 'dropped')):
@@ -831,8 +829,7 @@ def recover(project, data, wid, *, ended=None, seen=None, tool=None, model=None,
         w['end_statement'] = statement
         engine.event(data, 'worker.end-stated', worker=wid, action=w['action'], statement=ended, by=by, accepted=statement['accepted'])
     if w['status'] != 'open':
-        w['stopped'] = True
-        w.pop('stop_error', None)
+        worker_launch.end(w, clear_error=True)
         return {'worker': wid, 'stopped': True, 'next': f'The next Worker of {w["action"]} can start'}
     cause = 'quota' if (w.get('recovery') or {}).get('cause') == 'quota' else 'manual'
     if tool or model:

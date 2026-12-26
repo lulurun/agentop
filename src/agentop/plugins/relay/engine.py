@@ -28,6 +28,7 @@ from . import (
     role_instructions,
     snapshot,
     telemetry,
+    worker_launch,
     worktrees,
 )
 from .role_instructions import DISCUSSION
@@ -476,7 +477,7 @@ def new_worker(project, data, coordinator, brief, selection, *, action=None, que
               'brief': relay.text(brief, 'brief'), 'artifact': artifact, 'artifact_layout': 1,
               'status': 'open', 'project': project.name,
               'opened_at': time.time(), 'rounds': [{'round': 1, 'sent_at': time.time()}],
-              'launch': 'replacement-pending' if lineage else 'queued', **(lineage or {})}
+              **worker_launch.initial(replacement=bool(lineage)), **(lineage or {})}
     if override:
         worker['provider_override'] = override
         event(data, 'provider.exclusion-overridden', worker=wid, action=action, question=question, **override)
@@ -1146,8 +1147,7 @@ def replace_worker(project, data, old, feedback, kind, limit, evidence=None):
                                 no_subagents=old.get('no_subagents', False), inherit=old.get('worktree'))
     record_basis(data, worker, selection.get('basis'))
     old['replaced_by'] = worker['id']
-    worker['replacement'] = {'state': 'pending', 'of': old['id'], 'requested_at': time.time(),
-                             'prompt': prompt + handoff_text(data, chain)}
+    worker_launch.await_end(worker, old['id'], prompt + handoff_text(data, chain), time.time())
     for m in instructions(data, old['id']):
         if m['state'] not in ('sent', 'dropped'):
             supersede_message(data, m, f'{old["id"]} was replaced by {worker["id"]}')
@@ -1170,8 +1170,7 @@ def advance_replacements(data):
         pending = w.get('replacement', {})
         if pending.get('state') != 'pending' or not attempt_stopped(data, data['workers'][pending['of']]):
             continue
-        pending.update(state='launched', launched_at=time.time())
-        w['launch'] = 'queued'
+        worker_launch.queue_replacement(w, time.time())
         w['rounds'][-1]['sent_at'] = time.time()
         queue(data, w['session'], pending['prompt'], worker=w['id'], round=len(w['rounds']), plan=w['plan'])
         # Delivery follows insertion order: the assignment goes ahead of what arrived while it waited.
@@ -1240,16 +1239,11 @@ def retry_launch(project, data, action, settled=None):
         if w.get('launch') == 'started':
             return {'worker': w['id'], 'action': action, 'launch': 'started', 'adopted': True}
         raise relay.Conflict(f'{w["session"]} runs, but not as {w["id"]}; inspect it')
-    w.setdefault('launch_attempts', []).append({'at': time.time(), 'launch': previous,
-                                                'failure': w.pop('launch_failure', None)})
-    w.pop('error', None)
-    w['stopped'] = False
+    worker_launch.retry(w, previous, time.time())
     if w.get('replaces'):
         for m in data['messages'].values():
             if m.get('worker') == w['id'] and m['target'] == w['session'] and m.get('kind') != 'instruction':
                 supersede_message(data, m, f'{w["id"]} is launched again')
-        w['launch'] = 'replacement-pending'
-        w['replacement'].update(state='pending')
         event(data, 'worker.replacement-retried', worker=w['id'], replaces=w['replaces'], action=w['action'])
         return {'worker': w['id'], 'replaces': w['replaces'], 'round': len(w['rounds']), 'replacement': 'pending'}
     for m in list(data['messages'].values()):
@@ -1258,7 +1252,6 @@ def retry_launch(project, data, action, settled=None):
                 and m.get('disposition') == 'active' and m['state'] != 'queued'):
             supersede_message(data, m, f'{w["id"]} is launched again')
             queue(data, m['target'], m['text'], **{k: m[k] for k in _SCOPE if k in m})
-    w['launch'] = 'queued'
     event(data, 'worker.launch-retried', worker=w['id'], action=action, attempt=len(w['launch_attempts']) + 1,
           previous=previous)
     return {'worker': w['id'], 'action': action, 'launch': 'queued', 'attempt': len(w['launch_attempts']) + 1}

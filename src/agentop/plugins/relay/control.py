@@ -5,7 +5,7 @@ import time
 from agentop import ops
 from agentop.core import OpsError, SessionNotFound, Sessions, read_conversation
 
-from . import meter, proc, relay
+from . import meter, proc, relay, worker_launch
 
 TAIL_CHARS = 500
 POLL_SECONDS = 0.5
@@ -20,7 +20,7 @@ def request_stop(data, wid, reason, by):
     record = {'reason': reason, 'requested_at': time.time(), 'by': by, 'round': len(worker['rounds']),
               'outcome': None, 'target': None}
     if worker.get('launch') in ('queued', 'replacement-pending'):
-        worker.update(launch='operator-stopped', stopped=True)
+        worker_launch.stop(worker, 'operator')
         record['outcome'] = 'not-started'
     elif worker.get('launch') == 'starting':
         # Its launcher stops what it starts, or starts nothing; until then the Worker is not stopped.
@@ -59,7 +59,7 @@ def finish_stop(data, wid, record, outcome):
     record.update(outcome=outcome, observed_at=time.time())
     worker['operator_stop'] = record
     if outcome in ('terminated', 'not-running', 'not-started'):
-        worker.update(stopped=True, launch='operator-stopped')
+        worker_launch.stop(worker, 'operator')
     meter.event(data, 'worker.operator-stopped', worker=wid, outcome=outcome)
 
 
