@@ -157,6 +157,27 @@ def test_decision_timeout_boundaries_and_late_owner(local, monkeypatch, score, o
         questions.answer(project, data, q['id'], 'Use A', 'paxton')
 
 
+def test_an_owner_only_question_never_goes_ahead_without_the_owner(local, monkeypatch):
+    p = pilot(local)
+    project = Projects.find('pilot')
+    data = store.load('pilot')
+    held = questions.confirm(project, data, 'Delete it?', 'Delete it', 'M1A1', True)
+    free = questions.confirm(project, data, 'Rename it?', 'Rename it', 'M1A1')
+    for q in (held, free):
+        q.update(score=100, score_revision=q['recommendation_revision'], created_at=time.time() - 7200)
+    store.save('pilot', data)
+    local.here.session = p.paxton
+    for by, timeout in (('paxton', False), ('paxton', True), ('fox', False)):
+        with pytest.raises(errors.Conflict, match='must wait for the owner'):
+            questions.answer(project, store.load('pilot'), held['id'], 'Delete it', by, timeout=timeout)
+    relay_command(local, 'paxton', 'answer', held['id'], 'Delete it', '--by', 'paxton', code=3)
+    delivery.tick('pilot')
+    found = store.load('pilot')['questions']
+    assert found[held['id']]['answer'] is None
+    # The same score and age do go ahead where the owner asked for no hold.
+    assert found[free['id']]['answered_by'] == 'timeout'
+
+
 def test_expert_recommendation_replacement_invalidates_score(local):
     p = pilot(local)
     project = Projects.find('pilot')

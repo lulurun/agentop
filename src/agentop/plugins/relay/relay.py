@@ -38,8 +38,6 @@ from .schema import STATE_SCHEMA
 from .track import pin_next_track
 
 LOG = logging.getLogger(__name__)
-# For scripts/ alone: Relay's own modules take it from store.
-locked = store.locked
 INPUT_NOTICE = "For new requests, please talk to Paxton."
 # A role starts under the state lock, so its start keeps the old budget rather than the shell and agent limits.
 ROLE_START_SECONDS = 30
