@@ -757,3 +757,33 @@ def test_restart_recovers_sqlite_hot_journal_under_relay_lock(project):
         records.event(state, 'fixture.recovered')
         store.save(project.name, state)
     assert store.load(project.name) == state
+
+
+def test_each_narrow_view_agrees_with_the_whole_state(local):
+    p = pilot(local)
+    local.here.session = p.fox
+    relay_command(local, 'fox', 'execute', 'M1A1', '--brief', 'Work')
+    relay_command(local, 'fox', 'confirm', '--question', 'Go on?', '--recommend', 'Yes')
+    migration.migrate(Projects.find('pilot'), apply=True)
+    whole = store.load('pilot')
+    assert whole['workers']['W1']['rounds'] and whole['questions'] and whole['messages'] and whole['events']
+    left_out = {'current': {'events', 'fox_usage', 'messages'}, 'overview': {'events', 'fox_usage', 'messages', 'worktrees', 'scripts'}}
+    for view, missing in left_out.items():
+        found = store.load('pilot', view=view)
+        if view == 'overview':
+            for state in (found, whole):
+                state['usage_v1'] = {part: state['usage_v1'][part] for part in ('epochs', 'rows', 'coverage')}
+        assert {k: v for k, v in found.items() if k not in missing} == {k: v for k, v in whole.items() if k not in missing}
+        assert not found['events'] and not found['fox_usage']
+
+
+@pytest.mark.parametrize('damage', [{'workers': 'gone'}, {'usage_v1': []}, {'next_direction_track': 7}], ids=['records', 'usage', 'track'])
+def test_a_damaged_state_is_not_saved_over(local, damage):
+    p = pilot(local)
+    good = store.load('pilot')
+    path = p.folder / '.project/relay.json'
+    path.write_text(json.dumps({**good, **damage}))
+    before = path.read_bytes()
+    with pytest.raises((errors.UnsupportedState, AttributeError, TypeError)):
+        store.save('pilot', {**good, 'run_state': 'paused'})
+    assert path.read_bytes() == before
