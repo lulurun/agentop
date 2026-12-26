@@ -11,7 +11,7 @@ import tempfile
 from contextlib import closing
 from pathlib import Path
 
-from . import budget, engine, relay
+from . import budget, engine, relay, status
 
 FILENAME = 'relay-index.sqlite3'
 VERSION = 3
@@ -74,7 +74,7 @@ def _fill(db, project, data, source_stamp, digest):
         db.executemany('INSERT INTO records(section, key, payload, event_id) VALUES (?, ?, ?, ?)', records(data))
         if encode(export(db)) != encode(data):
             raise relay.Conflict('Relay index failed its lossless export check')
-        overview = engine.overview(project, data)
+        overview = status.with_recovery(engine.overview(project, data), data)
         highest_plan = max(data['plans'], key=lambda pid: int(pid[1:]), default=None)
         track = {'plans': {highest_plan: None} if highest_plan else {},
                  'next_direction_track': data.get('next_direction_track')}

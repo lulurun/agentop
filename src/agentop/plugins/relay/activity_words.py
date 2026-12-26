@@ -11,7 +11,8 @@ from dataclasses import dataclass
 
 from agentop.core import redact
 
-from . import health, overview, relay
+from . import health, overview
+from .names import ROLE_NAMES
 
 TEXT, NAME = 320, 80
 # More than this of one text is not looked at; what follows is cut before anything is shown.
@@ -137,7 +138,7 @@ class Step:
 
 def _subject(s):
     name = s.event.get('subject') or s.event.get('role')
-    return relay.ROLE_NAMES.get(name) if isinstance(name, str) and name in relay.ROLE_NAMES else s.id('worker')
+    return ROLE_NAMES.get(name) if isinstance(name, str) and name in ROLE_NAMES else s.id('worker')
 
 
 def _health(s):
@@ -508,6 +509,6 @@ def who(step: Step, kind: Kind) -> str | None:
         return f'The owner, as told by {ran or "someone outside the Relay sessions"}'
     if name is None:
         return ran or 'Not recorded who'
-    if 'actor_session' in e and name in relay.ROLE_NAMES.values() and ran != name:
+    if 'actor_session' in e and name in ROLE_NAMES.values() and ran != name:
         return f'{name}, by a command from {ran}' if ran else f'{name}, by a command from outside the Relay sessions'
     return _sentence(name)

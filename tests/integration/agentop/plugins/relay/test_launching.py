@@ -152,3 +152,26 @@ def test_a_replacement_whose_tool_appeared_is_adopted(local, monkeypatch, comman
     assert answer(local, p, command, new) == {'worker': new, 'action': 'M1A1', 'launch': 'started', 'adopted': True}
     delivery.tick('pilot')
     assert worker(new)['launch'] == 'started' and launched(local, new) == 0
+
+
+def test_a_replacement_starts_in_the_pass_which_confirms_its_predecessor_stopped(local, monkeypatch):
+    p = pilot(local)
+    old = execute(local, p)
+    delivery.tick('pilot')
+    result = p.folder / worker(old)['artifact']
+    result.parent.mkdir(exist_ok=True, parents=True)
+    result.write_text('done')
+    local.here.session = worker(old)['session']
+    relay_command(local, 'worker', 'report', '--summary', 'done')
+    new = fox(local, p, 'push-back', 'M1A1', '--better', 'Again', '--fresh')['worker']
+    assert not worker(old).get('stopped') and worker(new)['launch'] == 'replacement-pending'
+    passes, reconcile = [], delivery.reconcile_records
+
+    def one_pass(*args):
+        data, launches = reconcile(*args)
+        passes.append((data['workers'][old].get('stopped'), [plan['worker'] for plan in launches]))
+        return data, launches
+    monkeypatch.setattr(delivery, 'reconcile_records', one_pass)
+    delivery.tick('pilot')
+    assert passes[0] == (True, [new])
+    assert worker(new)['launch'] == 'started' and launched(local, new) == 1

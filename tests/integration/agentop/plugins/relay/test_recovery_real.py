@@ -14,7 +14,17 @@ import pytest
 from agentop import harnesses, ops
 from agentop.core import launch as launcher
 from agentop.core import tmux
-from agentop.plugins.relay import delivery, discovery, engine, health, recovery, relay
+from agentop.plugins.relay import (
+    delivery,
+    discovery,
+    engine,
+    health,
+    notices,
+    proving,
+    recovery,
+    relay,
+)
+from agentop.plugins.relay import recovery_policy as policy
 from tests.integration.agentop.plugins.relay.test_launch_ends import (
     system_path,
     tmux_sessions,
@@ -48,8 +58,8 @@ def real(local, system_path, shell, monkeypatch, tmp_path):
     w.p = pilot(local)
     clock = SimpleNamespace(time=lambda: time.time() + w.offset, strftime=time.strftime, localtime=time.localtime,
                             sleep=time.sleep, monotonic=time.monotonic)
-    monkeypatch.setattr(health, 'time', clock)
-    monkeypatch.setattr(recovery, 'time', clock)
+    for module in (health, notices, proving, recovery):
+        monkeypatch.setattr(module, 'time', clock)
     listed = relay.Session.list_all
     monkeypatch.setattr(relay.Session, 'list_all', lambda: {**listed(), **tmux_sessions()})
 
@@ -193,7 +203,7 @@ def test_a_shell_slower_than_its_limit_is_launched_again_and_the_late_one_starts
     w = real.w()
     assert w['launch'] == 'started' and len(real.data()['workers']) == 1 and len(real.agents) == 1
     assert real.running() == [w['session']] and real.most == 1
-    assert w['recoveries'][0]['how'] == 'relaunched' and recovery.used(real.data(), w) == 1
+    assert w['recoveries'][0]['how'] == 'relaunched' and policy.used(real.data(), w) == 1
 
 
 def test_a_second_agent_in_the_old_terminal_before_the_launch_holds_it(real, shell):

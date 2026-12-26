@@ -16,7 +16,9 @@ from pathlib import Path
 from agentop.core import Projects
 
 from . import activity_words as say
-from . import engine, health, journal, overview, relay, results, storage
+from . import engine, journal, overview, relay, results, storage
+from .names import ROLE_NAMES
+from .wording import clock
 
 SCHEMA = 1
 LIMIT, MOST = 50, 200
@@ -196,8 +198,8 @@ class Records:
             epoch = epoch if isinstance(epoch, dict) else {}
             self.owners[session] = epoch.get('attempt') or epoch.get('role')
         owner = self.owners[session]
-        if owner in relay.ROLE_NAMES:
-            return relay.ROLE_NAMES[owner]
+        if owner in ROLE_NAMES:
+            return ROLE_NAMES[owner]
         return say.identity('worker', owner) or f'the session {say.clean(session, say.NAME)}'
 
     def subjects(self, events):
@@ -577,7 +579,7 @@ def text(answer) -> str:
         lines.append(f'{r["label"]}{": " + r["title"] if r.get("title") else ""} ({r["state"]})')
     for item in answer['items']:
         marks = ''.join(f' [{m}]' for m in ('decision', 'trouble') if item[m])
-        lines.append(f'{health.clock(item["at"]) if item["at"] else "Time not recorded  "}  {item["text"]}{marks}')
+        lines.append(f'{clock(item["at"]) if item["at"] else "Time not recorded  "}  {item["text"]}{marks}')
         lines += [f'    {label}{value}' for label, value in (
             ('', item['about']), ('By: ', item['by']), ('Why: ', item['why'] or item['why_missing']), ('', item['result'])) if value]
         if item['links']:
@@ -585,7 +587,7 @@ def text(answer) -> str:
         if item['clock_back']:
             lines.append('    The clock was set back before this step: it was recorded after the one below')
     if not answer['items']:
-        lines.append('Nothing found' + (f' back to {health.clock(answer["looked_back_to"])}' if answer['looked_back_to'] else ''))
+        lines.append('Nothing found' + (f' back to {clock(answer["looked_back_to"])}' if answer['looked_back_to'] else ''))
     if answer['routine_left_out']:
         lines.append(f'{answer["routine_left_out"]} routine steps (messages, usage and quota readings) are left out; --show all lists them')
     if answer['older']:

@@ -22,10 +22,13 @@ from agentop.plugins.relay import (
     journal,
     launching,
     meter,
+    proving,
     recovery,
     relay,
     remains,
+    status,
 )
+from agentop.plugins.relay import recovery_policy as policy
 from agentop.plugins.relay.cli import project_status
 from tests.integration.agentop.plugins.relay.test_health import SCREENS, world
 from tests.integration.agentop.plugins.relay.test_launch_ends import close, replace_plan
@@ -41,6 +44,7 @@ def r(world, monkeypatch):
     clock = SimpleNamespace(time=lambda: world.now, strftime=time.strftime, localtime=time.localtime, sleep=lambda s: None,
                             monotonic=time.monotonic)
     monkeypatch.setattr(recovery, 'time', clock)
+    monkeypatch.setattr(proving, 'time', clock)
     world.left, world.reads = remains.Found(), []
 
     def standing(claim):
@@ -49,8 +53,8 @@ def r(world, monkeypatch):
         found = next((sid for sid, rec in registry.load(closed=True)['sessions'].items() if rec.get('agent_pid') == claim.pid), None)
         gone = found in world.ended or found not in world.local.live
         return procid.Standing.GONE if gone else procid.Standing.VERIFIED
-    monkeypatch.setattr(recovery, 'procid', SimpleNamespace(Claim=procid.Claim, Standing=procid.Standing, standing=standing,
-                                                            started_of=lambda pid: None))
+    monkeypatch.setattr(proving, 'procid', SimpleNamespace(Claim=procid.Claim, Standing=procid.Standing, standing=standing,
+                                                           started_of=lambda pid: None))
     monkeypatch.setattr(observe, 'standing', standing)
     monkeypatch.setattr(remains, 'find', lambda mark, **_: world.left)
 
@@ -236,7 +240,7 @@ def test_automatic_recoveries_of_an_action_are_bounded_and_spaced_across_restart
     assert (held['state'], held['because']) == ('refused', 'exhausted') and len(r.said('does not recover W3')) == 1
     # A person may still have it replaced, which is not counted.
     assert r.fox('recover', 'W3')['worker'] == 'W4'
-    assert recovery.used(r.data(), r.w('W4')) == 2
+    assert policy.used(r.data(), r.w('W4')) == 2
 
 
 # ---------------------------------------------------------------------- controls
@@ -369,7 +373,7 @@ def test_a_limit_which_ends_soon_is_waited_for_and_the_same_worker_goes_on(r):
     r.service(passes=10)
     assert sum('Go on with your assignment' in t for t in r.local.messages[r.worker]) == 1
     assert len(r.data()['workers']) == 1 and not r.local.stops and 'recovery' not in r.w()
-    assert recovery.used(r.data(), r.w()) == 0
+    assert policy.used(r.data(), r.w()) == 0
 
 
 def test_a_worker_which_goes_on_by_itself_is_not_told(r):
@@ -416,7 +420,7 @@ def test_without_a_tool_known_to_have_room_it_waits_and_asks_once(r, evidence):
 
 
 def test_a_tool_asked_for_by_name_is_not_left(r):
-    assert recovery._named(r.data(), r.w())
+    assert policy.named(r.data(), r.w())
     r.limit(r.now + 5 * 86400)
     r.service(passes=20)
     assert not r.local.stops and r.w()['recovery']['because'] == 'tool_named' and len(r.said('asked for by name')) == 1
@@ -606,7 +610,7 @@ def test_a_crash_at_each_save_leaves_one_writer_and_ends_in_one_replacement(stor
     assert sum(w.get('action') == 'M1A1' and w['status'] == 'open' for w in data['workers'].values()) == 1
     # The new Worker's own launch may have been cut off too, which is launched again within the same bound.
     done = [e['how'] for e in data['events'] if e['kind'] == 'worker.recovered']
-    assert len(data['workers']) == 2 and done.count('replaced') == 1 and len(done) <= recovery.LIMIT
+    assert len(data['workers']) == 2 and done.count('replaced') == 1 and len(done) <= policy.LIMIT
 
 
 # ---------------------------------------------------------------------- late reports
@@ -679,6 +683,28 @@ def test_without_proof_a_statement_about_what_was_shown_is_needed_and_kept(r):
 # ---------------------------------------------------------------------- records and cost
 
 
+def test_every_reader_of_status_finds_recovery_in_the_same_place(stored):
+    r = stored
+    r.die()
+    r.service(passes=3)
+    project = Projects.find('pilot')
+    found = {' '.join(args): relay_command(r.local, 'status', *args, '--project', 'pilot') for args in ((), ('W1',), ('--history',))}
+    found['app'] = project_status(project)
+    if json.loads((project.meta_dir / 'relay.json').read_text())['schema_version'] == 2:
+        r.local.here.session = r.p.fox
+        relay_command(r.local, 'rebuild-index')
+        r.local.here.session = None
+        found['index'] = project_status(project)
+    found['a command'] = r.fox('confirm', '--action', 'M1A2', '--question', 'Which way?', '--recommend', 'Left')['status']
+    r.local.here.session = r.p.fox
+    alone = relay_command(r.local, 'recovery')
+    assert alone['automatic'] is True and alone['pending']['W1']['cause'] == 'agent_ended'
+    for name, status_ in found.items():
+        keys = list(status_)
+        assert keys[keys.index('recovery') - 1:][:3] == ['usage', 'recovery', 'lineage'], name
+        assert status_['recovery'] == alone, name
+
+
 def test_older_projects_and_records(r):
     project = Projects.find('pilot')
     assert 'auto_recovery' not in project.settings and recovery.automatic(project)
@@ -688,7 +714,7 @@ def test_older_projects_and_records(r):
             data['workers']['W1'].pop(key, None)
     r.edit(older)
     r.service(passes=3)
-    assert recovery.view(Projects.find('pilot'), r.data())['pending'] == {}
+    assert status.recovery(r.data(), recovery.automatic(project))['pending'] == {}
     project.save(settings={**project.settings, 'auto_recovery': 'yes'})
     assert not recovery.automatic(Projects.find('pilot'))
 
@@ -711,7 +737,7 @@ def test_a_pass_with_nothing_to_recover_costs_almost_nothing(r, monkeypatch):
                 r.local.live[f'live-{n}'] = 0
     r.edit(many)
     r.service(passes=3)
-    monkeypatch.setattr(recovery, 'prove', lambda *a, **k: pytest.fail('looked for processes'))
+    monkeypatch.setattr(proving, 'prove', lambda *a, **k: pytest.fail('looked for processes'))
     monkeypatch.setattr(recovery.snapshot, 'copy', lambda *a: pytest.fail('copied the state'))
     project, data, shared = Projects.find('pilot'), r.data(), relay.sweep(r.found)
     began = time.perf_counter()

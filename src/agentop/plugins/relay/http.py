@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict
 from agentop.core import OpsError, Project, ProjectError, Projects
 
 from . import activity, cli, decisions, engine, overview, progress, providers, relay, reuse
+from .names import ROLE_NAMES
 
 
 def register_routes(api) -> None:
@@ -121,7 +122,7 @@ def register_routes(api) -> None:
     @api.routes.post("/projects", status_code=201)
     async def create(body: NewProject):
         return await call(relay.create_project, body.name.strip(),
-                          {role: getattr(body, role).model_dump() for role in relay.ROLE_NAMES})
+                          {role: getattr(body, role).model_dump() for role in ROLE_NAMES})
 
     @api.routes.get("/projects/{name}/status")
     async def status(name: str):

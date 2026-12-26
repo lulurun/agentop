@@ -25,6 +25,7 @@ from agentop.plugins.relay import (
     relay,
     reuse,
 )
+from agentop.plugins.relay.names import ROLE_NAMES
 from tests.integration.agentop.plugins.relay.test_unchanged_reconciliation import (
     containers,
     migrate,
@@ -472,7 +473,7 @@ def many(count):
     names = [f'q{n}' for n in range(count)]
     for name in names:
         Projects.create(name, owner='relay', fresh=True, settings={
-            role: {'tool': 'codex', 'model': None} for role in relay.ROLE_NAMES})
+            role: {'tool': 'codex', 'model': None} for role in ROLE_NAMES})
         edit(lambda data, name=name: data['roles'].update(fox={'session': name}), name)
     return names
 

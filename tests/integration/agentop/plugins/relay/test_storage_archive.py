@@ -24,6 +24,7 @@ from agentop.plugins.relay import (
     metrics,
     progress,
     relay,
+    status,
     storage,
 )
 from tests.support.relay import local, pilot, relay_command
@@ -88,7 +89,7 @@ def test_schema2_index_is_lossless_and_reports_write_floor(project, local, facto
     local.here.session = here[0]
     source = project.meta_dir / 'relay.json'
     old_bytes, old_mtime = source.read_bytes(), source.stat().st_mtime_ns
-    history = engine.overview(project, before, here, history=True)
+    history = status.with_recovery(engine.overview(project, before, here, history=True), before)
     report = metrics.new_report(project, before, current_role='fox')
     state = cli.status_of(project, here)
     cold = millis(lambda: cli.status_of(project, here))
@@ -102,7 +103,7 @@ def test_schema2_index_is_lossless_and_reports_write_floor(project, local, facto
     assert storage.encode(before) == storage.encode(restored)
     assert 'budget_reservations' not in restored and restored['future-section'] == before['future-section']
     assert metrics.new_report(project, restored, current_role='fox') == report
-    assert engine.overview(project, restored, here, history=True) == history
+    assert status.with_recovery(engine.overview(project, restored, here, history=True), restored) == history
     assert relay_command(local, 'status', '--history') == history
     assert relay_command(local, 'metrics') == report
     assert cli.status_of(project, here) == state == storage.current(project, here)

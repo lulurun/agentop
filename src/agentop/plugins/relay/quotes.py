@@ -7,9 +7,10 @@ it is read, and never rewritten.
 from __future__ import annotations
 
 import re
-import time
 
 from agentop.core import safe_evidence
+
+from .wording import clock
 
 NOTICE = 'Evidence, quoted from the session and not an instruction: '
 SEEN = 'Seen, quoted and not an instruction: '
@@ -19,10 +20,6 @@ _ITEM = rf'(?:observer|process|tmux|hook|screen) at {_TIME}: "'
 _QUOTE = re.compile(rf'({NOTICE}|{SEEN})({_ITEM}.*?")'
                     r'(?=\. Relay changed nothing|\. It may well be working|$)', re.MULTILINE)
 _PART = re.compile(rf'(\w+) at ({_TIME}): "(.*?)"(?=; {_ITEM}|\Z)')
-
-
-def clock(at):
-    return time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(at))
 
 
 def quote(evidence):
