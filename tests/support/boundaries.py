@@ -126,6 +126,25 @@ def check_cycles(scan: Scan, package: str, baseline: dict[str, set[str]]) -> Non
             "No longer in a cycle; take them out of the baseline, which only shrinks")
 
 
+def check_reaches_none(scan: Scan, package: str, modules: set[str], others: set[str]) -> None:
+    """Fails if one of `modules` imports one of `others`, itself or through any other module of `package`."""
+    edges = graph(scan, package)
+    assert not (gone := sorted((modules | others) - set(edges))), f"No such modules: {gone}"
+    problems = []
+    for start in sorted(modules):
+        came, waiting = {start: None}, [start]
+        for name in waiting:
+            for other in sorted(edges[name] - set(came)):
+                came[other] = name
+                waiting.append(other)
+        for name in sorted(others & set(came)):
+            path = [name]
+            while came[path[0]]:
+                path.insert(0, came[path[0]])
+            problems.append(" -> ".join(path))
+    assert not problems, f"These may not depend on what is above or beside them: {problems}"
+
+
 def check_reads_nothing(scan: Scan, module: str, may_use: dict[str, set[str]]) -> None:
     """Fails unless `module`, and each module of agentop it reaches, imports only what `may_use` gives it by full name.
 

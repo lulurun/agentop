@@ -411,6 +411,22 @@ def test_a_long_limit_moves_the_work_to_a_tool_with_room_after_the_old_one_ended
     assert len(r.reads) == 1
 
 
+def test_a_move_looks_for_what_every_pane_of_the_stopped_terminal_left(r, monkeypatch):
+    """The panes an agent opened are gone with its session, so they are noted before it is stopped."""
+    r.edit(unnamed)
+    first = {'server': '/tmp/tmux,1', 'pane': '%1', 'cgroup': '/one', 'private': True}
+    opened = {**first, 'pane': '%2', 'cgroup': '/two'}
+    r.edit(lambda data: data['workers']['W1'].update(process_mark={'pid': 1, 'identity': 'proc:boot:1', **first}))
+    monkeypatch.setattr(proving, 'pane_pids', lambda session: [1, 2] if session in r.local.live else [])
+    monkeypatch.setattr(remains, '_place', {1: first, 2: opened}.get)
+    left = remains.Found(ours=[{'pid': 72, 'name': 'make', 'started': 5, 'why': 'it was started from its terminal'}])
+    monkeypatch.setattr(remains, 'find', lambda mark, **_: left if opened in mark.get('others', ()) else remains.Found())
+    r.limit(r.now + 5 * 86400)
+    r.service(passes=16)
+    assert r.worker in r.local.stops and r.w()['process_mark']['others'] == [opened]
+    assert len(r.data()['workers']) == 1 and 'make, PID 72' in r.w()['recovery']['text']
+
+
 @pytest.mark.parametrize('evidence', [
     {'claude': {'reading': None}}, {'claude': {'reading': [{'name': '5h', 'used_percent': 97}]}}, {}], ids=['unknown', 'full', 'none'])
 def test_without_a_tool_known_to_have_room_it_waits_and_asks_once(r, evidence):

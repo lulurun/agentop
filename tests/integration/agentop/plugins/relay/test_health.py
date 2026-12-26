@@ -157,6 +157,25 @@ def test_another_dialog_is_told_and_replaces_an_undelivered_notice(world):
     assert first["disposition"] == "superseded" or first["state"] != "queued"
 
 
+def test_a_notice_still_waiting_is_withdrawn_when_its_subject_is_active_again(world):
+    world.local.fail_prompt = True
+    world.local.drafts[world.p.fox] = "typing"
+    world.state(world.worker, "waiting_permission")
+    world.service(passes=3)
+    (told,) = world.told()
+    assert (told["state"], told["disposition"]) == ("queued", "active")
+    world.state(world.worker, "active")
+    world.service(passes=3)
+    (told,) = world.told()
+    assert told["disposition"] == "superseded" and "W1 is active again" in json.dumps(told)
+    assert "health_notice" not in store.load("pilot")["workers"]["W1"]
+    # Nothing of it is typed once Fox can be reached.
+    world.local.fail_prompt = False
+    world.local.drafts.clear()
+    world.service(passes=3)
+    assert not any("needs attention" in text for text in world.local.messages.get(world.p.fox, []))
+
+
 def test_a_role_in_trouble(world):
     world.state(world.p.fox, "quota_exhausted")
     world.service(passes=5)
