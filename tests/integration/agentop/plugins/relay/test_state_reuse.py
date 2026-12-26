@@ -120,6 +120,25 @@ def test_unchanged_state_is_decoded_twice_and_then_reused(local, cache, decoded,
 
 
 @both
+def test_a_file_replaced_while_it_is_read_gets_no_copy_of_what_is_stored(local, monkeypatch, schema):
+    pilot(local)
+    migrate(schema)
+    assert load().stored
+    real = store.read_state
+
+    def replaced(*args, **kwargs):
+        found = real(*args, **kwargs)
+        other = path().with_name('relay.json.other')
+        other.write_bytes(path().read_bytes())
+        os.replace(other, path())
+        return found
+
+    monkeypatch.setattr(store, 'read_state', replaced)
+    # A copy under the old file's stamp would say it is what is stored.
+    assert getattr(load(), 'stored', None) is None
+
+
+@both
 def test_an_unchanged_pass_decodes_nothing_and_a_change_is_decoded(local, cache, decoded, schema):
     pilot(local)
     migrate(schema)

@@ -6,6 +6,8 @@ import json
 import os
 import time
 
+import pytest
+
 from agentop import jsonfile, ops
 from agentop.core import OpsError, Projects
 from agentop.plugins.relay import delivery, store
@@ -123,6 +125,41 @@ def test_checkpoint_continues_without_a_push_back(local, monkeypatch):
     relay_command(local, 'fox', 'signoff', 'M1A1', '--checked', 'checked')
     metrics = relay_command(local, 'metrics')
     assert metrics['push_backs'] == {'gap': 0, 'better': 0} and metrics['first_round_signoffs'] == 1
+
+
+@pytest.mark.parametrize('command', [('signoff', '--checked'), ('give-up', '--learned')])
+def test_closing_an_attempt_names_the_owner_answers_it_was_not_handed(local, command):
+    p = pilot(local)
+
+    def ask(text):
+        local.here.session = p.fox
+        qid = relay_command(local, 'fox', 'confirm', '--question', text, '--recommend', 'Yes', '--action', 'M1A1')['id']
+        return qid
+
+    def answer(qid):
+        local.here.session = p.paxton
+        relay_command(local, 'paxton', 'answer', qid, 'Yes', '--by', 'owner')
+
+    earlier = ask('Before the attempt?')
+    answer(earlier)
+    local.here.session = p.fox
+    wid = relay_command(local, 'fox', 'execute', 'M1A1', '--brief', 'Work')['worker']
+    delivery.tick('pilot')
+    session = store.load('pilot')['workers'][wid]['session']
+    local.signal(session, 'Stop')
+    handed, missed = ask('While it works?'), ask('After its report?')
+    answer(handed)
+    for _ in range(3):
+        delivery.tick('pilot')
+        local.signal(session, 'Stop')
+    interactive_report(local, p.folder, wid)
+    answer(missed)
+    local.here.session = p.fox
+    verb, option = command
+    found = relay_command(local, 'fox', verb, 'M1A1', option, 'checked')
+    assert found['undelivered_decisions'] == [missed]
+    closed = [e for e in store.load('pilot')['events'] if e['kind'] == f'fox.{verb}']
+    assert closed[-1]['undelivered_decisions'] == [missed]
 
 
 def test_interactive_replacement_waits_for_the_old_session_to_stop(local, monkeypatch):

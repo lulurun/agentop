@@ -105,6 +105,14 @@ CLAUDE_AHEAD = {**past('claude', 'y' * 10, age=3 * DAY), **past('codex', 'yynnnn
 TWO = {'exclude': ('antigravity',)}
 
 
+def test_a_tool_at_its_limit_is_left_whatever_was_measured(tools):
+    assert choose(CLAUDE_AHEAD, policy=TWO)['tool'] == 'claude'
+    got = choose(CLAUDE_AHEAD, policy=TWO, avoid='claude')
+    assert got['tool'] == 'codex'
+    left = next(c for c in got['basis']['choice']['considered'] if c['provider'] == 'claude')
+    assert left['reason'] == 'unavailable' and left['detail'] == 'its Worker reached the usage limit'
+
+
 # ---------------------------------------------------------------------- the order of authority
 
 
